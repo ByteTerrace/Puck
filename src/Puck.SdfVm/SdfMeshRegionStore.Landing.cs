@@ -1,4 +1,5 @@
 using System.Globalization;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 
@@ -66,11 +67,14 @@ public sealed partial class SdfMeshRegionStore {
     private int m_landingAheadCursor;
     private bool m_landingAheadStale = true;
     // The landing jobs submitted and the bytes they carried, the largest one, and those that landed nothing because a
-    // plan dropped their progress while they were in flight.
+    // plan dropped their progress while they were in flight; the meshes set aside because their words could not be
+    // written (SetAside), and the failure last written whole (EngineDiagnostics.Destination.WriteFailure).
     private long m_landingJobs;
     private long m_landingBytes;
     private long m_landingMostBytes;
     private long m_landingStale;
+    private long m_landingSetAside;
+    private string? m_setAsideFor;
 
     // The most slices one landing job carries: half the runs a region copy keeps apart.
     private const int LandingSlices = (GpuRegion.MaxCopyRuns / 2);
@@ -274,7 +278,7 @@ public sealed partial class SdfMeshRegionStore {
         while ((cursor < order.Count) && (taken < budget) && ((job?.Slices.Count ?? 0) < LandingSlices)) {
             var mesh = order.MeshAt(index: cursor);
 
-            if (!m_owed.Contains(mesh: mesh) || !m_arena.Names(mesh: mesh) || !m_arena.Placements.TryGetValue(key: mesh, value: out var own)) { cursor++; continue; }
+            if (!m_owed.Contains(mesh: mesh) || m_owed.IsSetAside(mesh: mesh) || !m_arena.Names(mesh: mesh) || !m_arena.Placements.TryGetValue(key: mesh, value: out var own)) { cursor++; continue; }
             if (!mesh.Resident) {
                 if (waiting < 0) { waiting = cursor; }
                 cursor++;
@@ -352,7 +356,8 @@ public sealed partial class SdfMeshRegionStore {
     /// <summary>Takes the job a worker packed when it is ready and fits what the service allows now, and starts packing
     /// the next, so one job packs while the one before it is recorded and copied. While a job packs, none is owed, or no
     /// slot of the region is free, it hands over none. A ready job priced past what is left while work is queued waits,
-    /// its price held.</summary>
+    /// its price held. A mesh whose words the worker could not write is set aside and named in the log, its draws left
+    /// absent, and the job lands the rest.</summary>
     /// <param name="uploadBytes">The most bytes the next job may carry.</param>
     /// <param name="allowance">What the service allows the job.</param>
     /// <param name="wake">The service a finished packing wakes.</param>
@@ -378,12 +383,14 @@ public sealed partial class SdfMeshRegionStore {
                 }
                 m_landingPacking = null;
                 ReleasePackClaims(job: packing);
-                // A packer that faulted lands nothing, and its meshes' words are taken again; the fault reaches the service.
+                // A packer that faulted outside a mesh's words (the packed buffer's write) lands nothing, and its meshes'
+                // words are taken again; the fault reaches the service, whose residency renews its tables.
                 if (packing.Pack.Exception is { } fault) {
                     AbandonLandingJob(job: packing);
                     ReturnLandingBuffer(buffer: packing.Buffer, used: false);
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: fault.GetBaseException());
                 }
+                if (packing.Failures is { } failures) { SetAside(failures: failures); }
                 packing.Slot = m_freeLandingSlots.Pop();
                 job = packing;
                 estimatedSeconds = price;
@@ -539,6 +546,24 @@ public sealed partial class SdfMeshRegionStore {
             }
         }
     }
+    // Sets aside each owed mesh whose words the packing worker could not write (LandingJob.PackWords): its slice lands
+    // nothing, no later take packs it (OwedMeshes.SetAside), and its draws stay absent as an owed mesh's do until no name
+    // holds it, so one mesh's failure neither stalls the landing nor faults the residency whose service takes the job.
+    // Each such mesh is named once, owed still or not, and a new failure is written whole once, its stack included.
+    private void SetAside(List<(SdfMesh Mesh, Exception Failure)> failures) {
+        var diagnostics = EngineDiagnostics.For(source: "Puck.SdfVm");
+
+        foreach (var (mesh, failure) in failures) {
+            // A second slice of a mesh already set aside.
+            if (m_owed.IsSetAside(mesh: mesh)) { continue; }
+
+            var setAside = m_owed.SetAside(mesh: mesh);
+
+            if (setAside) { m_landingSetAside++; }
+            diagnostics?.WriteFailure(failure: failure, line: string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"[sdf.mesh-region] unwritable mesh=[{mesh}] {(setAside ? "set-aside: its draws stay absent" : "no longer owed")}"), written: ref m_setAsideFor);
+        }
+    }
     /// <summary>Returns the store a landing job belongs to, which records, completes or abandons it.</summary>
     /// <param name="job">The job a take handed over.</param>
     /// <returns>The store.</returns>
@@ -549,7 +574,7 @@ public sealed partial class SdfMeshRegionStore {
     internal static int UploadBytes(object job) => (((LandingJob)job).Words * sizeof(uint));
     // The landing's counts for Describe.
     private string DescribeLandingJobs() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"landing-jobs={m_landingJobs} landing-bytes={m_landingBytes}B landing-most={m_landingMostBytes}B landing-stale={m_landingStale} landing-job-most={SdfGpuWork.MostUploadJobBytes}B");
+        handler: $"landing-jobs={m_landingJobs} landing-bytes={m_landingBytes}B landing-most={m_landingMostBytes}B landing-stale={m_landingStale} landing-set-aside={m_landingSetAside} landing-job-most={SdfGpuWork.MostUploadJobBytes}B");
     /// <summary>Describes what keeps a residency's named meshes from standing, for its residency line: the meshes in
     /// landing, those waiting on a restore from the mesh store, and the meshes the arena refuses.</summary>
     /// <returns>A few <c>key=value</c> pairs.</returns>
@@ -565,18 +590,24 @@ public sealed partial class SdfMeshRegionStore {
     // The placed meshes whose words the region owes. An owed mesh the arena names (a draw of any residency, or ahead of
     // the draws: SdfMeshRegionArena.Names) holds a need on its storage (SdfMesh.Need), so its normals and coarser levels
     // stay in memory, or come back from the store off the frame thread, until its words land; an owed mesh every name
-    // let go of lets its need go, and takes it again when one names it (Sync). Landing takes only named meshes.
+    // let go of lets its need go, and takes it again when one names it (Sync). Landing takes only named meshes, and none
+    // set aside because its words could not be written (SetAside), which stays owed and leaves the set as any other does.
     // Every mesh that joins or leaves the set is listed in touched, for the landing order to settle (RankLanding).
     private sealed class OwedMeshes(SdfMeshRegionArena arena, List<SdfMesh> touched) {
         private readonly HashSet<SdfMesh> m_set = new(comparer: ReferenceEqualityComparer.Instance);
         // The owed meshes holding a need: those a name holds.
         private readonly HashSet<SdfMesh> m_needed = new(comparer: ReferenceEqualityComparer.Instance);
+        // The owed meshes no landing takes, their words having failed to be written.
+        private readonly HashSet<SdfMesh> m_setAside = new(comparer: ReferenceEqualityComparer.Instance);
         private readonly List<SdfMesh> m_changes = [];
 
         public int Count => m_set.Count;
         public IReadOnlySet<SdfMesh> Set => m_set;
 
         public bool Contains(SdfMesh mesh) => m_set.Contains(item: mesh);
+        public bool IsSetAside(SdfMesh mesh) => m_setAside.Contains(item: mesh);
+        // Sets an owed mesh aside; false for a mesh not owed, or set aside already.
+        public bool SetAside(SdfMesh mesh) => (m_set.Contains(item: mesh) && m_setAside.Add(item: mesh));
         public void Add(SdfMesh mesh) {
             if (!m_set.Add(item: mesh)) { return; }
             touched.Add(item: mesh);
@@ -584,6 +615,7 @@ public sealed partial class SdfMeshRegionStore {
         }
         public bool Remove(SdfMesh mesh) {
             if (!m_set.Remove(item: mesh)) { return false; }
+            _ = m_setAside.Remove(item: mesh);
             touched.Add(item: mesh);
             if (m_needed.Remove(item: mesh)) { mesh.Unneed(); }
             return true;
@@ -608,6 +640,7 @@ public sealed partial class SdfMeshRegionStore {
             m_needed.Clear();
             touched.AddRange(collection: m_set);
             m_set.Clear();
+            m_setAside.Clear();
         }
     }
     // One owed mesh's place in the landing order: its priority and first row as last measured, how many times it was
@@ -648,12 +681,13 @@ public sealed partial class SdfMeshRegionStore {
         public bool Recorded { get; init; }
     }
     // A landing job: its slices and words, the region slot it records into, the buffer a worker packs them into and the
-    // packing, the meshes it claims while the worker reads them, and which slices were packed.
+    // packing, the meshes it claims while the worker reads them, which slices were packed, and the meshes whose words
+    // the worker could not write, each with its failure.
     //
-    // Invariant: the worker owns the buffer and the scratch it packs through (Packer) from the start of the packing until
-    // the packing completes, and reads only the slices and the claimed meshes; the store touches the job again only once
-    // Pack has completed (TryTakePackedLanding), and the buffer is free again only once the copy that reads it has
-    // completed (CompleteLanding), or was never recorded.
+    // Invariant: the worker owns the buffer, the scratch it packs through (Packer), the packed slices' flags and the
+    // failures from the start of the packing until the packing completes, and reads only the slices and the claimed
+    // meshes; the store touches the job again only once Pack has completed (TryTakePackedLanding), and the buffer is free
+    // again only once the copy that reads it has completed (CompleteLanding), or was never recorded.
     private sealed class LandingJob(SdfMeshRegionStore store) {
         public SdfMeshRegionStore Store { get; } = store;
         public List<LandingSlice> Slices { get; } = [];
@@ -665,16 +699,24 @@ public sealed partial class SdfMeshRegionStore {
         public Task? Pack { get; set; }
         public MeshWords? Packer { get; set; }
         public SdfGpuWork? Wake { get; set; }
+        public List<(SdfMesh Mesh, Exception Failure)>? Failures { get; private set; }
 
-        // Packs each claimed slice's words into the buffer from its source word, then wakes the work so the job is taken.
+        // Packs each claimed slice's words into the buffer from its source word, then wakes the work so the job is taken. A
+        // mesh whose words cannot be written is that mesh's failure, not the job's: its slice packs nothing, and the store
+        // sets the mesh aside (SetAside). A refusal of memory is the job's, as any fault writing the buffer is.
         public void PackWords() {
             try {
                 for (var index = 0; (index < Slices.Count); index++) {
                     if (!PackedSlices[index]) { continue; }
 
                     var slice = Slices[index];
-                    var words = Packer!.Of(mesh: slice.Mesh);
+                    ReadOnlySpan<uint> words;
 
+                    try { words = Packer!.Of(mesh: slice.Mesh); } catch (Exception failure) when (failure is not (OutOfMemoryException or HostMemoryRefusedException or GpuMemoryRefusedException)) {
+                        PackedSlices[index] = false;
+                        (Failures ??= []).Add(item: (slice.Mesh, failure));
+                        continue;
+                    }
                     Buffer!.Write<uint>(data: words.Slice(start: slice.Word, length: slice.Count), destinationOffsetBytes: (((ulong)slice.Source) * sizeof(uint)));
                 }
             } finally {
@@ -706,6 +748,9 @@ public sealed partial class SdfMeshRegionStore {
             using var held = mesh.Hold();
 
             if (!held.Readable) { return ((placed <= ZeroWords.Length) ? ZeroWords.AsSpan(length: placed, start: 0) : new uint[placed]); }
+            // The scratch answers for no mesh while it is written, so a write that fails part way leaves it answering
+            // for none rather than for the mesh written before.
+            m_mesh = null;
             ArrayCapacity.EnsureScratch(ref m_words, words);
             SdfMeshRegion.WriteMesh(destination: m_words.AsSpan(length: words, start: 0), held: in held, placement: layout);
             m_mesh = mesh;

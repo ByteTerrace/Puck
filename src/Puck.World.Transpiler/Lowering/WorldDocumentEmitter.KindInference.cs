@@ -13,11 +13,11 @@ namespace Puck.World.Transpiler.Lowering;
 public static partial class WorldDocumentEmitter {
     // A table's cells decide its kind wherever they came from: each written cell in the scope its loop left it, and
     // each value of its `= value` initializer as the initializer evaluated it.
-    private static string InferTableKind(StateTableDeclarationNode table, IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> written, List<(string Key, JsonNode? Value, ExpressionNode Source)> initial, DocumentScope scope) {
+    private static string InferTableKind(StateTableDeclarationNode table, IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> written, List<InitialCell> initial, DocumentScope scope) {
         return InferRowKind(
             kinds: [
                 .. written.Select(selector: static cell => ValueKind(scope: cell.Scope, value: cell.Cell.Value)),
-                .. initial.Select(selector: static cell => ResolvedValueKind(expr: cell.Source, value: cell.Value)),
+                .. initial.Select(selector: static cell => InferredValueKind(expr: cell.Source, scope: cell.SourceScope, value: cell.Value)),
                 // A loop over an empty list writes no cell, so a cell its body spells Fixed (a fraction or a
                 // `toFixed` call) counts as written.
                 .. (table.Cells.Any(predicate: SpellsFractionalCell) ? ["Fixed"] : Array.Empty<string?>()),
@@ -123,12 +123,20 @@ public static partial class WorldDocumentEmitter {
     private static bool IsBound(string name, DocumentScope scope) =>
         (scope.TryReadBinding(fieldKey: null, name: name, value: out _) ||
         ((QualifiedName.Parse(text: name) is { IsQualified: true } qualified) && scope.TryReadBinding(fieldKey: null, name: qualified.Head, value: out _)));
-    private static string? LoweredValueKind(ExpressionNode expr, DocumentScope scope) => JsonValueKind(value: DocumentLowering.LowerValue(
+    private static string? LoweredValueKind(ExpressionNode expr, DocumentScope scope) => InferredValueKind(expr: expr, scope: scope, value: DocumentLowering.LowerValue(
         expr: expr,
         scope: scope
     ));
     private static string? ResolvedValueKind(ExpressionNode expr, JsonNode? value) =>
         (expr is LiteralExpressionNode { Unit: not null } or LiteralExpressionNode { RawText: not null, Value: double } ? "Fixed" : JsonValueKind(value: value));
+    // The kind a value infers for a row that writes none. A whole value infers Int only where an Int place holds it:
+    // arithmetic whose Int fold differs from its real value (`floor(-7 / 2)`, `0.5 * 4`) infers Fixed, which holds it,
+    // so the kind inferred gives the value it was inferred from (DocumentLowering.HoldsInInt).
+    private static string? InferredValueKind(ExpressionNode expr, DocumentScope scope, JsonNode? value) =>
+        (((ResolvedValueKind(expr: expr, value: value) is "Int") && Puck.Assets.Documents.DocumentNumbers.TryInteger(node: value, number: out var whole) &&
+            !DocumentLowering.HoldsInInt(expr: expr, scope: scope, whole: whole))
+            ? "Fixed"
+            : ResolvedValueKind(expr: expr, value: value));
     private static string? JsonValueKind(JsonNode? value) => value switch {
         JsonValue bound when bound.TryGetValue<bool>(value: out _) => "Bool",
         JsonValue bound when bound.TryGetValue<string>(value: out _) => "Text",

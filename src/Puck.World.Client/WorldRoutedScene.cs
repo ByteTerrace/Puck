@@ -206,8 +206,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     }
     /// <inheritdoc/>
     /// <remarks>The session emitter dresses first, so its stamp pool advances and its dressed definition is retained
-    /// exactly as a session screen's; the frame then takes the seats' views and the windows' after them, the host frame's
-    /// presentation clock and cadence. The sky, its clock and the environment stay the emitter's: this world's own.</remarks>
+    /// exactly as a session screen's; the frame then takes the seats' views and the windows' after them and the host
+    /// frame's cadence. The time, the sky, its clock and the environment stay the emitter's: this world's own.</remarks>
     public SdfFrame Dress(SdfProgram program, DynamicTransform[] transforms, SdfMovedTransforms moved, SdfMeshDrawList meshDraws, uint width, uint height, float deltaSeconds, float interpolationAlpha) {
         var frame = m_emitter.Dress(
             deltaSeconds: deltaSeconds,
@@ -248,7 +248,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
 
         // The scene's stamp pool takes the boot presentation's levers (the presenter's PresentStamps), so its next pack
         // rates its bodies by the views and shadow cascades this frame renders the world through, as the boot world's pool
-        // is rated by its own. The scene also takes the boot presentation's clock and lockstep.
+        // is rated by its own. The scene also takes the boot presentation's lockstep; its time stays the emitter's, the
+        // presentation time of the world it shows.
         var host = m_hostFrame();
         var content = (frame.Content with { Views = m_frameViews });
 
@@ -256,7 +257,6 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
 
         if (host is not null) {
             content = (content with {
-                Time = host.Time,
                 TickLocked = host.TickLocked,
                 ConvergesLighting = host.ConvergesLighting,
             });

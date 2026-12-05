@@ -10,7 +10,12 @@ public sealed class WorldSolidScaleMirror {
     private bool m_restarting;
 
     /// <summary>Copies a complete tick's sampled sizes, retaining the preceding endpoint for surviving roots.</summary>
-    public void Deliver(ReadOnlySpan<WorldSolidScale> sizes) {
+    /// <param name="sizes">The delivered sizes; a root named twice takes its first.</param>
+    /// <param name="startsInterval">Whether the delivery starts a new interpolation interval
+    /// (<see cref="WorldSessionMirror.StartsInterval"/>): a surviving root's current size becomes its previous one. An
+    /// image at the tick already held starts none, so each root keeps its previous size and takes the fresh one as its
+    /// current.</param>
+    public void Deliver(ReadOnlySpan<WorldSolidScale> sizes, bool startsInterval) {
         if (m_restarting) {
             m_restarting = false;
             m_sizes.Clear();
@@ -20,7 +25,9 @@ public sealed class WorldSolidScaleMirror {
             if (!m_seen.Add(item: sample.Placement)) { continue; }
             var value = ((float)sample.Scale);
 
-            m_sizes[sample.Placement] = ((m_sizes.TryGetValue(key: sample.Placement, value: out var prior) ? prior.Current : value), value);
+            m_sizes[sample.Placement] = ((m_sizes.TryGetValue(key: sample.Placement, value: out var prior)
+                ? (startsInterval ? prior.Current : prior.Previous)
+                : value), value);
         }
         m_removed.Clear();
         foreach (var id in m_sizes.Keys) { if (!m_seen.Contains(item: id)) { m_removed.Add(item: id); } }

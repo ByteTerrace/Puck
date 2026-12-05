@@ -380,16 +380,24 @@ presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:` and `holding:` on
 the `work-budget` line): every other budgeted job waits, so the queue drains
 for it, and while the frame is over its period (`over-period:yes`) the credit
 also banks the job's price at the share's rate before it runs. Each client
-cuts jobs at its measured rate (`SdfGpuWorkRate`). The bake fits dispatch
-overhead and time per unit of field work, and restarts the fit when a measured
-job takes more than twice both its submitted and current estimates. The
+cuts jobs at its measured rate (`SdfGpuWorkRate`), whose mean-following kinds
+fit a job's time as a fixed part a dispatch plus a part for each feature it
+holds, by an outlier-resistant decayed least-squares fit
+(`RobustDecayedRegression`). The bake's features are its taps and the
+instructions its lattices' instance masks leave them to walk; the fit's ratio
+of the two is the walk's setup the take prices lattices by
+(`BakePrice.Setup`), and the bake keeps the fit's measurements in its store
+as a warm prior for the next run on the same bake kernel. The
 `work-budget` line prints what is queued (`queued:`), and the
 `gpu-work` line counts the steps the spent allowance held (`deadline-holds`),
 the budgeted jobs measured past what they were taken to fit (`over-allowance`),
 the jobs a client handed over past what was left while work was queued
 (`over-deadline`, a client defect), and names the longest (`most-job`).
 `estimate-error` gives each client's measured job count, underestimate count,
-mean absolute error, and highest actual-to-estimated ratio. The
+the geometric mean of the factor each estimate missed by, the furthest
+underestimate (`most-under`) and overestimate (`most-over`) among jobs
+estimated at a microsecond or more, and the jobs estimated under it (`tiny`)
+with the least time one of them measured. The
 `frames-behind` field counts the claim that background work never costs a
 frame: from each job's span and each frame's on the queue's timestamp clock, the
 frames background work ran directly ahead of or between the submissions of
@@ -1027,22 +1035,37 @@ never reconstructs (its quality restriction,
 view. Beyond that a nested view gives up only what the world's `render.nested`
 table says at its presented share of the display.
 
-A device or quality table can set `viewsRate { maxRate: 2, tileSize: 4 }`.
-`tileSize` is the edge of the region that must qualify together, in render
-pixels (2, 4 or 8). `maxRate` is the largest spacing between shading samples
-along either axis (1 or 2). Full rate is the default. At spacing 2, a temporal
-view checks the preceding resolve's contrast along each axis and its remembered
-features against the current material, receiver, tangent plane and ink. A tile
-can share pairs horizontally or vertically, or one sample across a 2×2 cell.
-The sample rotates with the jitter. A cut, disocclusion or partial tile shades
-at full rate, as do screens and draws that moved or deformed. For the tile counts
-at each rate, read `world.counters gpu pass sdf.world$views-probes` and the
-`steps` for `tiles-1x1`, `tiles-2x1`, `tiles-1x2` and `tiles-2x2`. The same
-reading counts what the probe lookup's slots gave up: `lights-rounded` is the
-traced lights a slot's list of eight had no room for and rounded to seen or
-unseen, and `groups-without-extras` the groups of cells whose extra gathers the
-pool had no room for (its `texels` the gathers they asked for), whose pixels
-then read their cells' representatives.
+A device or quality table can set `viewsRate { maxRate: 2 }`, the largest
+spacing between shading samples along either axis (1 or 2); full rate is the
+default, and the standard's `high` tier sets 2. At spacing 2, a temporal view
+that shades in bins decides each 8×8 tile before its views filter's phases
+(`passes/sdf-views-rate.hlsli`). The surface pass surveys every tile it writes
+into one word (`SdfWorldPackage.ViewsRateTiles`): whether the tile shows one
+surface with its first pixel (identity, material, facing and tangent plane),
+and whether that pixel's draw has not moved, its material is no screen and has
+no narrow specular lobe, and every pixel reprojects onto the receiver the
+preceding resolve marked smooth along both axes. The filter's first lane
+qualifies a tile whose own survey holds both and whose eight neighbours each
+show one surface continuing it, which keeps every edge out of the edge search's
+reach. A qualified tile goes to its bin's quarter twin
+(`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
+for four tiles at once, so the lanes a cell's other pixels would have idled
+shade other tiles; its filter group searches no edges and filters only those
+samples. The sample rotates with the jitter, and every tile shades at full
+rate once a jitter period. The filter rates tiles only while the view's plan
+records the quarter bins, reading their widths from the plan the bins pass
+writes, so every quarter tile has a quarter job. A view that shades unbinned
+shades every pixel. For
+the tile counts at each rate, read `world.counters gpu pass
+sdf.world$views-bins`: `no-program` and `program` at full rate,
+`no-program-quarter` and `program-quarter` at the coarser one; the filter's
+`rate-tiles` row counts the tiles that decided as steps and those whose own
+survey qualified as texels. The
+probe lookup's detail rows count what its slots gave up: `lights-rounded` is
+the traced lights a slot's list of eight had no room for and rounded to seen
+or unseen, and `groups-without-extras` the groups of cells whose extra gathers
+the pool had no room for (its `texels` the gathers they asked for), whose
+pixels then read their cells' representatives.
 
 Each view's history is its own fragment's: two versions at the output extent,
 two allocations each, the one the next frame reads through

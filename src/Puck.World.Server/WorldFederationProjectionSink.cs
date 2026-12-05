@@ -78,7 +78,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     public const string OversizeDetachReason = "world.observation.oversize";
 
     private readonly Channel<Record> m_frames = Channel.CreateBounded<Record>(options: new BoundedChannelOptions(capacity: PendingDeliveryLimit) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true });
-    private readonly WorldProjectionSampler m_sampler = new(updateSeconds: disclosure().Policy.UpdateSeconds);
+    // The current generation's sampling history; TakeCut replaces it, its one writer after construction.
+    private WorldProjectionSampler m_sampler = new(updateSeconds: disclosure().Policy.UpdateSeconds);
     private readonly WorldProjectionFeed? m_feed = ((tier == WorldDisclosureTier.Presentation)
         ? new WorldProjectionFeed(
             recipient: recipient,
@@ -266,6 +267,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             return false;
         }
         m_manifestBasis = null;
+        m_sampler = new WorldProjectionSampler(updateSeconds: disclosure().Policy.UpdateSeconds);
         m_history.Clear();
         m_ownBodies.Clear();
         m_opening = true;

@@ -1191,7 +1191,9 @@ public static class WorldBootComposition {
             deviceProfile: sp.GetRequiredService<WorldDeviceProfileState>(),
             host: sp.GetRequiredService<WorldHostSettings>(),
             gpuWork: sp.GetService<IGpuWorkRegistry>(),
-            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
+            measurement: sp.GetService<WorldMeasurementState>(),
+            // Resolved when a route arms, as the router is: the capture holds the router.
+            pointer: () => sp.GetService<WorldPointerRayCapture>()
         ));
         services.AddSingleton<WorldDiagnostics>();
         services.AddSingleton<WorldDiagnosticOverlay>();
@@ -1896,8 +1898,9 @@ public static class WorldBootComposition {
         services.AddSingleton<IHistoryRowSource>(implementationFactory: static sp => sp.GetRequiredService<WorldHistoryRow>());
         // The one pointer consumer that does ride a CommandSnapshot: the ray a Simulation screen reads, cast each host
         // frame through the pointer seat's published camera and sustained on that seat's lane ahead of the frame's
-        // snapshots, so the seat verbs quantize it into the seat's intent on every tick.
-        services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => new WorldPointerRayCapture(
+        // snapshots, so the seat verbs quantize it into the seat's intent on every tick. A route run yields the seats it
+        // plays from it (WorldPointerRayCapture.YieldSeat), so a played seat's input is the route's alone.
+        services.AddSingleton(implementationFactory: static sp => new WorldPointerRayCapture(
             contacts: sp.GetRequiredService<WorldContacts>(),
             definition: () => sp.GetRequiredService<WorldClient>().Definition,
             pointer: sp.GetRequiredService<WorldPointer>(),
@@ -1906,6 +1909,7 @@ public static class WorldBootComposition {
             seatBindings: sp.GetRequiredService<WorldSeatBindings>(),
             viewports: sp.GetRequiredService<WorldSeatViewports>()
         ));
+        services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => sp.GetRequiredService<WorldPointerRayCapture>());
 
         services.AddSingleton<IWorldPointerConsumer>(implementationFactory: static sp => sp.GetRequiredService<WorldWheelFeed>());
 

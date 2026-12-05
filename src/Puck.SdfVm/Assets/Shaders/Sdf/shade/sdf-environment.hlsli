@@ -133,18 +133,24 @@ float3 sdfSampleGlyphDecal(uint4 descriptor, float2 uv, float halfWidth, float f
 // (`footprint`, in source UV units a pixel spans), through the linear sampler: a texel boundary a pixel straddles shows
 // both texels' share, so a one-texel line never breaks into dashes where the samples fall either side of it, and never
 // crawls as the camera moves a fraction of a pixel. A descriptor array is indexed only by a dynamically uniform value,
-// so each pass of the loop takes the first active lane's screen, samples it for every lane showing that screen, and
-// retires them; a wave spanning one screen passes once.
+// so each pass of the loop takes the least screen a pending lane shows, samples it for every lane showing that screen,
+// and retires them; a wave spanning one screen passes twice. Every lane stays in the loop, whose exit is wave-uniform:
+// the waterfall form that breaks on its own match is the shape DXC's -O3 miscompiles in puckCountDetail.
 float4 sampleScreenSource(uint screenIndex, float2 uv, float2 footprint, out float2 size) {
     float4 sampled = float4(0.0, 0.0, 0.0, 0.0);
+    bool pending = true;
 
     size = float2(1.0, 1.0);
 
     [loop]
     for (;;) {
-        uint screen = WaveReadLaneFirst(screenIndex);
+        uint screen = WaveActiveMin(pending ? screenIndex : 0xFFFFFFFFu);
 
-        if (screen == screenIndex) {
+        if (screen == 0xFFFFFFFFu) {
+            break;
+        }
+        if (pending && (screen == screenIndex)) {
+            pending = false;
             uint filter = (uint)worldScreenMapping(screen).state.y;
 
             uint width;
@@ -162,8 +168,6 @@ float4 sampleScreenSource(uint screenIndex, float2 uv, float2 footprint, out flo
                 filter = SDF_FILTER_LINEAR;
             }
             sampled = screenSources[screen].SampleLevel(samplers[filter], uv, 0);
-
-            break;
         }
     }
 

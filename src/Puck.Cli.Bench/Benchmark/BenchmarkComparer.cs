@@ -15,7 +15,7 @@ internal enum BenchmarkOutcome {
 
 /// <summary>A comparison the comparer will not make, by the name of what stops it.</summary>
 /// <param name="Code">The refusal's name: <see cref="BenchmarkComparison.AnotherRoute"/>, <see cref="BenchmarkComparison.UnlikeConditions"/>,
-/// <see cref="BenchmarkComparison.BeganInLockstep"/>, <see cref="BenchmarkComparison.DisturbedRun"/> or <see cref="BenchmarkComparison.MissingMetric"/>.</param>
+/// <see cref="BenchmarkComparison.BeganInLockstep"/>, <see cref="BenchmarkComparison.DisturbedRun"/>, <see cref="BenchmarkComparison.PartialRun"/> or <see cref="BenchmarkComparison.MissingMetric"/>.</param>
 /// <param name="Message">What differs, naming both sides.</param>
 internal sealed record BenchmarkRefusal(string Code, string Message);
 
@@ -84,6 +84,8 @@ internal sealed class BenchmarkComparison {
     public const string MissingMetric = "missing-metric";
     /// <summary>The refusal for a run whose conditions (competing load, another World, a held GPU clock) make its timings untrustworthy.</summary>
     public const string DisturbedRun = "disturbed-run";
+    /// <summary>The refusal for a run the World stood unsettled in at its opening or close (owed work past its bound).</summary>
+    public const string PartialRun = "partial-run";
 
     /// <summary>Compares two benchmark reports, backend by backend.</summary>
     /// <param name="baseline">The baseline's <c>benchmark</c> section.</param>
@@ -148,6 +150,9 @@ internal sealed class BenchmarkComparison {
         foreach (var (side, run) in new[] { ("baseline", baseline), ("candidate", candidate) }) {
             if (BenchmarkConditions.ReasonsOf(run: run) is { Count: > 0 } reasons) {
                 refusals.Add(item: new(Code: DisturbedRun, Message: $"the {side} run's conditions make its timings untrustworthy: {string.Join(separator: "; ", values: reasons)}"));
+            }
+            if (BenchmarkConditions.PartialOf(run: run) is { Count: > 0 } partial) {
+                refusals.Add(item: new(Code: PartialRun, Message: $"the {side} run was not settled at an end: {string.Join(separator: "; ", values: partial)}"));
             }
         }
         if (refusals.Count > 0) {

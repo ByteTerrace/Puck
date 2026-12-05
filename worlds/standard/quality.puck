@@ -40,6 +40,12 @@ let nestedCadence = [
 // each 2 by 2 block of glossy pixels a frame, the block's pixels taking turns, through a depth pyramid of the view's
 // own picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High
 // marches 40 steps and medium 24; low resolves no history to reflect and traces none.
+//
+// The views pass's coarsest shading rate (`viewsRate`): at `maxRate: 2` a temporal view shades an
+// 8 by 8 tile whose picture holds still (one surface, unmoved, smooth in the last resolve, no glint, no ink line near)
+// one sample a 2 by 2 cell, rotating the sample through the cell with the jitter, and every tile at full rate once a
+// jitter period. High shades so; medium and low shade every pixel.
+//
 // Standard residency-parking timings: pressed/sight-let-go wait, idle wait, parked-lighting lifetime and wake hold.
 let standardParking = {
   pressedSeconds: 2
@@ -127,8 +133,7 @@ let qualityTiers = {
   high {
     parking: standardParking
     viewsRate {
-      maxRate: 1
-      tileSize: 4
+      maxRate: 2
     }
     surface {
       aoRate: 2
@@ -230,10 +235,8 @@ render {
   //
   // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080. Its views shade three quarters
   // of the display's width and height and reconstruct the rest over time (the jittered temporal resolve the high
-  // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, each at
-  // full rate. A coarser views rate decides each cell by reading up to 144 visibility records about it (`sdfRateCell`)
-  // and cost more than it saved even on the RTX 4070, until the decision reads the edge distances the filter pass
-  // measures.
+  // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, and the
+  // views pass shades the high tier's still tiles at its coarser rate on top of that.
   //
   // Its irradiance volume is the medium tier's, whose finest level is 2 m cells over a 64 m window, two thirds of the
   // high tier's probes, and the hit cache and the published and feedback tables are sized by it. It relights and
@@ -271,15 +274,15 @@ render {
       frameBar { width: 2560, height: 1440, hertz: 60 }
       // Measured by `puck bench rules`.
       rules {
-        setup: 24559
-        binding: 41845
-        check: 9314
-        firing: 196238
-        door: 347979
-        effect: 14054
-        host: 9314
-        growth: 1495
-        build: "rtx4070; 0.1.0-alpha+c84ef054ee8610ec1d8c7c93b8893fea7104d7e0; 2026-11-28; 15x60 ticks; host=check"
+        setup: 30633
+        binding: 54012
+        check: 8366
+        firing: 224497
+        door: 399099
+        effect: 9063
+        host: 8366
+        growth: 139
+        build: "rtx4070; 0.1.0-alpha+040a0f2c07540c9f41c18afc7c950c76e76f17dc; 2026-12-05; 9x60 ticks; host=check"
       }
     }
     {
@@ -291,15 +294,15 @@ render {
       frameBar { width: 1920, height: 1080, hertz: 60 }
       // Measured by `puck bench rules`.
       rules {
-        setup: 25309
-        binding: 92236
-        check: 14983
-        firing: 245219
-        door: 596352
-        effect: 30477
-        host: 14983
-        growth: 2381
-        build: "rtx2060; 0.1.0-alpha+a36da503509b8c0c87e6697884a052facf961f46; 2026-11-28; 15x60 ticks; host=check"
+        setup: 33085
+        binding: 100021
+        check: 11337
+        firing: 304974
+        door: 580970
+        effect: 24702
+        host: 11337
+        growth: 171
+        build: "rtx2060; 0.1.0-alpha+47d2e0bf6739fa43eecec69bffb9bc9abd190e07; 2026-12-05; 9x60 ticks; host=check"
       }
       table: qualityTiers.high with {
         surface: qualityTiers.medium.surface

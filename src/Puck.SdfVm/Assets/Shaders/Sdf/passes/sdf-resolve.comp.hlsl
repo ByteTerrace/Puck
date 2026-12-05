@@ -202,8 +202,10 @@ SdfResolveSample sdfResolveSampleLoad(int2 position, uint2 render) {
     return sample;
 }
 // Loads the group's tile. Every lane of the group calls it before any lane reads the tile, and it ends with the group
-// barrier that publishes it. `first` is the group's first output pixel.
-void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render) {
+// barrier that publishes it. `first` is the group's first output pixel. `glassRead` says whether any path of the
+// dispatch reads the tile's glass words (sdfResolveSpatial's glass taps, sdfResolveGlassFootprint, sdfResolveGlassNear):
+// without it every entry's glass word is zero and its glass tiles go unread.
+void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, bool glassRead) {
     float2 scale = (float2(render) / float2(extent));
     float2 low = (((float2(first) + 0.5) * scale) - 0.5);
 
@@ -216,7 +218,7 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render) {
         uint2 pixel = sdfResolveClamp(at, render);
         uint slot;
         uint glass = 0u;
-        if (sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot)) {
+        if (glassRead && sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot)) {
             uint filter = sdfGlassImage[sdfGlassImageFilterWord(slot, sdfGlassTilePlace(pixel))];
             glass = (slot + 1u) | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u);
         }
@@ -252,6 +254,44 @@ SdfResolveSample sdfResolveSampleAt(int2 position) {
     sample.hit = (surface.x != 0u);
     sample.plane = sdfResolveTilePlane[entry];
     return sample;
+}
+// The share of a smooth mark's tolerance a pixel the history marked smooth may pass and stay marked: a band between
+// marking and clearing, so a contrast that hovers at the tolerance as the light settles or the jitter turns does not
+// switch the tile's rate frame by frame.
+static const float SdfResolveSmoothHold = 1.5;
+// The smooth-direction bits (sdfHistoryPackReceiver's rate, x then y) of a pixel whose 3x3 about render sample `nearest`
+// shows one receiver, from its YCoCg box and the axis contrast about it: a direction is smooth when the box's every
+// component spans at most the tolerance and the luma changes by at most half of it a pixel along the direction. The
+// change is half the central difference over the 3x3, the change between samples two pixels apart, which a quarter-rated
+// tile (one sample a 2x2 cell, sdf-pixel-entry.hlsli) reads as its full-rate shading does, so the marks the views filter
+// decides by (sdf-views-rate.hlsli) do not move when the rate they decide does; a forward difference would read the cell's
+// zero inside it and two pixels' change across it. A pixel whose history carried both bits (`historyRate`) keeps them
+// within SdfResolveSmoothHold of the tolerance. The contrast's taps are read only for a pixel whose box passes.
+uint sdfResolveSmoothRate(int2 nearest, float3 boxMin, float3 boxMax, uint historyRate) {
+    float tolerance = (max(0.001, (0.06 * boxMax.x)) * ((historyRate == 3u) ? SdfResolveSmoothHold : 1.0));
+
+    if (!all((boxMax - boxMin) <= tolerance)) {
+        return 0u;
+    }
+
+    // The 5x5's lumas less its corners, each tile entry read once: the x differences read rows -1 to 1 from column -2
+    // to 2, the y differences the transpose.
+    float luma[25];
+    float2 contrast = float2(0.0, 0.0);
+
+    [unroll] for (int y = -2; y <= 2; y++) {
+        [unroll] for (int x = -2; x <= 2; x++) {
+            luma[((y + 2) * 5) + (x + 2)] = (((abs(x) < 2) || (abs(y) < 2)) ? sdfToYCoCg(sdfResolveTileColorAt(nearest + int2(x, y)).rgb).x : 0.0);
+        }
+    }
+    [unroll] for (int a = -1; a <= 1; a++) {
+        [unroll] for (int b = -1; b <= 1; b++) {
+            contrast.x = max(contrast.x, abs(luma[((a + 2) * 5) + (b + 3)] - luma[((a + 2) * 5) + (b + 1)]));
+            contrast.y = max(contrast.y, abs(luma[((b + 3) * 5) + (a + 2)] - luma[((b + 1) * 5) + (a + 2)]));
+        }
+    }
+    // Half the central difference within half the tolerance.
+    return (((contrast.x <= tolerance) ? 1u : 0u) | ((contrast.y <= tolerance) ? 2u : 0u));
 }
 // The air views stored for the render sample at a grid position (sdfPackSampleAir): its in-scatter weights and scaled
 // inverse distance per unit of coverage, zero for a sample with no surface.
@@ -448,7 +488,6 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     float nearestWeight = -1.0;
     uint centerIdentity = 0u;
     float centerT = 0.0;
-    float2 axisContrast = 0.0;
 
     result.reactive = 0.0;
     [unroll] for (int dy = -1; dy <= 1; dy++) {
@@ -462,10 +501,6 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             float weight = exp(-SdfResolveFilterFalloff * dot(offset, offset));
             float3 ycocg = sdfToYCoCg(color.rgb);
 
-            if (passGroup.viewsRate.x > 1u) {
-                axisContrast = max(axisContrast, abs(ycocg.x - float2(sdfToYCoCg(sdfResolveTileColorAt(position + int2(1, 0)).rgb).x,
-                    sdfToYCoCg(sdfResolveTileColorAt(position + int2(0, 1)).rgb).x)));
-            }
             footprintStill = (footprintStill && (sample.reactive <= 0.0));
             identities[tap] = sample.identity;
             distances[tap] = (sample.hit ? sdfResolveReceiverDistance(sample, airDirection) : 0.0);
@@ -511,6 +546,8 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     uint historyPixel = pixelIndex;
     float2 historyPosition = float2(0.0, 0.0);
     float historyWeightGathered = 0.0;
+    // The smooth-direction bits the history carries, which hold the pixel's marks (sdfResolveSmoothRate).
+    uint historyRate = 0u;
     uint receiverIdentity = 0u;
     float receiverT = 0.0;
     // How far, in output pixels, the history moved to reach the pixel.
@@ -564,6 +601,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                     ((historyGeneration != 0u) && (sdfHistoryIdentityGeneration(historyIdentity) == historyGeneration)));
 
                 historyWeightGathered = sdfHistoryWeightOf(historyReceiver);
+                historyRate = sdfHistoryRateOf(historyReceiver);
                 reached = true;
                 historyTrailed = sdfHistoryTrailOf(historyReceiver);
                 historyTrailShare = sdfHistoryTrailShareOf(historyReceiver);
@@ -810,14 +848,13 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     result.rate = 0u;
     if ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
         (result.complete || ((travel > SdfResolveStillTravel) && (historyWeightGathered >= 1.0)))) {
-        float tolerance = max(0.001, (0.06 * boxMax.x));
-        bool smooth = all((boxMax - boxMin) <= tolerance);
+        bool sameReceiver = true;
 
         [unroll] for (uint tap = 0u; tap < 9u; tap++) {
-            smooth = (smooth && (identities[tap] == centerIdentity));
+            sameReceiver = (sameReceiver && (identities[tap] == centerIdentity));
         }
-        if (smooth) {
-            result.rate = (((axisContrast.x <= (0.5 * tolerance)) ? 1u : 0u) | ((axisContrast.y <= (0.5 * tolerance)) ? 2u : 0u));
+        if (sameReceiver) {
+            result.rate = sdfResolveSmoothRate(nearest, boxMin, boxMax, historyRate);
         }
     }
     return result;
@@ -997,8 +1034,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
 
     // Every pixel but an exact copy of its own sample reads its footprint's samples from the group's tile; the choice is
     // the dispatch's, so the whole group reaches the tile's barrier.
+    // Only a view without the temporal fragment (sdfResolveSpatial's glass taps) and one with a glass output read the
+    // tile's glass words.
     if (temporal || any(render != extent)) {
-        sdfResolveTileFill((groupId.xy * 8u), lane, extent, render);
+        sdfResolveTileFill((groupId.xy * 8u), lane, extent, render, (!keeps || glassOutput));
     }
     // The group's glass window slot, claimed while any of its pixels' footprints shows glass; the choice to claim is the
     // dispatch's, so the whole group reaches both barriers.

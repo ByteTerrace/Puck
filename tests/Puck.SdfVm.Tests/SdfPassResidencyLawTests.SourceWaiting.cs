@@ -36,10 +36,9 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
         Assert.Equal(expected: BuildReason, actual: view.Residency.SourceWaiting);
 
         source.Building = null;
-        TestLiveness.Until(
+        view.Residency.Until(
             step: () => view.Produce(context: in context) && view.Runtime.Render.IsRendered,
-            reason: () => (view.NotReadyReason ?? view.Runtime.Render.Reason),
-            wait: view.Residency.WaitPipelineBuilds
+            reason: () => (view.NotReadyReason ?? view.Runtime.Render.Reason)
         );
 
         var captures = source.Captures;

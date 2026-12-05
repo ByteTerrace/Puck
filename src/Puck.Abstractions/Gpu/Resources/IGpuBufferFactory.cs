@@ -66,7 +66,23 @@ public interface IGpuBufferFactory {
     /// <returns>A new, owning <see cref="IGpuStorageBuffer"/> the size of <paramref name="data"/>.</returns>
     /// <exception cref="ArgumentException"><paramref name="data"/> is empty.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="usage"/> is empty or undefined.</exception>
-    IGpuStorageBuffer CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name);
+    IGpuStorageBuffer CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name) {
+        var buffer = CreateHostVisible(
+            name: in name,
+            sizeBytes: ((ulong)data.Length),
+            usage: usage
+        );
+
+        try {
+            buffer.Write(data: data);
+        } catch {
+            buffer.Dispose();
+
+            throw;
+        }
+
+        return buffer;
+    }
     /// <summary>Creates a readback buffer: host memory the GPU writes only as a copy's destination
     /// (<see cref="IGpuRecorder.CopyBuffer"/>) and the host reads once the copying submission has completed. It is a
     /// Vulkan <c>HOST_COHERENT</c> allocation created as a transfer destination, or a Direct3D 12 readback-heap buffer

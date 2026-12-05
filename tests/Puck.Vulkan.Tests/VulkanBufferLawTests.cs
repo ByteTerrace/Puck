@@ -66,11 +66,13 @@ public sealed class VulkanBufferLawTests {
         var bufferApi = new RecordingBufferApi();
         byte[] data = [1, 2, 3, 4, 5, 6, 7, 8];
 
-        using var buffer = ((VulkanBuffer)new VulkanGpuBufferFactory(
+        IGpuBufferFactory factory = new VulkanGpuBufferFactory(
             bufferApi: bufferApi,
             deviceContext: new UntouchableDeviceContext(),
             naming: GpuObjectNaming.Off
-        ).CreateHostVisible(
+        );
+
+        using var buffer = ((VulkanBuffer)factory.CreateHostVisible(
             data: data,
             name: default,
             usage: usage
@@ -91,7 +93,7 @@ public sealed class VulkanBufferLawTests {
     [Fact]
     public void ABufferWithoutAUsageOrBytesIsRefusedBeforeItIsCreated() {
         var bufferApi = new RecordingBufferApi();
-        var factory = new VulkanGpuBufferFactory(
+        IGpuBufferFactory factory = new VulkanGpuBufferFactory(
             bufferApi: bufferApi,
             deviceContext: new UntouchableDeviceContext(),
             naming: GpuObjectNaming.Off

@@ -61,6 +61,8 @@ $null = New-Item -ItemType Directory -Force "$topic/sub", "$topic/.agents", "$sc
 [IO.File]::WriteAllText("$topic/msg.txt", "cli: test`n`nCo-Authored-By: Example <example@example.invalid>`n")
 [IO.File]::WriteAllText("$topic/sub/msg.txt", "cli: test`n")
 [IO.File]::WriteAllText("$topic/clean.txt", "cli: test`n")
+# The ignored directories a shell may write into, as the repository's own .gitignore names them.
+[IO.File]::WriteAllText("$topic/.gitignore", ".claude/scratch/`n.tmp/`nbin/`nobj/`n")
 [IO.File]::WriteAllText("$scratch/src/Puck.World/Puck.World.csproj", '<Project />')
 $long = 'echo ' + ('x' * 2100)
 
@@ -127,7 +129,7 @@ Add-Case no-node-reuse 'bash -ec "dotnet build A"' deny deny
 Add-Case no-node-reuse 'bash -o pipefail -c "dotnet build A"' deny deny
 Add-Case no-node-reuse 'echo pwsh -Command "dotnet build A"' pass pass
 Add-Case no-node-reuse 'dotnet build A 2>&1 | tee build.log' deny deny posix
-Add-Case no-node-reuse 'dotnet build A -nodeReuse:false 2>&1 | tee build.log' pass pass posix
+Add-Case no-node-reuse 'dotnet build A -nodeReuse:false 2>&1 | tee .claude/scratch/build.log' pass pass posix
 Add-Case no-node-reuse 'env -i FOO=1 dotnet build A' deny deny posix
 Add-Case no-node-reuse 'env -u FOO dotnet build A' deny deny posix
 Add-Case no-node-reuse 'timeout -k 5 60 dotnet build A' deny deny posix
@@ -138,7 +140,7 @@ Add-Case no-node-reuse 'echo "`dotnet build A`"' deny deny posix
 Add-Case no-node-reuse 'echo "$(dotnet build A)"' deny deny posix
 Add-Case no-node-reuse "cat <<'EOF'`ndotnet build A`nEOF" pass pass posix
 Add-Case no-node-reuse 'Start-Process dotnet -ArgumentList ''build'',''A''' deny deny pwsh
-Add-Case no-node-reuse "@'`ndotnet build A`n'@ | Out-File notes.txt" pass pass pwsh
+Add-Case no-node-reuse "@'`ndotnet build A`n'@ | Out-File .claude/scratch/notes.txt" pass pass pwsh
 Add-Case no-node-reuse 'cmd /c "dotnet build A"' deny deny
 # no-coauthor
 Add-Case no-coauthor 'git commit -m "cli: change"' pass pass
@@ -176,18 +178,18 @@ Add-Case no-coauthor 'git ci -m "Co-Authored-By: a"' deny deny
 # git-safety: pushes
 Add-Case git-safety 'git push origin HEAD:refs/heads/lead/catch-up' pass deny
 Add-Case git-safety 'git push origin main' ask deny
-Add-Case git-safety 'git push origin domain' pass deny
+Add-Case git-safety 'git push origin domain' pass pass
 Add-Case git-safety 'git push --dry-run origin main' ask deny
 Add-Case git-safety 'git push origin HEAD:main' ask deny
 Add-Case git-safety 'git push origin HEAD:refs/heads/main' ask deny
-Add-Case git-safety 'git push origin topic' pass deny
-Add-Case git-safety 'git push origin HEAD' pass deny
+Add-Case git-safety 'git push origin topic' pass pass
+Add-Case git-safety 'git push origin HEAD' pass pass
 Add-Case git-safety 'git push origin HEAD' ask deny any $onMain
-Add-Case git-safety 'git push' pass deny
+Add-Case git-safety 'git push' pass pass
 Add-Case git-safety 'git push' ask deny any $onMain
 Add-Case git-safety 'git push' ask deny any $mapped
 Add-Case git-safety 'git push origin topic' ask deny any $mapped
-Add-Case git-safety 'git status && git push' pass deny
+Add-Case git-safety 'git status && git push' pass pass
 Add-Case git-safety 'git push origin +topic' ask deny
 Add-Case git-safety 'git push origin :topic' ask deny
 Add-Case git-safety 'git push origin :' ask deny
@@ -199,7 +201,8 @@ Add-Case git-safety 'git push -f origin topic' ask deny
 Add-Case git-safety 'git push -uf origin topic' ask deny
 Add-Case git-safety 'git push --force-with-lease origin topic' ask deny
 Add-Case git-safety 'git push --prune origin' ask deny
-Add-Case git-safety 'git push -o ci.skip origin topic' pass deny
+Add-Case git-safety 'git push -o ci.skip origin topic' pass pass
+Add-Case git-safety 'git push origin HEAD:refs/heads/lead/winter' pass deny
 Add-Case git-safety 'git --no-pager push --dry-run origin HEAD:main' ask deny
 Add-Case git-safety "git -C $onMain push" ask deny
 Add-Case git-safety "git -C$onMain push" ask deny
@@ -214,7 +217,7 @@ Add-Case git-safety 'git -c alias.q=push q origin main' ask deny
 Add-Case git-safety 'echo git push' pass pass
 Add-Case git-safety 'git commit -m "docs: explain git push origin main"' pass pass
 Add-Case git-safety "cat <<'EOF'`ngit push origin main`nEOF" pass pass posix
-Add-Case git-safety "@'`ngit push origin main`n'@ | Out-File notes.txt" pass pass pwsh
+Add-Case git-safety "@'`ngit push origin main`n'@ | Out-File .claude/scratch/notes.txt" pass pass pwsh
 # git-safety: gh
 Add-Case git-safety 'gh pr merge 12 --squash' ask deny
 Add-Case git-safety 'gh repo sync' ask deny
@@ -341,13 +344,54 @@ Add-Case session-launch 'bash -c "codex exec brief"' pass deny
 Add-Case session-launch 'node build/tool.mjs' pass pass
 # opaque-command
 Add-Case opaque-command 'pwsh -EncodedCommand ZABpAHIA' ask deny
-Add-Case opaque-command '$g = "git"; & $g push' ask deny pwsh
-Add-Case opaque-command 'Invoke-Expression $script' ask deny pwsh
-Add-Case opaque-command 'Invoke-Expression "git stash"' pass deny pwsh
 Add-Case opaque-command 'echo "git stash" | bash' ask deny posix
-Add-Case opaque-command 'eval "$CMD"' ask deny posix
+Add-Case opaque-command 'Invoke-Expression "git stash"' pass deny pwsh
 Add-Case opaque-command 'eval "git stash list"' pass pass posix
-Add-Case opaque-command '$GIT push' ask deny posix
+# A form computed at run time is refused for the lead too: the author can write it out, and the permission checks would send it to the owner.
+Add-Case opaque-command '$g = "git"; & $g push' deny deny pwsh
+Add-Case opaque-command 'Invoke-Expression $script' deny deny pwsh
+Add-Case opaque-command 'eval "$CMD"' deny deny posix
+Add-Case opaque-command '$GIT push' deny deny posix
+Add-Case opaque-command '$P compile --validate' deny deny posix
+Add-Case opaque-command 'cmd /c $x' deny deny
+Add-Case opaque-command 'bash -c "$SCRIPT"' deny deny posix
+Add-Case opaque-command 'echo $P compile' pass pass posix
+Add-Case opaque-command 'puck compile --validate $WORLD' pass pass posix
+# no-tracked-write: a shell write to a tracked or new, non-ignored file is refused with the edit tool as the passing form; git-ignored and out-of-tree paths pass.
+Add-Case no-tracked-write 'echo hi > a.txt' deny deny
+Add-Case no-tracked-write 'echo hi >> docs/plan.md' deny deny
+Add-Case no-tracked-write 'cd sub && echo hi > msg.txt' deny deny posix
+Add-Case no-tracked-write 'echo hi > .claude/scratch/x.txt' pass pass
+Add-Case no-tracked-write 'echo hi > bin/out.txt' pass pass
+Add-Case no-tracked-write 'echo hi > .tmp/out.txt' pass pass
+Add-Case no-tracked-write 'echo hi > ../outside.txt' pass pass
+Add-Case no-tracked-write 'echo hi > /dev/null' pass pass posix
+Add-Case no-tracked-write 'git log 2>&1 | head -5' pass pass posix
+Add-Case no-tracked-write 'echo hi > $OUT' pass pass posix
+Add-Case no-tracked-write 'cat a.txt' pass pass
+Add-Case no-tracked-write "cat > msg.txt <<'EOF'`nx`nEOF" deny deny posix
+Add-Case no-tracked-write "cat > .claude/scratch/msg.txt <<'EOF'`nx`nEOF" pass pass posix
+Add-Case no-tracked-write 'echo x | tee a.txt' deny deny posix
+Add-Case no-tracked-write 'echo x | tee -a notes.md' deny deny posix
+Add-Case no-tracked-write 'echo x | tee .claude/scratch/log.txt' pass pass posix
+Add-Case no-tracked-write 'sed -i s/a/b/ a.txt' deny deny posix
+Add-Case no-tracked-write 'sed -n 1p a.txt' pass pass posix
+Add-Case no-tracked-write 'sed s/a/b/ a.txt > .claude/scratch/out.txt' pass pass posix
+Add-Case no-tracked-write 'sed -i s/a/b/ .claude/scratch/x.txt' pass pass posix
+Add-Case no-tracked-write "python - <<'EOF'`nopen('a.txt', 'w').write('x')`nEOF" deny deny posix
+Add-Case no-tracked-write "python3 - <<'EOF'`np = 'docs/plan.md'`ns = open(p).read()`nopen(p, 'w').write(s)`nEOF" deny deny posix
+Add-Case no-tracked-write "python - <<'EOF'`nfrom pathlib import Path`nPath('a.txt').write_text('x')`nEOF" deny deny posix
+Add-Case no-tracked-write "python - <<'EOF'`nprint(open('a.txt').read())`nEOF" pass pass posix
+Add-Case no-tracked-write "python - <<'EOF'`nopen('.claude/scratch/out.txt', 'w').write('x')`nEOF" pass pass posix
+Add-Case no-tracked-write "node <<'EOF'`nrequire('fs').writeFileSync('a.txt', 'x')`nEOF" deny deny posix
+Add-Case no-tracked-write "node <<'EOF'`nrequire('fs').writeFileSync('.tmp/x.txt', 'x')`nEOF" pass pass posix
+Add-Case no-tracked-write 'python -c "open(''a.txt'', ''w'').write(''x'')"' deny deny posix
+Add-Case no-tracked-write 'python tools/gen.py' pass pass posix
+Add-Case no-tracked-write 'Set-Content -Path a.txt -Value x' deny deny pwsh
+Add-Case no-tracked-write 'Set-Content .claude/scratch/x.txt x' pass pass pwsh
+Add-Case no-tracked-write '"x" | Out-File notes.md' deny deny pwsh
+Add-Case no-tracked-write '"x" > .claude/scratch/x.txt' pass pass pwsh
+Add-Case no-tracked-write 'Get-Content a.txt' pass pass pwsh
 # Operands known only at run time: an unresolved git verb, option or destination asks the lead and refuses a lane.
 Add-Case git-safety '$verb = "stash"; git $verb' ask deny pwsh
 Add-Case git-safety 'verb=stash; git $verb' ask deny posix
@@ -438,16 +482,16 @@ Add-ReadOnlyCase 'git merge topic' deny pass
 Add-ReadOnlyCase 'git apply --check fix.patch' pass pass
 Add-ReadOnlyCase 'git apply fix.patch' deny pass
 Add-ReadOnlyCase 'bash -c "git commit -m x"' deny pass
-Add-ReadOnlyCase 'echo hi > notes.md' deny pass
+Add-ReadOnlyCase 'echo hi > notes.md' deny deny
 Add-ReadOnlyCase 'echo hi > .claude/scratch/scout-notes.md' pass pass
 Add-ReadOnlyCase 'echo hi > ~/.claude/jobs/j/scout-findings.md' pass pass posix
 Add-ReadOnlyCase 'echo hi > /tmp/scout-notes.md' pass pass posix
 Add-ReadOnlyCase "echo hi > '$([IO.Path]::GetTempPath().Replace('\', '/'))scout-notes.md'" pass pass
-Add-ReadOnlyCase 'echo hi > .claude/scratch/../../src/x.cs' deny pass
+Add-ReadOnlyCase 'echo hi > .claude/scratch/../../src/x.cs' deny deny
 Add-ReadOnlyCase 'echo hi > $OUT' deny pass posix
 Add-ReadOnlyCase 'git log 2>/dev/null' pass pass posix
 Add-ReadOnlyCase 'git log 2>&1 | head -5' pass pass posix
-Add-ReadOnlyCase "cat > notes.md <<'EOF'`nx`nEOF" deny pass posix
+Add-ReadOnlyCase "cat > notes.md <<'EOF'`nx`nEOF" deny deny posix
 Add-ReadOnlyCase "cat > .claude/scratch/scout-findings.md <<'EOF'`nx`nEOF" pass pass posix
 Add-ReadOnlyCase 'cd .claude/scratch && echo hi > notes.md' pass pass posix
 Add-ReadOnlyCase 'rm a.txt' deny pass
@@ -457,14 +501,14 @@ Add-ReadOnlyCase 'cp .claude/scratch/scout-a.txt a.txt' deny pass
 Add-ReadOnlyCase 'mv a.txt b.txt' deny pass
 Add-ReadOnlyCase 'mkdir -p .claude/scratch/scout-dir' pass pass
 Add-ReadOnlyCase 'touch src.cs' deny pass
-Add-ReadOnlyCase 'sed -i s/a/b/ a.txt' deny pass
+Add-ReadOnlyCase 'sed -i s/a/b/ a.txt' deny deny
 Add-ReadOnlyCase 'sed -n 1p a.txt' pass pass
-Add-ReadOnlyCase 'echo x | tee a.txt' deny pass
-Add-ReadOnlyCase '"x" > notes.md' deny pass pwsh
+Add-ReadOnlyCase 'echo x | tee a.txt' deny deny
+Add-ReadOnlyCase '"x" > notes.md' deny deny pwsh
 Add-ReadOnlyCase 'git status 2>$null' pass pass pwsh
-Add-ReadOnlyCase 'Set-Content -Path a.txt -Value x' deny pass pwsh
+Add-ReadOnlyCase 'Set-Content -Path a.txt -Value x' deny deny pwsh
 Add-ReadOnlyCase 'Set-Content .claude/scratch/scout-x.md "x"' pass pass pwsh
-Add-ReadOnlyCase '"x" | Out-File notes.md' deny pass pwsh
+Add-ReadOnlyCase '"x" | Out-File notes.md' deny deny pwsh
 Add-ReadOnlyCase 'New-Item -ItemType Directory -Force src/x' deny pass pwsh
 Add-ReadOnlyCase 'Remove-Item -Recurse .claude/scratch/scout-dir' pass pass pwsh
 Add-ReadOnlyCase 'Copy-Item a.txt -Destination .claude/scratch/scout-a.txt' pass pass pwsh

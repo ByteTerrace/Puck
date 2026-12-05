@@ -669,10 +669,13 @@ public sealed partial class SdfWorldTables {
     /// <exception cref="ArgumentNullException"><paramref name="meshes"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="products"/> is negative or more than the
     /// meshes.</exception>
+    /// <exception cref="ArgumentException">A mesh has chunks: each of its pieces is named instead
+    /// (<see cref="SdfMesh.Piece"/>), as a draw names one (<see cref="SdfMeshDraw.Mesh"/>).</exception>
     public void NameMeshesAhead(IReadOnlyList<SdfMesh> meshes, int products = 0) {
         ArgumentNullException.ThrowIfNull(argument: meshes);
         ArgumentOutOfRangeException.ThrowIfNegative(value: products);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(other: meshes.Count, value: products);
+        for (var index = 0; (index < meshes.Count); index++) { _ = SdfMesh.RequirePiece(mesh: meshes[index], paramName: nameof(meshes)); }
         if (m_disposed) { return; }
         m_meshStore.ReplaceAhead(client: this, held: m_meshesAhead, meshes: meshes, products: products);
     }

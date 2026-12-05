@@ -43,10 +43,12 @@ public sealed class GpuWorkCountingLawTests {
             commandBufferHandles: []
         );
 
-        Assert.Equal(
-            expected: 1,
-            actual: rig.Gpu.Count(key: key)
-        );
+        if (key == "IGpuBufferFactory.CreateHostVisible(data)") {
+            Assert.Equal(expected: 1, actual: rig.Gpu.Count(key: "IGpuBufferFactory.CreateHostVisible"));
+            Assert.Equal(expected: 1, actual: rig.Gpu.Count(key: "IGpuStorageBuffer.Write"));
+        } else {
+            Assert.Equal(expected: 1, actual: rig.Gpu.Count(key: key));
+        }
 
         var sample = new GpuWorkSample();
 

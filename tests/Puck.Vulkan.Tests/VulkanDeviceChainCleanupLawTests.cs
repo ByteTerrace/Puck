@@ -375,10 +375,11 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
 
             return (QueueHandle + ((nint)queueFamilyIndex));
         }
-        // The required base features: geometry shaders (4), fragment storage (26), extended storage formats (29), sampled
-        // array indexing (34), clip distance (37) and 64-bit integers (40).
+        // The required base features (VulkanLogicalDeviceFactory.RequiredBaseFeatures): geometry shaders (4), fragment
+        // storage (26), extended storage formats (29), storage image writes without a format (32), sampled array
+        // indexing (34), clip distance (37) and 64-bit integers (40).
         public IReadOnlyList<bool> GetFeatureSupport(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
-            [.. Enumerable.Range(count: 55, start: 0).Select(selector: index => ((index is 4 or 26 or 29 or 34 or 35 or 37 or 40) || (IndirectDraws && (index is 9 or 10))))];
+            [.. Enumerable.Range(count: 55, start: 0).Select(selector: index => ((index is 4 or 26 or 29 or 32 or 34 or 35 or 37 or 40) || (IndirectDraws && (index is 9 or 10))))];
         public GpuMemorySegments GetMemorySegments(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemoryProfile profile) =>
             GpuMemorySegments.FromVulkan(memoryHeaps: [], memoryTypes: [], profile: profile);
         public GpuSegmentReading[] ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemorySegments segments, bool budgetEnabled, out bool estimated) =>

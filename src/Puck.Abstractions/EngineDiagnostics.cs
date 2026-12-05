@@ -82,5 +82,23 @@ public static class EngineDiagnostics {
             if (m_writer is { } writer) { writer.WriteLine(value: value); }
             else { m_sink?.WriteLine(source: m_source, value: value); }
         }
+
+        /// <summary>Writes a failure as one message: <paramref name="line"/>, then <c>failure=</c> with the failure's type
+        /// and message, then, below them, the failure's whole text, its stack and inner exceptions included, when that
+        /// type and message are not the ones last written whole. A failure that repeats writes its line each time and its
+        /// stack once.</summary>
+        /// <param name="line">The line naming what failed, without a final line terminator.</param>
+        /// <param name="failure">The failure.</param>
+        /// <param name="written">The type and message last written whole, which become the failure's.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="failure"/> is <see langword="null"/>.</exception>
+        public void WriteFailure(string line, Exception failure, ref string? written) {
+            ArgumentNullException.ThrowIfNull(argument: failure);
+
+            var reason = $"{failure.GetType().Name}: {failure.Message}";
+            var whole = !string.Equals(a: reason, b: written, comparisonType: StringComparison.Ordinal);
+
+            written = reason;
+            WriteLine(value: (whole ? $"{line} failure={reason}{Environment.NewLine}{failure}" : $"{line} failure={reason}"));
+        }
     }
 }

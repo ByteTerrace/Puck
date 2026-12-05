@@ -156,7 +156,7 @@ public sealed class WorldSessionFollowLawTests {
         );
 
         var builder = new SdfProgramBuilder();
-        var context = new SdfEmitContext(false, 0, Vector3.Zero, Vector3.Zero, 0);
+        var context = new SdfEmitContext(false, Vector3.Zero, Vector3.Zero, 0);
 
         // The live build bakes the orb's bound color, as the presenter composes a session view.
         if (emitter.OwnsMaterialScope) {

@@ -1,0 +1,43 @@
+// The gallery's day, its sun's path and the sun's companion, as the numbers the gallery's documents share (day.puck and
+// day-alone.puck each import this library, since a document composes and never hands its names on). The sun's star
+// and space past the air are the moon package's (../moon/frame.puck), imported by name; its day (`systemDay*`) and
+// sun path (`sunTurn`) stay out of scope, since the gallery paces and tilts its own. A library emits no document, and
+// importing one links no world.
+
+import "../standard/stars"
+import "../moon/frame" { sunStar, skySeamAltitude, spaceColor, spaceLuminance, spaceStarLuminance, spaceStarDensity, spaceStarBrightness, spaceStarSeed }
+
+// The gallery's day: a turn every `galleryDaySeconds`, from `galleryDayStart` o'clock, with the noon sun
+// `galleryNoonElevation` degrees up toward `gallerySunHeading`.
+let galleryDaySeconds = 1440
+let galleryDayStart = 10
+let galleryNoonElevation = 46
+let gallerySunHeading = 37
+let sunTurn = dayTurn(
+  clock: "day",
+  distance: sunStar.distance,
+  heading: gallerySunHeading,
+  noonElevation: galleryNoonElevation
+)
+
+// The sun's companion: a small red star that circles it once every `pairSeconds`, `pairSeparation` metres out, in the
+// plane of the day's turn. Every line from the valley floor to the sun lies in that plane, so from the valley the
+// companion swings across the sun's disc and behind it twice a turn, on the `pair` clock (day-alone.puck's).
+let companionStar = star(
+  radius: 60,
+  distance: 15000,
+  illuminance: 12000,
+  color: "#FF9A66",
+  light: "companion",
+  surface: "#FFB088",
+  spots: "#7A2408",
+  pull: 14
+)
+let pairSeparation = 2000
+let pairSeconds = 600
+let companionTurn = pairTurn(
+  clock: "pair",
+  separation: pairSeparation,
+  inclination: galleryNoonElevation,
+  node: (0 - gallerySunHeading)
+)

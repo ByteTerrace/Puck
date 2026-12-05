@@ -76,13 +76,25 @@ public sealed partial class SdfFieldDeviceLawTests {
         .. BlendCases(),
     ];
 
-    // Each blend composes a box into a sphere it overlaps, at a radius wide enough to reach every seam. A scope-only
-    // blend composes a field scope, which this leg does not open; its arm reads the union or subtraction formula.
+    // Each blend composes a box into a sphere it overlaps, at a radius wide enough to reach every seam: at the box's
+    // shape, or, for a blend whose operand only a scope's pop carries (SdfFieldBlends.OperandOf), at the pop of a scope
+    // the box opens, the stairs in the blend's own role.
     private static IEnumerable<(string, Func<SdfProgramBuilder, int, SdfProgramBuilder>, Vector3[])> BlendCases() =>
-        Enum.GetValues<SdfBlendOp>().Where(predicate: static op => op is not (SdfBlendOp.Morph or SdfBlendOp.StairsUnion or SdfBlendOp.StairsSubtraction)).Select(selector: static op => (
+        Enum.GetValues<SdfBlendOp>().Select(selector: static op => (
             $"blend {op}",
-            (Func<SdfProgramBuilder, int, SdfProgramBuilder>)((b, m) => b.ResetPoint().Sphere(material: m, radius: 0.6f)
-                .ResetPoint().Translate(offset: new Vector3(x: 0.5f, y: 0f, z: 0f)).Box(blend: op, halfExtents: new Vector3(x: 0.4f, y: 0.4f, z: 0.4f), material: m, round: 0f, smooth: 0.25f)),
+            (Func<SdfProgramBuilder, int, SdfProgramBuilder>)((b, m) => {
+                var tool = b.ResetPoint().Sphere(material: m, radius: 0.6f);
+                var scope = SdfFieldBlends.OperandOf(value: op) switch {
+                    SdfBlendOperand.Steps => tool.PushFieldStairs(radius: 0.25f, steps: 3, role: SdfFieldBlends.RoleOf(value: op)),
+                    SdfBlendOperand.Weight => tool.PushFieldMorph(from: -1f, laneIndex: 0, to: 1f),
+                    _ => null,
+                };
+                var box = (scope ?? tool).ResetPoint().Translate(offset: new Vector3(x: 0.5f, y: 0f, z: 0f));
+
+                return ((scope is null)
+                    ? box.Box(blend: op, halfExtents: new Vector3(x: 0.4f, y: 0.4f, z: 0.4f), material: m, round: 0f, smooth: 0.25f)
+                    : box.Box(halfExtents: new Vector3(x: 0.4f, y: 0.4f, z: 0.4f), material: m, round: 0f).PopField());
+            }),
             new Vector3[] { new(x: 0f, y: 0f, z: 0f), new(x: 0.35f, y: 0.45f, z: 0f), new(x: 0.55f, y: 0f, z: 0f), new(x: 1.2f, y: 0.1f, z: 0f), new(x: -0.8f, y: 0.2f, z: 0.1f) }));
 
     private static void VerifyShapeFormulas(string backend, string extension, GpuDeviceServices services) {

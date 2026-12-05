@@ -1984,17 +1984,70 @@ with a `missed` line naming the key the store lacked. The stored product is a li
 account, whose planes are let go while no view draws it. The derivation's tables are native and charged to one
 workspace owner, and a refusal makes the product wait and ask again rather than fail. A product is derived from a
 residency the presentation holds anyway, found at one door (`WorldScreenBinder.FarSourceOf`): the boot world's own, or
-the routed scene of the world's endpoint (a door's glass onto it, or a seat presented there) when the sky view's
-session is proven to share that world's whole scene. A sky view of such a world draws its fallback until the product
+the routed scene of the world's endpoint (a door's glass onto it seen large, or a seat presented there) when the sky
+view's session is proven to share that world's whole scene. A sky view of such a world draws its fallback until the product
 is built and makes no residency of its own. A view of a world no residency here holds draws its fallback while the
 store is read; only on a miss does it draw that world whole once, its residency demanding the far tier, build the
-product from it, then swap to it. The publishing world authors what it shows (`render.farProduct`: the cell, and the
+product from it, then swap to it. One consumer draws the world whole for a miss: a sky layer that a camera is fitted to
+comes before a window (`WorldScreenBinder.FarSkyDraws`), so a window waits on the layer rather than joining the world's
+scene beside it, and one whole residency stands while the product is derived. The publishing world authors what it shows (`render.farProduct`: the cell, and the
 smallest part kept), since a far look is the author's choice.
 
 **Its residency composes the product alone.** The view's scene is one emitter that emits the product's materials and
 one static draw per piece (`WorldFarProductEmitter`), so the residency plans no bake group and bakes nothing; the
 world's session emitter only dresses the frame with that world's sky, lights and exposure, measured from the fitted
 camera (`WorldSessionSceneEmitter.ViewPointOf`). A view that draws geometry alone nests no view of its world's sky.
+
+**A window seen small draws the product too.** A door's glass or a screen showing another world through a window
+projection would otherwise join that world's scene and hold its whole residency however small the glass stands on the
+display. A window session that authors `farProductBelow` (`WorldScreenSource.Session.FarProductBelow`, display pixels)
+draws the shown world's far product while its whole glass spans fewer pixels than that, measured as its mesh demand is
+(`WindowDemandOf`, over the share of the glass the fit covers, so turning away from a door does not switch it), and
+joins the world's scene once it spans more, returning to the product only under three-quarters of the threshold, so a
+viewer standing at it does not switch it every frame. The product is the one the world's sky views draw, kept by world
+(`WorldScreenBinder.FarProductOf`), so a window never derives a second one. While it draws the product its own
+residency composes the product alone, dressed with the world's sky, lights and exposure through the window's fit, and
+opens none of that world's screens; while the store is read for the product the window draws nothing. A window that
+authors nothing never switches, which is the neutral default; the standard portal glass carries the value as
+`portalOf`'s `farBelow`, and the moon door sets it (`worlds/moon/link.puck`). Only a window whose session is proven
+handed the world's whole scene switches (below). The switch is decided at one place (`WorldScreenBinder.FarWindowOf`), read before a window joins
+or shares any scene, which holds the invariant that a window under its threshold holds no residency of the world it
+shows once the store has answered for that world's version. Where it stops: while the store misses the version and no
+sky layer fitted to a camera draws the world whole to derive it, the window draws the world whole, so the product is
+derived from the residency it joins, once per store. A threshold is in pixels of glass, not of the product's cells: the product's cell
+and least size are the world's choice for its farthest viewers, and what it leaves out is seen through a window from
+the counterpart's distance, so an author sets the threshold by how the switch reads.
+
+**Only a viewer handed the world's whole scene is shown its product.** The product holds every static placement of its
+world, so a sky view or a window draws it only while the authority's proof says its session is handed what a whole
+reader of that world is handed (`WorldSceneShare.SharesAuthority`, the access `WorldSessionAccess.Everything`). A
+viewer handed less draws its world as its own session delivers it, as a view that asks for no product does, and neither
+names nor derives a product. A product per disclosure, named by what each audience is handed, was weighed: it costs a
+derivation, a store entry and a residency to derive from for every audience, while a partly disclosed view of another
+world already draws that world through its own session; drawing the fallback instead would hide a world the viewer may
+see. Invariant: a far product is drawn only into a residency whose viewer is proven handed the shown world's whole scene
+now, and is named and derived only from such a viewer's content. One door enforces the draw: the content access every
+view's own residency is made and kept under (`ContentAccess` in `WorldScreenBinder`, reached from `InfinityResidencyOf`
+and `SessionResidencyOf`, the sky layer's and the window's) charges a source that composes a product as content
+delivered under `Everything`, so none is made for a viewer handed less, and the frame's settle releases one whose
+viewer's access narrows. The plan routes by the same proof (`SeesWhole`, read by `ReplanInfinity` and `FarWindowOf`;
+a proof that comes or goes replans the sky), and the product's sources take it (`FarSourceOf`, `FarLayerSourceOf` and
+the probe that names a product of a world no residency holds). Where it stops: the proof is the authority's word that
+the scene identity it compares covers everything the product reads, which the disclosure's own invariants hold
+(`WorldSessionObservation.SettleSceneProof`).
+
+**A world another host's authority holds shows no product here.** A window's or sky view's session is an observation
+of a world this host runs (`WorldInstanceHost.TryResolveObservedDestination`): a passive sky read of a world held by
+another host's authority waits, and a window, or a read whose row starts, onto one is refused rather than starting a
+copy of that world here, which would be a second authority showing it past its own admission. A client presenting a
+world from its authority's stream is relayed the screens that show that world as the stream does (`WorldSessionRelay`),
+each with a proof and the presented endpoint, so such a window switches as a local one does, its product derived from
+the residency the client holds of that world anyway. A window or sky view of a third world, seen from another host,
+waits on the owning authority relaying cross-world sessions and sky layers
+([remote content](../plans/remote-content.md), step 7), with a proof of whether each session is handed the
+destination's whole scene. Then the product is read as it is here, since its name comes from the delivered document
+and options alone: the client names it from a composition of the relayed mirror on the CPU and reads its own store,
+holding no residency of the world, and derives it on a miss from the relayed session's residency.
 
 **The hand-over is the seam.** A sky view across a seam shows the far product; crossing the seam moves the seat into
 that world, whose own residency draws it. Both draw the same meshes (the product is built from the drawn ones), and
@@ -2206,6 +2259,21 @@ closed or platform-specific dependency, and it knows nothing about SDF
 surfaces, nested sources, or screens showing live content, which all need their
 own motion and reactive masks. The package produces the inputs vendor upscalers
 expect, so one could still be added later as an alternative pass.
+
+**A failure is contained by the instance or residency it belongs to.** A frame
+recording that fails before its submission is its render node's outcome: the
+node keeps its last image, names the failure once and records again the next
+frame (`ShaderPipelineRenderNode`). A residency's background GPU work
+(`SdfGpuWork`: the bake's sampling, the mesh landing, the lighting) failing is
+the residency's: its service is left faulted, its next upkeep gives the tables
+back to the device's retirement and names the failure, whole the first time,
+and its next preparation builds new tables (`SdfWorldResidency.ServeWork`),
+while the frame, every other residency and the host go on. Shared work fails
+where its fault lies: a mesh whose words the mesh region's landing cannot write
+is set aside, its draws absent, rather than faulting whichever residency's
+service took the shared job. A device loss is the host's alone to recover from.
+Letting such a failure end the host was rejected, since one world's defect
+would then take down every world a player stands in.
 
 ## Global illumination
 

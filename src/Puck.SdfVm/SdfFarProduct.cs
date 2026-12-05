@@ -112,18 +112,20 @@ public sealed class SdfFarProduct : IDisposable {
     /// <returns>Whether the product places the group's mesh.</returns>
     internal static bool Places(SdfMeshBakeGroup group) => (!group.Glass && (group.Displacement is null));
 
-    /// <summary>Returns the draws that draw the product: one per piece of its mesh, static, in the world's coordinates,
-    /// shading with the materials from <paramref name="materialBase"/> on.</summary>
+    /// <summary>Returns the draws that draw the product: one per piece of its mesh, each naming that piece
+    /// (<see cref="SdfMesh.Piece"/>), static, in the world's coordinates, shading with the materials from
+    /// <paramref name="materialBase"/> on.</summary>
     /// <param name="materialBase">The index of the product's first material in the program that draws it.</param>
     /// <param name="identity">The draws' picking identity.</param>
     /// <returns>The draws.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="identity"/> is <see langword="null"/>.</exception>
     public SdfMeshDraw[] DrawsAt(int materialBase, object identity) {
         ArgumentNullException.ThrowIfNull(argument: identity);
 
         var draws = new SdfMeshDraw[Mesh.PieceCount];
 
         for (var piece = 0; (piece < draws.Length); piece++) {
-            draws[piece] = new SdfMeshDraw(identity: identity, material: materialBase, mesh: Mesh, objectToWorld: Matrix4x4.Identity) { Piece = piece };
+            draws[piece] = new SdfMeshDraw(identity: identity, material: materialBase, mesh: Mesh.Piece(index: piece), objectToWorld: Matrix4x4.Identity) { Piece = piece };
         }
         return draws;
     }

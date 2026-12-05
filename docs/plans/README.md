@@ -104,6 +104,10 @@ Decisions: [rendering](../decisions/rendering.md),
   stable.
 - [The GPU frame's budget](frame-budget.md): per-pixel pipeline redesign on
   the RTX 4070 (views chain, reconstruction, tile lights, nested views).
+- [The system map](system-map.md): where two CPU-side systems answer the same
+  question (what changed, what is near, what a surface is, what work costs,
+  whether something is settled), each judged from the code, with the merges
+  and fixes in order.
 - [Streaming and memory](streaming-and-memory.md): one memory account,
   residency staged by demand, floors and eviction, sparse backing, lighting on
   the same demand, areas and tiles, and each device's memory bar; its research
@@ -177,3 +181,6 @@ Decisions: [UI](../decisions/ui.md),
   constructs awaiting owner review.
 - [Editor](editor.md): in-world editing, live `.puck` console expressions and
   debugger tools.
+- [Construction](construction.md): building on grids and sockets, digging and
+  filling terrain in play, and what an edit costs the bake, renderer and
+  contact.

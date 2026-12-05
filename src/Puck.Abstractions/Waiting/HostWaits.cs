@@ -423,14 +423,18 @@ public static class HostWaits {
         ThrowUnlessOwned(consumer: consumer);
         _ = Monitor.Wait(obj: monitor);
     }
-    /// <summary>Waits, with no deadline, for <paramref name="handle"/> to signal: a consumer idle on its own queue.</summary>
+    /// <summary>Waits for <paramref name="handle"/> to signal: a consumer idle on its own queue. The timeout is no
+    /// deadline on the work it waits for, which may never come; it bounds one stretch of idleness, after which the
+    /// consumer tidies what it holds (<c>MemoryAccount.WaitIdle</c>) and waits again.</summary>
     /// <param name="handle">The handle that signals new work.</param>
     /// <param name="consumer">The calling thread's consumer role.</param>
+    /// <param name="timeout">The longest this wait lasts, or <see cref="Timeout.InfiniteTimeSpan"/> for none.</param>
+    /// <returns><see langword="true"/> when the handle signalled; <see langword="false"/> when the timeout passed.</returns>
     /// <exception cref="InvalidOperationException"><paramref name="consumer"/> belongs to another thread.</exception>
-    public static void Idle(WaitHandle handle, WaitConsumer consumer) {
+    public static bool Idle(WaitHandle handle, WaitConsumer consumer, TimeSpan timeout) {
         ArgumentNullException.ThrowIfNull(argument: handle);
         ThrowUnlessOwned(consumer: consumer);
-        _ = handle.WaitOne();
+        return handle.WaitOne(timeout: timeout);
     }
     /// <summary>Parks the calling thread for the rest of the process: a thread started only to own a resource whose
     /// lifetime is the process's.</summary>

@@ -11,7 +11,9 @@ public enum WorldPoseStep : byte {
     /// streaks, and the pose epoch moved.</summary>
     Seeded,
 
-    /// <summary>The previous endpoint took the old current pose: ordinary double-buffering.</summary>
+    /// <summary>The current endpoint took the fresh pose: ordinary double-buffering. The previous endpoint took the old
+    /// current pose when the delivery started an interval, and otherwise (an image at the tick already held) kept its
+    /// own, so the interpolation under way goes on toward the fresh pose without a snap.</summary>
     Interpolated,
 
     /// <summary>An authority correction under an easing consumer: the previous endpoint holds the fresh pose, so the
@@ -61,6 +63,8 @@ public sealed class WorldPoseTable {
     private bool m_inhabitantsMoved;
     // Set by Restart until the next Complete: every admission of that delivery seeds.
     private bool m_restarting;
+    // Whether the delivery in progress starts an interpolation interval (Begin).
+    private bool m_startsInterval = true;
 
     // Every per-entity column at one length. The writer fills a grown copy before publishing it.
     private sealed class Columns {
@@ -154,7 +158,13 @@ public sealed class WorldPoseTable {
     /// <returns><see langword="true"/> when <see cref="TryAdmit"/> admitted the slot since <see cref="Begin"/>.</returns>
     public bool Admitted(int index) => m_seen.Contains(index: index);
     /// <summary>Starts a delivery: nothing is admitted yet.</summary>
-    public void Begin() => m_seen.Clear();
+    /// <param name="startsInterval">Whether the delivery starts a new interpolation interval, as
+    /// <see cref="Puck.World.Client.WorldSessionMirror.StartsInterval"/> decides for its image. An image at the tick already held starts
+    /// none: each admission replaces the current endpoint in place and leaves the previous one where it was.</param>
+    public void Begin(bool startsInterval) {
+        m_seen.Clear();
+        m_startsInterval = startsInterval;
+    }
     /// <summary>Gets an entity's current attitude (the later interpolation endpoint).</summary>
     /// <param name="index">The 0-based entity index; one past <see cref="Capacity"/> reads the identity.</param>
     public Quaternion CurrentOrientation(int index) => ArrayCapacity.ElementOr(array: Volatile.Read(location: ref m_columns).CurrentOrientation, index: index, fallback: Quaternion.Identity);
@@ -312,7 +322,8 @@ public sealed class WorldPoseTable {
         if (m_inhabitantsMoved || (columns.PlacementId[index] is not null)) { PublishInhabitants(); }
     }
     /// <summary>Admits one snapshot entry: grows the table to hold its slot, adds the slot to the admitted set and moves
-    /// its endpoints, placement and active flag by its continuity hint. The active flag is written last, so the caller
+    /// its endpoints, placement and active flag by its continuity hint and whether the delivery starts an interval
+    /// (<see cref="Begin"/>). The active flag is written last, so the caller
     /// writes every other field it keeps for the entry before calling.</summary>
     /// <param name="entry">The entry.</param>
     /// <param name="easeCorrections">Whether the consumer eases a <see cref="EntityContinuityKind.Correction"/>'s render
@@ -356,22 +367,31 @@ public sealed class WorldPoseTable {
             step = WorldPoseStep.Seeded;
         } else if (entry.Continuity is { Kind: EntityContinuityKind.Carry, Carried: { } carried }) {
             // An in-place crossing: the previous pose rides the crossing, so the frame interpolates on from where the
-            // body was, carried, and every consumer that latched the body's pose carries it the same way (Carries).
-            columns.PreviousPosition[index] = carried.Point(point: priorPosition);
-            columns.PreviousOrientation[index] = carried.Attitude(attitude: priorOrientation);
+            // body was, carried, and every consumer that latched the body's pose carries it the same way (Carries). An
+            // image at the held tick carries the previous endpoint it keeps rather than the current one.
+            var from = (m_startsInterval
+                ? (Position: priorPosition, Orientation: priorOrientation)
+                : (Position: columns.PreviousPosition[index], Orientation: columns.PreviousOrientation[index]));
+
+            columns.PreviousPosition[index] = carried.Point(point: from.Position);
+            columns.PreviousOrientation[index] = carried.Attitude(attitude: from.Orientation);
             Carries.Record(
                 carry: carried,
                 index: index
             );
             step = WorldPoseStep.Carried;
-        } else if (easeCorrections && (entry.Continuity.Kind == EntityContinuityKind.Correction)) {
+        } else if (easeCorrections && m_startsInterval && (entry.Continuity.Kind == EntityContinuityKind.Correction)) {
             columns.PreviousPosition[index] = entry.Position;
             columns.PreviousOrientation[index] = entry.Orientation;
             step = WorldPoseStep.Corrected;
-        } else {
+        } else if (m_startsInterval) {
             columns.PreviousPosition[index] = priorPosition;
             columns.PreviousOrientation[index] = priorOrientation;
         }
+        // Otherwise the image is at the held tick and elapsed nothing: the interval under way keeps its previous
+        // endpoint and goes on toward the fresh pose, so a paused edit mid-interpolation moves the body by the edit
+        // alone, never to its current endpoint. A correction among them eases nothing, since no time passed to ease it
+        // over.
 
         columns.CurrentPosition[index] = entry.Position;
         columns.CurrentOrientation[index] = entry.Orientation;

@@ -543,6 +543,28 @@ Confidence comes from three instruments:
 [The state and language plan](../plans/state-and-language.md)
 holds the open designs chosen under it.
 
+### One arithmetic
+
+A compile-time expression means what the same expression means written where
+it lands. The language has one arithmetic, the rule evaluator's
+(`ExpressionArithmetic`), run at compile time by the rule compiler's constant
+folder in the kind of the place: `7 / 2` is 3 where an Int is read and 3.5
+where a Fixed is, whether it is written there or read through a `let`. A `let`
+therefore carries its expression, and each place that reads it gives it a kind:
+a rule operand receives the expression itself, so the rule compiler decides it
+as it decides one written in place, and a cell's value in a row of kind Int or
+Fixed folds in that kind. An element of a compile-time array or record read
+into such a place carries its expression the same way. Every place the document
+itself reads (a size, a range bound, an index) holds a real and keeps the
+document's real arithmetic, so a count computed from real geometry floors a real
+quotient. A let whose real arithmetic has no value is no error until a place
+reads it, since a place of a kind may give it a value or fault differently; and
+a row that writes no kind takes Int from a whole value only where Int arithmetic
+gives that value, so the kind inferred holds the value it was inferred from. The
+enforcer is structural: every kinded fold goes through
+`RuleCompiler.TryFoldConstant`, so there is no second evaluator to disagree with
+the first.
+
 ### A function is passed and inlined
 
 A `function`'s or a template's parameter may be given a function, which the body

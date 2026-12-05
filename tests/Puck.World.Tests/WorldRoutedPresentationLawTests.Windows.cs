@@ -203,11 +203,10 @@ public sealed partial class WorldRoutedPresentationLawTests {
             Assert.Equal(expected: "domains", actual: thrown.ParamName);
         }
     }
-    // A routed view's sky clock (its stars' twinkle, its clouds' drift, its media's motion) is the destination's presented
-    // tick: the sky it shows moves as its world does, whatever the viewer's own world has reached. Its presentation time
-    // is still the viewer's frame's.
+    // A routed view's sky clock and frame time are the destination's presentation clock, not the viewer's. That clock
+    // interpolates by wall time between images, so the frame's time is bounded by readings taken either side of it.
     [Fact]
-    public void ARoutedViewsSkyClockIsTheDestinationsTick() {
+    public void ARoutedViewKeepsTheDestinationsPresentationTime() {
         using var north = Endpoint(definition: AwayDocument(), identity: Away, position: AwayPose);
         SdfFrame? viewer = null;
         var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: north, hostFrame: () => viewer);
@@ -220,20 +219,25 @@ public sealed partial class WorldRoutedPresentationLawTests {
             Time = 3f,
         });
 
+        var before = (float)north.Mirror.PresentationSeconds;
         var frame = Capture(source: scene.FrameSource);
 
         Assert.NotEqual(expected: viewer.Clock, actual: frame.Clock);
         Assert.Equal(actual: frame.Clock, expected: north.FollowState().Presented);
-        Assert.Equal(actual: frame.Time, expected: viewer.Time);
+        Assert.InRange(actual: frame.Time, low: before, high: (float)north.Mirror.PresentationSeconds);
+        Assert.NotEqual(expected: viewer.Time, actual: frame.Time);
+        var time = frame.Time;
 
         north.Mirror.DeliverSnapshot(snapshot: Snapshot(authority: Away, position: AwayPose) with {
             EngineTick = 50400UL,
             Tick = 2UL,
         }, stream: default);
+        var after = (float)north.Mirror.PresentationSeconds;
         var advanced = scene.FrameSource.CaptureFrame(deltaSeconds: 5f, height: 36U, interpolationAlpha: 1f, width: 64U)!;
 
         Assert.Equal(actual: advanced.Clock, expected: north.FollowState().Presented);
         Assert.Equal(actual: advanced.Clock.Whole, expected: 50400UL);
-        Assert.Equal(actual: advanced.Time, expected: viewer.Time);
+        Assert.InRange(actual: advanced.Time, low: after, high: (float)north.Mirror.PresentationSeconds);
+        Assert.True(condition: (advanced.Time > time));
     }
 }

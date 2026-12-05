@@ -7,6 +7,7 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradiance {
     private Task? m_gpuCameraSampleTask;
+    private Task? m_gpuCameraSampleAnswer;
     // The camera sample's lighting rows, which the next sample rewrites once this one's job has answered.
     private Vector4[]? m_gpuCameraSampleLightingRows;
     // The latest completed GPU reading. Exposure adapts over seconds, so a view reads its own latest row at whatever
@@ -115,14 +116,18 @@ public sealed partial class SdfMeshIrradiance {
             m_gpuCameraSampleAskedOf = client;
             m_gpuCameraSampleAt = Time.GetTimestamp();
         }
-        m_gpuCameraSampleTask = ReadCameraSample(gpu, snapshot, origins, lighting, words, positions, rows, cuts, result);
+        var answer = gpu.CameraSample(snapshot.Scene, origins, lighting, words, snapshot.Geometry, snapshot.WindowVersion, snapshot.Era, result);
+        lock (m_gate) {
+            m_gpuCameraSampleAnswer = answer;
+            m_gpuCameraSampleTask = ReadCameraSample(gpu, snapshot, answer, positions, rows, cuts, result);
+        }
     }
     // A method of its own rather than a local function of ScheduleGpuCameraSamples: a local function that captures the schedule's
     // locals makes the compiler allocate their closure on entry, on every frame, though most frames return before they
     // are set.
-    private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, Vector4[] origins, Vector4[] lighting, int words, Vector3[] positions, int[] rows, ReferenceRevision[] cuts, uint[] result) {
+    private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, Task answer, Vector3[] positions, int[] rows, ReferenceRevision[] cuts, uint[] result) {
         try {
-            _ = await gpu.CameraSample(snapshot.Scene, origins, lighting, words, snapshot.Geometry, snapshot.WindowVersion, snapshot.Era, result).ConfigureAwait(false);
+            await answer.ConfigureAwait(false);
             // Admission checked the scene, window and era, and the device read the volume they stood for, so the reading
             // stands for its positions even when the window or the geometry has moved on since.
             lock (m_gate) {

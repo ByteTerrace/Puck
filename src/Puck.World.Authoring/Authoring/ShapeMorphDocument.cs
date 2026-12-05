@@ -12,21 +12,16 @@ namespace Puck.World.Authoring;
 /// <param name="From">The lane value where the field before the shape shows alone (t = 0).</param>
 /// <param name="To">The lane value where the shape shows alone (t = 1); must differ from <see cref="From"/>.</param>
 public sealed record ShapeMorphDocument([property: DocumentRenderLane] int Lane, float From, float To);
-/// <summary>Opens a shape's own field scope with the compose its blend names: the pop-only blends
-/// (<see cref="SdfBlendOp.Morph"/>, <see cref="SdfBlendOp.StairsUnion"/>, <see cref="SdfBlendOp.StairsSubtraction"/>)
-/// take their dedicated openers, and every other blend the plain <see cref="SdfProgramBuilder.PushField"/>. The one
-/// place both emission paths read a shape's blend into a scope.</summary>
+/// <summary>Opens a shape's own field scope with the compose its blend names: a blend that reads a scope's operand
+/// (<see cref="SdfFieldBlends.OperandOf"/>: the morph's weight, the stairs' step count) takes its dedicated opener, and
+/// every other blend the plain <see cref="SdfProgramBuilder.PushField"/>. The one place both emission paths read a
+/// shape's blend into a scope.</summary>
 public static class ShapeScope {
     /// <summary>The step count a stairs blend takes when the shape authors none.</summary>
     public const int DefaultSteps = 4;
     /// <summary>The most steps a stairs blend authors.</summary>
     public const int MaxSteps = 64;
 
-    /// <summary>Returns whether <paramref name="blend"/> composes only at a scope's pop, so a shape carrying it always
-    /// opens its own scope.</summary>
-    /// <param name="blend">The blend.</param>
-    /// <returns><see langword="true"/> for the morph and stairs blends.</returns>
-    public static bool IsPopOnly(SdfBlendOp blend) => (blend is SdfBlendOp.Morph or SdfBlendOp.StairsUnion or SdfBlendOp.StairsSubtraction);
     /// <summary>Opens the scope a shape's blend composes through.</summary>
     /// <param name="chain">The builder chain.</param>
     /// <param name="blend">The shape's blend.</param>
@@ -39,10 +34,9 @@ public static class ShapeScope {
     public static SdfProgramBuilder Open(SdfProgramBuilder chain, SdfBlendOp blend, float smooth, int? steps = null, ShapeMorphDocument? morph = null) {
         ArgumentNullException.ThrowIfNull(chain);
 
-        return blend switch {
-            SdfBlendOp.Morph => chain.PushFieldMorph(from: (morph?.From ?? -1f), laneIndex: (morph?.Lane ?? 0), to: (morph?.To ?? 1f)),
-            SdfBlendOp.StairsUnion => chain.PushFieldStairs(radius: smooth, steps: Math.Clamp(value: (steps ?? DefaultSteps), min: 1, max: MaxSteps)),
-            SdfBlendOp.StairsSubtraction => chain.PushFieldStairs(radius: smooth, steps: Math.Clamp(value: (steps ?? DefaultSteps), min: 1, max: MaxSteps), subtraction: true),
+        return SdfFieldBlends.OperandOf(value: blend) switch {
+            SdfBlendOperand.Weight => chain.PushFieldMorph(from: (morph?.From ?? -1f), laneIndex: (morph?.Lane ?? 0), to: (morph?.To ?? 1f)),
+            SdfBlendOperand.Steps => chain.PushFieldStairs(radius: smooth, role: SdfFieldBlends.RoleOf(value: blend), steps: Math.Clamp(value: (steps ?? DefaultSteps), min: 1, max: MaxSteps)),
             _ => chain.PushField(compose: blend, smooth: smooth),
         };
     }

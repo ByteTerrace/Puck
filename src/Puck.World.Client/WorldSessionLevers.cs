@@ -363,7 +363,7 @@ public static partial class WorldSessionLevers {
         });
         sink.Register(name: NestedTable, setter: lever => settings.NestedTable = lever.View);
         sink.Register(name: ViewsRate, setter: lever => {
-            var rate = new SdfViewsRate(MaxRate: (int)lever.A, TileSize: (int)lever.B);
+            var rate = new SdfViewsRate(MaxRate: (int)lever.A);
             if (rate.Refusal(path: ViewsRate) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
                 return;

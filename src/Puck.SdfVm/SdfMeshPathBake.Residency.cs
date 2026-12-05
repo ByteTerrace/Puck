@@ -166,12 +166,13 @@ public sealed partial class SdfMeshPathBake {
     }
     // Adds a stage that began on this thread to its account; the report names a stage that held one group's worker for
     // seconds, so the bake's long poles can be found.
-    private void Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default) {
+    private long Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default) {
         var ticks = m_accounts.Add(since: since, stage: stage);
 
         if (group is not null) {
             SdfMeshBakeReport.Slow(detail: detail, dynamic: group.Dynamic, instances: group.Instances, residency: Residency, selector: group.Selector, stage: stage, ticks: ticks);
         }
+        return ticks;
     }
     // The measure of every group still baking by its demand box, spread over SdfMeshTier.MeasureFrames frames
     // (Prioritize), and the epoch the groups' recorded holes are counted in (CountHoles).
@@ -618,8 +619,7 @@ public sealed partial class SdfMeshPathBake {
                 }
                 // The jobs this worker ran freed their native workspace into its own heap, which only this thread can
                 // give back to the allocator's arenas.
-                Puck.Hosting.Jobs.MemoryAccount.Shared.ReturnThreadMemory();
-                _ = WorkWake.WaitOne();
+                _ = Puck.Hosting.Jobs.MemoryAccount.Shared.WaitIdle(state: WorkWake, wait: static (wake, timeout) => wake.WaitOne(timeout: timeout));
                 lock (WorkGate) {
                     IdleWorkers--;
                     PendingWakes--;

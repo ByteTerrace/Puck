@@ -28,7 +28,7 @@ public static class MeshSceneCommand {
     /// <returns>The subverb.</returns>
     public static Command Create() {
         var worldOption = new Option<string>(name: "--world") { Description = "The world document whose stored static meshes to build the scene of.", Required = true };
-        var changeOption = new Option<string?>(name: "--change") { Description = "The static group to change, by text its label holds (a placement such as hall-slab-0); absent changes the group with the most triangles." };
+        var changeOption = new Option<string?>(name: "--change") { Description = "The static draw to change, by text its label holds (a placement such as hall-slab-0, or one piece of a chunked group's such as hall-slab-0 piece 2); absent changes the draw with the most triangles." };
         var cacheOption = new Option<string?>(name: "--cache-dir") { Description = "The device-cache root the World booted with (its --cache-dir); absent reads the per-user store." };
         var buildOption = new Option<string?>(name: "--build") { Description = "The directory of the World build whose bake stored the meshes; absent uses this tool's own build." };
         var identityOption = new Option<string?>(name: "--identity") { Description = "The bake identity the meshes are stored under (32 hex digits), in place of --build." };
@@ -84,8 +84,14 @@ public static class MeshSceneCommand {
                 continue;
             }
             if (mesh is null) { continue; }
-            draws.Add(item: new SdfMeshDraw(identity: group, material: 0, mesh: mesh, objectToWorld: Matrix4x4.Identity));
-            labels.Add(item: scene.Label(group: group, owner: null));
+
+            var label = scene.Label(group: group, owner: null);
+
+            // A chunked group is drawn a piece a draw, as the presentation draws it.
+            for (var piece = 0; (piece < mesh.PieceCount); piece++) {
+                draws.Add(item: new SdfMeshDraw(identity: group, material: 0, mesh: mesh.Piece(index: piece), objectToWorld: Matrix4x4.Identity) { Piece = piece });
+                labels.Add(item: ((mesh.Chunks.Count == 0) ? label : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{label} piece {piece}")));
+            }
         }
         if (draws.Count == 0) {
             return CliExit.Empty(verb: Verb, selection: CliPaths.ToDisplay(fullPath: meshes), why: $"holds no static mesh of the world under bake identity {identity:x32}: boot the world once with the build whose meshes to read, then name its directory with --build");
@@ -101,7 +107,7 @@ public static class MeshSceneCommand {
             if (selected) { changed = index; }
         }
         if (changed < 0) {
-            Console.Error.WriteLine(value: $"{Verb}: no static group with a stored mesh has a label holding '{change}'.");
+            Console.Error.WriteLine(value: $"{Verb}: no static draw of a stored mesh has a label holding '{change}'.");
             return 2;
         }
 

@@ -57,18 +57,18 @@ static const uint SdfProbeHistorySurvives = 4u;
 
 // Glass lookup detail rows (SdfWorldPassRecorder.GlassProbeDetails). Rejections count candidates;
 // camera/grid and projection failures count lookup requests, and store failures count gathers.
-static const uint SdfGlassNearReusedDetail = 6u;
-static const uint SdfGlassNearGatheredDetail = 7u;
-static const uint SdfGlassHistoryIncompleteDetail = 8u;
-static const uint SdfGlassHistoryEmptyStoreDetail = 9u;
-static const uint SdfGlassHistoryCameraDetail = 10u;
-static const uint SdfGlassHistoryGeometryDetail = 11u;
-static const uint SdfGlassHistoryReachDetail = 12u;
-static const uint SdfGlassHistoryPlaneDetail = 13u;
-static const uint SdfGlassHistoryFacingDetail = 14u;
-static const uint SdfGlassHistoryWindowDetail = 15u;
-static const uint SdfGlassHistoryEmptyDetail = 16u;
-static const uint SdfGlassHistoryProjectionDetail = 17u;
+static const uint SdfGlassNearReusedDetail = 2u;
+static const uint SdfGlassNearGatheredDetail = 3u;
+static const uint SdfGlassHistoryIncompleteDetail = 4u;
+static const uint SdfGlassHistoryEmptyStoreDetail = 5u;
+static const uint SdfGlassHistoryCameraDetail = 6u;
+static const uint SdfGlassHistoryGeometryDetail = 7u;
+static const uint SdfGlassHistoryReachDetail = 8u;
+static const uint SdfGlassHistoryPlaneDetail = 9u;
+static const uint SdfGlassHistoryFacingDetail = 10u;
+static const uint SdfGlassHistoryWindowDetail = 11u;
+static const uint SdfGlassHistoryEmptyDetail = 12u;
+static const uint SdfGlassHistoryProjectionDetail = 13u;
 void sdfProbeHistoryReject(uint detail) {
 #if defined(SDF_GLASS_PROBES_PASS)
     puckCountDetail(detail, 1u, 0u, 0u, 0u, 0u);

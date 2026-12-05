@@ -57,9 +57,15 @@ public static partial class WorldDocumentEmitter {
             expr: expr,
             kind: kind,
             scope: scope,
-            value: DocumentLowering.LowerValue(expr: expr, scope: scope)
+            value: KindedValue(expr: expr, kind: kind, scope: scope)
         );
     }
+    // A cell of a numeric kind is a place of that kind: `slot n: Int = 7 / 2` holds 3, as a rule writing it would.
+    private static JsonNode? KindedValue(ExpressionNode expr, string kind, DocumentScope scope) => kind switch {
+        "Int" => DocumentLowering.LowerInKind(expr: expr, kind: Puck.State.CellKind.Int, scope: scope),
+        "Fixed" => DocumentLowering.LowerInKind(expr: expr, kind: Puck.State.CellKind.Fixed, scope: scope),
+        _ => DocumentLowering.LowerValue(expr: expr, scope: scope),
+    };
 
     private static JsonNode LowerResolvedStateScalar(ExpressionNode expr, string kind, string context, DocumentScope scope, JsonNode? value) {
         // A refused read was reported where it was read; its kind's zero stands in without a second report.

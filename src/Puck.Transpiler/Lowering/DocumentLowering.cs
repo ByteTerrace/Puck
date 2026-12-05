@@ -19,8 +19,9 @@ public static partial class DocumentLowering {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, object> RefusedReads = new();
 
     /// <summary>Returns whether <paramref name="value"/> is the placeholder a refused read lowered to: a name whose
-    /// value no read may take (<see cref="DocumentScope.BindRefused"/>) was reported where it was read, and the
-    /// placeholder stands in its place. A check downstream skips it rather than report the same mistake again as a
+    /// value no read may take (<see cref="DocumentScope.BindRefused"/>) was reported where it was read, or a value with
+    /// no value in the kind of its place where it landed (<see cref="LowerInKind"/>), and the placeholder stands in its
+    /// place. A check downstream skips it rather than report the same mistake again as a
     /// value of the wrong kind.</summary>
     /// <param name="value">The lowered value.</param>
     /// <returns><see langword="true"/> when the value answers for a refused read.</returns>
@@ -31,6 +32,13 @@ public static partial class DocumentLowering {
             value: out _
         )
     );
+    // A new placeholder for a refusal already reported where it was read (IsRefusedRead).
+    private static JsonValue RefusedRead() {
+        var placeholder = JsonValue.Create(value: 0L);
+
+        RefusedReads.AddOrUpdate(key: placeholder, value: placeholder);
+        return placeholder;
+    }
     /// <summary>Evaluates an expression to a borrowed, read-only value: a binding's cached node, or one element of a
     /// cached array, rather than a copy. Clone it before it enters an output container; never mutate it.</summary>
     /// <param name="expr">The expression.</param>
@@ -190,14 +198,7 @@ public static partial class DocumentLowering {
 
             case IdentifierExpressionNode ident:
                 if (scope.TryRefuseRead(name: ident.Name, span: ident.Span)) {
-                    var placeholder = JsonValue.Create(value: 0L);
-
-                    RefusedReads.AddOrUpdate(
-                        key: placeholder,
-                        value: placeholder
-                    );
-
-                    return placeholder;
+                    return RefusedRead();
                 }
                 // A let holding a record lands where it is read as the record written there: its members take a row's
                 // spelling and lower at their own positions.
@@ -210,11 +211,25 @@ public static partial class DocumentLowering {
                 if (scope.TryEvaluateBinding(
                     ident.Name,
                     fieldKey,
-                    out var bound
+                    out var bound,
+                    out var noValue
                 )) {
                     owned = false;
 
                     return bound;
+                }
+                // A let of arithmetic with no real value is refused where its value is read, by the place that reads it,
+                // naming the step that has none; a binding that reads it holds the same fault.
+                if (noValue is not null) {
+                    var related = (noValue.Related ?? new DiagnosticRelated(Message: noValue.Message, SourcePath: noValue.SourcePath, Span: noValue.Span));
+                    var refusal = new DocumentEvaluationException($"'{ident.Name}' is read as a number here, and its arithmetic has no value.", ident.Span, PuckDiagnosticCodes.InvalidValue) {
+                        NoValue = true,
+                        Related = related,
+                    };
+
+                    if (DocumentScope.HoldsNoValue) { throw refusal; }
+                    scope.Diagnostics.Report(diagnostic: refusal.ToDiagnostic());
+                    return RefusedRead();
                 }
                 if (string.Equals(
                     a: ident.Name,
@@ -1298,11 +1313,13 @@ public static partial class DocumentLowering {
 
         return JsonValue.Create(value: value);
     }
-    // A document number is an exact rational, held as a whole number, an authored decimal or a computed double, and
-    // an operator means what its row means over the reals: the rule language's Fixed reading of it, carried at the
-    // precision the document holds rather than quantized to Q48.16. Whole operands with a whole result evaluate
-    // through the Int arm of the rule evaluator itself, so a whole-number fold is the rule's own answer; `/` of two
-    // whole numbers whose quotient is not whole is the real quotient, where an Int rule truncates.
+    // The arithmetic of a document value: a number held as a whole number, an authored decimal or a computed double, an
+    // operator meaning what its row means over the reals. Whole operands with a whole result evaluate through the Int
+    // arm of the rule evaluator itself, and `/` of two whole numbers whose quotient is not whole is the real quotient.
+    // Every place the document itself reads takes this real value (a shape's size, and also a range bound, an index or
+    // a family size, which refuse one that is not whole rather than truncate it). A cell of kind Int or Fixed folds its
+    // value in its kind (DocumentLowering.Kinds), and a rule operand reads a let as its expression, so `7 / 2` is 3
+    // where an Int cell holds it.
     private static JsonNode? EvaluateNumberBinary(BinaryExpressionNode bin, ExpressionOperator row, DocumentScope scope, JsonNode? leftNode, JsonNode? rightNode) {
         if (
             !TryReadNumber(
@@ -1348,16 +1365,18 @@ public static partial class DocumentLowering {
         }
 
         // A zero divisor leaves no quotient and no remainder; the rule evaluator faults on one, and a value refuses it.
+        // A let of arithmetic being evaluated holds the fault instead (DocumentScope.HoldsNoValue), so it is refused
+        // only where it is read.
         if ((row.Operation is ExpressionOp.Divide or ExpressionOp.Remainder) && (rNum == 0)) {
-            scope.Diagnostics.ReportError(
-                code: PuckDiagnosticCodes.InvalidValue,
-                message: DiagnosticText.Compose(
+            var message = DiagnosticText.Compose(
                 fix: "Change the divisor so it cannot be zero",
                 problem: $"'{bin.Operator}' by zero has no value"
-            ),
-                span: bin.Span
             );
 
+            if (DocumentScope.HoldsNoValue) {
+                throw new DocumentEvaluationException(message, bin.Span, PuckDiagnosticCodes.InvalidValue) { NoValue = true };
+            }
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: message, span: bin.Span);
             return null;
         }
 
@@ -1383,7 +1402,7 @@ public static partial class DocumentLowering {
                     "Integer arithmetic exceeds the signed 64-bit range.",
                     bin.Span,
                     PuckDiagnosticCodes.InvalidValue
-                );
+                ) { NoValue = true };
             }
 
             return JsonValue.Create(value: whole);
@@ -1419,9 +1438,10 @@ public static partial class DocumentLowering {
                 ExpressionOp.Subtract => (lNum - rNum),
                 ExpressionOp.Multiply => (lNum * rNum),
                 ExpressionOp.Divide => (lNum / rNum),
-                // There is deliberately no `//` for integer division: `//` opens a line comment, so `a // b` can only
-                // ever read as `a` followed by a comment. `floor(a / b)` is the spelling, and it is the rule language's
-                // own `floor` — the same name, the same rounding — rather than a second one invented here.
+                // There is no `//`: it opens a line comment. `floorDivide(a, b)` is the floored quotient in both
+                // languages. `/` in an Int cell or rule truncates toward zero, while `floor(a / b)` in a document value
+                // floors the real quotient, so the two differ for a negative quotient: -7 / 2 is -3 in an Int cell,
+                // and floor(-7 / 2) is -4 in a value.
                 _ => (lNum % rNum),
             },
             span: bin.Span
@@ -2700,7 +2720,7 @@ public static partial class DocumentLowering {
                 code: PuckDiagnosticCodes.InvalidValue,
                 message: "The calculation is outside the finite numeric range.",
                 span: span
-            );
+            ) { NoValue = true };
         }
         if (
             (value >= long.MinValue) &&

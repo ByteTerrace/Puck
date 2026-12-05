@@ -12,6 +12,217 @@ Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside th
 6. **Packed integer mesh target:** shrink the mesh visibility target to two integer words (`uint2`, drawing depth from the depth attachment) and update the pyramid, occlusion, probe lookup and reflection passes.
 7. **Verify slot limits and built timings:** read `world.gpu-timing` in a quiet window for `surface` (<1.2 ms), `views-probes` (<0.8 ms), `views-reflections` (<0.5 ms), `resolve`, glass pool counters (`slots`, `slots-claimed`, `tiles-unslotted`), and `sdf.world$views-probes` `lights-rounded` / `groups-without-extras` (grow `SdfViewsProbeListedLights` or the extra-slot pool if either is non-zero). Verify four-seat placement (`main$place$1` single dispatch) on both backends.
 
+## The views pass shades still tiles at quarter rate
+
+The figure is the gallery's GPU frame on the Steam Machine (Vulkan on RADV,
+AMD NAVI33, 1920×1080, highest quality, in-process authority) under the
+16.7 ms bar, aiming at 13 ms.
+
+**Where the time goes.** At the gallery spawn, settled, the queue is busy
+19.2 ms a frame, so the frame is GPU-bound (CPU produce is about 6 ms). Of
+that, `views` takes 7.9 ms, `views-filter` 2.3, `resolve` 2.2, `surface` 2.0,
+`views-probes` 1.1 and everything else under 1 each. Every views lane runs the
+same work for every pixel: the light walk, the material layers and the
+reflection's share. Earlier switch readings on the RTX 4070 put lights,
+materials and reflection at two to three milliseconds each of views' total, so
+the pass costs what it shades for each pixel, not its fixed stage. A render
+scale of 0.75 took the main view from 15.5 to 10.9 ms there.
+
+**What was there.** A coarse rate existed (`viewsRate`, off in every tier).
+The probe lookup decided it by walking visibility records serially for each
+cell, which cost more than it saved even on the 4070, and the pixel
+entry picked a cell's shading lane by lane index, so a wave still held its
+idle lanes: at quarter rate 16 of 64 lanes shaded and the pass cost the same.
+
+**The change.** The rate is decided per 8×8 tile in the views filter pass,
+which already reads every pixel of the tile and its one-pixel ring for the
+edge search (`passes/sdf-views-rate.hlsli`). Every lane tests its own pixel
+and a share of the ring, in parallel; a tile qualifies when it and its ring
+show one surface, its draw is unmoved, its material is no screen and no
+narrow lobe, no ink edge is within reach, and every pixel reprojects onto a
+receiver the preceding resolve marked smooth along both axes. A qualified tile
+goes to its bin's quarter twin (`SdfWorldPackage.ShadeBinQuarter`). A quarter
+group's 64 lanes shade four tiles, one sample a 2×2 cell each, so every lane
+shades. The sample rotates through the cell with the jitter, the resolve
+already accumulates samples by their history, and each tile shades at full
+rate once a jitter period, staggered across tiles. Half-rate cells shade at
+full rate, and unbinned views shade every pixel. The probe lookup's rate walk
+and its four detail rows are deleted with `tileSize`.
+
+**Why it pays on every backend.** The compaction happens before dispatch,
+in the tile lists, so a group is dense at any wave size (wave32 or wave64 on
+RADV, 32 on NVIDIA) and needs no wave intrinsic. The decision costs the
+filter a few reads a lane in a pass that already loads the tile.
+
+**Expected figure** (an inference from the switch readings, to be read):
+if about half the gallery's tiles qualify, views falls from 7.9 to about
+5 ms, the filter rises by a few tenths, and the frame falls from 19.2 to
+about 16.5–17 ms. The rest toward 13 ms is step 4 above (motion in the sample
+record, the resolve from 2.2 to about 0.7 ms) and the filter's own cost.
+
+**Steps and their checks.**
+
+1. *Read the decision and the quarter bins.* Check: `world.counters gpu
+   pass sdf.world$views-bins` reads nonzero `no-program-quarter` or
+   `program-quarter` tiles at the gallery spawn with `high`, and none after
+   `world.views-rate 1`; captures of a still view from
+   both sides at the spawn and in the painting room show no blockiness, crawl
+   or lost glint.
+2. *The reading.* `world.gpu-timing` before and after at the gallery spawn and
+   over the gallery route, on the Steam Machine and the RTX 4070 (D3D12).
+   Check: with a fraction *q* of tiles quarter-rated (from step 1's rows),
+   views falls by at least half of *q* times its before figure (three quarters
+   of a quarter tile's lanes are saved, less the decision's misses), and the
+   filter rises by under 0.5 ms.
+3. *Motion in the sample record* (step 4 above). Check: `resolve` under
+   0.7 ms standing and moving.
+
+## The filter and the resolve pay only for what they decide
+
+After step 1, on the Steam Machine at the gallery spawn (partial readings):
+`views` 6.25 ms, `views-filter` 2.57, `resolve` 2.27, `surface` 1.97, the
+queue busy about 17.8 ms a frame against the 16.7 ms bar.
+
+**Where the time goes**, read from the kernels:
+
+- *The filter*, one 8×8 group a tile: the edge search's 16×16 apron tile (four
+  record words and a camera ray an entry, the pair seeding, the per-pixel line
+  search) in views whose programs read `edge.*`; the filter's 11×11 window
+  (five record words and a ray an entry) and sixteen taps of nine group words a
+  lane; the tile's light lists. Step 1's rate decision added about 0.3 ms by
+  reading again what the group already held: every lane re-read the anchor's
+  record and ray, its own pixel's record, which the stage had loaded, and up to
+  two ring pixels' whole surface samples (eight words and a ray each), pixels
+  the filter's window holds in group memory, and every lane went on testing
+  after the anchor had already ruled the tile out. A view whose rate plan is
+  rated but which does not decide on a frame (the first of an epoch, the editor
+  grid, a debug view) left every tile qualified, so that frame shaded every
+  tile at quarter rate.
+- *The resolve*, one 8×8 group of output pixels: the 12×12 sample tile (the
+  visibility record, colour, reactivity, a ray, and the glass tiles' words for
+  every entry), the 3×3 gather, the nearest hit's previous point (step 4 above),
+  the history and the stationary window. Step 1 added, for every pixel of every
+  frame, eighteen more tile colours unpacked and converted to luma for the axis
+  contrast, before anything said whether the pixel could be marked smooth at
+  all. The glass words are loaded for every entry even in a view that reads no
+  glass from the tile.
+
+**Why the image crawls at quarter rate.** The smooth marks the filter decides
+by are measured on the samples views shaded, and at quarter rate a 2×2 cell
+holds one sample. A forward difference between neighbouring samples reads zero
+inside a cell and two pixels' change across one, so a tile that measured smooth
+at full rate measures twice as rough once it is quarter-rated, falls back to
+full rate, measures smooth again, and so on. Neighbouring tiles refresh one
+frame apart, so the oscillation couples across tile borders and does not
+repeat with the jitter's period. Each flip changes one phase of the stationary
+window by the difference between a quarter and a full sample, an eighth of the
+local gradient: the 4-to-10-level crawl. The rotation of the sample through the
+cell and the staggered refresh are each the same at a given phase in every
+period, so neither crawls alone.
+
+**The change.**
+
+1. *One tile pass decides.* The filter's window carries each entry's identity
+   and material when the tile decides, and the decision reads the anchor, the
+   lane's own pixel and the ring from it. The tile's first lane tests the
+   anchor's draw and material before the window's barrier, so the barrier
+   publishes the anchor's verdict and every lane skips a tile it ruled out. A
+   tile that does not decide qualifies nothing. *Check:* the filter's detail
+   row `rate-tiles` reads the tiles that decided as steps and those the anchor
+   kept open as texels, beside the bins' quarter rows.
+2. *The resolve marks smooth only where it can.* The axis contrast is read only
+   for a pixel that passed every other condition. The glass words are loaded
+   only in a view that reads them. *Check:* RADV kernel statistics for
+   `sdf-resolve` (registers, spills) before and after.
+3. *A measure the rate does not move.* The contrast is half the central
+   difference, the change between samples two pixels apart, which reads the
+   same gradient at full and quarter rate, and a pixel marked smooth stays
+   marked until its contrast passes half as much again as the mark asked
+   (hysteresis on the history's marks). *Check:* with the camera held, the bins'
+   quarter rows read the same count frame after frame once the scene is
+   settled, and the presented burst shows no more crawl at `high` than at
+   `views-rate 1`.
+
+## The rate is decided before the filter runs
+
+After step 2, on the Steam Machine at the gallery spawn (partial readings):
+`views-filter` 2.59 ms, `resolve` 2.21, `views` 6.21, the queue busy about
+17.8 ms. `rate-tiles` read 27,697 tiles deciding and 22,469 held open by their
+anchor. Step 2 moved nothing measurable on RADV.
+
+**Where the filter's time goes**, read from `sdf-world-views-filter.comp.hlsl`,
+one 8×8 group a tile, a quarter tile paying exactly what a full one pays:
+
+- *The edge search* (views whose programs read `edge.*`, the gallery's ink):
+  256 apron entries of five record words and a camera ray, four a lane; the
+  seeding, eight pair tests a lane, each with the clearance's two rays; the
+  line search where a seed was marked. A quarter tile needs none of it, since
+  it qualifies only with no edge in reach, but the search ran to find that out.
+- *The window*: 121 entries, two a lane, of seven record words, nine with the
+  rate's identity and material; sixteen taps a lane.
+- *The rate*: the anchor's record, draw and material on one lane, then each
+  lane's own reprojection and ring share.
+- *The light lists*: every lit pixel's point into the tile's boxes, then the
+  cluster join, whose cost follows the lights, not the pixels.
+- *The record*: four words a hit pixel. Views reads a quarter tile's record at
+  its sixteen sampled pixels only (`sdf-pixel-entry.hlsli`).
+
+**What moves ahead, and where.** The decision has two parts. What one tile's
+own pixels say (one surface with the anchor, the anchor's draw unmoved and its
+material no screen and no narrow lobe, every pixel reprojecting onto a receiver
+the preceding resolve marked smooth) is known when the surface pass writes the
+records, and its 16×16 group holds four whole tiles: it writes one *survey*
+word a tile (`sdfViewsRateTiles`). What the ring and the edge search said needs
+the neighbouring tiles, which another group writes, so no earlier pass sees
+it; but the edge search's reach (`SDF_EDGE_REACH`, four pixels) lies inside
+the eight neighbouring tiles, so the filter replaces both with their surveys:
+a tile qualifies when its own survey holds both parts and each neighbour's
+says one surface with the same identity and material, an anchor normal within
+seven degrees of this one's and an anchor point on its tangent plane. Every
+pixel of the 24×24 block then faces within 11.5° of its own anchor, so two
+neighbours turn by at most 30°, the least turn that seeds a crease; one
+identity and material seed no object or material edge; and no pixel misses, so
+no occlusion against the sky. The one seed the surveys do not exclude outright
+is a draw folded back over itself, whose far layer would have to lie within a
+footprint of the near layer's tangent plane while clearing it by more than the
+1.25 footprints an occlusion seed needs. It is stricter than the ring: a tile
+beside one holding an edge stays at full rate.
+The filter's first lane reads the nine survey words and anchors, one barrier
+publishes the verdict, and a quarter tile then skips the edge search, taps and
+writes its record only at its sixteen sampled pixels, and puts only those
+points in its light boxes. No pass and no full-screen read is added; the
+filter's window no longer carries identity or material.
+
+**Invariants.** An undecided frame is full rate everywhere: the filter reads
+a survey only when `sdfViewsRateOpens` holds, which the surface pass's write
+shares (`sdfViewsRateDecides`, one condition of the pass block). A quarter
+tile's sampled pixel is the one views shades: one function
+(`sdfShadeQuarterSample`) names it for both. A quarter tile's record holds
+`SdfViewsEdgesNone`, which is what the search would have written there.
+
+**Steps and their checks.**
+
+1. *Read the survey and the decision.* Check: `world.counters gpu pass
+   sdf.world$views-filter` row `rate-tiles` reads the tiles that decided as
+   steps and those whose own survey qualified as texels; `views-bins` quarter
+   rows read those that also passed their neighbours, and none after
+   `world.views-rate 1`. RADV kernel statistics for
+   `sdf-world-views-filter` and `sdf-world-surface` before and after.
+2. *The reading.* `world.gpu-timing` at the gallery spawn on RADV and D3D12.
+   Check: `views-filter` falls by about the quarter share of the edge search
+   and taps, `surface` rises by under 0.1 ms.
+3. *Sixteen lanes a tile.* Pack a quarter tile's filter four tiles a group as
+   views does, behind a scatter before the filter, so its taps cost a quarter
+   on every wave size. Blocked on the light lists, which one tile's 64 lanes
+   build together (`sdfViewsTileLights`); they need a sub-tile form first.
+
+**The resolve, weighed.** Motion in the sample record (open step 4) removes
+`sdfPreviousPoint` and the draw's pose comparison from every output pixel,
+about the same share of `resolve` as this step takes of the filter, but it
+writes a per-pixel motion word from the surface pass that every reader of
+the record must agree on. It is not cheaper to take first; it is the next
+frame step after this one.
+
 ## The frame's architecture, what is left
 
 The rules [the rendering register](../decisions/rendering.md#the-pipeline-foundation)

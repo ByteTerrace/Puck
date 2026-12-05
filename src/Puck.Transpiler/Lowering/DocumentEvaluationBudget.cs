@@ -464,6 +464,11 @@ public sealed class DocumentEvaluationException : Exception {
     /// <summary>Gets whether <see cref="SourcePath"/> has already been explicitly attributed (including to the root
     /// when <see cref="SourcePath"/> is <see langword="null"/>), so enclosing library scopes will not overwrite it.</summary>
     public bool SourceAttributed { get; init; }
+    /// <summary>Gets whether the refusal is arithmetic with no real value (a zero divisor, a whole result past signed
+    /// 64 bits, a result outside the finite range). A <c>let</c> of arithmetic that has none holds no value rather than
+    /// being refused where it is declared: a place of a kind folds its expression in that kind, and a read of its value
+    /// is refused where it is read.</summary>
+    public bool NoValue { get; init; }
 
     /// <summary>Creates an evaluation refusal.</summary>
     /// <param name="message">The actionable diagnostic.</param>
@@ -480,6 +485,7 @@ public sealed class DocumentEvaluationException : Exception {
         message: Message,
         span: Span
     ) {
+        NoValue = NoValue,
         Related = (Related ?? related),
         SourceAttributed = true,
         SourcePath = sourcePath,

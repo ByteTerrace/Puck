@@ -32,7 +32,7 @@ function walkTo(x, level, z, pace = "walk", within = 0.35) = goTo(
   true
 )
 
-// Level 1's south-east rental stall (gallery/rentals.puck) stands in the south aisle between `eastAisle` and the south
+// Level 1's south-east rental stall (building/rentals.puck) stands in the south aisle between `eastAisle` and the south
 // lift, so the walk to that lift goes round its back: past its west arm's south end, then north beyond its north arm's
 // east end to the lift's line. The points are in the stall's own frame, `stallClear` metres clear of its counter.
 let stallClear = 1
@@ -137,8 +137,10 @@ routes [
             walkTo(eastAisle, 1, northAisle, "run")
             walkTo(barrierX, 1, northAisle, "run")
             face(0, 2)
-            walkTo(westBridge, 1, northAisle, "run")
-            walkTo(westBridge, 1, southAisle, "run")
+            // Across the bridge along rest bay 2: level 1's north-west rental stall (building/rentals.puck's
+            // `rentalNorthWestBay`) stands in bay 1, its counter across the north aisle and along the pier row.
+            walkTo(westRest, 1, northAisle, "run")
+            walkTo(westRest, 1, southAisle, "run")
             walkTo(arcadeEnd, 1, southAisle, "run")
             face(0, 2)
             walkTo(eastAisle, 1, southAisle, "run")
@@ -153,7 +155,8 @@ routes [
           [
             walkTo(eastAisle, 2, southAisle)
             walkTo(eastAisle, 2, southTables)
-            // Across the bridge along rest bay 2: level 2's south bench ends at bay 1's middle (shell.puck's shellBenches).
+            // Across the bridge along rest bay 2: level 2's south bench ends at bay 1's middle
+            // (building/shell.puck's `shellBenches`).
             walkTo(westRest, 2, southTables)
             walkTo(westRest, 2, northTables)
             walkTo(eastAisle, 2, northTables)

@@ -12,7 +12,7 @@ In-world editing tools inside `Puck.World`: edits are grant-checked, journaled d
 - **E7 — Gizmos & pointer dragging:** draw translate/rotate/uniform-scale gizmos via E2's line primitive with screen-space hit-testing, constrained ray-axis/plane drags, snapped presentation ghost (checking `world.reflow.preview` reuse), single-mutation commit on release, right-click/Escape cancel, and gamepad drag; extend to creation shapes and named anchors (S5).
 - **E8 — Editor camera:** implement the build-mode view-override camera (orbit, pan, dolly, fly, frame selection, pointer pivot, `ViewTransition` exit, `world.camera`, `world.view.camera`) reading the already-authored `editor.camera` feel in `worlds/standard/editor.puck` without moving any simulated body.
 - **E12 — Shape gallery gaps:** add E2 placement-selection isolation; diagnose why GPU `world.slice` clips far-field distance ~0.13 m from `shape-capsule-xz` on D3D12 and verify on Vulkan; render live sampled slice plane in-world (no per-pixel field walk).
-- **E13 — Carving & sampled bake:** add document carve sphere-dab rows and `world.carve [<radius>|erase]` (one atomic batch per stroke), include carves in static solid contact, bake settled bins into `SdfSampledField` via the job system and re-emit analytic on edit, and report carves in `world.budget`, `world.cost` and `world.carves`.
+- **E13 — Carving & sampled bake:** grown into a feature of play, [construction](construction.md), which holds its design and order.
 - **Time-travel remainder:** support checkpointing live coupled machine links, tape ordinary console machine operations while recording, and pin `content.insert` reads so re-driven tapes stay deterministic if folders change.
 
 ---

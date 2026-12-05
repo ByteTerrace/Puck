@@ -163,17 +163,19 @@ public sealed partial class SdfMeshPathBake {
         internal static void Level(SdfMeshChunks.Pieces pieces, int part, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) =>
             pieces.Level(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures);
         internal static SdfMesh Join(SdfMeshChunks.Pieces pieces) => pieces.Join();
-        // Simplifies a mesh Split leaves whole.
-        internal static SdfMesh Run(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) {
+        // Merges a mesh Split leaves whole, the first half of its simplification.
+        internal static SdfMesh Merge(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) {
             if (glass && !preserveFeatures) {
                 // Glass shades and measures thickness from its base mesh. Fit near-coplanar faces within half the
                 // smallest contour cell and the silhouette budget before merging, so normal noise cannot keep their grid.
                 var halfCell = (0.5f * VectorFunctions.MinComponent(value: mesh.BakeCell));
                 mesh = SdfMeshPlanarMerge.Flatten(mesh, MathF.Min(x: halfCell, y: SdfSampledLattice.SilhouetteError), SdfMeshCollapse.NormalDegrees[0]);
             }
-            var merged = SdfMeshPlanarMerge.Merge(mesh, owner, allocator);
-            return glass || surfaceOnly ? merged : SdfMeshCollapse.Levels(merged, preserveFeatures, owner, allocator);
+            return SdfMeshPlanarMerge.Merge(mesh, owner, allocator);
         }
+        // Levels a merged mesh Split leaves whole, the second half; glass and a surface-only library keep the merged mesh.
+        internal static SdfMesh Collapse(SdfMesh merged, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
+            (glass || surfaceOnly) ? merged : SdfMeshCollapse.Levels(merged, preserveFeatures, owner, allocator);
     }
 
     // Whether a take hands a group's next lattice to the store instead of dispatching it; under the gate, from the take,

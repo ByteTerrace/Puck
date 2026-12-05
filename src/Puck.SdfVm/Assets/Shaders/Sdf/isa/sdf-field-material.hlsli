@@ -7,6 +7,8 @@ case SDF_BLEND_GROOVE_UNION:
 case SDF_BLEND_PIPE_UNION:
 case SDF_BLEND_STAIRS_UNION:
 case SDF_BLEND_CUBIC_SMOOTH_UNION:
+case SDF_BLEND_CIRCULAR_SMOOTH_UNION:
+case SDF_BLEND_ROUND_UNION:
 {
     candidateWins = sdfNearerWins(result.distance, candidate); break;
 }
@@ -17,6 +19,8 @@ case SDF_BLEND_GROOVE_SUBTRACTION:
 case SDF_BLEND_PIPE_SUBTRACTION:
 case SDF_BLEND_STAIRS_SUBTRACTION:
 case SDF_BLEND_CUBIC_SMOOTH_SUBTRACTION:
+case SDF_BLEND_CIRCULAR_SMOOTH_SUBTRACTION:
+case SDF_BLEND_ROUND_SUBTRACTION:
 {
     candidateWins = sdfCutWins(result.distance, candidate); handsSlot = false; break;
 }
@@ -24,10 +28,35 @@ case SDF_BLEND_INTERSECTION:
 case SDF_BLEND_SMOOTH_INTERSECTION:
 case SDF_BLEND_CHAMFER_INTERSECTION:
 case SDF_BLEND_CUBIC_SMOOTH_INTERSECTION:
+case SDF_BLEND_CIRCULAR_SMOOTH_INTERSECTION:
+case SDF_BLEND_ROUND_INTERSECTION:
+case SDF_BLEND_STAIRS_INTERSECTION:
+case SDF_BLEND_GROOVE_INTERSECTION:
+case SDF_BLEND_PIPE_INTERSECTION:
 {
     candidateWins = sdfFartherWins(result.distance, candidate); handsSlot = false; break;
 }
 case SDF_BLEND_MORPH:
 {
     candidateWins = sdfWeightWins(operand); break;
+}
+case SDF_BLEND_SQUARE_UNION:
+{
+    candidateWins = sdfWinsSquareUnion(result.distance, candidate, smooth); break;
+}
+case SDF_BLEND_SQUARE_SUBTRACTION:
+{
+    candidateWins = sdfWinsSquareSubtraction(result.distance, candidate, smooth); handsSlot = false; break;
+}
+case SDF_BLEND_VEE_UNION:
+{
+    candidateWins = sdfWinsVeeUnion(result.distance, candidate, smooth); break;
+}
+case SDF_BLEND_VEE_SUBTRACTION:
+{
+    candidateWins = sdfWinsVeeSubtraction(result.distance, candidate, smooth); handsSlot = false; break;
+}
+case SDF_BLEND_TUBE:
+{
+    candidateWins = sdfAlwaysWins(result.distance, candidate); break;
 }

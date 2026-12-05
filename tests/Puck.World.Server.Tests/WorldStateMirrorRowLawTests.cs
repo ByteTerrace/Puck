@@ -40,8 +40,8 @@ public sealed class WorldStateMirrorRowLawTests {
         var count = view.ApplyFieldCells(deltas: borrowed, moved: moved);
 
         Assert.Equal(expected: new[] { 0 }, actual: moved[..count].ToArray());
-        mirror.RefreshRows(ordinals: moved[..count]);
-        Assert.Equal(99d, mirror.RowValues(slot: slot)[2]);
+        mirror.Advance(engineTick: 1680, moved: moved[..count], tick: 1);
+        Assert.Equal(99d,mirror.RowValues(slot: slot)[2]);
         Assert.Equal(3L, definition.State[0].Cells![1].Value.Raw);
         borrowed[0] = borrowed[0] with { Image = new ArenaCellImage(Key: CellName.Parse("2"), Value: CellValue.Int(value: 17)) };
         Assert.True(condition: view.TryRead(engineTick: 1680, key: "2", ordinal: 0, sample: out var retained, target: false, tick: 1));
@@ -49,42 +49,19 @@ public sealed class WorldStateMirrorRowLawTests {
     }
 
     /// <summary>A resting eased cell whose snapshot carries a new target and a rebased clock follows that clock on every
-    /// later tick until it rests, then leaves the ticks' reads: the client order is cells applied, their rows re-read,
-    /// then the tick advanced.</summary>
+    /// later tick until it rests, then leaves the ticks' reads: the client applies the cells, then refreshes the image
+    /// once at its tick.</summary>
     [Fact]
     public void AnEasedSnapshotValueFollowsItsRebasedClockUntilItRests() {
-        var follower = new DynamicsRow(Damping: 1f, Frequency: 6f, Name: "boost", Response: 0f);
-        var document = Fixtures.BuildDocument();
-        var definition = (document with { DynamicsRaw = [.. document.Dynamics, follower] }).WithWorldState(rows: [
-            new WorldStateRow(
-                Name: CellName.Parse(candidate: "boost"),
-                Kind: CellKind.Fixed,
-                Dynamics: new StateDynamics(Row: follower.Name),
-                Cells: [new StateCell(Key: WorldStateRow.SlotKey, Value: CellValue.Fixed(rawBits: 0L))]
-            ),
-        ]);
-        var view = new WorldDocumentStateView(definition: () => definition);
-        var mirror = new WorldStateMirror(view: view);
-        var slot = mirror.Bind(binding: new StateBinding(Key: null, Row: "boost", Target: false), conversion: WorldStateConversion.Number);
+        var (view, mirror, slot, boost) = Boost();
         Span<int> moved = stackalloc int[StateCapacity.MaxRows];
 
-        mirror.Install(engineTick: 0UL, tick: 0UL);
-        Assert.True(condition: view.TryResolveRow(ordinal: out var boost, rowName: "boost"));
         Assert.Equal(expected: WorldStateMotion.Still, actual: mirror.Sample(slot: slot).Motion);
 
         // The authority's tick 10 wrote the target 0 while its follower stood at 1.
-        FieldCellDelta[] cells = [
-            new(Cell: -1, Field: 0, Raw: 1L, Row: boost),
-            new(Cell: 0, Field: 0, Raw: 0L, Row: boost, Image: new ArenaCellImage(
-                Clock: new StateCellClock(EpochEngineTick: (10L * 1680L), EpochTick: 10L, Y0: FixedQ4816.One.Value),
-                Key: WorldStateRow.SlotKey,
-                Value: CellValue.Fixed(rawBits: 0L)
-            )),
-        ];
-        var count = view.ApplyFieldCells(deltas: cells, moved: moved);
+        var count = Rebase(boost: boost, from: FixedQ4816.One.Value, moved: moved, tick: 10L, view: view);
 
-        mirror.RefreshRows(ordinals: moved[..count]);
-        mirror.Advance(engineTick: (10UL * 1680UL), tick: 10UL);
+        mirror.Advance(engineTick: (10UL * 1680UL), moved: moved[..count], tick: 10UL);
         Assert.True(condition: mirror.TryNumber(slot: slot, value: out var start));
         Assert.Equal(expected: 1f, actual: start);
 
@@ -110,6 +87,78 @@ public sealed class WorldStateMirrorRowLawTests {
         mirror.Advance(engineTick: (601UL * 1680UL), tick: 601UL);
         Assert.Equal(expected: reads, actual: Reads(mirror: mirror));
     }
+    /// <summary>A snapshot at the tick already held (a paused world's edit) that rebases an eased cell keeps the
+    /// interval under way: the slot's previous endpoint stays where it was and only its current one moves, so the
+    /// presented value does not snap. The next ticking image starts an interval from the held image's value, once,
+    /// even when it moves the row again.</summary>
+    [Fact]
+    public void ASameTickEasedImageKeepsThePreviousEndpointAndATickingOneShiftsIt() {
+        var (view, mirror, slot, boost) = Boost();
+        Span<int> moved = stackalloc int[StateCapacity.MaxRows];
+        var count = Rebase(boost: boost, from: FixedQ4816.One.Value, moved: moved, tick: 10L, view: view);
+
+        mirror.Advance(engineTick: (10UL * 1680UL), moved: moved[..count], tick: 10UL);
+        mirror.Advance(engineTick: (11UL * 1680UL), tick: 11UL);
+        mirror.Apply(fraction: 0f);
+        Assert.True(condition: mirror.TryNumber(slot: slot, value: out var previous));
+        Assert.Equal(expected: 1f, actual: previous);
+
+        // The paused tick 11 rebased the follower to stand at one half.
+        count = Rebase(boost: boost, from: (FixedQ4816.One.Value / 2L), moved: moved, tick: 11L, view: view);
+        mirror.Advance(engineTick: (11UL * 1680UL), moved: moved[..count], tick: 11UL);
+        Assert.Equal(expected: (11UL * 1680UL), actual: mirror.EngineTick);
+        Assert.Equal(expected: (10UL * 1680UL), actual: mirror.PreviousEngineTick);
+        mirror.Apply(fraction: 0f);
+        Assert.True(condition: mirror.TryNumber(slot: slot, value: out var held));
+        Assert.Equal(expected: 1f, actual: held);
+        mirror.Apply(fraction: 1f);
+        Assert.True(condition: mirror.TryNumber(slot: slot, value: out var edited));
+        Assert.Equal(expected: 0.5f, actual: edited);
+
+        // Tick 12 rebases it again; its interval starts at the value tick 11 ended on.
+        count = Rebase(boost: boost, from: (FixedQ4816.One.Value / 4L), moved: moved, tick: 12L, view: view);
+        mirror.Advance(engineTick: (12UL * 1680UL), moved: moved[..count], tick: 12UL);
+        mirror.Apply(fraction: 0f);
+        Assert.True(condition: mirror.TryNumber(slot: slot, value: out var shifted));
+        Assert.Equal(expected: 0.5f, actual: shifted);
+        mirror.Apply(fraction: 1f);
+        Assert.True(condition: mirror.TryNumber(slot: slot, value: out var ticked));
+        Assert.Equal(expected: 0.25f, actual: ticked);
+    }
+
+    // A mirror over one eased number row, "boost", installed at tick 0 and resting at 0.
+    private static (WorldDocumentStateView View, WorldStateMirror Mirror, int Slot, int Boost) Boost() {
+        var follower = new DynamicsRow(Damping: 1f, Frequency: 6f, Name: "boost", Response: 0f);
+        var document = Fixtures.BuildDocument();
+        var definition = (document with { DynamicsRaw = [.. document.Dynamics, follower] }).WithWorldState(rows: [
+            new WorldStateRow(
+                Name: CellName.Parse(candidate: "boost"),
+                Kind: CellKind.Fixed,
+                Dynamics: new StateDynamics(Row: follower.Name),
+                Cells: [new StateCell(Key: WorldStateRow.SlotKey, Value: CellValue.Fixed(rawBits: 0L))]
+            ),
+        ]);
+        var view = new WorldDocumentStateView(definition: () => definition);
+        var mirror = new WorldStateMirror(view: view);
+        var slot = mirror.Bind(binding: new StateBinding(Key: null, Row: "boost", Target: false), conversion: WorldStateConversion.Number);
+
+        mirror.Install(engineTick: 0UL, tick: 0UL);
+        Assert.True(condition: view.TryResolveRow(ordinal: out var boost, rowName: "boost"));
+
+        return (view, mirror, slot, boost);
+    }
+    // Applies a snapshot's write of the target 0 to "boost" with its follower standing at a raw Q48.16 value at a tick.
+    private static int Rebase(WorldDocumentStateView view, int boost, long from, long tick, Span<int> moved) => view.ApplyFieldCells(
+        deltas: [
+            new(Cell: -1, Field: 0, Raw: 1L, Row: boost),
+            new(Cell: 0, Field: 0, Raw: 0L, Row: boost, Image: new ArenaCellImage(
+                Clock: new StateCellClock(EpochEngineTick: (tick * 1680L), EpochTick: tick, Y0: from),
+                Key: WorldStateRow.SlotKey,
+                Value: CellValue.Fixed(rawBits: 0L)
+            )),
+        ],
+        moved: moved
+    );
 
     private const int Capacity = 6;
 

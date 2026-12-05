@@ -6,7 +6,7 @@
 //
 //   noclip ahead of the Moth's player, so its kit selector reads before her suits' (the standard's noclip.puck)
 //   the Moth, who seats every local player (player.puck)
-//   the day with the clocks it reads, and the moon's frame (day-alone.puck, moon-frame.puck)
+//   the day with the clocks it reads (day-alone.puck)
 //   the set's controls and the inspection lever's exposure (set-controls.puck, exposure.puck)
 //   the place guide and a body's size register, which the building's size field writes (the standard's place.puck and
 //   size.puck)
@@ -17,7 +17,6 @@
 import "../standard/noclip"
 import "player"
 import "day-alone"
-import "moon-frame"
 import "set-controls"
 import "exposure"
 import "../standard/place"

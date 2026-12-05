@@ -84,18 +84,6 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
             usage: usage
         );
     /// <inheritdoc/>
-    public IGpuStorageBuffer CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name) {
-        var buffer = CreateHostVisible(
-            name: in name,
-            sizeBytes: ((ulong)data.Length),
-            usage: usage
-        );
-
-        buffer.Write(data: data);
-
-        return buffer;
-    }
-    /// <inheritdoc/>
     public IGpuReadbackBuffer CreateReadback(ulong sizeBytes, in GpuObjectName name) {
         ArgumentOutOfRangeException.ThrowIfZero(sizeBytes);
 

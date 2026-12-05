@@ -39,8 +39,8 @@ namespace Puck.World.Client.Sdf;
 /// <b>Top-level blend restriction.</b> A document's field-scope depth starts at 0;
 /// <see cref="SdfDocumentOpKind.Push"/> raises it by one (refused past the builder's
 /// <see cref="SdfProgramBuilder.MaxFieldScopeDepth"/>) and <see cref="SdfDocumentOpKind.Pop"/> lowers it by one. A
-/// shape op's <c>blend</c> at depth 0 must be a union-family value (<see cref="SdfBlendOp.Union"/>/
-/// <see cref="SdfBlendOp.SmoothUnion"/>/<see cref="SdfBlendOp.CubicSmoothUnion"/>/<see cref="SdfBlendOp.ChamferUnion"/>); positive depth (inside a push/pop pair)
+/// shape op's <c>blend</c> at depth 0 must be a union join (<see cref="SdfBlendOp.Union"/>, or one whose zero radius is it:
+/// <see cref="SdfFieldBlends.ZeroRadiusFormOf"/>, the smooth, chamfered and round unions); positive depth (inside a push/pop pair)
 /// allows any blend — a document's own field scope is where its subtraction/intersection CSG lives. The same rule
 /// applies to a <see cref="SdfDocumentOpKind.Push"/>'s own <c>blend</c>: it is evaluated at the depth the push itself
 /// sits at (never a fixed depth), because that blend composes the closed scope back into whatever field the push
@@ -111,26 +111,12 @@ public static class SdfDocumentDecoder {
         [SdfDocumentOpKind.CellDisplace] = ["op", "frequency", "amplitude", "seed", "mode", "randomness"],
         [SdfDocumentOpKind.CellJitter] = ["op", "spacing", "jitter", "seed", "tumble", "flavor"],
     };
-    private static readonly Dictionary<string, SdfBlendOp> BlendNames = new(comparer: StringComparer.Ordinal) {
-        ["union"] = SdfBlendOp.Union,
-        ["smoothUnion"] = SdfBlendOp.SmoothUnion,
-        ["subtraction"] = SdfBlendOp.Subtraction,
-        ["intersection"] = SdfBlendOp.Intersection,
-        ["xor"] = SdfBlendOp.Xor,
-        ["smoothIntersection"] = SdfBlendOp.SmoothIntersection,
-        ["smoothSubtraction"] = SdfBlendOp.SmoothSubtraction,
-        ["chamferUnion"] = SdfBlendOp.ChamferUnion,
-        ["chamferIntersection"] = SdfBlendOp.ChamferIntersection,
-        ["chamferSubtraction"] = SdfBlendOp.ChamferSubtraction,
-        ["grooveUnion"] = SdfBlendOp.GrooveUnion,
-        ["pipeUnion"] = SdfBlendOp.PipeUnion,
-        ["grooveSubtraction"] = SdfBlendOp.GrooveSubtraction,
-        ["pipeSubtraction"] = SdfBlendOp.PipeSubtraction,
-        ["cubicSmoothUnion"] = SdfBlendOp.CubicSmoothUnion,
-        ["cubicSmoothIntersection"] = SdfBlendOp.CubicSmoothIntersection,
-        ["cubicSmoothSubtraction"] = SdfBlendOp.CubicSmoothSubtraction,
-    };
-    private static readonly HashSet<SdfBlendOp> TopLevelBlends = [SdfBlendOp.Union, SdfBlendOp.SmoothUnion, SdfBlendOp.CubicSmoothUnion, SdfBlendOp.ChamferUnion];
+    // Every blend a shape takes (none that reads a scope's operand), by its name with its first letter lowered.
+    private static readonly Dictionary<string, SdfBlendOp> BlendNames = Enum.GetValues<SdfBlendOp>()
+        .Where(predicate: static blend => (SdfFieldBlends.OperandOf(value: blend) == SdfBlendOperand.None))
+        .ToDictionary(keySelector: static blend => (char.ToLowerInvariant(c: blend.ToString()[0]) + blend.ToString()[1..]), comparer: StringComparer.Ordinal);
+    // The union joins: the blends a zero radius makes the hard union, and the hard union itself.
+    private static readonly HashSet<SdfBlendOp> TopLevelBlends = [.. Enum.GetValues<SdfBlendOp>().Where(predicate: static blend => (SdfFieldBlends.ZeroRadiusFormOf(value: blend) == SdfBlendOp.Union))];
     private static readonly Dictionary<string, SdfNoiseFlavor> NoiseFlavorNames = new(comparer: StringComparer.Ordinal) {
         ["white"] = SdfNoiseFlavor.White,
         ["blue"] = SdfNoiseFlavor.Blue,
@@ -1064,7 +1050,7 @@ public static class SdfDocumentDecoder {
         ) {
             throw new SdfDocumentException(
                 reason: SdfRefusal.BlendNotTopLevelAllowed,
-                message: $"{context}: blend '{blendElement.GetString()}' is not allowed at the document's top level (outside a push/pop pair) — only union, smoothUnion, or chamferUnion may reach the composed scene directly; subtraction/intersection/xor are available INSIDE a 'push'/'pop' pair."
+                message: $"{context}: blend '{blendElement.GetString()}' is not allowed at the document's top level (outside a push/pop pair) — only a union join (union, or a smooth, chamfered or round union) may reach the composed scene directly; every other blend is available inside a 'push'/'pop' pair."
             );
         }
 

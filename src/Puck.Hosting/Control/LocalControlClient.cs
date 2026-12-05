@@ -152,9 +152,11 @@ public sealed class LocalControlClient : IControlSession {
                 true
             );
             }
+            var timeout = TimeSpan.FromMilliseconds(value: timeoutMilliseconds);
+            var started = m_clock.GetTimestamp();
             using var deadline = new OperationDeadline(
                 caller: cancellationToken,
-                timeout: TimeSpan.FromMilliseconds(value: timeoutMilliseconds),
+                timeout: timeout,
                 timeProvider: m_clock
             );
 
@@ -180,6 +182,11 @@ public sealed class LocalControlClient : IControlSession {
 
                 if (!response.IsValidFor(request)) { throw new InvalidDataException(message: "Invalid or mismatched control response."); }
                 return response;
+            } catch (Exception error) when ((error is IOException) && (m_clock.GetElapsedTime(startingTimestamp: started) >= timeout)) {
+                // The host enforces the same deadline, timed from after this side's, and closes the session when it
+                // passes; a session closed once the deadline has passed is the deadline, whichever timer fired first.
+                Dispose();
+                throw new OperationCanceledException(message: $"The operation reached its {timeoutMilliseconds}-millisecond deadline.", innerException: error);
             } catch { Dispose(); throw; }
         } finally {
             Volatile.Write(

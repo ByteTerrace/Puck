@@ -21,6 +21,9 @@ public static class StartupBake {
         var reasons = new List<string>();
         if (row.Error is { } error) { reasons.Add(error); }
         var settled = false;
+        // The census loop re-arms a short wait, so a wait that runs out before the bakes settle is no failure: only the last
+        // one, with the bakes still unsettled, is.
+        string? unsettled = null;
         foreach (var line in result.OutputLines) {
             var text = line.Line;
             if (line.Stream == CliProcessOutputStream.Stdout) {
@@ -32,11 +35,13 @@ public static class StartupBake {
                     reasons.Add($"world.residency omitted a residency identity: {report}");
                     continue;
                 }
+                // A residency that holds no groups (one a view draws from the far tier alone) owes no bake.
+                if (CliLineFields.Field(report, "groups") == "0") { continue; }
                 reported[id] = CliLineFields.Field(report, "residency") ?? id;
                 continue;
             }
             if (text.StartsWith("[bakes: settled at tick ", StringComparison.Ordinal)) { settled = true; }
-            if (text.StartsWith("[bakes: not settled ", StringComparison.Ordinal)) { reasons.Add(text); }
+            if (text.StartsWith("[bakes: not settled ", StringComparison.Ordinal)) { unsettled = text; }
             if (!text.StartsWith("[sdf.mesh-bake]", StringComparison.Ordinal)) { continue; }
             // A bake failure prints " failed: <reason>" or " refused: <reason>" (SdfMeshBakeReport); a counter such as the done
             // line's "refused:0" carries no space after its colon, so it never reads as one.
@@ -52,7 +57,7 @@ public static class StartupBake {
                 starting ? prior?.StartMilliseconds ?? line.ElapsedMilliseconds : prior?.StartMilliseconds,
                 starting ? null : line.ElapsedMilliseconds);
         }
-        if (!settled) { reasons.Add("missing settled bake barrier"); }
+        if (!settled) { reasons.Add(unsettled ?? "missing settled bake barrier"); }
         if (reported.Count == 0) { reasons.Add("world.residency reported no residencies"); }
         var residencies = reported.Select(pair => observed.TryGetValue(pair.Key, out var bake)
             ? bake : new StartupBakeResidency(pair.Key, pair.Value, null, null)).ToArray();

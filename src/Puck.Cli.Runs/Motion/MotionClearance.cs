@@ -7,7 +7,6 @@ using Puck.SdfVm;
 using Puck.SignedDistance.Queries;
 using Puck.World;
 using Puck.World.Client;
-using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 
 namespace Puck.Cli.Motion;
@@ -110,7 +109,7 @@ public sealed class MotionClearance : IMotionClearance {
 
         var anchor = new SdfAnchor(Orientation: Quaternion.CreateFromAxisAngle(angle: ((float)double.DegreesToRadians(degrees: yawDegrees)), axis: Vector3.UnitY), Position: position);
 
-        (eye, target, _) = rig.Resolve(anchor: in anchor, clock: new SdfCameraClock(AuthoritativeTick: 0UL, PresentationSeconds: 0f));
+        (eye, target, _) = rig.Resolve(anchor: in anchor);
 
         return true;
     }

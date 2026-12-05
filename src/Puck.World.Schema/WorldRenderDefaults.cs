@@ -92,7 +92,7 @@ public static class WorldApplicationDefaults {
 /// light turn a held map tolerates): far shadows by rasterization, which need no ray hardware. Absent draws none.</param>
 /// <param name="FarShadows">How often the device refreshes the far shadow cascade and the light turn a held cascade
 /// tolerates (<see cref="WorldFarShadows"/>). Absent refreshes it every frame.</param>
-/// <param name="ViewsRate">The maximum shared shading footprint and classification tile size. Absent shades every pixel.</param>
+/// <param name="ViewsRate">The largest spacing of the views pass's shading samples (<see cref="SdfViewsRate"/>). Absent shades every pixel.</param>
 /// <param name="Reflections">The screen-space reflections the device traces in its temporal views
 /// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march. Absent,
 /// every view reflects the irradiance volume alone, where reflections do not pay on the device.</param>
@@ -231,7 +231,7 @@ public sealed record WorldRenderLane(
 /// (<see cref="WorldDistantShadows"/>); a quality preset's row replaces it. Absent draws none.</param>
 /// <param name="FarShadows">How often the world boots refreshing the far shadow cascade (<see cref="WorldFarShadows"/>);
 /// a quality preset's row replaces it. Absent refreshes it every frame.</param>
-/// <param name="ViewsRate">The maximum shared shading footprint and classification tile size. Absent shades every pixel.</param>
+/// <param name="ViewsRate">The largest spacing of the views pass's shading samples (<see cref="SdfViewsRate"/>). Absent shades every pixel.</param>
 /// <param name="Reflections">The screen-space reflections the world boots tracing in its temporal views
 /// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march; a quality
 /// preset's row replaces it. Absent, every view reflects the irradiance volume alone.</param>

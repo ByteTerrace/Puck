@@ -62,12 +62,6 @@ public sealed partial class SdfProgram {
     // meeting or exceeding half the cell) yields a LARGE-but-finite factor (a very small, safe step) instead of a
     // divide-by-zero or a negative — never a non-finite scale the shader's `> 0` guard would misread as "no clamp".
     private const float CellJitterMinMargin = 1.0e-4f;
-    /// <summary>The factor a <see cref="SdfBlendOp.ChamferUnion"/> member's bevel radius needs before its cull halo is
-    /// far-neutral: <c>(2 + sqrt(2)) / 2</c>. See <see cref="MaxSmoothBlendRadius"/> for the derivation — the bevel plane
-    /// keeps sagging below the accumulator until the candidate is 1.70711 radii away, unlike every other soft blend,
-    /// which saturates at one radius.</summary>
-    private const float ChamferUnionHaloScale = 1.7071068f;
-
     /// <summary>The square root of one half: the scale on every chamfer arm's bevel plane, and so the divisor in that arm's
     /// Lipschitz recurrence. <c>SdfIsaHlsl</c> writes it into the kernels as <c>SDF_SQRT_HALF</c>, and the query
     /// evaluator derives its fixed-point copy from it.</summary>
@@ -250,6 +244,8 @@ public sealed partial class SdfProgram {
         // The bounds analysis runs FIRST: the segment directory's length is part of the packed layout below.
         var (shapeBounds, segments) = AnalyzeBounds(instructionOwners: instructionOwners, ranges: ranges);
         var rigidPlan = CompileRigidPlan(segments: segments);
+        // The plan's leaves are managed and live to the end of this constructor; the owner of the program's storage holds them.
+        using var rigidCharge = m_storage.ChargeTransient(bytes: (((long)rigidPlan.Leaves.Capacity) * System.Runtime.CompilerServices.Unsafe.SizeOf<RigidLeafPlan>()));
         var partPrograms = CompilePartPrograms();
 
         var instructionCount = InstructionRows.Length;
@@ -998,7 +994,7 @@ public sealed partial class SdfProgram {
                 if (
                     (scopeDepth == 0) &&
                     (
-                        SdfBoundAlgebra.IsIntersection(blend: ((SdfBlendOp)instruction.Blend)) ||
+                        SdfFieldBlends.ReadsAccumulatorOf(value: ((SdfBlendOp)instruction.Blend)) ||
                         SdfBoundAlgebra.IsUnbounded(bound: childBound)
                     )
                 ) {
@@ -1049,7 +1045,7 @@ public sealed partial class SdfProgram {
                 continue;
             }
 
-            if (SdfBoundAlgebra.IsIntersection(blend: ((SdfBlendOp)instruction.Blend))) {
+            if (SdfFieldBlends.ReadsAccumulatorOf(value: ((SdfBlendOp)instruction.Blend))) {
                 return true;
             }
 
@@ -1173,26 +1169,17 @@ public sealed partial class SdfProgram {
     }
     /// <summary>Returns the coupling halo an instance's soft blends need on top of their geometry bound: past it,
     /// evaluating the member returns the accumulator bitwise, so a masked-out tile's skip stays exact (see
-    /// PackInstances). 0 for an instance that uses only hard blends, so its bound is unchanged and byte-identical. The
-    /// intersection family is deliberately absent: those instances are unmaskable, so no halo is computed for them
+    /// PackInstances). 0 for an instance that uses only hard blends, so its bound is unchanged and byte-identical. An
+    /// intersection is deliberately absent: such instances are unmaskable, so no halo is computed for them
     /// (HasUnmaskableInfluence).
-    /// <para>The margin is not simply the blend radius for every family. Neutrality for a far candidate b >= a is:</para>
-    /// <para>SmoothUnion / SmoothSubtraction — <c>b >= a + k</c> saturates <c>sdfBlendSmoothMinimum</c>'s far endpoint, which
-    /// is bit-exact by construction. A chain of N smooth unions of radius k approaches sag k monotonically from below and
-    /// never exceeds it, so <c>max(k)</c> really is the supremum, not a coincidence. Margin = k.</para>
-    /// <para>ChamferSubtraction — <c>max(max(a, -b), (a - b + c)/sqrt(2))</c>. Both alternatives fall away for b >= c.
-    /// Margin = c.</para>
-    /// <para>ChamferUnion — <c>min(min(a, b), (a + b - c)/sqrt(2))</c>. The bevel plane keeps sagging below the
-    /// accumulator long after b passes c. Neutrality needs <c>(a + b - c)/sqrt(2) >= a</c>, whose worst case b == a gives
-    /// <c>a >= c*(2 + sqrt(2))/2 = 1.70711*c</c> — for example, with c = 1, a = b = 1.700 evaluates to 1.697056 (sags)
-    /// while a = b = 1.710 is neutral. A margin of c under-inflates a ChamferUnion instance's halo by 0.71*c, so a
-    /// masked-out tile is not bit-exact. Margin = 1.70711*c.</para>
-    /// <para>Xor deliberately has zero halo, like the other hard blends:
-    /// <c>max(min(a, b), -max(a, b))</c> reduces to <c>min(a, b)</c> — the plain union — everywhere outside the
-    /// candidate (b &gt; 0; the negated arm only wins when a + b &lt; 0, deeper inside than a first-hit march ever
-    /// samples), so a far candidate returns the accumulator exactly. Do not add Xor here or to HasUnmaskableInfluence.
-    /// An Xor member competes on the running min wherever it is nearest, so its authored cull bound needs the
-    /// union-style generous influence margin, never the subtraction-style tight bound.</para></summary>
+    /// <para>Each blend's halo is its seam profile's, in radii (<c>SdfFieldBlends.HaloScaleOf</c>): a smooth join
+    /// saturates its gap-form weight one radius past the accumulator, so a chain of them never sags past its widest
+    /// radius; a chamfer's bevel plane keeps sagging below the accumulator until the candidate is
+    /// <c>(2 + √2)/2</c> radii away (with c = 1, a = b = 1.700 evaluates to 1.697056 while a = b = 1.710 is neutral); a
+    /// pipe's bead reads below the hard seam until <c>1 + √2</c> radii. Xor has zero halo: <c>max(min(a, b), -max(a, b))</c>
+    /// reduces to the plain union everywhere outside the candidate (the negated arm only wins when a + b &lt; 0, deeper
+    /// inside than a first-hit march ever samples), so it competes on the running min wherever it is nearest and needs
+    /// the union's generous influence margin, never the subtraction's tight bound.</para></summary>
     /// <param name="first">The instance's first instruction index (inclusive).</param>
     /// <param name="end">The instance's instruction end index (exclusive).</param>
     /// <returns>The largest coupling halo among the slice's soft blends.</returns>
@@ -1228,15 +1215,7 @@ public sealed partial class SdfProgram {
                 radius /= instruction.Data1.Y;
             }
 
-            var halo = SdfFieldBlends.HaloOf(value: ((SdfBlendOp)instruction.Blend)) switch {
-                SdfBlendHaloAction.None => 0f,
-                SdfBlendHaloAction.Radius => radius,
-                SdfBlendHaloAction.Pipe => ((1f + MathF.Sqrt(x: 2f)) * radius),
-                SdfBlendHaloAction.ChamferUnion => (ChamferUnionHaloScale * radius),
-                _ => throw new InvalidOperationException(message: "Invalid blend halo action."),
-            };
-
-            margin = MathF.Max(x: margin, y: halo);
+            margin = MathF.Max(x: margin, y: (SdfFieldBlends.HaloScaleOf(value: ((SdfBlendOp)instruction.Blend)) * radius));
         }
 
         return (margin * NestedFieldMarginScale(end: end, first: first));

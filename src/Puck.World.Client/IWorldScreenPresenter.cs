@@ -35,10 +35,10 @@ public interface IWorldScreenPresenter {
     /// a view of the world's frame, framed by its registration's camera this frame, so it renders from the world's
     /// residency. Called from the dress, once the frame's transforms are packed and its own views are latched.</summary>
     /// <param name="transforms">This frame's packed dynamic transforms, which a camera's anchors resolve against.</param>
-    /// <param name="authoritativeTick">The latest authoritative simulation tick, which a camera's rig clock reads.</param>
-    /// <param name="presentationSeconds">The frame's presentation time, which a camera's rig clock reads.</param>
+    /// <param name="worldSeconds">The world's presentation time this frame, in seconds
+    /// (<see cref="WorldSessionMirror.PresentationSecondsAt"/>), which a world-clock camera's boom eases on.</param>
     /// <param name="views">The frame's views: its own, to which the camera views are appended.</param>
-    void FilmViews(DynamicTransform[] transforms, ulong authoritativeTick, float presentationSeconds, List<SdfViewSnapshot> views);
+    void FilmViews(DynamicTransform[] transforms, double worldSeconds, List<SdfViewSnapshot> views);
     /// <summary>Gets the live decal-text source at a screen index, or <see langword="null"/> when the slot's current
     /// source is not text.</summary>
     /// <param name="index">The engine screen-surface index.</param>

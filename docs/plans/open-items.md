@@ -119,15 +119,7 @@ over but this repository:
    each machine's first moves, which every lead starts without waiting to be
    briefed. Name the landing times in your first message to the partners,
    and land in fixed windows with one combined check.
-3. Two lane branches stopped mid-work at an owner's reset, each ending in a
-   WIP commit; neither was rejected:
-   - `lane/withdrawal-door`: its finished first commit (a scene proof stands
-     only in the generation it was issued under) has landed; the withdrawal
-     reset in its second is started but unbuilt, and the hosted world admits
-     no one until it is done.
-   - `lane/quiet-readings`: delete the branch, whose work the `puck` verb
-     review carried.
-4. Fix the defect the last windowed boots of the gallery found, which the
+3. Fix the defect the last windowed boots of the gallery found, which the
    owner agreed after talking it through:
    - **Confirm the menu rules land in the live gallery.** Growing a row now
      moves only that row (`StateArena.PlaceRow`), and its price
@@ -138,13 +130,16 @@ over but this repository:
      rules and that a `row[$each]` text row holds one cell per body.
    - **The moon** is its own package (`worlds/moon`), linked by the fresh
      debug world and the world-link lab; its open work is in
-     [valley and moons](valley-and-moons.md). The gallery keeps its own
-     moon-frame until the owner says how the gallery moves onto the package.
-5. Read the Azure release run started on the final tip, fix what is red, and
-   push to `main` when it is green. The host release ships only the official
-   package ([the release](#the-release)). Then work [Next](#next) inside the
-   focus, judging changes in motion with the
-   [gallery benchmark](benchmark.md#what-the-lead-runs).
+     [valley and moons](valley-and-moons.md). The gallery imports the
+     package's `frame.puck` library for its sun star and space (`day-system.puck`)
+     and links nothing.
+4. Restart in the order [the wave](wave.md#each-machines-first-moves) sets
+   (owner): the benchmark legs on every machine, then the GPU frame leap on
+   the partners beside construction on the lead machine, then the cold bake
+   designed for edits. The Azure release run and the push to `main` are
+   checked when they come green and gate nothing else. The host release ships
+   only the official package ([the release](#the-release)). Judge changes in
+   motion with the [gallery benchmark](benchmark.md#what-the-lead-runs).
 
 **Proof.** [The debug world's standing](../../AGENTS.md#pucks-purpose) puts
 proof on the gallery, the official world, the fresh debug world and the labs.
@@ -180,9 +175,9 @@ RTX 4070, 2560×1440, D3D12, warm:
   Probe hit cache 143 MB, program 138 MB, mesh region 216 MB.
 
 RTX 2060, 1920×1080, developer build:
-- **Gallery GPU time:** about 63 ms on current runs (far over the 16.7 ms bar),
-  with 95 missed refreshes in 600 settled frames from probe and bake jobs
-  overrunning their service deadline (29–36 ms fences).
+- **Gallery spawn (settled, quiet, D3D12):** frames 20.3 ms average, 23.0 ms
+  p99, GPU-bound at 19.4–20.4 ms on a 75 % grid: views 7.20 (its filter 2.93),
+  resolve 3.02, surface 1.65, composite 1.14.
 - **At the glass:** half rate, GPU-bound, 1.77M glass triangles all at
   collapse level 0.
 - **`views` at night:** about 2 ms by day and about 12 ms at night at the
@@ -228,7 +223,7 @@ plan depends on an earlier session: every lead works from this file and
 
 | Session | Machine | Owns and use it for |
 |---|---|---|
-| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install; windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
+| `puck-mmo-desktop-rtx2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install once it has one (restart step 4); windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
 | `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | the networking and wire areas end to end, client/server play included; each pushed tip checked on Linux, AMD and RADV and joined to the lead's authority as a remote client; bringing Puck's GPU path up on it; runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
@@ -281,14 +276,10 @@ the full text):
 **Where each partner stands:**
 - **RTX 2060:** the M1 consumer leg. Its player build takes the official
   world package (`worlds/official`, below), joins a hosted authority and
-  reports every red step on the join path. Its `puck` MCP server runs an old build that
-  speaks lease protocol 7, so `puck_world_start` is refused there. Keeping
-  each machine's CLI and MCP installs current as the code changes is the
-  agents' job, never the owner's (the owner's ruling). The front is meant to
-  follow each new Release build of `src/Puck.Cli` by itself (the puck-world
-  skill, "Changing the adapter"), so a front still answering protocol 7
-  after a fresh build is a tooling defect to fix at its cause, not an
-  approval to ask for. Its
+  reports every red step on the join path. Keeping each machine's CLI and MCP installs current as the code changes is
+  the agents' job, never the owner's (the owner's ruling). Its 16 GB is tight
+  for a benchmark beside an agent session: Claude Code's memory reaper killed
+  a `gallery` leg mid-route, so its benchmark runs with nothing else open. Its
   openings change (level-3 painting openings feed the irradiance volume)
   took its before and after timings outside a quiet window; they wait for a
   quiet re-reading.
@@ -398,7 +389,7 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 (`SdfWorldShadows.AnchorKeptUploads`), the 12-byte mesh vertex
 (`SdfMeshVertexGrid`), no pooled array on the large-object heap
 (`RentedArrays.MaxPooledBytes`), and idle workers returning their heap pages
-(`MemoryAccount.ReturnThreadMemory`). Still open:
+(`MemoryAccount.WaitIdle`). Still open:
 - Glass sums sized for every tile where only glass tiles are written (about
   250 MB) and the 8-phase history window at 100 bytes a pixel, both the resolve
   lane's storage.
@@ -1838,9 +1829,6 @@ The frame's GPU side:
   priority (`IGpuDeviceContext.PrioritizeMemory`), owing its first 2060
   reading (`host.memory`'s over-limit and refusal counts beside pass times);
   the fixed class is still to come under the device's spend limit.
-- [medium] The views pass's coarse shading rate saves nothing at rate 1:
-  `sdf-pixel-entry.hlsli` picks shaded pixels by lane. Compact them with a
-  wave prefix count before `sdfPixelAt`, after reading how many tiles qualify.
 - [medium] On D3D12 only, a session's mesh pass records every frame (its
   signature moves there and stands on Vulkan): find the differing input.
 - [low] The receiver pyramid is built twice a recording (`SdfMeshOcclusion`);
@@ -2096,11 +2084,10 @@ beside it.
   large-object bytes.
 - [medium] **Read the native allocator's slack on the 2060's route.**
   `MimallocAllocator` purges, commits by use and returns idle workers' pages
-  (`MemoryAccount.ReturnThreadMemory`); whether that is enough is unread.
-  Check: committed native memory tracks the named owners within a stated
-  slack (`host.memory`'s native row and residual). If live blocks pin empty
-  pages, give mesh payloads and the irradiance volume their own heap. Read the
-  bar on resident pages, not private bytes.
+  (`MemoryAccount.WaitIdle`); whether that is enough is unread.
+  Check: the resident native-allocator row tracks the named owners within a
+  stated slack (`host.memory`'s native row and residual). If live blocks pin
+  empty pages, give mesh payloads and the irradiance volume their own heap.
 - [high] Measure the session-residency fix on the 4070: a cold debug-world
   boot built 55 residencies and the device pool held 15.5 GB. Boot sessions
   cannot share the boot world's residency because `sheddingCards` withholds
@@ -3727,12 +3714,15 @@ retirement.
   ([decision](../decisions/runtime-and-delivery.md#the-player-channel)). Next:
   a set sized to what each target asks, and an install taking only its own
   backend's set, weighed against a mesh being a cache a player could derive.
-- [high] **The producing account cannot yet write the channel's store**:
-  `puck world caches produce --host azure` signs in as the owner's Azure CLI
-  account, which has no data role on the official-content container (azcopy
-  403). The owner grants it once ([CI](../development/ci.md#the-player-channel)
-  has the command); a GPU runner in CI would write under the publishing
-  identity.
+- [high] **The first cache-set upload is unproven.** `puck world caches
+  produce --host azure` signs in as the owner's Azure CLI account. That
+  account holds Storage Blob Data Contributor on the official-content
+  container, limited to `public/puck/official/releases`, granted by hand
+  outside the Bicep so the owner can remove it
+  ([CI](../development/ci.md#the-player-channel)). The deployment is in the
+  `byteterrace-mpn` subscription, not the CLI's default. The first `produce`
+  from the commit pushed to `main` proves the upload. A GPU runner in CI would
+  write under the publishing identity instead.
 - [high, M1] **The next release from `main`**: no release has passed its
   public probe, and no player build has reached the 2060 through the hosted
   channel ([the release](#the-release);
@@ -5159,7 +5149,10 @@ the owner's call.
   after the job system: six sealed bays (calm, rain, snow, sand, ash, embers),
   each a local region, built in order: the shell with calm and rain (blocker
   maps, particle pool, wetness, puddles, runoff); analytic particle quads after
-  the opaque resolve; cover, tracks and snow; wind erosion and sand; shared
+  the opaque resolve. Emissions are events in the authority's event feed and a
+  particle is a pure function of (event, age, index), so every seat derives
+  the same particles and nothing replicates particle state; a pool stays only
+  where particles collide with a changing world; cover, tracks and snow; wind erosion and sand; shared
   recipes with ash and embers; then all six at the frame bar on both backends,
   then the Deck.
 - "Puck Beats HGB" (the owner's goal): a generic construct that learns and

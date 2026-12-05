@@ -153,7 +153,7 @@ keeps showing it.
 Confirmed in the code. The epoch moves when the observation object changes, but
 the residency's guard is not told about the observation at all:
 
-`src/Puck.World.Presentation/WorldScreenBinder.Availability.cs:421`
+`src/Puck.World.Presentation/WorldScreenBinder.Availability.cs:434`
 
 ```csharp
             return ((access != WorldSessionAccess.None) && (access < Source));
@@ -652,9 +652,9 @@ draws. That pause is a wall-clock effect of hidden content appearing, and
 
 This section describes the code. A review of it found that a proof is still
 taken at one moment and the state it vouches for read at another;
-[frame provenance](frame-provenance.md) designs the replacement, in which
-coverage is a record of the stream and a frame's inputs and provenance are
-captured as one value.
+[frame provenance](frame-provenance.md) recommends deleting the proof and
+drawing each session only from the mirror its own stream feeds, with sharing
+returning by content key; that recommendation waits on the owner.
 
 Ticks cannot order a proof against an image: a paused world's edit delivers
 again at the tick it stands at, so an image read before the edit and one read

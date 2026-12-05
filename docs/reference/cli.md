@@ -311,7 +311,6 @@ committed or compared by a gate.
 ```sh
 puck artifacts capture | restore | test-world
 puck artifacts test-windows [--shard <index> --shards <count>]
-puck artifacts coverage [--results <directory>]
 puck docs build [--output <directory>] [--site <path>]
 puck bundle create <directory> <commit>
 puck bundle verify <directory> <commit>
@@ -349,14 +348,8 @@ that read a build tree (`--filter-not-trait Category=BuildTree`), which a
 restored archive is not. `--shard <index> --shards <count>` runs one zero-based
 shard of the manifest, one per CI runner: the shards deal it round-robin in
 ordinal order, so together they run every assembly exactly once. Without them
-the one shard is the whole manifest. Each run also writes a Cobertura line-coverage
-report beside its TRX report (`build/CodeCoverage.config` selects the `Puck.*`
-assemblies), kept in its compact form (`.coverage.tsv`: per file, the lines hit and missed). `coverage` merges every report, Cobertura or compact, under `--results` (default
-`artifacts/test-results`), writes the verdict and every uncovered line range to
-`coverage.txt` there, and exits 1 unless every measured `src/` line is covered and
-every `src/` project in `Puck.slnx` was loaded, leaving out the verification harnesses (the `Puck.*.Post` emulator
-batteries, which the suites run to reach the cores they check) and the prefixes
-`build/CoverageHardwareOnly.txt` lists as reachable only on real hardware (a GPU, or a real mouse and foreground window). `docs build` is described with [the `docs` family](#puck-docsthe-documentation-family). `bundle create` writes a stable
+the one shard is the whole manifest. Each run writes its TRX report to
+`artifacts/test-results`. `docs build` is described with [the `docs` family](#puck-docsthe-documentation-family). `bundle create` writes a stable
 deployment manifest containing the source commit and every file's SHA-256.
 `bundle verify` checks provenance, containment, hashes, and the complete inventory,
 including hidden files.
@@ -3148,12 +3141,20 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   after `world.wait bakes` and `world.wait residency` (60 s on a place's first side, 15 s on the others, 240 s for the
   pass). Each capture is listed in its run's `captures` with its path, a `partial` flag when a wait released unsettled,
   and the waits' answers; a capture the pass's time ran out before is listed as not taken.
-- **Where a run starts.** The World boots paused, and a windowed World waits with authority held, at most ten minutes, until its
-  settled stamp (`world.benchmark settled`) reads settled, so a run measures a settled world rather than the boot's bake; one
-  still moving at the bound plays anyway and its run's `settledAtStart` names what stood. A remote client settles the same way
-  once its body is delivered. The route is then armed before the first tick: `--at <tick>` names the tick
-  the first chapter's first line lands at (otherwise four ticks after the boot), and every line then lands on the same
-  absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark
+- **Where a run starts.** A windowed World boots paused and waits up to ten minutes for its own work to settle
+  (`world.benchmark settled work`: bakes and landings, residency, shaders, lighting). A remote client settles the same way
+  once its body is delivered. The route is then armed as a measured run (`settled required`) and the World resumes: it plays
+  a warm-up of `WorldBenchmarkCommandModule.WarmupSeconds` of the world's ticks on the route's first pose, unrecorded, which
+  brings the GPU clock an idle paused boot lowered back to speed and lands what the running pose and its moving lighting
+  ask for. The window's opening reads the whole `world.benchmark settled` stamp once: the World's work or GPU clock still
+  standing leaves the route unrun and names them; the device's own state alone (owed work past its bound) lets the
+  route play, its report and every reading stamped partial with that state, no verdict. The close is read by the same
+  rule: owed work within its bound while the lighting or the camera moves is the route's steady state and stamps
+  nothing; owed work past its bound leaves the run PARTIAL (`machine.partial`), its numbers kept. DISTURBED is kept for
+  interference (foreign load, another World, no quiet reservation, a held clock). On a paused boot the route is
+  armed before the first tick. `--at <tick>` names the tick
+  the first chapter's first line lands at (otherwise four ticks after the boot, or the warm-up's end for a measured run), and
+  every line then lands on the same absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark
   run` is `attached`, and its state hashes are informational and never compared. `--loops <n>` (1..16) plays the route
   again from the state the run left, armed as each loop ends, and the report calls the first loop cold, the second warm and
   the rest steady. A chapter arrives from whatever state the one before it left: its first tick releases every control
@@ -3600,6 +3601,42 @@ It requires a windowed sample and its fresh cache and records
 `/metrics/cold-bake/median` in milliseconds. Boot, shutdown, the readiness barrier,
 frame capture and lighting convergence are outside that interval. Use it through
 `puck measure request` for a cold-bake wall-time comparison in the quiet window.
+A `--bake` sample does not hold the bake with one long wait. It alternates
+`world.wait bakes 2` with `host.memory names 40`, so the World's owner census is
+read about every two seconds through the bake (the wait holds only the sample's
+own console lines; the bake's workers run on, and the census takes the account's
+lock only for the owners' reads). Once the bakes settle it also asks `host.memory`
+and records what the bake cost the host, per sample and as `bake.*` metrics:
+
+- the host pool's refusals and forced jobs, and the admission wait and deferrals
+  summed over the bakes' done lines;
+- the native allocator's committed bytes, now and at their peak, against the
+  process's private resident bytes, now and at their peak;
+- from the bake's `[sdf.mesh-bake] job` lines, the ratio of each GPU job's
+  measured time to its estimate: p50, p90, p99 and max over the jobs a measured
+  rate priced, leaving out jobs priced from the rate's prior, with the jobs
+  furthest off by the ratio's logarithm, each marked `over` or `under`, and the
+  operations their lattices walk. A job estimated under a microsecond
+  (`SdfGpuWork.LeastEstimateSeconds`) sets neither the max nor the worst list:
+  those jobs are counted apart as `tiny`, with the least time one of them
+  measured, which is about what a dispatch costs however little it holds. Every answered job
+  is kept in the sample with its lattices, work, samples, and the instructions
+  its lattices' instance masks leave visible (`masked-instructions`, summed over
+  the lattices, and `masked-work`, weighted by each lattice's samples and taps),
+  which a fitted price reads;
+- the owner census taken when the allocator's committed bytes stood highest
+  (`bake.census-*`): the owner names with their owner counts and owned,
+  reserved and per-row bytes, the owned total and the residual (committed less
+  what the census names, which includes allocator slack), the time the census
+  was written and the time the allocator's final committed peak was first seen,
+  with the private resident peak beside it. The `sdf-programs` owner holds the
+  programs' native instructions and words; the managed instruction rows and
+  rigid leaves a program build holds are charged to it as managed bytes while
+  the build runs;
+- the collapse's work counters (`sdf.collapse`, from `world.counters sdf.collapse`
+  once the bakes settle) as `bake.collapse-*`: runs, kept, passes, priced, quiet,
+  tried, taken, listed and measured, and `bake.collapse-dropped`, runs less kept,
+  the levels that paid their passes and were then dropped under the kept share.
 The default windowed run uses 1280×720. Each sample receives a new persistence
 directory, requests `world.status`, waits one tick, requests a frame capture,
 and checks `wire.errors`. Console readiness is the observed status response;
@@ -4236,8 +4273,10 @@ and the restored one print their GPU export's words, the bytes exporting
 allocated beyond the returned words, and `tree-hash`: a hash of the exported
 tree as the trace walks it, independent of where the export placed each node,
 so two builds of the CLI that claim to export the same scene print the same
-hash. `--change` names the static group by text its label holds
-(absent, the group with the most triangles); `--cache-dir`, `--build`,
+hash. Each piece of a chunked group is a draw of its own, labelled with its
+piece (`hall-slab-0 piece 2`), as the presentation draws it. `--change` names
+the static draw by text its label holds (absent, the draw with the most
+triangles); `--cache-dir`, `--build`,
 `--identity` and `--backend` name the store as for `mesh audit`. Exit codes: 0
 timed; 1 the world failed to load or no static group had a stored mesh; 2 a
 usage error.

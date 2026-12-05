@@ -124,8 +124,14 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
     );
     // Blocks until the builds the next Poll waits on have finished, taking nothing, so that Poll sees what it would had
     // the holder kept polling: the leases being taken or, once taken, the set's builds and the region copy's and mesh
-    // pass's. Returns whether any was pending. Runs on the frame thread between polls.
+    // pass's. Returns whether any was pending. Runs on the frame thread between polls. A refused build polls nothing until
+    // its inputs change (TryBuild), so it waits on nothing and returns false: a lease's finished build that no frame takes
+    // while the build stands refused (the pass pipelines, which only a built engine's frames take) would otherwise read as
+    // pending on every call, and a caller looping on the result would spin.
     public bool WaitFinished(CancellationToken cancellationToken) {
+        if (m_refusal is not null) {
+            return false;
+        }
         if (m_lease is null) {
             return m_acquire.WaitFinished(cancellationToken: cancellationToken);
         }
@@ -254,7 +260,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
                 b: refusal.Message,
                 comparisonType: StringComparison.Ordinal
             )) {
-                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[{label}] engine build refused, retried when its inputs change: {refusal.Message}");
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[{label}] engine build refused, retried when its inputs change: {refusal}");
             }
 
             // The key is read again: the attempt may have taken the lease or installed the set it failed with, and a

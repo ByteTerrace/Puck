@@ -5,9 +5,10 @@ import "../gallery/shapes"
 import "gametable"
 import "board-cursor"
 
-// The granary board: the deployment's storage accounts as pieces on a tabletop board, at the east end of the board game room's
-// row of tables on level 2 (gallery/gallery.puck). granaries.md beside this file says how to read the board,
-// run it against the synthetic feed and point it at a live subscription.
+export read granaryTable
+
+// The granary board deals the deployment's storage accounts as pieces on a tabletop. granaries.md describes the lab
+// and its synthetic and live feeds.
 //
 // An observation (hosting/granaries.extensions.json; `--extensions-config-file`) reads the platform's storage accounts
 // into the keyed text rows granaryNames, granaryResources, granaryRegions, granaryKinds and granarySkus, one cell per
@@ -204,12 +205,6 @@ placements {
     ]
   }
 }
-
-// At the table's -Z edge, 1.6 m from the board's centre and facing it, inside the engage radius: the context button sits
-// her down.
-spawnPoints [
-  { id: "granaries", position [granaryTable[0], galleryFloor[2], (granaryTable[2] - 1.6)], yawDegrees: 180 }
-]
 
 // The board page and the readout. The lectern screen sits on the table's +Z edge, tilted back toward the seat.
 screens [

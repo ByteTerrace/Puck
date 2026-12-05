@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Puck.Abstractions;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Presentation;
 using Puck.Assets;
@@ -56,13 +57,21 @@ namespace Puck.World;
 /// dispatches a frame submits; absent on a host that composes no renderer.</param>
 /// <param name="measurement">The host's settled-state answer stamped on the run and each chapter, or
 /// <see langword="null"/>.</param>
-public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, Func<InputRouter> router, WorldDefinitionSource source, HostFrameTimeline? timeline = null, PresentPacingControl? pacing = null, WorldStateRoot? stateRoot = null, PresentationReadings? readings = null, WorldGpuTiming? gpuTiming = null, WorldServer? server = null, Puck.World.Client.WorldSeatAuthorityRouter? seatRouter = null, Puck.World.Client.WorldSeatSenses? senses = null, WorldDeviceProfileState? deviceProfile = null, WorldHostSettings? host = null, Puck.Abstractions.Gpu.IGpuWorkRegistry? gpuWork = null, Puck.Abstractions.Counting.IMeasurementState? measurement = null) : ICommandModule {
+/// <param name="pointer">Resolves the host's pointer capture, the one producer that turns what a frame shows into a seat's
+/// input, which a route run yields its seats from for its span; <see langword="null"/>, or a resolver answering
+/// <see langword="null"/>, on a host that presents nothing.</param>
+public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, Func<InputRouter> router, WorldDefinitionSource source, HostFrameTimeline? timeline = null, PresentPacingControl? pacing = null, WorldStateRoot? stateRoot = null, PresentationReadings? readings = null, WorldGpuTiming? gpuTiming = null, WorldServer? server = null, Puck.World.Client.WorldSeatAuthorityRouter? seatRouter = null, Puck.World.Client.WorldSeatSenses? senses = null, WorldDeviceProfileState? deviceProfile = null, WorldHostSettings? host = null, Puck.Abstractions.Gpu.IGpuWorkRegistry? gpuWork = null, WorldMeasurementState? measurement = null, Func<WorldPointerRayCapture?>? pointer = null) : ICommandModule {
     /// <summary>The host work, in milliseconds, past which an iteration is over by default: one 60 Hz period.</summary>
     public const double DefaultBudgetMilliseconds = (1000.0 / 60.0);
     /// <summary>The wall time, in seconds, after which a run that has not finished is ended by default.</summary>
     public const int DefaultTimeoutSeconds = 900;
     /// <summary>The ticks from the tick a run is armed at to its first chapter's first line.</summary>
     public const int LeadTicks = 4;
+    /// <summary>The seconds of the world's own ticks a measured run (<c>settled required</c>) plays before its window opens,
+    /// counted from the tick it is armed at: running, unmeasured frames of the route's first pose, which bring an idled GPU
+    /// clock to speed and land what that pose and the running lighting ask for. A fixed count of ticks, so a fresh run's
+    /// lines still land on ticks its caller chose from the boot image.</summary>
+    public const int WarmupSeconds = 10;
     /// <summary>The ticks between one chapter's end and the next chapter's first line.</summary>
     public const int GapTicks = 2;
     /// <summary>The time, in milliseconds, the simulation may step no tick before a chapter is disturbed.</summary>
@@ -100,7 +109,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         "host.memory families 0",
     ];
 
-    private static readonly CommandForms WorldBenchmarkForms = CommandForms.Of(verb: "world.benchmark", "run <route>|<source.puck> [<chapter name prefix>|-] [at <tick>] [budget <ms>] [timeout <seconds>] [loops <n>] [seats <n>] [output <directory>]", "stop", "topology [<seats>]", "marks <route>", "settled", "overlay on|off|auto");
+    private static readonly CommandForms WorldBenchmarkForms = CommandForms.Of(verb: "world.benchmark", "run <route>|<source.puck> [<chapter name prefix>|-] [at <tick>] [budget <ms>] [timeout <seconds>] [loops <n>] [seats <n>] [settled required] [output <directory>]", "stop", "topology [<seats>]", "marks <route>", "settled [work]", "overlay on|off|auto");
 
     private sealed record Row(int At, int Slot, string Command, bool Refusal);
 
@@ -153,6 +162,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         public bool LastOfLoop { get; set; }
         public WorldTickScript.Line? Where { get; set; }
         public WorldTickScript.Line? Hash { get; set; }
+        // Each authoritative component's digest on the tick the hash reads, so two runs whose hashes split name the part.
+        public WorldTickScript.Line? Components { get; set; }
         public int BeginIndex { get; set; } = -1;
         public int EndIndex { get; set; } = -1;
         // The adapter's state across the chapter: the timestamps its span is read between and the summary of the readings in it.
@@ -220,6 +231,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private long m_bootDropped;
     private bool m_lockstepAtEntry;
     private bool m_running;
+    private bool m_requireSettledOpening;
+    private string m_closingStamp = MeasurementState.Unknown;
     private bool? m_overlay;
     // Whether the playing run was asked to hide the overlay for its own span (route.play's quiet), which an operator's
     // overlay on|off still overrides.
@@ -235,6 +248,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     // chapters on its own seat, through that seat's ingress, beside the route's seat, whose driver the report reads.
     private int m_seatCount = 1;
     private readonly List<Puck.World.Client.WorldSeatDriver> m_companions = [];
+    // The seats a route run yielded from the pointer capture (YieldSeats), returned as it ends.
+    private readonly List<int> m_yieldedSeats = [];
     private int m_rateHz;
     private Chapter? m_goalChapter;
     // A route run waiting for its seat's navigation to bake, off the tick, before it arms; and what that wait took, which
@@ -268,7 +283,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
     // The lines one loop of the programs arms: each program's rows, its marks, the arrival reads, the places at its start
     // and end, the two readings taken at both ends and the pose, place and mark samples between.
-    private static int LinesOf(IReadOnlyList<Program> programs) => programs.Sum(selector: static program => (program.Rows.Count + Held(lines: program.Rows.Select(selector: static row => (row.Command, row.Slot))).Count + 7 + (2 * ChapterReads.Length) + (3 * (program.Duration / SampleTicks))));
+    private static int LinesOf(IReadOnlyList<Program> programs) => programs.Sum(selector: static program => (program.Rows.Count + Held(lines: program.Rows.Select(selector: static row => (row.Command, row.Slot))).Count + 8 + (2 * ChapterReads.Length) + (3 * (program.Duration / SampleTicks))));
 
     private CommandResult Run(CommandContext context, string reference, string prefix, ulong? at, double budget, int timeout, int loops, string? output, int? playSeat = null) {
         if (m_running) {
@@ -283,7 +298,6 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         if (script.PendingCount > 0) {
             return CommandResult.Error(output: $"[world.benchmark: {script.PendingCount} world.at line(s) are armed, and a run owns the pinned lines while it plays — let them run or world.at clear first]");
         }
-
         if ((server?.Definition.Routes.FirstOrDefault(predicate: candidate => string.Equals(a: candidate.Name, b: reference, comparisonType: StringComparison.Ordinal)) is { } authored)) {
             // A seat that plays a route itself (route.play) plays it on its own seat, whichever seat the route names.
             var route = ((playSeat is { } own) ? (authored with { Seat = own }) : authored);
@@ -385,7 +399,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         m_raw.Clear();
         m_loops = loops;
 
-        var firstTick = Math.Max(val1: (script.CompletedTick + LeadTicks), val2: (at ?? 0UL));
+        var firstTick = FirstTick(at: at);
 
         if (ArmLoop(loop: 0, start: firstTick, next: out _) is { } refused) {
             _ = script.Clear();
@@ -518,7 +532,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             canPressUntil: ((m_seatCount > 1) ? PartyReachedStep : null)
         );
 
-        var firstTick = Math.Max(val1: (script.CompletedTick + LeadTicks), val2: (at ?? 0UL));
+        var firstTick = FirstTick(at: at);
         string? priorCameraLine = null;
 
         foreach (var candidate in route.Chapters) {
@@ -532,11 +546,15 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             }
         }
 
+        // The camera the chapters before the first one played leaves is set at the lead-in's start, so every tick before
+        // the first chapter, a measured run's warm-up included, shows the route's first pose.
+        var cameraTick = (script.CompletedTick + LeadTicks - 1UL);
+
         try {
             if (priorCameraLine is not null) {
                 for (var extra = 0; (extra < m_seatCount); extra++) {
-                    if (script.ArmSeat(line: out _, router: router, slot: (slot + extra), text: priorCameraLine, tick: (firstTick - 1UL)) is { } cameraRefusal) {
-                        throw new InvalidOperationException(message: $"could not arm '{priorCameraLine}' at tick {(firstTick - 1UL)}: {cameraRefusal}");
+                    if (script.ArmSeat(line: out _, router: router, slot: (slot + extra), text: priorCameraLine, tick: cameraTick) is { } cameraRefusal) {
+                        throw new InvalidOperationException(message: $"could not arm '{priorCameraLine}' at tick {cameraTick}: {cameraRefusal}");
                     }
                 }
             }
@@ -549,6 +567,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             m_companions.Clear();
             return CommandResult.Error(output: $"[world.benchmark: {refusal.Message}]");
         }
+        YieldSeats();
         script.Ticked += OnTicked;
 
         // A route's length is known only as it plays; its chapters' authority-tick time limits bound it, with headroom
@@ -556,6 +575,31 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         var bound = ((ulong)(chapters.Sum(selector: chapter => Math.Ceiling(a: (chapter.TimeoutSeconds * m_rateHz)) + GapTicks) * loops) * 6UL);
 
         return Enter(budget: budget, firstTick: firstTick, label: (string.IsNullOrEmpty(value: prefix) ? route.Name : $"{route.Name}#{prefix}"), lastTick: (firstTick + bound), loops: loops, output: output, session: session, timeout: timeout);
+    }
+
+    // Hands the seats a route run plays to its drivers alone, between the ticks the run is armed at, before any of its
+    // lines: until the run ends, nothing a frame shows reaches their input (WorldPointerRayCapture.YieldSeat). A seat's
+    // input at a tick is then a function of the document, the route and the tick, whatever the device, the frame rate,
+    // a stall or the ticks the host shed.
+    private void YieldSeats() {
+        if ((pointer?.Invoke() is not { } capture) || (m_driver is not { } driver)) {
+            return;
+        }
+
+        capture.YieldSeat(slot: driver.Seat);
+        m_yieldedSeats.Add(item: driver.Seat);
+        foreach (var companion in m_companions) {
+            capture.YieldSeat(slot: companion.Seat);
+            m_yieldedSeats.Add(item: companion.Seat);
+        }
+    }
+    private void ReturnSeats() {
+        if (pointer?.Invoke() is { } capture) {
+            foreach (var slot in m_yieldedSeats) {
+                capture.ReturnSeat(slot: slot);
+            }
+        }
+        m_yieldedSeats.Clear();
     }
 
     // Arms a route chapter's start at a tick: its begin mark and opening reads on the tick before, which is also the tick
@@ -580,16 +624,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             return;
         }
         if ((tick + 1UL) == chapter.Start) {
-            chapter.Endpoint = seatRouter?.TryRoute(slot: driver.Seat)?.Endpoint;
-            chapter.DeliveryAtBegin = (chapter.Endpoint?.Mirror.DeliveryWork ?? default);
-            driver.Begin(chapter: chapter.Program.Goals!, rateHz: m_rateHz, tick: tick);
-            for (var extra = 0; (extra < m_companions.Count); extra++) {
-                m_companions[extra].Begin(
-                    chapter: chapter.Program.Goals!,
-                    leadInTicks: ((ulong)((extra + 1) * 4 * m_rateHz)),
-                    rateHz: m_rateHz,
-                    tick: tick
-                );
+            if (!m_requireSettledOpening || !ReferenceEquals(objA: chapter, objB: m_chapters[0])) {
+                BeginGoalChapter(chapter: chapter, driver: driver, tick: tick);
             }
             return;
         }
@@ -655,7 +691,10 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             // The state a client can hash is its own process's. A seat whose authority is another process has none to
             // read here, and the boot world's hash would describe a world the seat is not in: its state is checked
             // against the authority's instead, over what its disclosure tier delivers.
-            chapter.Hash = ((endpoint is { ClockOwnedHere: true }) ? Pin(tick: next, line: "world.state.hash") : null);
+            if (endpoint is { ClockOwnedHere: true }) {
+                chapter.Hash = Pin(tick: next, line: "world.state.hash");
+                chapter.Components = Pin(tick: next, line: "world.state.hash components");
+            }
             chapter.StateCheck = ((endpoint is { ClockOwnedHere: false }) ? DescribeStateCheck(begin: chapter.Endpoint, end: endpoint, workAtBegin: chapter.DeliveryAtBegin) : null);
             foreach (var reading in ChapterReads) {
                 chapter.CloseReads.Add(item: Pin(tick: next, line: reading, raw: true));
@@ -766,6 +805,18 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         return AssetContentHash.OfText(text: text).Hex;
     }
 
+    // The tick a run's first chapter starts on: LeadTicks after the tick it is armed at, or the tick 'at' names when later,
+    // and for a measured run no sooner than its warm-up of WarmupSeconds of the world's ticks.
+    private ulong FirstTick(ulong? at) {
+        var lead = (ulong)LeadTicks;
+
+        if (m_requireSettledOpening && (server?.Definition.SimulationRateHz is { } rateHz and > 0)) {
+            lead = Math.Max(val1: lead, val2: ((ulong)rateHz * WarmupSeconds));
+        }
+
+        return Math.Max(val1: (script.CompletedTick + lead), val2: (at ?? 0UL));
+    }
+
     // Establishes a run's span and starts recording it: what a test-block run and a route run share once their first
     // chapter is armed.
     private CommandResult Enter(string label, ulong firstTick, ulong lastTick, double budget, int timeout, int loops, string? output, TextCommandSession? session) {
@@ -857,6 +908,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 chapter.Where = Pin(tick: end, line: where);
                 chapter.EndPlace = Pin(tick: end, line: place);
                 chapter.Hash = Pin(tick: end, line: "world.state.hash");
+                chapter.Components = Pin(tick: end, line: "world.state.hash components");
                 foreach (var read in ChapterReads) {
                     chapter.CloseReads.Add(item: Pin(tick: end, line: read, raw: true));
                 }
@@ -943,6 +995,21 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
     private static string IdentityOf(IEnumerable<string> identities) => AssetContentHash.OfText(text: string.Join(separator: '\n', values: identities)).Hex;
 
+    // Opens the goal driver at the completed tick so its first input applies in the next step.
+    private void BeginGoalChapter(Chapter chapter, Puck.World.Client.WorldSeatDriver driver, ulong tick) {
+        chapter.Endpoint = seatRouter?.TryRoute(slot: driver.Seat)?.Endpoint;
+        chapter.DeliveryAtBegin = (chapter.Endpoint?.Mirror.DeliveryWork ?? default);
+        driver.Begin(chapter: chapter.Program.Goals!, rateHz: m_rateHz, tick: tick);
+        for (var extra = 0; (extra < m_companions.Count); extra++) {
+            m_companions[extra].Begin(
+                chapter: chapter.Program.Goals!,
+                leadInTicks: ((ulong)((extra + 1) * 4 * m_rateHz)),
+                rateHz: m_rateHz,
+                tick: tick
+            );
+        }
+    }
+
     private CommandResult Mark(int index, bool begin) {
         if (!m_running || (index < 0) || (index >= m_chapters.Count)) {
             return CommandResult.Error(output: "[world.benchmark: mark names no chapter of a running route]");
@@ -951,6 +1018,14 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         var chapter = m_chapters[index];
 
         if (begin) {
+            // The measured window's one test, after its warm-up: what the instrument waits out (the World's own work, the
+            // GPU clock) keeps the run from starting; the device's own reasons (owed work past its bound) do not,
+            // and stamp the run and every reading in it partial with them.
+            var reasons = (measurement?.Reasons() ?? default);
+            var stamp = ((measurement is null) ? MeasurementState.Unknown : reasons.Stamp);
+            if ((index == 0) && m_requireSettledOpening && (reasons.Instrument is { } waiting)) {
+                return End(reason: string.Create(provider: CultureInfo.InvariantCulture, handler: $"the World was partial({waiting}) at the window's opening, after a {WarmupSeconds} s warm-up{((reasons.Device is { } device) ? $"; the device's own: {device}" : string.Empty)}"), openingRefused: true);
+            }
             if ((index == 0) && (m_recording is { } recording) && (timeline is not null)) {
                 _ = timeline.StopRecording();
                 timeline.StartRecording(recording: recording);
@@ -963,16 +1038,19 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             // instrument's own reads stand in no chapter, as its closing reads, run before the end mark, stand after it.
             chapter.BeginIndex = ((m_recording?.Count ?? 0) + 1);
             chapter.BeginStamp = Stopwatch.GetTimestamp();
-            chapter.SettledAtBegin = Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement);
+            chapter.SettledAtBegin = stamp;
             chapter.ShedAtBegin = (timeline?.ShedSteps ?? 0L);
             chapter.DevicePeakAtBegin = DeviceLedger().Peak;
+            if ((index == 0) && m_requireSettledOpening && (m_driver is { } driver)) {
+                BeginGoalChapter(chapter: chapter, driver: driver, tick: (chapter.Start - 1UL));
+            }
 
             return new CommandResult(Output: $"[world.benchmark: chapter {index} \"{chapter.Name}\" begins]");
         }
 
         chapter.EndIndex = (m_recording?.Count ?? 0);
         chapter.EndStamp = Stopwatch.GetTimestamp();
-        chapter.SettledAtEnd = Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement);
+        chapter.SettledAtEnd = MeasurementState.Stamp(state: measurement);
         chapter.Shed = ((timeline?.ShedSteps ?? 0L) - chapter.ShedAtBegin);
         chapter.Device = DeviceLedger();
         chapter.Adapter = gpuTiming?.SummarizeAdapter(from: chapter.BeginStamp, to: chapter.EndStamp);
@@ -1050,14 +1128,19 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     // Ends the run where it stands: lets the held controls go, restores the pacing and timestamps it changed and writes
     // the report, whole or partial. A reason names why a run ended before its last chapter. A World that is shutting down
     // steps no further tick, so it arms no release.
-    private CommandResult End(string? reason, bool releases = true) {
+    private CommandResult End(string? reason, bool releases = true, bool openingRefused = false) {
         if (!m_running) {
             return CommandResult.Error(output: "[world.benchmark: no run is playing]");
         }
 
+        // Finish may wait for outstanding reads and the overlay can change when m_running clears.
+        if (!openingRefused) {
+            m_closingStamp = ((reason is null) ? m_chapters[^1].SettledAtEnd! : MeasurementState.Stamp(state: measurement));
+        }
         m_running = false;
         m_deadline = 0L;
         script.Ticked -= OnTicked;
+        ReturnSeats();
 
         var dropped = ((reason is null) ? 0 : script.Clear());
         var recording = m_recording;
@@ -1067,7 +1150,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         }
         // What the lines that reached the seat left held: a line the clear dropped never pressed anything, and a refused
         // one changed nothing, while one still settling is let go behind it.
-        if (releases) {
+        if (releases && !openingRefused) {
             foreach (var ((slot, _), release) in Held(lines: m_signals.Where(predicate: static signal => signal.Line.Outcome is "pending" or "ran" or "faulted").Select(selector: static signal => (signal.Line.Text, signal.Slot)))) {
                 _ = script.ArmSeat(line: out _, router: router, slot: slot, text: release, tick: (script.CompletedTick + 1UL));
             }
@@ -1083,7 +1166,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         if (m_lockstepAtEntry) {
             pacing?.SetTickLocked(locked: true);
         }
-        if (reason is not null) {
+        if ((reason is not null) && !openingRefused) {
             AddUnarmedLoops();
         }
         m_goalChapter = null;
@@ -1095,6 +1178,12 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             return new CommandResult(Output: $"[world.benchmark: '{m_route}' finished; its report is written once its last chapter reads answer]");
         }
         script.Answered -= OnAnswered;
+        if (openingRefused) {
+            m_prepared = null;
+            gpuTiming?.RequireRecording(false);
+            Unstarted(reference: m_route, reason: reason!);
+            return CommandResult.Error(output: m_summary);
+        }
         return Finish(reason: reason, dropped: dropped, recording: recording);
     }
 
@@ -1234,7 +1323,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         var current = CurrentChapter;
         var completed = script.CompletedTick;
 
-        return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: playing '{m_route}' at tick {completed}: {((current < 0) ? $"waiting for tick {m_chapters[0].Start} (a paused world runs no route)" : $"loop {(m_chapters[current].Loop + 1)} of {m_loops}, chapter \"{m_chapters[current].Name}\"")}; {(m_recording?.Count ?? 0)} iteration(s) recorded; {m_entry}]"));
+        return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: playing '{m_route}' at tick {completed}: {((current < 0) ? $"{(m_requireSettledOpening ? "warming up" : "waiting")} for tick {m_chapters[0].Start} (a paused world runs no route)" : $"loop {(m_chapters[current].Loop + 1)} of {m_loops}, chapter \"{m_chapters[current].Name}\"")}; {(m_recording?.Count ?? 0)} iteration(s) recorded; {m_entry}]"));
     }
 
     /// <inheritdoc/>
@@ -1244,7 +1333,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             audience: CommandAudience.Operator,
             bindability: CommandBindability.Unbindable,
             name: "world.benchmark",
-            description: $"Plays a route through the running world in real time and reports every host iteration of it: {WorldBenchmarkForms.Spelling}. A route named by a routes row of the running document is played chapter by chapter by its seat program, which works the seat's own controls each tick toward the chapter's places; a chapter arrives when its steps finish and fails, naming the kind, the tick and the place, on a stick held while the body goes nowhere, on leaving the places its path crosses, on a lost path or past its time limit; its driver is the seat's client and reads only what the seat's authority delivered, in this process or another, and each chapter is armed as the one before it ends. Otherwise a route is the test blocks of a .puck source whose names start with the prefix (every one, with none or '-'), each a chapter played in declaration order: its when lines are armed through the seat's own ingress at their ticks, as a headless puck test submits them, and its expect lines are its arrival. The first line lands {LeadTicks} ticks after the run is armed, or at the tick 'at' names when that is later, and each chapter follows the one before by {GapTicks} ticks. 'loops' plays the route that many times (at most {MaxLoops}), each loop armed from the tick the one before it ends on, so a run is reported as its cold first loop, its warm second and its steady rest. A run armed before the world's first tick (a paused boot) is fresh: every line lands on a tick its caller chose from the boot image, so its state hashes compare with another fresh run's armed at the same tick. Any other run is attached, starts wherever the world stands, and its hashes are informational. Nothing in a run pauses, settles or waits, and lockstep presentation is turned off for its span and restored after. A route whose paths need the seat's navigation baked first waits for the bake before it arms, off the tick and without holding the call: the line answers at once, world.benchmark reads the bake's progress, and the run starts when it is baked or is reported as never started once 'timeout' seconds have passed. That wait is the run's preparation, written beside its frames and in none of them. Every host iteration from the first chapter's start is recorded past host.frames' ring, and the host's first iterations through that start are its boot span. Each chapter ends with the body's pose judged against its position and grounded gates (arrived or off course), the authority's state hash, its identity (the hash of its program), and its iterations' statistics: interval and work (the interval less the pacer's wait) as mean, median, 95th, 99th and 99.9th percentile and maximum, the counts whose work passed the budget, twice it, 50 ms and 100 ms, pacing deviation, collections and ticks shed; the iterations over budget with their tick, the body's last sampled position and their phases; each GPU pass's mean and maximum over samples taken every {SampleTicks} ticks; the raw answers of world.residency, the render.record, gpu.queue, gpu, sdf, world.field-queries, world.captures, world.disclosure, physics.bodies, state.rules, state.search and state.arena counters, the measured rule sheet (world.budget.rules --spent) and host.memory at both ends, whose change a reader takes; and the device ledger's peak, its memory beyond the ledger and what the system budgets the process as the chapter ends. A chapter is written disturbed, with the reason and its statistics beside it, when presentation was locked to ticks in any iteration, the simulation stepped no tick for {StallMilliseconds:0} ms, a step did not answer as authored, or the device's memory rose in the chapter to what the system budgets the process (a pass that touched moved memory waited for it, so its reading is not its cost). The run writes run.json (puck.benchmark.run.v2) and frames.csv (one row per iteration) to the output directory, by default benchmarks/<local date and time> under the run's state root. The imported authored HUD panel follows a playing run by default; overlay on|off|auto overrides that visibility on demand. The report records that choice and the closing rolling GPU timestamp window, including the overlay pass when measured. With no argument it reads the running route's chapter and tick, or the last run's summary. Each chapter's first tick releases, ahead of its own lines, every control the chapter before it left held, so a chapter starts from released input whatever came before it. topology answers, as one JSON line, the authority seat 1 (or the playing route's seat) is routed to: its endpoint, whether this process steps its clock (in-process) or another does (remote), and whether its latest delivery holds the seat's body, so a caller waits on it before arming a route against a remote authority. marks <route> answers, as one JSON line, the places the route's captures name with each region's centre and half extents, which a capture pass frames from four sides. settled answers the World's one settled-state stamp (settled or partial(<what is still moving>)). The budget an iteration is judged against defaults to the period of the selected device profile's frame bar (render.devices' frameBar), else one 60 Hz period, and the report names which. stop ends the run where it stands, drops its armed lines, lets go every control the lines that reached the seat left held and writes the partial report, listing every requested loop; a run that passes its wall-time limit (default {DefaultTimeoutSeconds} s) ends the same way, and so does a run whose World shuts down. Refused while world.at lines are armed: a run owns the pinned lines while it plays. An iteration is the host loop's interval, never the time a frame stood on the display, and a headless host records iterations without a renderer.",
+            description: $"Plays a route through the running world in real time and reports every host iteration of it: {WorldBenchmarkForms.Spelling}. A route named by a routes row of the running document is played chapter by chapter by its seat program, which works the seat's own controls each tick toward the chapter's places; a chapter arrives when its steps finish and fails, naming the kind, the tick and the place, on a stick held while the body goes nowhere, on leaving the places its path crosses, on a lost path or past its time limit; its driver is the seat's client and reads only what the seat's authority delivered, in this process or another, and each chapter is armed as the one before it ends. Otherwise a route is the test blocks of a .puck source whose names start with the prefix (every one, with none or '-'), each a chapter played in declaration order: its when lines are armed through the seat's own ingress at their ticks, as a headless puck test submits them, and its expect lines are its arrival. The first line lands {LeadTicks} ticks after the run is armed, or at the tick 'at' names when that is later, and each chapter follows the one before by {GapTicks} ticks. 'loops' plays the route that many times (at most {MaxLoops}), each loop armed from the tick the one before it ends on, so a run is reported as its cold first loop, its warm second and its steady rest. A run armed before the world's first tick (a paused boot) is fresh: every line lands on a tick its caller chose from the boot image, so its state hashes compare with another fresh run's armed at the same tick. Any other run is attached, starts wherever the world stands, and its hashes are informational. Nothing in a run pauses, settles or waits, and lockstep presentation is turned off for its span and restored after. 'settled required' makes the run measured: its first chapter starts no sooner than {WarmupSeconds} s of the world's ticks after it is armed, a warm-up of running, unrecorded frames of the route's first pose (the camera the chapters before a prefix leave is set at the warm-up's start) that brings an idled GPU clock to speed and lands what that pose and the running lighting ask for; at the window's opening the World's settled state is read once, and a run whose World's own work or GPU clock still stands never starts, naming them, while one held only by the device's own state (owed work past its bound: a relight behind its age bound, or geometry work a moved window owes older than it) plays, its report and every reading in it stamped partial with that state. A route whose paths need the seat's navigation baked first waits for the bake before it arms, off the tick and without holding the call: the line answers at once, world.benchmark reads the bake's progress, and the run starts when it is baked or is reported as never started once 'timeout' seconds have passed. That wait is the run's preparation, written beside its frames and in none of them. Every host iteration from the first chapter's start is recorded past host.frames' ring, and the host's first iterations through that start are its boot span. Each chapter ends with the body's pose judged against its position and grounded gates (arrived or off course), the authority's state hash, its identity (the hash of its program), and its iterations' statistics: interval and work (the interval less the pacer's wait) as mean, median, 95th, 99th and 99.9th percentile and maximum, the counts whose work passed the budget, twice it, 50 ms and 100 ms, pacing deviation, collections and ticks shed; the iterations over budget with their tick, the body's last sampled position and their phases; each GPU pass's mean and maximum over samples taken every {SampleTicks} ticks; the raw answers of world.residency, the render.record, gpu.queue, gpu, sdf, world.field-queries, world.captures, world.disclosure, physics.bodies, state.rules, state.search and state.arena counters, the measured rule sheet (world.budget.rules --spent) and host.memory at both ends, whose change a reader takes; and the device ledger's peak, its memory beyond the ledger and what the system budgets the process as the chapter ends. A chapter is written disturbed, with the reason and its statistics beside it, when presentation was locked to ticks in any iteration, the simulation stepped no tick for {StallMilliseconds:0} ms, a step did not answer as authored, or the device's memory rose in the chapter to what the system budgets the process (a pass that touched moved memory waited for it, so its reading is not its cost). The run writes run.json (puck.benchmark.run.v2) and frames.csv (one row per iteration) to the output directory, by default benchmarks/<local date and time> under the run's state root. The imported authored HUD panel follows a playing run by default; overlay on|off|auto overrides that visibility on demand. The report records that choice and the closing rolling GPU timestamp window, including the overlay pass when measured. With no argument it reads the running route's chapter and tick, or the last run's summary. Each chapter's first tick releases, ahead of its own lines, every control the chapter before it left held, so a chapter starts from released input whatever came before it. topology answers, as one JSON line, the authority seat 1 (or the playing route's seat) is routed to: its endpoint, whether this process steps its clock (in-process) or another does (remote), and whether its latest delivery holds the seat's body, so a caller waits on it before arming a route against a remote authority. marks <route> answers, as one JSON line, the places the route's captures name with each region's centre and half extents, which a capture pass frames from four sides. settled answers the World's one settled-state stamp (settled or partial(<what is still moving>)); settled work answers it for the World's own work alone (bakes and landings, residency, shaders, lighting), leaving out the GPU clock, which only running frames bring to speed, and the device's own state: what a paused World settles before a measured run arms. The budget an iteration is judged against defaults to the period of the selected device profile's frame bar (render.devices' frameBar), else one 60 Hz period, and the report names which. stop ends the run where it stands, drops its armed lines, lets go every control the lines that reached the seat left held and writes the partial report, listing every requested loop; a run that passes its wall-time limit (default {DefaultTimeoutSeconds} s) ends the same way, and so does a run whose World shuts down. Refused while world.at lines are armed: a run owns the pinned lines while it plays. An iteration is the host loop's interval, never the time a frame stood on the display, and a headless host records iterations without a renderer.",
             forms: WorldBenchmarkForms,
             handler: (context, args) => {
                 if (args.Count == 2 && args.Is(0, "overlay")) {
@@ -1270,7 +1359,10 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                     return Marks(reference: args[1].ToString());
                 }
                 if ((args.Count == 1) && args.Is(index: 0, value: "settled")) {
-                    return new CommandResult(Output: $"[world.benchmark: {Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement)}]");
+                    return new CommandResult(Output: $"[world.benchmark: {MeasurementState.Stamp(state: measurement)}]");
+                }
+                if ((args.Count == 2) && args.Is(index: 0, value: "settled") && args.Is(index: 1, value: "work")) {
+                    return new CommandResult(Output: $"[world.benchmark: {((measurement is null) ? MeasurementState.Unknown : measurement.Reasons().WorkStamp)}]");
                 }
                 if ((args.Count == 1) && args.Is(index: 0, value: "stop")) {
                     if (m_preparing is { } preparing) {
@@ -1300,18 +1392,23 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 var budget = ((float)fallback);
                 var budgetSource = fallbackSource;
                 var timeout = DefaultTimeoutSeconds;
+                var requireSettled = false;
                 var loops = 1;
                 string? output = null;
 
                 var seats = 1;
 
-                if ((args.Count > 2) && !args.Is(index: 2, value: "at") && !args.Is(index: 2, value: "budget") && !args.Is(index: 2, value: "timeout") && !args.Is(index: 2, value: "loops") && !args.Is(index: 2, value: "seats") && !args.Is(index: 2, value: "output")) {
+                if ((args.Count > 2) && !args.Is(index: 2, value: "at") && !args.Is(index: 2, value: "budget") && !args.Is(index: 2, value: "timeout") && !args.Is(index: 2, value: "loops") && !args.Is(index: 2, value: "seats") && !args.Is(index: 2, value: "settled") && !args.Is(index: 2, value: "output")) {
                     prefix = (args.Is(index: 2, value: "-") ? string.Empty : args[2].ToString());
                     next = 3;
                 }
                 for (; (next < args.Count); next += 2) {
                     if ((next + 1) >= args.Count) {
                         return WorldBenchmarkForms.Refuse(args: in args);
+                    }
+                    if (args.Is(index: next, value: "settled") && args.Is(index: (next + 1), value: "required")) {
+                        requireSettled = true;
+                        continue;
                     }
                     var tick = 0;
                     var read = (args.Is(index: next, value: "at") ? (args.TryInt(index: (next + 1), value: out tick) && (tick > 0))
@@ -1339,6 +1436,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                     m_budgetSource = budgetSource;
                     m_quiet = false;
                     m_seatCount = seats;
+                    m_requireSettledOpening = requireSettled;
                 }
 
                 return Run(at: at, budget: budget, context: context, loops: loops, output: output, prefix: prefix, reference: args[1].ToString(), timeout: timeout);
@@ -1361,6 +1459,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 if (!m_running && (m_preparing is null) && (m_finishOwed is null)) {
                     m_seatCount = 1;
                     m_quiet = quiet;
+                    m_requireSettledOpening = false;
                     m_budgetSource = DeviceBudget().Source;
                 }
 

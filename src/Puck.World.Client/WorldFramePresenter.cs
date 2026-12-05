@@ -6,7 +6,6 @@ using Puck.Maths;
 using Puck.Overlays;
 using Puck.SdfVm;
 using Puck.Shaders;
-using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 using Puck.World.Server;
 
@@ -125,7 +124,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private int m_builtDefinitionRevision;
     private int m_builtCodeRevision;
     private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_facetFrames;
-    private float m_elapsedSeconds;
+    // The window's own clock: the host frames' intervals summed, held while a capture converges and stepped by the world
+    // under lockstep. Only what stands outside the world reads it (the window layout's transitions); the world's
+    // animation reads m_worldSeconds.
+    private float m_displaySeconds;
     private double m_presentedSeconds;
     private SdfProgram? m_lastProgram;
 
@@ -927,20 +929,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         m_seatCameraRigs[slot] = rig;
         var fieldOfView = 0f;
 
-        var clock = new SdfCameraClock(
-            PresentationSeconds: m_elapsedSeconds,
-            AuthoritativeTick: m_client.Tick
-        );
-
         // The seat's rig frames the seat's perceived body, so an operand keyed $body (a chase framing's blend weight,
         // such as a body's wall or worn-screen focus) reads that body's cell; without these reads it reads its
         // fallback.
         rig.Reads = seatBodyReads;
 
-        (eye, target, fieldOfView) = rig.Resolve(
-            anchor: in anchor,
-            clock: in clock
-        );
+        (eye, target, fieldOfView) = rig.Resolve(anchor: in anchor);
 
         if ((releasedGaze is { } gaze) && view.AdoptFramingLook(
             bodyOrientation: bodyOrientation,
@@ -949,7 +943,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             direction: gaze,
             views: views
         )) {
-            (eye, target, fieldOfView) = chase.Resolve(anchor: in anchor, clock: in clock);
+            (eye, target, fieldOfView) = chase.Resolve(anchor: in anchor);
         }
 
         // The chase rig's authored orbit distance and look-at height are full-scale measurements — a shrunk body
@@ -1106,7 +1100,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             anchor: in anchor,
             anchors: AnchorResolver(slot: slot),
             chase: chase.Dynamics,
-            clock: in clock,
             definition: definition,
             deltaSeconds: deltaSeconds,
             domains: m_domains,
@@ -1271,15 +1264,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             Orientation: VectorFunctions.FromBasis(forward: normal, right: right, up: up),
             Position: carried.Origin
         );
-        var clock = new SdfCameraClock(
-            PresentationSeconds: m_elapsedSeconds,
-            AuthoritativeTick: m_client.Tick
-        );
-
-        var (eye, target, fieldOfView) = rig.Resolve(
-            anchor: in anchor,
-            clock: in clock
-        );
+        var (eye, target, fieldOfView) = rig.Resolve(anchor: in anchor);
 
         return new WorldHeldView(
             Eye: eye,
@@ -1477,17 +1462,16 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         bloom = m_settings.ResolveBloom(m_client.Definition.Render, cameraRow.Rig.Bloom);
 
-        var clock = new SdfCameraClock(PresentationSeconds: m_elapsedSeconds, AuthoritativeTick: m_client.Tick);
         var pose = m_client.NamedCameraFramer(name: name, slot: 0).Resolve(
             anchors: AnchorResolver(),
             camera: cameraRow,
             client: m_client,
-            clock: in clock,
             definition: m_client.Definition,
             domains: m_domains,
             facts: m_overlayFacts,
             mirror: m_client.StateMirror,
-            slot: 0
+            slot: 0,
+            worldSeconds: m_worldSeconds
         );
 
         if (!m_namedCameraCuts.TryGetValue(key: name, value: out var cut)) {
@@ -2008,7 +1992,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             views: m_client.Definition.Views,
             layoutOverride: m_composition.ActiveLayout,
             cameraOverride: cameraOverride,
-            elapsedSeconds: m_elapsedSeconds
+            elapsedSeconds: m_displaySeconds
         );
 
         var transitionScale = m_composer.CurrentRenderScale;
@@ -2420,10 +2404,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         m_frameViews.Clear();
         m_frameViews.AddRange(collection: m_views);
         m_binder.FilmViews(
-            authoritativeTick: m_client.Tick,
-            presentationSeconds: m_elapsedSeconds,
             transforms: transforms,
-            views: m_frameViews
+            views: m_frameViews,
+            worldSeconds: m_worldSeconds
         );
         // The next pack rates the bodies by the views this frame renders them through.
         m_animator.RateBy(
@@ -2503,7 +2486,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             content: new SdfFrameContent(
                 Program: program,
                 ProgramChanged: programChanged,
-                Time: m_elapsedSeconds,
+                // The world's presentation time, which a session view of this world presents its frames at too.
+                Time: ((float)m_worldSeconds),
                 Views: m_frameViews
             ) {
                 DynamicTransforms = transforms,
@@ -2531,7 +2515,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 Exposure = WorldRenderSettings.Pinned(exposure: lighting.Exposure, pin: m_settings.ExposurePin),
                 Sky = lighting.Sky,
                 // The sky's and the media's clock: the engine tick the state mirror presented this frame's bound state
-                // at, never m_elapsedSeconds, so a frame at a given tick and fraction draws the same sky on every run.
+                // at, never the host frame's interval, so a frame at a given tick and fraction draws the same sky on every run.
                 Clock = m_client.StateMirror.Presented,
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,

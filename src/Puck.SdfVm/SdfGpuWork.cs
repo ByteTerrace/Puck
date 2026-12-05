@@ -405,6 +405,11 @@ public sealed class SdfGpuWork : IDisposable {
     public const int MostMarks = 6;
     // A slot's timestamps: its job's start, its marks and its end.
     private const int StampsPerSlot = (MostMarks + 2);
+    /// <summary>The least estimate, in seconds, whose job sets the furthest misses <see cref="Describe"/>'s
+    /// <c>estimate-error</c> reports: a microsecond, under any dispatch's own cost, so a job priced at almost nothing
+    /// (a few samples, before its rate knows the cost a dispatch) is counted apart as <c>tiny</c> with the least it
+    /// measured rather than set a ratio of thousands.</summary>
+    public const double LeastEstimateSeconds = 1e-6;
     /// <summary>The share of the GPU's time background work takes at most, measured over each job's GPU time: the cap
     /// the budget's live share (<see cref="SdfGpuWorkBudget.Share"/>) follows the frame's free time up to.</summary>
     public const double GpuShare = 0.25;
@@ -482,8 +487,8 @@ public sealed class SdfGpuWork : IDisposable {
     // drove the work for a held frame, whose steps in the wait then take jobs outside the budgets too.
     private SdfWorldTables? m_tables;
     private bool m_driven;
-    // A failure of a step inside the host's wait, rethrown by the next pump or drive, where the host's recovery
-    // catches a lost device.
+    // A failure of a step inside the host's wait, rethrown by the next pump or drive, where the host's recovery catches
+    // a lost device and the owner's one door any other failure (SdfWorldResidency.ServeWork).
     private ExceptionDispatchInfo? m_failure;
 
     private int m_nextClient;
@@ -518,6 +523,8 @@ public sealed class SdfGpuWork : IDisposable {
     private bool m_recordingFloor;
     private bool m_disposed;
     private bool m_faulted;
+    // The failure that faulted the service, the first, which its owner reports as it gives the service back.
+    private Exception? m_fault;
     // The clients whose job was handed back for want of room and has not been submitted since.
     private readonly List<Deferral> m_waiting = [];
     private long m_pumpedAt;
@@ -599,9 +606,24 @@ public sealed class SdfGpuWork : IDisposable {
 
     /// <summary>Gets the jobs in flight now.</summary>
     public int InFlight => m_inFlight;
-    /// <summary>Gets whether a step failed: the service then refuses every later pump and drive, and only its disposal
-    /// drains the failed submission (<see cref="Dispose"/>), so its owner gives it back and builds another.</summary>
+    /// <summary>Gets whether a step failed, or its owner failed serving it (<see cref="Fail"/>): the service then refuses
+    /// every later pump and drive, and only its disposal drains the failed submission (<see cref="Dispose"/>), so its
+    /// owner gives it back and builds another.</summary>
     public bool Faulted => m_faulted;
+    /// <summary>Gets the failure that faulted the service (<see cref="Faulted"/>), the first when several did, whether a
+    /// pump's, a drive's, a step's inside the host's wait (which no pump throws) or its owner's; <see langword="null"/>
+    /// while the service stands.</summary>
+    public Exception? Failure => m_fault;
+
+    /// <summary>Faults the service for a failure its owner met serving it, as a failed step faults it: every later pump
+    /// and drive is refused, and <see cref="Failure"/> keeps the first failure. A service already faulted keeps the
+    /// failure it has.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="exception"/> is <see langword="null"/>.</exception>
+    internal void Fail(Exception exception) {
+        ArgumentNullException.ThrowIfNull(argument: exception);
+        Fault(exception: exception);
+    }
 
     /// <summary>Gets or sets whether a held frame's drive (<see cref="Drive"/>) offers its clients exact takes
     /// (<see cref="SdfGpuWorkAllowance.Exact"/>), which wait for every producer of the client's work to finish, so a held
@@ -818,6 +840,7 @@ public sealed class SdfGpuWork : IDisposable {
     }
     private void Fault(Exception exception) {
         m_faulted = true;
+        m_fault ??= exception;
         if (exception is DeviceLostException) { ReportInFlight(); }
     }
     // The step the recording thread takes inside the host's wait between frames (HostWaits.Pace): as a pump's, against
@@ -1067,23 +1090,37 @@ public sealed class SdfGpuWork : IDisposable {
         private readonly Dictionary<string, string> m_submitLabels = new(comparer: StringComparer.Ordinal);
         private long m_estimates;
         private long m_underestimates;
-        private double m_absoluteError;
-        private double m_maxRatio;
+        private double m_logError;
+        private double m_mostUnder = 1.0;
+        private double m_mostOver = 1.0;
+        // Jobs estimated under LeastEstimateSeconds, which set neither extreme, and the least time one of them measured:
+        // what a dispatch costs however little it holds.
+        private long m_tiny;
+        private double m_tinyFloor = double.PositiveInfinity;
 
         // The GPU seconds the client's jobs measured, whatever their estimates.
         private double m_gpuSeconds;
 
         public void NoteEstimate(double measured, double estimate) {
             m_gpuSeconds += measured;
-            if (!(estimate > 0.0) || !double.IsFinite(estimate)) { return; }
+            if (!(estimate > 0.0) || !double.IsFinite(estimate) || !(measured > 0.0)) { return; }
             m_estimates++;
             if (measured > estimate) { m_underestimates++; }
-            m_absoluteError += Math.Abs(measured - estimate);
-            m_maxRatio = Math.Max(m_maxRatio, measured / estimate);
+            m_logError += Math.Abs(Math.Log(measured / estimate));
+            if (estimate < LeastEstimateSeconds) {
+                m_tiny++;
+                m_tinyFloor = Math.Min(m_tinyFloor, measured);
+                return;
+            }
+            m_mostUnder = Math.Max(m_mostUnder, measured / estimate);
+            m_mostOver = Math.Max(m_mostOver, estimate / measured);
         }
 
+        // The client's estimates: the jobs measured and how many took longer than estimated; the geometric mean of the
+        // factor each missed by; the furthest under (measured over estimate) and over (estimate over measured) among jobs
+        // estimated at LeastEstimateSeconds or more; and the jobs estimated under it, with the least any of them measured.
         public string DescribeEstimateError() => FormattableString.Invariant(
-            $"{Client.Category} gpu:{(1000.0 * m_gpuSeconds):0}ms,measured:{m_estimates},underestimated:{m_underestimates},mean-abs:{(1000.0 * m_absoluteError / Math.Max(1L, m_estimates)):0.00}ms,max-actual/estimate:{m_maxRatio:0.00}x");
+            $"{Client.Category} gpu:{(1000.0 * m_gpuSeconds):0}ms,measured:{m_estimates},underestimated:{m_underestimates},geo-error:{Math.Exp(m_logError / Math.Max(1L, m_estimates)):0.00}x,most-under:{m_mostUnder:0.00}x,most-over:{m_mostOver:0.00}x,tiny:{m_tiny}/{(double.IsFinite(m_tinyFloor) ? (1000.0 * m_tinyFloor) : 0.0):0.0000}ms");
 
         public string SubmitLabelOf(object job) {
             if (Client.KindOf(job: job) is not { } kind) { return m_submitLabel; }

@@ -5,7 +5,6 @@ using Puck.Assets.Documents;
 using Puck.Maths;
 using Puck.Overlays;
 using Puck.SdfVm;
-using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 using Puck.World.Authoring;
 using Xunit;
@@ -187,8 +186,7 @@ public sealed class WorldValueDomainLawTests {
                 mirror: mirror,
                 program: definition.Cameras[0].Rig
             ).Resolve(
-                anchor: new SdfAnchor(Orientation: Quaternion.Identity, Position: Vector3.Zero),
-                clock: new SdfCameraClock(AuthoritativeTick: 0UL, PresentationSeconds: 0f)
+                anchor: new SdfAnchor(Orientation: Quaternion.Identity, Position: Vector3.Zero)
             ).FovRadians - LowFov) / (HighFov - LowFov))
         ),
         [WorldValueFields.FieldOfView] = new Case(
@@ -203,8 +201,7 @@ public sealed class WorldValueDomainLawTests {
                 mirror: mirror,
                 program: definition.Cameras[0].Rig
             ).Resolve(
-                anchor: new SdfAnchor(Orientation: Quaternion.Identity, Position: Vector3.Zero),
-                clock: new SdfCameraClock(AuthoritativeTick: 0UL, PresentationSeconds: 0f)
+                anchor: new SdfAnchor(Orientation: Quaternion.Identity, Position: Vector3.Zero)
             ).FovRadians
         ),
         // The first-person view's amount reaches the camera as the view transition's target, so the validator's

@@ -55,6 +55,11 @@
             "$ref": "./common.schema.json#/$defs/SdfShadeOverride",
             "description": "How Shade meets each material\u0027s own program: laid over it (the default, Wrap), or replacing it.",
             "default": null
+          },
+          "clock": {
+            "$ref": "./common.schema.json#/$defs/WorldCameraClock",
+            "description": "The clock the program moves on over time; absent, the world\u0027s (World).",
+            "default": null
           }
         },
         "required": [

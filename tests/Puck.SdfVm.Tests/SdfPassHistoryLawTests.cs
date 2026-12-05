@@ -182,10 +182,9 @@ public sealed class SdfPassHistoryLawTests : SdfWorldPassesTestBase {
         rig.Produce();
         Assert.True(condition: rig.Stood());
     }
-    // A background job whose submission fails throws on its frame alone: the residency gives back the tables whose
-    // background service failed and builds new ones, and its view renders and stands converged again.
+    // A failed background submission leaves the frame callable and the view able to render again.
     [Fact]
-    public void AFailedBackgroundSubmissionThrowsOnceAndTheResidencyRendersAgain() {
+    public void AFailedBackgroundSubmissionIsContainedAndTheViewRendersAgain() {
         using var rig = new TemporalRig(views: 1, cadence: true);
         var lamp = new Puck.SignedDistance.SdfLights();
 
@@ -197,14 +196,18 @@ public sealed class SdfPassHistoryLawTests : SdfWorldPassesTestBase {
         rig.SourceFrame = rig.SourceFrame with { Lights = lamp };
         rig.RefuseBackgroundSubmission();
 
-        var tables = rig.Selected.Tables;
-        var thrown = 0;
-
-        for (var frame = 0; ((frame < 256) && (thrown == 0)); frame++) {
-            try { rig.Produce(); } catch (InvalidOperationException) { thrown++; }
-        }
-        Assert.Equal(expected: 1, actual: thrown);
+        TestLiveness.Within(
+            frames: SdfTestSettling.StandFrames,
+            step: () => {
+                rig.Produce();
+                return rig.RefusedBackgroundSubmission;
+            },
+            building: () => rig.Selected.MeshIrradiance.HostWorking,
+            reason: () => "The lighting change never submitted its background work."
+        );
         rig.StandConverged();
-        Assert.NotSame(expected: tables, actual: rig.Selected.Tables);
+        rig.Selected.DebugMode = 1;
+        rig.Produce();
+        Assert.False(condition: rig.Stood());
     }
 }

@@ -5,8 +5,6 @@ namespace Puck.SdfVm;
 
 /// <summary>The presentation context and live transform range used to compose field geometry.</summary>
 /// <param name="Probe">An offline diagnostic emission; ordinary composition never probes a worst-case scene.</param>
-/// <param name="Time">The presentation clock (seconds), for time-based emission (a hover bob, an eased glow) —
-/// never simulation state; a static emitter ignores it.</param>
 /// <param name="RenderOrigin">The render-relative origin an emitter authoring render-relative geometry should
 /// subtract from world-space positions before emitting. <see cref="Vector3.Zero"/> today (every current host anchors
 /// render-relative space at its spawn cell) — reserved for a future emitter that needs it.</param>
@@ -28,7 +26,6 @@ namespace Puck.SdfVm;
 /// fraction itself.</param>
 public readonly record struct SdfEmitContext(
     bool Probe,
-    float Time,
     Vector3 RenderOrigin,
     Vector3 ParkPosition,
     int SlotBase,
@@ -96,8 +93,8 @@ public interface ISdfSceneEmitter {
     /// hidden, not as identity-posed geometry at the origin.
     /// </para></summary>
     /// <param name="slots">The shared dynamic-transform table.</param>
-    /// <param name="context">This call's context — supplies <see cref="SdfEmitContext.SlotBase"/>,
-    /// <see cref="SdfEmitContext.ParkPosition"/>, and <see cref="SdfEmitContext.Time"/>.</param>
+    /// <param name="context">This call's context — supplies <see cref="SdfEmitContext.SlotBase"/>
+    /// and <see cref="SdfEmitContext.ParkPosition"/>.</param>
     /// <param name="moved">The frame's moved set, which every repacked or vacated owner reports to.</param>
     void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) { }
 

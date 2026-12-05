@@ -50,9 +50,11 @@ function Resolve-PolicyPath {
 
 # Writes lists the files a command's output redirections open for writing, each @{ Value; Dynamic }. A command's
 # redirections arrive as an invocation of their own, named ':', so a policy reads them without reading every program.
+# Stdin is @{ Text } holding the heredoc bodies a POSIX command reads (filled in once the tokenizer reaches them), or $null.
 function New-PolicyInvocation {
-    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [string] $Opaque, [hashtable] $EnvDynamic = @{}, [object[]] $Writes = @())
+    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [string] $Opaque, [hashtable] $EnvDynamic = @{}, [object[]] $Writes = @(), [hashtable] $Stdin = $null)
     [pscustomobject]@{
+        Stdin   = $Stdin
         Argv    = $Argv
         Dynamic = $Dynamic
         Name    = Get-PolicyExecutable $Argv[0]
@@ -267,7 +269,7 @@ function Get-PolicyShellScript {
 
 # Unwraps one argument vector into the invocations it starts.
 function Resolve-PolicyInvocation {
-    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [int] $Depth, [hashtable] $EnvDynamic = @{})
+    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [int] $Depth, [hashtable] $EnvDynamic = @{}, [hashtable] $Stdin = $null)
     while ($Argv.Count -gt 0) {
         # A POSIX NAME=value prefix, wherever the dialect let it through.
         if (-not $Dynamic[0] -and $Argv[0] -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
@@ -308,7 +310,7 @@ function Resolve-PolicyInvocation {
             if ($Depth -lt $script:PolicyMaxDepth) { Get-PolicyInvocations $shell.Script $shell.Dialect $Cwd ($Depth + 1) }
             return
         }
-        New-PolicyInvocation $Argv $Dynamic $Env $Cwd $Text $Dialect $null $EnvDynamic
+        New-PolicyInvocation $Argv $Dynamic $Env $Cwd $Text $Dialect $null $EnvDynamic -Stdin $Stdin
         # find runs its -exec command; a lease runs the command after its own `--`.
         $forward = -1
         $stop = $Argv.Count
@@ -343,6 +345,8 @@ function Get-PolicyPosixInvocations {
     $redirectWrite = $false
     $writes = [Collections.Generic.List[object]]::new()
     $pending = [Collections.Generic.List[object]]::new()
+    # Where the bodies of the pending heredocs go: the last command that had one named.
+    $stdin = $null
     $commandStart = 0
     $i = 0
 
@@ -385,7 +389,8 @@ function Get-PolicyPosixInvocations {
             if ((Get-PolicyExecutable $argv[0]) -in @('cd', 'pushd') -and $argv.Count -ge 2) {
                 $Cwd = ($flags[1] -or $argv[1] -eq '-') ? $null : (Resolve-PolicyPath $argv[1] $Cwd)
             }
-            Resolve-PolicyInvocation $argv $flags $prefix $Cwd $source 'posix' $Depth $prefixDynamic
+            if ($pending.Count) { $stdin = @{ Text = '' } }
+            Resolve-PolicyInvocation $argv $flags $prefix $Cwd $source 'posix' $Depth $prefixDynamic $stdin
         }
     }
     $substitute = {
@@ -405,6 +410,7 @@ function Get-PolicyPosixInvocations {
                     $line = $Text.Substring($i + 1, $end - $i - 1).TrimEnd("`r")
                     $i = $end
                     if ($line.TrimStart("`t") -ceq $heredoc.Delimiter) { break }
+                    if ($null -ne $stdin) { $stdin.Text += $line + "`n" }
                     # An unquoted delimiter leaves the body open to command substitution.
                     if (-not $heredoc.Quoted) {
                         foreach ($m in [regex]::Matches($line, '\$\(|`')) {
@@ -420,6 +426,7 @@ function Get-PolicyPosixInvocations {
                 }
             }
             $pending.Clear()
+            $stdin = $null
             $commandStart = [Math]::Min($i + 1, $n)
             continue
         }

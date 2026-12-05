@@ -1,3 +1,4 @@
+using Puck.Hosting;
 using Puck.Maths;
 using System.Runtime.InteropServices;
 
@@ -16,8 +17,8 @@ namespace Puck.Cli;
 /// changes what the same sources build into.
 /// </para>
 /// <para>
-/// A change anywhere outside the closure, such as documentation, tests or a project the World does not reference,
-/// leaves the key unchanged. Two worktrees whose closures hold identical content produce the same key.
+/// A checkout build also keys on the source stamp the executable must report. A frozen source tree with no required
+/// stamp can share its build with another frozen tree with the same closure content.
 /// </para>
 /// </summary>
 public static class WorldArtifactKey {
@@ -30,8 +31,9 @@ public static class WorldArtifactKey {
     /// <param name="buildArguments">The build's command line, without its output directory.</param>
     /// <param name="key">The key: 32 lowercase hexadecimal digits, or empty on failure.</param>
     /// <param name="reason">Why no key could be computed, or empty on success.</param>
+    /// <param name="expected">The source stamp a checkout build must report, or <see langword="null"/> for a frozen tree.</param>
     /// <returns><see langword="true"/> when both git queries answered.</returns>
-    public static bool TryCompute(string repositoryRoot, IReadOnlyList<string> roots, IReadOnlyList<string> buildArguments, out string key, out string reason) {
+    public static bool TryCompute(string repositoryRoot, IReadOnlyList<string> roots, IReadOnlyList<string> buildArguments, out string key, out string reason, BuildStamp? expected = null) {
         key = string.Empty;
 
         if (!CheckoutContent.TryRead(
@@ -49,6 +51,10 @@ public static class WorldArtifactKey {
             hash.AppendFramed(text: text);
 
         Append(text: Schema);
+        if (expected is not null) {
+            Append(text: expected.Revision!);
+            Append(text: expected.Tree);
+        }
         Append(text: RuntimeInformation.RuntimeIdentifier);
         Append(text: $"CI={Environment.GetEnvironmentVariable(variable: "CI")}");
         Append(text: string.Join(

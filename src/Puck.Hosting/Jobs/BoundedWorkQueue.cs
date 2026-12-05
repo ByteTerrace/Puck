@@ -7,7 +7,9 @@ namespace Puck.Hosting.Jobs;
 /// without a thread of its own idling between bursts.
 /// <para>Each running item drains the queue before its pool item ends, so a burst costs at most
 /// <see cref="Concurrency"/> pool items however long it is. An item queued while every runner is busy is taken by one of
-/// them; one queued as the last runner leaves starts another.</para>
+/// them; one queued as the last runner leaves starts another. A runner that leaves gives back the free native pages its
+/// pool thread's heap holds (<see cref="MemoryAccount.ReturnThreadMemory"/>), since the items freed their workspace
+/// there.</para>
 /// <para>The run delegate handles its own failures: an exception it lets escape is reported by the host's pool as any
 /// unhandled pool exception is, which ends the process.</para>
 /// </summary>
@@ -103,5 +105,7 @@ public sealed class BoundedWorkQueue<T> {
         _ = Interlocked.Decrement(location: ref m_runners);
         // An item queued after the last dequeue and before the decrement found every runner busy.
         TryStartRunner();
+        // The items freed their native workspace into this pool thread's own heap, which only this thread can give back.
+        MemoryAccount.Shared.ReturnThreadMemory();
     }
 }

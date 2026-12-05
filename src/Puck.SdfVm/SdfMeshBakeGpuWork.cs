@@ -4,6 +4,7 @@ using Puck.Abstractions.Gpu;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Shaders;
+using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
@@ -48,7 +49,22 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
     private readonly SlotResources[] m_slots = new SlotResources[SdfGpuWork.SlotCount];
     private readonly byte[] m_block = new byte[SdfMeshBakeBlock.SizeBytes];
-    private readonly SdfGpuWorkRate m_rate = new(priorSecondsPerUnit: 4e-9 / SdfMeshPathBake.SampleSetupWork, rise: SdfGpuWorkRate.Fall);
+    // The jobs' rate: a fixed part a dispatch, a part a tap (a walk's own setup) and a part an instruction a tap walks under
+    // its lattice's instance mask (SdfMeshBakeBatch.CostFeatures), sized in instruction walks, a tap counting as the
+    // price's setup (BakePrice.Setup, the rate's exchange of a tap). The prior is the old price: no fixed part, a tap at
+    // SampleSetupWork instructions and an instruction at a quarter nanosecond.
+    private readonly SdfGpuWorkRate m_rate = new(mostExchange: MostSetupWork, priorSecondsPerFeature: [4e-9, (4e-9 / SdfMeshPathBake.SampleSetupWork)], priorSecondsPerJob: 0.0);
+    // The most instructions a tap's own setup may cost (BakePrice.Setup): a fit that finds instructions nearly free still
+    // sizes jobs by their taps.
+    private const double MostSetupWork = 4096.0;
+    // The jobs' rate is kept across runs as a warm prior (SdfMeshStore.KeepModel), in the set of the bake kernel's
+    // bytecode, since what a job costs is a function of the kernel it dispatches and the device; a machine's store serves
+    // its one device. Read once, on the store's writer, at the first take whose bake knows its kernel; written every
+    // KeptEvery measurements and when the client is disposed. A miss starts from the prior.
+    private static readonly UInt128 RateModelKey = System.IO.Hashing.XxHash128.HashToUInt128(source: "sdf.mesh-bake.rate"u8);
+    private const int KeptEvery = 64;
+    private int m_rateWarmed;
+    private int m_sinceKept;
     // The value, gradient and surface kernels' own rates, each over its rows' prior-priced work (KernelWork) and its span
     // of the jobs' timestamps: what the price (Price) learns each kernel's walks a row from.
     private readonly SdfGpuWorkRate[] m_kernelRates = [
@@ -142,6 +158,8 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         estimatedSeconds = 0.0;
         if (tables.BackgroundProgram is not { } field) { return false; }
 
+        WarmRate();
+
         var mostWork = allowance.UnitsWithin(most: long.MaxValue, rate: m_rate);
         var held = 0L;
         job = TryResume(field, mostWork, allowance.Queued, owed, ref held);
@@ -159,7 +177,17 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         }
         if (job is BakeWindow window) { m_bake.NoteWindow(samples: window.Batch.Samples); }
         estimatedSeconds = m_rate.SecondsOf(DispatchOf(job).GpuWork);
+        lock (m_taken) { m_taken[job] = new Taken(Field: field, PricedFromPrior: !m_rate.Measured); }
         return true;
+    }
+    // Each job taken and not yet answered or handed back: the program it samples and whether its estimate came from the
+    // rate's prior, no job of the kind having been measured yet, which its job line reports (SdfMeshBakeReport.Job).
+    private readonly Dictionary<object, Taken> m_taken = new(comparer: ReferenceEqualityComparer.Instance);
+    private readonly record struct Taken(SdfProgram Field, bool PricedFromPrior);
+
+    // The job's take, which leaves the jobs in hand.
+    private Taken? Forget(object job) {
+        lock (m_taken) { return (m_taken.Remove(key: job, value: out var taken) ? taken : null); }
     }
     /// <inheritdoc/>
     /// <remarks>Writes the slot's pass block and point table, binds them with the tables' current World set, and records
@@ -297,28 +325,62 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// bake's pool ahead of its stages; a batch whose samples could not be read goes back to its groups.</remarks>
     public void Complete(object job, SdfGpuWorkReadback readback) {
         if (readback.Measured && readback.GpuSeconds is { } seconds) {
-            m_rate.Observe(DispatchOf(job).GpuWork, seconds, readback.EstimatedSeconds);
+            var dispatch = DispatchOf(job);
+            var (taps, work) = dispatch.CostFeatures;
+
+            m_rate.Observe(features: [taps, work], seconds: seconds, units: dispatch.GpuWork);
+            KeepRate(now: false);
             m_bake.NoteGpu(seconds: seconds);
             NoteKernels(batch: DispatchOf(job), readback: readback);
         }
-        Readers.Enqueue(item: () => Read(job, readback));
+
+        var taken = Forget(job: job);
+
+        Readers.Enqueue(item: () => {
+            // The job's price and its timestamps as the service holds them (SdfGpuWorkReadback), off the recording thread,
+            // since the line walks the job's fields for their operations.
+            if (taken is { } note) {
+                SdfMeshBakeReport.Job(batch: DispatchOf(job), estimate: readback.EstimatedSeconds, gpu: (readback.Measured ? readback.GpuSeconds : null), pricedFromPrior: note.PricedFromPrior, program: note.Field, residencyId: m_bake.ResidencyId);
+            }
+            Read(job, readback);
+        });
     }
 
     /// <summary>Gets the price the next take charges each kind of sample (<see cref="SdfMeshPathBake.BakePrice"/>): the
     /// prior's walks a row times how much more or less a unit of each kernel's prior-priced work has measured than a
-    /// unit of the value kernel's, once both have been measured.</summary>
+    /// unit of the value kernel's, once both have been measured, and a walk's setup at what a tap costs in instructions
+    /// by the jobs' rate (<see cref="SdfGpuWorkRate.Exchange"/>).</summary>
     internal SdfMeshPathBake.BakePrice Price {
         get {
             var prior = SdfMeshPathBake.BakePrice.Prior;
             var value = m_kernelRates[0];
+            var setup = m_rate.Exchange(feature: 0);
 
-            if (!value.Measured) { return prior; }
+            if (!value.Measured) { return (prior with { Setup = setup }); }
             var unit = value.SecondsPerUnit;
 
             double Of(SdfGpuWorkRate rate, double walks) => (rate.Measured ? (walks * Math.Clamp(value: (rate.SecondsPerUnit / unit), min: LeastPriceRatio, max: MostPriceRatio)) : walks);
 
-            return new(Gradient: Of(rate: m_kernelRates[1], walks: prior.Gradient), Search: Of(rate: m_kernelRates[2], walks: prior.Search));
+            return new(Gradient: Of(rate: m_kernelRates[1], walks: prior.Gradient), Search: Of(rate: m_kernelRates[2], walks: prior.Search), Setup: setup);
         }
+    }
+
+    // Starts the jobs' rate from the model an earlier run kept, once a take finds the bake's kernel known.
+    private void WarmRate() {
+        if ((Volatile.Read(location: ref m_rateWarmed) != 0) || !(m_bake.Identity is { HasParts: true } identity) || (m_bake.Library.Disk is not { } disk)) { return; }
+        if (Interlocked.Exchange(location1: ref m_rateWarmed, value: 1) != 0) { return; }
+        disk.OnWriter(work: () => {
+            if (disk.ReadModel(identity: identity.BakeKernel, key: RateModelKey) is { } model) { _ = m_rate.TryWarm(source: model); }
+        });
+    }
+    // Keeps the jobs' rate every KeptEvery measurements, or now.
+    private void KeepRate(bool now) {
+        if (!now && ((Interlocked.Increment(location: ref m_sinceKept) % KeptEvery) != 0)) { return; }
+        if (!(m_bake.Identity is { HasParts: true } identity) || (m_bake.Library.Disk is not { } disk)) { return; }
+
+        var model = m_rate.Persist();
+
+        if (model.Length > 0) { disk.KeepModel(identity: identity.BakeKernel, key: RateModelKey, model: model); }
     }
 
     // Counts a measured job's parts (SdfMeshBakeReport.Kernel): each kernel's rows and their prior-priced work, a walk
@@ -495,6 +557,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     }
     /// <inheritdoc/>
     public void Abandon(object job) {
+        _ = Forget(job: job);
         var batch = DispatchOf(job);
         AbandonCapture(batch: batch);
         if (job is BakeWindow window) { window.Owner.Return(m_bake, window); }
@@ -528,6 +591,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
+        KeepRate(now: true);
         m_owedSampling?.Dispose(m_bake);
         m_backgroundSampling?.Dispose(m_bake);
         foreach (var slot in m_slots) { slot.Block.Dispose(); }

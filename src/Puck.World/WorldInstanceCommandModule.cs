@@ -1,5 +1,6 @@
 using System.Globalization;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Client;
 using Puck.World.Server;
 using static Puck.World.WorldCommandDefinition;
@@ -298,8 +299,10 @@ internal sealed class WorldInstanceCommandModule(WorldInstanceHost instances, Cl
                     return CommandResult.Error(output: $"[world.view {seat}: seat {seat} has no authority claim — this world declares fewer local seats]");
                 }
 
-                // The clock the seat's world presents by: its step and the spread of its snapshots' arrivals. The
-                // arrivals are wall time, a diagnostic for the operator alone, like host.frames.
+                // The clock the seat's world presents by: the interval its interpolation spans (the engine time between
+                // the latest image that advanced the tick and the one before it, a sampled stream's whole cadence), the
+                // width of one of its ticks, and the spread of its snapshots' arrivals. The arrivals are wall time, a
+                // diagnostic for the operator alone, like host.frames.
                 Span<double> intervals = stackalloc double[63];
                 var count = ((context.Principal.Kind == PrincipalKind.Console)
                     ? seatLocation.Endpoint.Mirror.SnapshotArrivalIntervals(milliseconds: intervals)
@@ -325,9 +328,11 @@ internal sealed class WorldInstanceCommandModule(WorldInstanceHost instances, Cl
                         spread += ((interval - mean) * (interval - mean));
                     }
 
+                    var mirror = seatLocation.Endpoint.Mirror;
+
                     clock = string.Create(
                         provider: CultureInfo.InvariantCulture,
-                        handler: $" clock: step {(seatLocation.Endpoint.Mirror.StepSeconds * 1000f):0.0} ms, {count} arrivals {mean:0.0} ms apart (min {low:0.0} max {high:0.0} sd {Math.Sqrt(d: (spread / count)):0.0}), alpha {seatLocation.Endpoint.InterpolationAlpha:0.00}"
+                        handler: $" clock: interval {(mirror.StepSeconds * 1000f):0.0} ms, tick {(FixedTickConversion.ToSeconds(ticks: mirror.TickWidthTicks) * 1000d):0.0} ms, {count} arrivals {mean:0.0} ms apart (min {low:0.0} max {high:0.0} sd {Math.Sqrt(d: (spread / count)):0.0}), alpha {seatLocation.Endpoint.InterpolationAlpha:0.00}"
                     );
                 }
 

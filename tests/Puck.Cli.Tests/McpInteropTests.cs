@@ -494,7 +494,7 @@ public sealed class McpInteropTests {
                 return result.GetProperty(propertyName: "output").GetString()!;
             }
 
-            foreach (var refused in new Dictionary<string, object?>[] { new() { ["document"] = "src" }, new() { ["checkout"] = directory.RootPath } }) {
+            foreach (var refused in new Dictionary<string, object?>[] { new() { ["document"] = "worlds/no-such-world.puck" }, new() { ["checkout"] = directory.RootPath } }) {
                 var refusal = await CallAsync(arguments: refused, tool: "puck_world_start");
 
                 Assert.Equal(expected: "refused", actual: refusal.GetProperty(propertyName: "status").GetString());
@@ -613,14 +613,21 @@ public sealed class McpInteropTests {
         }
 
         """);
-    // Starts a headless World from its own build output beside this suite's, publishing its control endpoint in the
-    // directory. The task completes when the World announces it, and faults if its standard error closes first.
+    // Starts a headless World from a private copy so the operator can publish a current build while this World runs.
     private static Process LaunchWorld(out Task announced, TemporaryDirectory directory, string source, string stateName) {
         var output = new DirectoryInfo(path: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var build = directory.PathOf(name: "world-bin");
+
+        if (!Directory.Exists(path: build)) {
+            CopyTree(
+                source: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: $"src/Puck.World/bin/{output.Parent!.Name}/{output.Name}"),
+                target: build
+            );
+        }
         var world = new ProcessStartInfo(fileName: "dotnet") { CreateNoWindow = true, RedirectStandardError = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), UseShellExecute = false, WorkingDirectory = directory.RootPath };
 
         foreach (var argument in new[] {
-            Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: $"src/Puck.World/bin/{output.Parent!.Name}/{output.Name}/Puck.World.dll"),
+            Path.Combine(path1: build, path2: "Puck.World.dll"),
             "--world", source,
             "--headless", "true",
             "--devices", "none",
@@ -701,10 +708,13 @@ public sealed class McpInteropTests {
                 errors: errors,
                 process: process
             );
-        } catch {
+        } catch (Exception error) {
             process.Kill(entireProcessTree: true);
+            // The adapter's standard error says where its start stood, which the client's timeout alone does not.
+            var stderr = await errors.ConfigureAwait(continueOnCapturedContext: false);
+
             process.Dispose();
-            throw;
+            throw new InvalidOperationException(message: $"The adapter did not connect; the end of its standard error:{Environment.NewLine}{stderr[Math.Max(val1: 0, val2: (stderr.Length - 4000))..]}", innerException: error);
         }
     }
 

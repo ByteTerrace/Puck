@@ -22,10 +22,16 @@ function moonEntry(document, destination = "moon") = portalEntry(
   fallback: "#CFC8BC"
 )
 
+// How tall a moon door's glass stands on the display, in pixels, before it shows the moon itself: smaller, it shows the
+// moon's far product (moon.puck's `render.farProduct`), the ground the planet's sky shows, and holds no residency of the
+// moon. A traveller sees the moon whole from about a dozen metres off at 2560x1440, nearer at smaller sizes, and a door
+// seen across the lawn costs the moon's product alone.
+let moonDoorFarBelow = 320
+
 // A door onto the moon: a standing gilt frame with its foot at `x`, `z`, its glass facing as `yaw` turns it, wired to
 // `entry` for good and lettered with its title. `id` names the door, and its face is the counterpart the moon's frame
-// sets a traveller back out of.
-function moonDoor(entry, x, z, yaw, id = "moon-door") = portalOf(
+// sets a traveller back out of. Its glass shows the moon's far product while it stands under `farBelow` pixels tall.
+function moonDoor(entry, x, z, yaw, id = "moon-door", farBelow = moonDoorFarBelow) = portalOf(
   id: id,
   x: x,
   z: z,
@@ -36,5 +42,6 @@ function moonDoor(entry, x, z, yaw, id = "moon-door") = portalOf(
     specular: portalGiltRow.specular,
     post: 0.12
   ),
-  to: entry
+  to: entry,
+  farBelow: farBelow
 )

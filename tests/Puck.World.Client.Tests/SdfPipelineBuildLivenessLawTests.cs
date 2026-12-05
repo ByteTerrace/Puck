@@ -130,14 +130,13 @@ public sealed class SdfPipelineBuildLivenessLawTests {
         );
 
         gate.Set();
-        TestLiveness.Until(
+        node.Until(
             reason: () => node.NotReadyReason,
             step: () => {
                 Pump();
 
                 return node.IsReady;
-            },
-            wait: node.WaitPipelineBuilds
+            }
         );
         Assert.True(condition: node.Produce(context: in context));
     }
@@ -187,14 +186,13 @@ public sealed class SdfPipelineBuildLivenessLawTests {
         );
         Assert.False(condition: node.IsReady);
 
-        TestLiveness.Until(
+        node.Until(
             reason: () => node.NotReadyReason,
             step: () => {
                 _ = node.Produce(context: in context);
 
                 return node.IsReady;
-            },
-            wait: node.WaitPipelineBuilds
+            }
         );
     }
     [Fact]

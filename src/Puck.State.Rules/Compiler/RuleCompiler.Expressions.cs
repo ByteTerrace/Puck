@@ -75,20 +75,44 @@ public static partial class RuleCompiler {
     public static long? FoldKindFree(ExpressionProgram expression) {
         ArgumentNullException.ThrowIfNull(argument: expression);
 
-        return (((expression.Subprograms.Count == 0) &&
-            expression.Instructions.All(predicate: static instruction => (instruction?.Payload is null or InstructionPayload.Constant { Value.Scale: 0 })) &&
-            (Whole(kind: CellKind.Int) is { } whole) && (Whole(kind: CellKind.Fixed) == whole)) ? whole : null);
+        return ((expression.Instructions.All(predicate: static instruction => ((instruction?.Payload is not InstructionPayload.Constant constant) || (constant.Value.Scale == 0))) &&
+            TryFoldConstant(expression: expression, kind: CellKind.Int, raw: out var whole, refusal: out _) &&
+            TryFoldConstant(expression: expression, kind: CellKind.Fixed, raw: out var fixedRaw, refusal: out _) &&
+            ((fixedRaw & 0xFFFFL) == 0L) && ((fixedRaw >> 16) == whole))
+            ? whole
+            : null);
+    }
+    /// <summary>Returns the raw value a program of literals has where a place of <paramref name="kind"/> reads it:
+    /// this compiler's own constant folder, which runs the rule evaluator's arithmetic (ExpressionArithmetic) in that
+    /// kind. It is the one arithmetic of a <c>.puck</c> document: a compile-time value landing in an Int or a Fixed
+    /// place folds here, so an expression has one value whether it is written in place or read through a
+    /// <c>let</c>.</summary>
+    /// <param name="expression">The program; it reads nothing and calls no subprogram.</param>
+    /// <param name="kind">The kind of the place the value lands in, Int or Fixed.</param>
+    /// <param name="raw">The value in the kind's raw encoding (an Int, or Q48.16 bits), or zero on refusal.</param>
+    /// <param name="refusal">Why the program has no value in the kind, or empty.</param>
+    /// <returns><see langword="true"/> when the program folds to one value of the kind.</returns>
+    public static bool TryFoldConstant(ExpressionProgram expression, CellKind kind, out long raw, out string refusal) {
+        ArgumentNullException.ThrowIfNull(argument: expression);
+        raw = 0L;
+        if ((expression.Subprograms.Count != 0) || !expression.Instructions.All(predicate: static instruction => (instruction?.Payload is null or InstructionPayload.Constant))) {
+            refusal = "it reads a value only a running rule knows";
+            return false;
+        }
+        try {
+            var context = new RuleCompileContext(catalog: KindFreeCatalog, generators: null, patterns: null, section: null, simulationRateHz: 1, tables: null, vocabulary: RuleVocabulary.Core);
 
-        long? Whole(CellKind kind) {
-            try {
-                var context = new RuleCompileContext(catalog: KindFreeCatalog, generators: null, patterns: null, section: null, simulationRateHz: 1, tables: null, vocabulary: RuleVocabulary.Core);
-
-                return ((CompileExpression(context: context, expression: expression, kind: kind, result: out var result, resultKind: kind, ruleName: "fold", verb: "fold") is [{ Operation: ExpressionOp.Constant } constant])
-                    ? ((result != CellKind.Fixed) ? constant.Constant : (((constant.Constant & 0xFFFFL) == 0L) ? (constant.Constant >> 16) : null))
-                    : null);
-            } catch (RuleException) {
-                return null;
+            if (CompileExpression(context: context, expression: expression, kind: kind, result: out var result, resultKind: kind, ruleName: "fold", verb: "fold") is [{ Operation: ExpressionOp.Constant } constant]) {
+                raw = (((result == CellKind.Int) && (kind == CellKind.Fixed)) ? (constant.Constant << 16) : constant.Constant);
+                refusal = string.Empty;
+                return true;
             }
+            // The folder leaves a step that refuses (a zero divisor, a result outside the kind's range) in the program.
+            refusal = $"a step of it has no {StateSpelling.Kind(kind: kind)} value: it divides by zero, leaves the {StateSpelling.Kind(kind: kind)} range or is undefined there";
+            return false;
+        } catch (RuleException exception) {
+            refusal = exception.Detail;
+            return false;
         }
     }
     private static readonly StateCatalog KindFreeCatalog = StateCatalog.Compile(section: null);

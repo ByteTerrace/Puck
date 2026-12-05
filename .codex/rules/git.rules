@@ -4,8 +4,8 @@
 # bare `git stash` while `git stash list` stays allowed, `git config <key> <value>`, a fetch refspec with a
 # destination, an attached `-C<path>`) is left to the hook. A Codex lane runs headless, so a `prompt` decision
 # reaches its automatic reviewer, never the owner: what only a lane's own worktree holds goes to that reviewer, and
-# what every lane shares is forbidden, because an approved mistake there destroys another lane's work. A lane never
-# pushes; its work lands through the lead.
+# what every lane shares is forbidden, because an approved mistake there destroys another lane's work. A lane pushes
+# its own branch, fast-forward; main and the integration branch (lead/*, which the hook refuses) are not its to push.
 
 prefix_rule(
     pattern = ["git", ["-C", "--git-dir", "--work-tree", "-c", "--namespace", "--config-env"]],
@@ -19,20 +19,29 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["git", "push"],
+    pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all", "--branches", "--delete", "-d", "--prune"]],
     decision = "forbidden",
-    justification = "A Codex lane never pushes: leave the work for the lead, who lands and pushes it.",
+    justification = "A lane pushes only its own branch, fast-forward: force, delete, mirror and every-branch pushes are the lead's or the owner's.",
     match = [
-        "git push origin HEAD:refs/heads/lead/catch-up",
+        "git push --force origin topic",
+        "git push --delete origin topic",
+    ],
+)
+
+prefix_rule(
+    pattern = ["git", "push", "origin", ["main", "HEAD:main", "HEAD:refs/heads/main", "refs/heads/main"]],
+    decision = "forbidden",
+    justification = "A lane never pushes main: main is the owner's, or the lead's under its standing exception.",
+    match = [
         "git push origin main",
-        "git push --force origin main",
+        "git push origin HEAD:main",
     ],
 )
 
 prefix_rule(
     pattern = ["git", ["--no-pager", "-p", "--paginate", "-P", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects"], "push"],
     decision = "forbidden",
-    justification = "A Codex lane never pushes: leave the work for the lead, who lands and pushes it.",
+    justification = "A lane pushes its own branch with a plain `git push`, which git-safety can resolve.",
     match = [
         "git --no-pager push --dry-run origin HEAD:main",
     ],
@@ -151,13 +160,13 @@ prefix_rule(
 prefix_rule(
     pattern = ["gh", "pr", ["merge", "create"]],
     decision = "forbidden",
-    justification = "A lane never pushes or merges on the remote: leave the work for the lead.",
+    justification = "A lane never merges or writes on the remote through gh: leave that to the lead.",
 )
 
 prefix_rule(
     pattern = ["gh", "repo", ["sync", "delete", "rename", "archive"]],
     decision = "forbidden",
-    justification = "A lane never pushes or merges on the remote: leave the work for the lead.",
+    justification = "A lane never merges or writes on the remote through gh: leave that to the lead.",
 )
 
 prefix_rule(
