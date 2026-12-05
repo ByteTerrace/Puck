@@ -1,8 +1,8 @@
 // The deduction table's scenarios (deduction.puck, ../games/deduction.puck), each booted as a small world of its own
 // with four seats: `puck test worlds/debug/deduction-tests.puck --reproduce`. A game starts at boot (`deduction.phase`
-// 1), and the scenario's seeded draw makes seats 1 and 3 the moles every run, seats 2 and 4 the crew. The draw's stream
-// is the private site's installation ordinal among the composition's private draws, so a composition that installs
-// another private draw before these two moves the seats, and these scenarios follow it.
+// 1), and the scenario's seeded draw makes seats 1 and 3 the moles every run, seats 2 and 4 the crew. Each draw row's
+// seed comes from the draw seed ladder (the world seed, the instance and the row's own name), so composing other
+// draws beside these moves no seat; deduction-disclosure.puck draws the same moles.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
