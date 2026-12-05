@@ -38,11 +38,11 @@ and [what this map did not verify](#what-this-map-did-not-verify) lists those.
 Six actions come out of the overlaps below. The rest are already answered in
 one place, or only look alike. The actions, in the recommended order:
 
-1. **Price the bake's GPU work by what the bounds counted.** The bake's price
-   for a lattice counts every instruction of its group, while the bounds stage
-   has already walked the same field over the same lattice and counted what
-   the walk visits. It reports that count and nothing reads it. Bake estimates
-   are off by up to 5,600× on the cold bake
+1. **Price the bake's GPU work by what each instruction costs, and read the
+   estimate error as a distribution.** The bake's price counts a group's
+   instructions as equal, while one noise instruction loops over octaves and
+   27 or 125 cells. The 5,600× figure is one worst job, and the code rules out
+   the static count as its cause
    ([details](#the-bakes-price-and-what-the-gpu-measures)). This goes into the
    cold-bake leap's admission step.
 2. **Read the field through projections, and stop packing CPU-only programs
@@ -500,31 +500,46 @@ digging moves the bed is construction's question of what an edit reaches.
 
 #### The bake's price and what the GPU measures
 
-**Verdict: disagree.** The take prices a lattice per sample as
-`SampleSetupWork` plus the group's instruction count
-(`SdfMeshPathBake.BakePrice.Of`, with `SdfMeshBakeGroup.FieldInstructions`).
-That count is the whole slot's instructions, the same for every lattice of the
-group wherever it lies. Before the take, the bounds stage walks the
-same field over the same lattice with the group's CPU field and counts the
-instructions the walk visits (`Classify`, summed into `BoundInstructions`).
-Nothing but a report reads that count. The measured cost comes from timestamps
-(`SdfGpuWorkRate`). The cold bake's reading has bake estimates off by up to
-5,600× ([the wave](wave.md#items), the cold-bake leap's row). That the static
-count causes the error is an inference.
+**Verdict: disagree, but not as first inferred.** The take prices a lattice
+per sample as `SampleSetupWork` plus the group's instruction count
+(`SdfMeshPathBake.BakePrice.Of`, with `SdfMeshBakeGroup.FieldInstructions`),
+and a mean-following rate (`SdfGpuWorkRate`) turns those units into seconds
+from the jobs' timestamps. Reading the code settles what the 5,600× is and is
+not:
 
-- **Home:** `TakeLimit.PerSample` reads the bounds' count per sample where the
-  bounds ran, and the static count stays only as the prior for a lattice they
-  did not walk.
-- **Deleted:** the static count as the price of a bounded lattice.
+- **It is one job.** The figure is `max-actual/estimate` in
+  `SdfGpuWork.ClientUnits.DescribeEstimateError`: the largest ratio of measured
+  to estimated seconds over every measured job of the bake, the first jobs
+  included, which are estimated from the rate's prior before any timestamp has
+  taught it. It says nothing about the typical job.
+- **It is an underestimate, which the static count cannot cause.** The GPU walk
+  never runs more instructions than the count: `mapCore` (`sdf-map.hlsli`)
+  walks the world segments and only the lattice's visible instances, skips
+  whole unions by their bounding spheres, and collapses rigid chains into
+  leaves, so the count can only overprice a sample.
+- **What can underprice a job is unequal instructions.** Every instruction is
+  one unit, while a noise instruction loops over its octaves and over 27 or 125
+  cells (`sdf-noise.hlsli`), and the relief rows loop too. Ground is mostly
+  such instructions. The bounds' count (`Classify`, `BoundInstructions`) counts
+  CPU interval-walk instructions over blocks, a different unit that weighs them
+  equally as well, so pricing by it would not fix this.
+- **The cause is generic, not the bake's.** The probe estimates (235×) and the
+  upload estimates (154×) have no instruction count and show the same kind of
+  error.
 
-The bounds' own decision to stop walking (`pricedOut`) prices a sample by the
-same static formula, so it agrees with the take today and moves with it.
+- **Home:** each instruction kind carries a cost weight beside its opcode, the
+  one table the price, the bounds' `pricedOut` judgement and any other pricing
+  read, learned from the kernels' timestamps as `BakePrice` already learns
+  kernel ratios. `DescribeEstimateError` reports the error's percentiles and
+  excludes or labels jobs estimated from the prior, so a figure describes the
+  rate and not its first job.
+- **Measurement:** a per-job log of estimate, measured seconds, whether the rate
+  had been measured, and the job's lattices' opcode mix, over one cold bake;
+  it names the worst jobs' cause before the weights are built.
 
 **The memory door and the GPU budget: looks alike.** One admits a lattice into
 host memory, and the other admits a job into the frame's GPU time. The owner's
 rule keeps them apart.
-
-The probe estimates (235×) and the upload estimates (154×) were not examined.
 
 ### Whether something is settled or current
 
@@ -712,9 +727,10 @@ this map.
 
 Each item is a request to the lead.
 
-- **That the static count causes the 5,600× bake error.** Log each lattice's
-  bounds count, static price and measured GPU seconds over a cold bake of the
-  debug world.
+- **Which jobs make the 5,600× bake error.** Log each job's estimate, measured
+  seconds, whether its rate had been measured, and its lattices' opcode mix over
+  a cold bake of the debug world (the code rules out the static count; see
+  [the bake's price](#the-bakes-price-and-what-the-gpu-measures)).
 - **Which owners hold the cold bake's `SdfInstruction[]` and `RigidLeafPlan[]`.**
   Read `host.memory owners` at the peak of a cold bake on the Steam Machine.
   It decides item 2.
