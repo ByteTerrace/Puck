@@ -7,7 +7,7 @@ namespace Puck.Maths;
 /// <summary>
 /// Provides factory methods and derivative lifts for the <see cref="FixedDual{TValue}"/> struct.
 /// </summary>
-public static class FixedDual {
+public static partial class FixedDual {
 
     /// <summary>Creates a constant (zero dual part).</summary>
     /// <typeparam name="TValue">The carrier type providing the required arithmetic operators and identities.</typeparam>

@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Puck.Maths;
 
 /// <summary>
@@ -14,6 +16,35 @@ namespace Puck.Maths;
 /// HLSL mixes share one source.
 /// </remarks>
 public static class Pcg3dLatticeNoise {
+    // Each axis contributes at most (15/8) × 2, from the quintic fade and the span of the signed corners.
+    // Their Euclidean norm is (15/4) × √3. This float rounds above the exact value.
+    /// <summary>Gets an upper bound on the Euclidean gradient of one octave of signed value noise.</summary>
+    public const float ValueNoise3GradientBound = 6.49519053f;
+
+    /// <summary>Encloses an upper bound on the gradient magnitude of the unnormalized fBm sum.</summary>
+    /// <param name="octaves">The number of octaves.</param>
+    /// <param name="gain">The per-octave amplitude factor.</param>
+    /// <param name="lacunarity">The per-octave frequency factor.</param>
+    /// <returns>The enclosure of the sum of the octave gradient bounds.</returns>
+    public static FixedInterval Fbm3GradientBound(int octaves, FixedInterval gain, FixedInterval lacunarity) =>
+        OctaveWeightSum(octaves, FixedInterval.Abs(gain * lacunarity)) * FixedInterval.Enclosing(ValueNoise3GradientBound);
+
+    /// <summary>Sums the weights of an octave series whose first term is one.</summary>
+    /// <typeparam name="T">The arithmetic carrier of the weights.</typeparam>
+    /// <param name="octaves">The number of terms.</param>
+    /// <param name="gain">The ratio from one term to the next.</param>
+    /// <returns>The sum of the octave weights.</returns>
+    public static T OctaveWeightSum<T>(int octaves, T gain)
+        where T : IAdditionOperators<T, T, T>, IMultiplyOperators<T, T, T>, IAdditiveIdentity<T, T>, IMultiplicativeIdentity<T, T> {
+        var octaveWeight = T.MultiplicativeIdentity;
+        var sum = T.AdditiveIdentity;
+        for (var octave = 0; octave < octaves; octave++) {
+            sum += octaveWeight;
+            octaveWeight *= gain;
+        }
+        return sum;
+    }
+
     /// <summary>Knuth's LCG multiplier, the mixing core of PCG3D (<c>SDF_PCG_MULTIPLIER</c>).</summary>
     public const uint PcgMultiplier = 1664525U;
     /// <summary>Knuth's LCG increment (<c>SDF_PCG_INCREMENT</c>).</summary>

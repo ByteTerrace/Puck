@@ -114,7 +114,7 @@ internal static class SdfMeshBakeReport {
     public sealed class Accounts {
         private readonly long[][] m_surfaceWork = [new long[4], new long[4], new long[4]];
         private readonly long[] m_surfaceBoxes = new long[Enum.GetValues<SdfBakeBoxSign>().Length];
-        private long m_heightBracketed;
+        private long m_heightFunctions;
 
         // Crossings and contour wall time are apportioned by the rows and quads they produced. Work with no output
         // belongs to "other". Triangle counts are tallied on the landed mesh.
@@ -131,16 +131,16 @@ internal static class SdfMeshBakeReport {
             _ = Interlocked.Add(location1: ref values[^1], value: (total - assigned));
         }
 
-        internal void SurfaceBox(SdfBakeBoxSign sign, bool heightBracketed) {
+        internal void SurfaceBox(SdfBakeBoxSign sign, bool heightFunction) {
             _ = Interlocked.Increment(location: ref m_surfaceBoxes[(int)sign]);
-            if (heightBracketed) { _ = Interlocked.Increment(location: ref m_heightBracketed); }
+            if (heightFunction) { _ = Interlocked.Increment(location: ref m_heightFunctions); }
         }
 
         internal string SurfaceFields() {
             string ClassOf(int at) => string.Create(CultureInfo.InvariantCulture,
                 $"{m_surfaceWork[2][at]},{(1e3 * m_surfaceWork[0][at] / Stopwatch.Frequency):0.0000},{(1e3 * m_surfaceWork[1][at] / Stopwatch.Frequency):0.0000}");
 
-            return $"outer-ground={ClassOf(0)} hollow={ClassOf(1)} cut-faces={ClassOf(2)} other={ClassOf(3)} boxes-unknown={m_surfaceBoxes[(int)SdfBakeBoxSign.Unknown]} boxes-undecided={m_surfaceBoxes[(int)SdfBakeBoxSign.MixedOrUndecided]} boxes-empty={m_surfaceBoxes[(int)SdfBakeBoxSign.Empty]} boxes-solid={m_surfaceBoxes[(int)SdfBakeBoxSign.Solid]} boxes-solid-with-caps={m_surfaceBoxes[(int)SdfBakeBoxSign.SolidWithCaps]} height-bracketed-estimate={m_heightBracketed}";
+            return $"outer-ground={ClassOf(0)} hollow={ClassOf(1)} cut-faces={ClassOf(2)} other={ClassOf(3)} boxes-unknown={m_surfaceBoxes[(int)SdfBakeBoxSign.Unknown]} boxes-undecided={m_surfaceBoxes[(int)SdfBakeBoxSign.MixedOrUndecided]} boxes-empty={m_surfaceBoxes[(int)SdfBakeBoxSign.Empty]} boxes-solid={m_surfaceBoxes[(int)SdfBakeBoxSign.Solid]} boxes-solid-with-caps={m_surfaceBoxes[(int)SdfBakeBoxSign.SolidWithCaps]} height-functions={m_heightFunctions}";
         }
         /// <summary>The samples answered by the lattices of each <see cref="Kind"/>, indexed by it.</summary>
         public readonly long[] KindSamples = new long[Enum.GetValues<Kind>().Length];
@@ -325,7 +325,7 @@ internal static class SdfMeshBakeReport {
             Array.Clear(array: StageTicks);
             foreach (var column in m_surfaceWork) { Array.Clear(column); }
             Array.Clear(m_surfaceBoxes);
-            m_heightBracketed = 0;
+            m_heightFunctions = 0;
             Array.Clear(array: m_stageCpuTicks);
             Array.Clear(array: m_stageCpuUnavailable);
             Array.Clear(array: m_stageAllocated);

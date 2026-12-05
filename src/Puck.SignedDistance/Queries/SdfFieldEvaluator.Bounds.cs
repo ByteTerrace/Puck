@@ -115,12 +115,10 @@ public sealed partial class SdfFieldEvaluator {
     /// that scope, before the positive step scale applied at the pop.</remarks>
     public bool TryBoundsBeforeClosingBox(FixedPosition lower, FixedPosition upper, out FixedInterval distance) {
         distance = FixedInterval.Entire;
-        if ((m_instructions.Length < 2) || (m_instructions[^1].Op != SdfOp.PopField)) { return false; }
-        ref readonly var cap = ref m_instructions[^2];
-        if ((cap.Op != SdfOp.ShapeBlend) || (cap.Shape != (uint)SdfShapeType.Box) || (cap.Blend != (uint)SdfBlendOp.Intersection)) { return false; }
+        if (BeforeClosingBox() is not { } end) { return false; }
 
         return TryDistanceBounds(lower: lower, upper: upper, reading: SdfBoundsReading.Interval,
-            distance: out distance, instructionsWalked: out _, rotationsExpanded: out _, end: (m_instructions.Length - 2));
+            distance: out distance, instructionsWalked: out _, rotationsExpanded: out _, end: end);
     }
 
     private bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading, out FixedInterval distance, out int instructionsWalked, out int rotationsExpanded, int? end = null) {
@@ -283,7 +281,7 @@ public sealed partial class SdfFieldEvaluator {
     // the same point values, so each step meets the two (Meet) and both readings walk on from the tighter. A step the
     // affine reading has no rule for lifts its interval as fresh noise, and the culls and skips stay the interval's, read
     // from the met interval. The primer's walk and a regional walk read intervals alone.
-    private FixedInterval WalkBounds(int first, int end, IntervalVector3 world, in BoxQuery query, ReadOnlySpan<FixedQ4816> reaches, ref BoxPrimer primer, bool cull, ref int walked, ref int rotationsExpanded, ReadOnlySpan<int> tape = default, List<(int First, int End)>? record = null, bool nested = false, bool affine = false) {
+    private FixedInterval WalkBounds(int first, int end, IntervalVector3 world, in BoxQuery query, ReadOnlySpan<FixedQ4816> reaches, ref BoxPrimer primer, bool cull, ref int walked, ref int rotationsExpanded, ReadOnlySpan<int> tape = default, List<(int First, int End)>? record = null, bool nested = false, bool affine = false, DirectionalBounds? directional = null) {
         var visited = 0;
         var expanded = 0;
         var cullBounds = m_cullBounds;
@@ -408,6 +406,7 @@ public sealed partial class SdfFieldEvaluator {
                 case SdfIntervalAction.ResetPoint: {
                         local = world;
                         affineLocal = affineWorld;
+                        directional?.Reset();
                         distanceScale = Point(value: FixedQ4816.One);
                         laneErodeSkip = false;
                         laneErodeMaySkip = false;
@@ -436,7 +435,7 @@ public sealed partial class SdfFieldEvaluator {
                             record?.Add(item: (live, index));
                             live = skipped;
                             index = (skipped - 1);
-                        } else if (!frames.IsEmpty) {
+                        } else if (!frames.IsEmpty && (directional is null)) {
                             var restored = new BoxPoint(Affine: affineLocal, Box: local);
 
                             root.Reset(frame: frames[index], index: ref index, point: ref restored, scale: ref distanceScale);
@@ -466,6 +465,7 @@ public sealed partial class SdfFieldEvaluator {
                         // The point walk takes the identity, either sign of it, as the point itself; a quaternion off the grid
                         // is no identity, whatever raws it rounds to.
                         if (affine && !(instruction.ExactData0 && IsIdentityRotation(instruction: in instruction))) { affineLocal = Meet(box: ref local, point: RotateAffine(instruction: in instruction, p: affineLocal, rotation: in m_rotationBounds[m_rotationSlots[index]])); }
+                        directional?.Rotate(in m_rotationBounds[m_rotationSlots[index]]);
                         break;
                     }
                 case SdfIntervalAction.Scale: {
@@ -475,6 +475,7 @@ public sealed partial class SdfFieldEvaluator {
                         }
 
                         var scale = instruction.BoundsVector;
+                        directional?.Scale(scale);
 
                         local = new(
                             X: (local.X / scale.X),
@@ -486,16 +487,19 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfIntervalAction.Fold: {
+                        directional?.UnknownPoint();
                         local = FoldBounds(instruction: in instruction, local: local);
                         if (affine) { affineLocal = Meet(box: ref local, point: AffineMapPoint(instruction: in instruction, p: affineLocal)); }
                         break;
                     }
                 case SdfIntervalAction.Warp: {
+                        directional?.UnknownPoint();
                         local = WarpBounds(distanceScale: ref distanceScale, instruction: in instruction, local: local);
                         if (affine) { affineLocal = Lift(box: local); }
                         break;
                     }
                 case SdfIntervalAction.RenderWarp: {
+                        directional?.UnknownPoint();
                         local = RenderWarpBounds(distanceScale: ref distanceScale, instruction: in instruction, local: local);
                         if (affine) { affineLocal = Lift(box: local); }
                         break;
@@ -506,6 +510,7 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfIntervalAction.EditField: {
+                        directional?.Edit(in instruction, result);
                         var edited = EditFieldBounds(instruction: in instruction, local: local, result: result);
 
                         if (affine) {
@@ -518,13 +523,16 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfIntervalAction.RenderEditField: {
+                        directional?.UnknownField();
                         result = RenderEditFieldBounds(instruction: in instruction, result: result);
                         if (affine) { affineResult = FixedAffineForm.FromInterval(interval: result); }
                         inert = false;
                         break;
                     }
                 case SdfIntervalAction.WeightedRelief: {
-                        result = NoiseDisplaceBounds(instruction: in instruction, local: local, result: result, weight: ((instruction.ReliefMasks is { } masks) ? MaskProductBounds(masks: masks, q: local) : null));
+                        var weight = ((instruction.ReliefMasks is { } masks) ? MaskProductBounds(masks: masks, q: local) : (FixedInterval?)null);
+                        directional?.Noise(in instruction, weight);
+                        result = NoiseDisplaceBounds(instruction: in instruction, local: local, result: result, weight: weight);
                         if (affine) { affineResult = FixedAffineForm.FromInterval(interval: result); }
                         inert = false;
                         break;
@@ -534,6 +542,7 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfIntervalAction.PushField: {
+                        directional?.Push(scopeDepth);
                         // A scope's accumulator is its own: no chain spans a push or a pop.
                         if (affine) {
                             affineScopes[scopeDepth] = affineResult;
@@ -546,7 +555,11 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfIntervalAction.PopField: {
-                        var popped = PopFieldBounds(candidate: result, instruction: instruction, saved: scopes[--scopeDepth]);
+                        var saved = scopes[--scopeDepth];
+                        var candidate = ScaleCandidateBounds(candidate: result, instruction: in instruction);
+                        var popped = BlendBounds(blend: instruction.Blend, candidate: candidate, current: saved,
+                            smoothRadius: instruction.Bounds1X, operand: PopOperandInterval(instruction: in instruction));
+                        directional?.Pop(in instruction, scopeDepth, saved, candidate);
 
                         if (affine) {
                             var scoped = ScaleCandidate(candidate: affineResult, instruction: in instruction);
@@ -586,6 +599,7 @@ public sealed partial class SdfFieldEvaluator {
                         }
 
                         var candidate = ScaleCandidateBounds(candidate: ((shape * distanceScale) + erosion), instruction: in instruction);
+                        directional?.Shape(in instruction, local, distanceScale, result, candidate, erosion, maySkip);
 
                         if (affine) { affineCandidate = Meet(form: affineCandidate, interval: ref candidate); }
 
@@ -976,10 +990,11 @@ public sealed partial class SdfFieldEvaluator {
         // no fused stage wraps, and the linear form never sees the stages: a stage can leave the carrier while M·p,
         // a rotated point, stays inside it. The step-by-step enclosure does see them, a bounded one proving every
         // stage of t and d representable, so the two meet only then (see Intersect).
+        var mapped = rotation.Map(p);
         return new(
-            X: Intersect(first: stepwise.X, second: ((((rotation.M00 * p.X) + (rotation.M01 * p.Y)) + (rotation.M02 * p.Z)) + LinearRotationSlack)),
-            Y: Intersect(first: stepwise.Y, second: ((((rotation.M10 * p.X) + (rotation.M11 * p.Y)) + (rotation.M12 * p.Z)) + LinearRotationSlack)),
-            Z: Intersect(first: stepwise.Z, second: ((((rotation.M20 * p.X) + (rotation.M21 * p.Y)) + (rotation.M22 * p.Z)) + LinearRotationSlack))
+            X: Intersect(first: stepwise.X, second: mapped.X + LinearRotationSlack),
+            Y: Intersect(first: stepwise.Y, second: mapped.Y + LinearRotationSlack),
+            Z: Intersect(first: stepwise.Z, second: mapped.Z + LinearRotationSlack)
         );
     }
 
@@ -1030,15 +1045,6 @@ public sealed partial class SdfFieldEvaluator {
             upper: (FixedQ4816.Max(x: ScaleScope(candidate: candidate.Upper, scale: low), y: ScaleScope(candidate: candidate.Upper, scale: high)) + FixedQ4816.Epsilon));
     }
 
-    // A scope's pop: its field, scaled, joined into the saved one by the pop's blend over the pop's operand (a stairs'
-    // step count, a morph's weight; PopOperandInterval).
-    private static FixedInterval PopFieldBounds(FixedInterval candidate, FixedInterval saved, in CompiledInstruction instruction) => BlendBounds(
-        blend: instruction.Blend,
-        candidate: ScaleCandidateBounds(candidate: candidate, instruction: in instruction),
-        current: saved,
-        smoothRadius: instruction.Bounds1X,
-        operand: PopOperandInterval(instruction: in instruction)
-    );
     // A blend over intervals. Every cell's formula lowers to intervals operation for operation (BlendShapeInterval,
     // SdfFormula's interval reader), which proves no step of the point blend leaves the carrier but reads a repeated
     // operand as two, so a smooth join's gap |b − a| widens with every blend of a chain. A monotone profile's form rises
@@ -1273,10 +1279,8 @@ public sealed partial class SdfFieldEvaluator {
     }
     // Both shapes measure a distance to their bounded profile. Double the triangle-inequality bound to cover
     // carrier rounding in the sector fold or atlas lookup, including at the profile's origin.
-    private static FixedInterval EscapeMagnitude(FixedInterval magnitude) {
-        var bound = (magnitude + magnitude + Point(FixedQ4816.Epsilon));
-        return bound.IsUnbounded ? bound : new(lower: -bound.Upper, upper: bound.Upper);
-    }
+    private static FixedInterval EscapeMagnitude(FixedInterval magnitude) =>
+        (magnitude + magnitude + Point(FixedQ4816.Epsilon)).SymmetricHull();
     private static FixedInterval BoxBounds(IntervalVector3 p, IntervalVector3 halfExtents, FixedInterval cornerRadius) {
         var absolute = p.Abs();
         var q = new IntervalVector3(X: (absolute.X - (halfExtents.X - cornerRadius)),
@@ -1717,6 +1721,11 @@ public sealed partial class SdfFieldEvaluator {
         FixedInterval M10, FixedInterval M11, FixedInterval M12,
         FixedInterval M20, FixedInterval M21, FixedInterval M22
     ) {
+        public IntervalVector3 Map(IntervalVector3 p) => new(
+            ((M00 * p.X) + (M01 * p.Y)) + (M02 * p.Z),
+            ((M10 * p.X) + (M11 * p.Y)) + (M12 * p.Z),
+            ((M20 * p.X) + (M21 * p.Y)) + (M22 * p.Z));
+
         // A Rotate's constants over its quaternion's enclosure, so they hold the packed float's map as well as the raws'.
         public static RotationBounds Of(in CompiledInstruction instruction) => Of(w: instruction.Bounds0W, x: instruction.Bounds0X, y: instruction.Bounds0Y, z: instruction.Bounds0Z);
         public static RotationBounds Of(FixedQuaternion quaternion) => Of(w: Point(value: quaternion.W), x: Point(value: quaternion.X), y: Point(value: quaternion.Y), z: Point(value: quaternion.Z));

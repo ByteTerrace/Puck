@@ -28,7 +28,7 @@ The owner wants the whole campaign, built to the highest performance and quality
    - Explore degree-2 jets (`MonogenicAlgebra`, `x³ = 0`) for bake simplification/detail curvature and dual walks for physics/motion/effector Jacobians when profiles show differencing costs.
 4. **Certified skipping and sparse final lattice:** extend `SdfMeshPathBake.ContourLevel`'s certified skipping (`TryCertified`) to the main bake's refinement and crossing stages with per-vertex field certification, and finish the sparse adaptive final lattice: region cells measure in two rounds, and the rest of the dense fine-sample work is listed under [the sparse final lattice](#the-sparse-final-lattice).
 5. **GPU crossing search and contour (after CPU-stage attribution):** move crossing choice and contouring onto the GPU if CPU stage seconds remain dominant, keeping the CPU mesher as the oracle. (Per-brick GPU tape pruning stays deferred unless per-group GPU-time readings put `mapCore` back on the critical path.)
-6. **Authored field functions:** build a lab for author-written field functions with interval/affine derivative bounds certifying safe stepping and skip spheres (unbounded ops get unknown proof, never trusted author constants).
+6. **Authored field functions.** Build a lab for author-written field functions with derivative bounds certifying safe stepping and skip spheres. Use `FixedDual<FixedInterval>` from `Puck.Maths` for interval derivatives. A certificate requires bounded value and slope enclosures.
 7. **Wide march bounds (conditional):** only if live `world.counters sdf.regions` / `sdf.point` readings show marches still dominate presentation queries.
 
 ## The sparse final lattice

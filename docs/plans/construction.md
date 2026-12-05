@@ -155,14 +155,14 @@ the commit that recorded this section.
   time and geometry each consumes before judging the height-grid producer.
 - **A tile chooses its producer.** Where an interval bound on the field's
   derivative along the chart's up direction (the plane's, or the sphere's
-  radius) proves one crossing per column, the tile is sampled column by column
+  radius) excludes zero, the zero set has at most one crossing per column. The tile
+  can then be sampled column by column
   into a grid of heights drawn by displacing one shared grid on the GPU, with
   exact morphs between levels. Elsewhere it keeps the contoured lattice. Tiles
   keep their identity, residency and keys; contact stays on the analytic field.
-  The proof needs interval derivatives (`FixedDual` over `FixedInterval`), which
-  field programs' safe-step certification needs too: one primitive in
-  `Puck.Maths`. Whether the proof stays tight through several octaves of noise
-  is the open risk.
+  `SdfFieldEvaluator.ChartSlopeBounds` certifies the authored surface inside the
+  tile's closing box. The bake report counts the certified tiles. The open risk
+  is how often the enclosure stays tight through multiple octaves of noise.
 - **One height-lattice mechanism.** `WorldFields`' height rows (networked fixed
   point, delivered as cell deltas), the water's `SdfHeightField` and ground grids
   each answer what height a surface has over a column, so they become one
@@ -199,17 +199,14 @@ the commit that recorded this section.
 1. Contour sibling closing faces at the tile's coarsest tier while retaining
    fine exterior cells in the same mesh. Keep the closing box and certify
    burial from the tile's own field. Measure the cold bake on every machine.
-2. Interval derivatives in `Puck.Maths`, shared with field programs. Use the
-   chart derivative certificate in place of the bake report's column-bracket
-   estimate.
-3. The lab with the stock path: placing modules, digging and filling through
+2. The lab with the stock path: placing modules, digging and filling through
    the authority, contact and undo, local and remote. Measure edit to contact
    and edit to first correct frame, split by consumer.
-4. The surface-edit door and its one reach record, replacing the whole
+3. The surface-edit door and its one reach record, replacing the whole
    install for edits, with each consumer narrowed by it.
-5. The height-grid producer on certified tiles, merged with `WorldFields` and
+4. The height-grid producer on certified tiles, merged with `WorldFields` and
    the water's height field, judged against the contoured bake at matched
    error.
-6. The dirty-page cache in the bake's lattice, only if the matched runs earn
+5. The dirty-page cache in the bake's lattice, only if the matched runs earn
    it; then the stroke-pile measurement, which decides the contact question.
-7. Integration into the gallery waits for the owner to say how.
+6. Integration into the gallery waits for the owner to say how.

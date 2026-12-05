@@ -199,13 +199,13 @@ public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFrom
 
 public sealed record StartupBakeSurfaceRow(string Class, long Triangles, double CrossingsEstimateMilliseconds, double ContourEstimateMilliseconds);
 
-public sealed record StartupBakeSurface(IReadOnlyList<StartupBakeSurfaceRow> Rows, int Empty, int Solid, int SolidWithCaps, int Undecided, int Unknown, int HeightBracketedEstimate) {
+public sealed record StartupBakeSurface(IReadOnlyList<StartupBakeSurfaceRow> Rows, int Empty, int Solid, int SolidWithCaps, int Undecided, int Unknown, int HeightFunctions) {
     public static StartupBakeSurface? Read(IEnumerable<CliProcessOutputLine> lines) {
         string[] classes = ["outer-ground", "hollow", "cut-faces", "other"];
         var triangles = new long[classes.Length];
         var crossings = new double[classes.Length];
         var contour = new double[classes.Length];
-        var (empty, solid, capped, undecided, unknown, bracketed) = (0, 0, 0, 0, 0, 0);
+        var (empty, solid, capped, undecided, unknown, heightFunctions) = (0, 0, 0, 0, 0, 0);
         var found = false;
 
         foreach (var line in lines) {
@@ -224,7 +224,7 @@ public sealed record StartupBakeSurface(IReadOnlyList<StartupBakeSurfaceRow> Row
             capped += CliLineFields.Count(text, "boxes-solid-with-caps");
             undecided += CliLineFields.Count(text, "boxes-undecided");
             unknown += CliLineFields.Count(text, "boxes-unknown");
-            bracketed += CliLineFields.Count(text, "height-bracketed-estimate");
+            heightFunctions += CliLineFields.Count(text, "height-functions");
         }
         if (!found) { return null; }
 
@@ -232,12 +232,12 @@ public sealed record StartupBakeSurface(IReadOnlyList<StartupBakeSurfaceRow> Row
         for (var at = 0; (at < rows.Length); at++) {
             rows[at] = new(classes[at], triangles[at], crossings[at], contour[at]);
         }
-        return new(rows, empty, solid, capped, undecided, unknown, bracketed);
+        return new(rows, empty, solid, capped, undecided, unknown, heightFunctions);
     }
 
     public IEnumerable<string> Describe() {
         yield return $"  boxes: {Empty} empty, {Solid} solid, {SolidWithCaps} solid with caps, {Undecided} undecided, {Unknown} unreadable";
-        yield return $"  height estimate: {HeightBracketedEstimate} with every column bracketed";
+        yield return $"  height functions: {HeightFunctions} tiles with a certified chart slope";
         yield return $"  {"surface",-15} {"triangles",12} {"crossings est. ms",18} {"contour est. ms",17}";
         foreach (var row in Rows) {
             yield return string.Create(CultureInfo.InvariantCulture,

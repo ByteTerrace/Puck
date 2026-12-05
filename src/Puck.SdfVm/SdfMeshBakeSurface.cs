@@ -14,12 +14,7 @@ internal sealed class SdfMeshBakeSurface {
     public List<(Vector3 Center, Vector3 Half, Quaternion Inverse)> Cuts { get; } = [];
     private bool Shell => (m_inner.Radius > 0f) && (m_outer.Radius > m_inner.Radius) && (m_inner.Center == m_outer.Center);
     public bool HasClasses => Shell || (Cuts.Count > 0);
-
-    public int ChartAxis(Vector3 middle) {
-        if (!Shell) { return 1; }
-        var up = Vector3.Abs(middle - m_outer.Center);
-        return (up.Y >= up.X) && (up.Y >= up.Z) ? 1 : (up.X >= up.Z) ? 0 : 2;
-    }
+    public Vector3? SphereCenter => (m_outer.Radius > 0f) ? m_outer.Center : null;
 
     public void AddSphere(Vector3 center, float radius, bool subtracts) {
         ref var sphere = ref (subtracts ? ref m_inner : ref m_outer);

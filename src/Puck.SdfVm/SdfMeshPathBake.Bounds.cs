@@ -265,7 +265,7 @@ public sealed partial class SdfMeshPathBake {
         var tile = group.ClosingBox;
         var firstBox = !group.BoxSign.HasValue && (tile.HasValue || (!group.Dynamic && !group.IsWorld && SdfMeshBakeReport.ReadsSurfaces));
         var sign = SdfBakeBoxSign.Unknown;
-        var bracketed = false;
+        var heightFunction = false;
         if (firstBox && (evaluator is not null)) {
             var (low, high) = (tile ?? (group.PlannedLow, group.PlannedHigh));
             // A tier can sample as coarsely as the fewest cells allowed across the group. The stencil's farthest
@@ -287,18 +287,10 @@ public sealed partial class SdfMeshPathBake {
                     sign = SdfBakeBoxSign.SolidWithCaps;
                 }
             }
-            if (sign == SdfBakeBoxSign.MixedOrUndecided && group.Surface is { } surface) {
-                var axis = surface.ChartAxis(0.5f * (low + high));
-                var lowerFace = high;
-                var upperFace = low;
-                lowerFace[axis] = low[axis];
-                upperFace[axis] = high[axis];
-                var lower = BoxSign(evaluator, low - numericPad, lowerFace + numericPad);
-                var upper = BoxSign(evaluator, upperFace - numericPad, high + numericPad);
-                // Opposite signs bracket at least one crossing on every column along this chart axis.
-                // Multiple crossings remain possible until interval derivatives can bound the interior.
-                bracketed = ((lower == SdfBakeBoxSign.Solid) && (upper == SdfBakeBoxSign.Empty)) ||
-                    ((lower == SdfBakeBoxSign.Empty) && (upper == SdfBakeBoxSign.Solid));
+            if (tile.HasValue && (sign == SdfBakeBoxSign.MixedOrUndecided) && SdfMeshBakeReport.ReadsSurfaces) {
+                var slope = evaluator.ChartSlopeBounds(low - numericPad, high + numericPad, group.ChartSphereCenter, beforeClosingBox: true);
+                // A strict sign makes each chart column monotone through the box. An occupied column crosses once.
+                heightFunction = !slope.Contains(FixedQ4816.Zero);
             }
         }
         // A boxed instance's closing intersection is positive outside the box. A positive enclosure of the entire
@@ -325,7 +317,7 @@ public sealed partial class SdfMeshPathBake {
             var current = (Volatile.Read(location: ref m_field) == field);
             if (firstBox && current) {
                 group.BoxSign = sign;
-                m_accounts.SurfaceBox(sign, bracketed);
+                m_accounts.SurfaceBox(sign, heightFunction);
             }
             m_accounts.BoundWalks += walks;
             m_accounts.BoundInstructions += instructions;

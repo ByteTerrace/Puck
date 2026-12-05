@@ -86,6 +86,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     // Derived from the same instructions the group's geometry keys. Replanning a tier keeps the separation geometry.
     internal List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> Boxes { get; } = [];
     internal SdfMeshBakeSurface? Surface { get; private set; }
+    internal Vector3? ChartSphereCenter { get; private set; }
     internal (Vector3 Low, Vector3 High)? ClosingBox { get; private set; }
 
     /// <summary>Gets the finest feature, in world units, any of the group's instances declares
@@ -364,6 +365,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         replanned.Members.AddRange(collection: group.Members);
         replanned.Boxes.AddRange(collection: group.Boxes);
         replanned.Surface = group.Surface;
+        replanned.ChartSphereCenter = group.ChartSphereCenter;
         replanned.ClosingBox = group.ClosingBox;
 
         foreach (var index in group.m_instances) {
@@ -589,6 +591,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             }
         }
         Settle();
+        ChartSphereCenter = (m_instances.Count == 0) ? surface?.SphereCenter : null;
         Surface = ((m_instances.Count == 0) && (surface is { HasClasses: true })) ? surface : null;
 
         // A chain whose non-pose ops drew no shape edited the field its scope holds.
