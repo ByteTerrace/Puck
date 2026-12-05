@@ -911,7 +911,7 @@ public sealed class SdfGpuWork : IDisposable {
     // A lost device names the background jobs still in flight, which DRED's trail shows only as their kernels' operations.
     private void ReportInFlight() {
         for (var index = 0; (index < SlotCount); index++) {
-            if (InFlight(index: index) is { } line) {
+            if (DescribeSlot(index: index) is { } line) {
                 EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.gpu-work] lost in flight: {line}");
             }
         }
@@ -921,7 +921,7 @@ public sealed class SdfGpuWork : IDisposable {
     // queue's own work standing ahead of it, and a held frame's job (allowance=unbounded) was cut to no time limit.
     private void ReportStalled() {
         for (var index = 0; (index < SlotCount); index++) {
-            if (InFlight(index: index) is not { } line) { continue; }
+            if (DescribeSlot(index: index) is not { } line) { continue; }
             var fence = m_slots[index].Fence;
             string state;
 
@@ -933,7 +933,7 @@ public sealed class SdfGpuWork : IDisposable {
     }
     // One slot's job as both reports name it: the service, the slot, the client's category and description, the GPU time
     // it was estimated at and the allowance it was taken to fit; null for a slot with no job in it.
-    private string? InFlight(int index) {
+    private string? DescribeSlot(int index) {
         var slot = m_slots[index];
 
         if ((slot.Job is not { } job) || (slot.Client is not { } client)) { return null; }
