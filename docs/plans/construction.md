@@ -129,6 +129,10 @@ against the engine, and from the engine's own decisions.
   ground cells changed 551 drainage edges, and a replanned route can move
   whole. Water, navigation and lighting each need their own answer to what an
   edit invalidates.
+- **What an edit moved.** A committed edit could carry its signed volume
+  (cut against fill) as a fact authored rules read, so the standard decides
+  whether dug material enters an inventory. An exact fixed-point volume of an
+  SDF delta needs a design; the bake lattice gives it only approximately.
 - **The look of an edit.** Seams, thin detail and material at a cut are judged
   on a settled scene from every side.
 - **Research.** Before the build, a research pass across model families, with
