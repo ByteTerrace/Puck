@@ -71,7 +71,7 @@ public sealed record GpuDeviceIdentity(
     [JsonIgnore]
     public string CacheKey => string.Create(
         provider: CultureInfo.InvariantCulture,
-        handler: $"{VendorId:x4}-{DeviceId:x4}-{DriverVersionRaw:x16}{(string.IsNullOrEmpty(value: Runtime) ? string.Empty : $"-{SegmentOf(text: Runtime)}")}"
+        handler: $"{VendorId:x4}-{DeviceId:x4}-{DriverVersionRaw:x16}{(string.IsNullOrEmpty(value: Runtime) ? string.Empty : $"-{Puck.Confinement.PortablePath.NameOf(text: Runtime)}")}"
     );
 
     /// <summary>Formats a Vulkan packed version (<c>VK_MAKE_API_VERSION</c>) as <c>major.minor.patch</c>, dropping the
@@ -218,19 +218,6 @@ public sealed record GpuDeviceIdentity(
         writer.WriteEndObject();
     }
 
-    // Lowercase ASCII letters and digits kept, every other character a hyphen: one path segment of a cache directory.
-    private static string SegmentOf(string text) =>
-        string.Create(
-            length: text.Length,
-            state: text,
-            action: static (span, source) => {
-                for (var index = 0; (index < source.Length); index++) {
-                    var character = char.ToLowerInvariant(c: source[index]);
-
-                    span[index] = ((char.IsAsciiLetterLower(c: character) || char.IsAsciiDigit(c: character)) ? character : '-');
-                }
-            }
-        );
     // Appends " name=value", quoting a value that holds whitespace or a quote; an empty value appends nothing.
     private static void AppendField(StringBuilder builder, string name, string value) {
         if (string.IsNullOrEmpty(value: value)) {

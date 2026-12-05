@@ -163,8 +163,8 @@ public sealed class WorldArtifactBuildLawTests {
 
         Assert.NotEqual(expected: plain.Key, actual: agility.Key);
         Assert.Equal(expected: 2, actual: builder.Builds);
-        Assert.Contains(expectedSubstring: "-p:PuckDirect3DAgility=true", actual: string.Join(separator: ' ', values: WorldArtifactBuild.Command(agility: true, spirv: false)));
-        Assert.DoesNotContain(expectedSubstring: "PuckDirect3DAgility", actual: string.Join(separator: ' ', values: WorldArtifactBuild.Command(spirv: false)));
+        Assert.Contains(expectedSubstring: "-p:PuckDirect3DAgility=true", actualString: string.Join(separator: ' ', values: WorldArtifactBuild.Command(agility: true, spirv: false)));
+        Assert.DoesNotContain(expectedSubstring: "PuckDirect3DAgility", actualString: string.Join(separator: ' ', values: WorldArtifactBuild.Command(spirv: false)));
 
         using var again = Resolve(checkout: checkout, store: checkout.Store, builder: builder);
 

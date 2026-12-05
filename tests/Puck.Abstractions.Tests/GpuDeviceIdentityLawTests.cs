@@ -65,7 +65,7 @@ public sealed class GpuDeviceIdentityLawTests {
 
         Assert.Equal(expected: "10de-2786-00200000000f19ec-agility-1-621", actual: agility.CacheKey);
         Assert.Equal(expected: "10de-2786-00200000000f19ec-os-10-0-26100-7019", actual: system.CacheKey);
-        Assert.EndsWith(expectedEndString: " runtime=\"agility 1.621\"", actual: agility.AppendFields(builder: new StringBuilder()).ToString());
+        Assert.EndsWith(expectedEndString: " runtime=\"agility 1.621\"", actualString:agility.AppendFields(builder: new StringBuilder()).ToString());
     }
     [Fact]
     public void AQuoteInsideAValueIsEscaped() =>
