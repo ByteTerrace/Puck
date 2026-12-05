@@ -54,7 +54,7 @@ That bound is four times the smooth field's error estimate. The factor is what a
 
 **Admission.** `SplitOf` bounds the plan with a common-stride grid on each axis. The cell's local strides and both sampling rounds use subsets of that grid, so the reservation can narrow to the measured samples once the second round is chosen.
 
-**Shared faces.** Each request keeps the spacing of its reference axis. Curvature limits each axis's detail separately, and `NarrowFaceGrids` narrows the grids in cell order until the grids on each shared face are nested, including each round's grid. `StrideHolder` then chooses the finest available interpolation grid on the shared axes. `NumberPlace` assigns samples in cell and sub-cell order, and `FineSlot` finds them in the sparse grid of any holder that measured them.
+**Shared faces.** Curvature sets a member region's split on its reference axis. `Needs` converts every request to per-axis minimum splits for both admission and local stride selection. `NarrowFaceGrids` decreases strides until the grids on each shared face are nested, including each round's grid. `StrideHolder` then chooses the finest available interpolation grid on the shared axes. `NumberPlace` assigns samples in cell and sub-cell order, and `FineSlot` finds them in the sparse grid of any holder that measured them.
 
 **Still dense.** These measure work in proportion to volume, and each is a candidate for the same test:
 

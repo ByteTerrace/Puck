@@ -1277,13 +1277,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // Each region's cells the surface can enter: a corner lies within half the cell's diagonal of it.
         var regionCells = new List<int>[regions.Length];
         var gapFactor = factor;
-        // Each region cell's own factor: the most any region over it asks for, each no more than its surface's turn needs
-        // (CurvedSplit). Zero for a cell no region holds.
+        // Each region cell's requests by reference axis. A member region's curvature chooses its split once, before
+        // the plan maps its spacing to the three axes. Gaps and bound regions supply their split directly.
         using var wanted = OwnedBuffer<SdfLatticeAxes>.OfLength(length: cellCount, clear: true, allocator: m_allocator, observer: m_observer);
-        using var details = OwnedBuffer<uint>.OfLength(length: regions.IsEmpty ? 0 : cellCount, clear: true, allocator: m_allocator, observer: m_observer);
+        using var curvature = OwnedBuffer<byte>.OfLength(length: regions.IsEmpty ? 0 : cellCount, clear: true, allocator: m_allocator, observer: m_observer);
         var detailAxis = VectorFunctions.ComponentAxis(m_cell, VectorFunctions.MaxComponent(m_cell));
-
-
 
         var supports = new List<(GapSupport Support, (int X, int Y, int Z) Low, (int X, int Y, int Z) High)>();
 
@@ -1330,16 +1328,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                             if (nearest > reach) { continue; }
 
                             var cell = CellIndex(x: x, y: y, z: z);
-                            if (gap.HasValue || region.Bound) {
-                                wanted[cell] = SdfLatticeAxes.MaxOf(wanted[cell], gap.HasValue ? axes : Along(detailAxis, asked));
-                            } else {
+                            var split = asked;
+                            if (!gap.HasValue && !region.Bound) {
                                 // Reuse the stencil where two authored regions meet this cell.
-                                var detail = details[cell];
-                                var bend = detail == 0 ? CurvedSplit(x, y, z) : CurvatureOf(detail);
-                                var need = Math.Min(asked, bend.Max);
-                                details[cell] = PackDetail(bend, Math.Max(DetailSplit(detail), need));
-                                if (need < 2) { continue; }
+                                ref var bend = ref curvature[cell];
+                                if (bend == 0) { bend = (byte)CurvedSplit(x, y, z); }
+                                split = Math.Min(asked, bend);
+                                if (split < 2) { continue; }
                             }
+                            wanted[cell] = SdfLatticeAxes.MaxOf(wanted[cell], gap.HasValue ? axes : Along(detailAxis, split));
                             cellsOf.Add(item: cell);
                             held[cell] |= (byte)((gap.HasValue ? HeldByGap : 0) | (region.Bound ? HeldByBound : 0));
                         }
@@ -1580,7 +1577,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         void Include(int cell) {
             trial[cell] = true;
             selected.Add(cell);
-            var (stride, minimum) = SplitOf(BudgetRequests(cell), trialFactor);
+            var (stride, minimum) = SplitOf(Needs(ReferenceRequests(cell), trialFactor), trialFactor);
             strides[cell] = stride;
             factors = SdfLatticeAxes.MaxOf(factors, minimum);
         }
@@ -1647,10 +1644,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var patches = (held[cell] & HeldByPatches) != 0 ? Along(referenceAxis, ordinary) : default;
             return SdfLatticeAxes.MaxOf(wanted[cell], SdfLatticeAxes.MaxOf(thin, patches));
         }
-        uint DetailAt(int cell) => details.Length == 0 ? 0u : details[cell];
-        SdfLatticeAxes BudgetRequests(int cell) =>
-            SdfLatticeAxes.MaxOf(ReferenceRequests(cell), Along(detailAxis, DetailSplit(DetailAt(cell))));
-
         int RingDelta(int cell, int change) {
             var delta = 0;
 
@@ -1692,12 +1685,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         for (var cell = 0; cell < cellCount; cell++) {
             if (!chosen[cell]) { continue; }
             selected.Add(cell);
-            var (stride, _) = SplitOf(BudgetRequests(cell), chosenSplit);
             var needs = Needs(ReferenceRequests(cell), chosenSplit);
-            var detail = DetailAt(cell);
-            var curvature = CurvatureOf(detail);
-            var detailNeeds = Needs(Along(detailAxis, DetailSplit(detail)), chosenSplit);
-            needs = SdfLatticeAxes.MaxOf(needs, new SdfLatticeAxes(Math.Min(detailNeeds.X, curvature.X), Math.Min(detailNeeds.Y, curvature.Y), Math.Min(detailNeeds.Z, curvature.Z)));
+            var stride = StrideReaching(chosenSplit, needs.Max);
             var local = new SdfLatticeAxes(StrideReaching(chosenFactors.X, needs.X), StrideReaching(chosenFactors.Y, needs.Y), StrideReaching(chosenFactors.Z, needs.Z));
             strides[cell] = PackStride(local) | (BitOperations.Log2((uint)stride) << StrideOrderShift);
         }
@@ -2290,10 +2279,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private static SdfLatticeAxes Along(int axis, int split) =>
         new(axis == 0 ? split : 0, axis == 1 ? split : 0, axis == 2 ? split : 0);
 
-    private static int DetailSplit(uint packed) => (int)(packed >> 21);
-    private static SdfLatticeAxes CurvatureOf(uint packed) => new((int)(packed & 127), (int)((packed >> 7) & 127), (int)((packed >> 14) & 127));
-    private static uint PackDetail(SdfLatticeAxes curvature, int split) => (uint)(curvature.X | (curvature.Y << 7) | (curvature.Z << 14) | (split << 21));
-
     // Map every reference axis to the split that reaches its spacing in each direction.
     private SdfLatticeAxes Needs(SdfLatticeAxes requests, int refinement) {
         int AlongAxis(int axis) {
@@ -2309,9 +2294,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
 
     // The common-stride grids bound the admitted sample count. The final plan can measure any nested subset of them.
-    private (int Stride, SdfLatticeAxes Factors) SplitOf(SdfLatticeAxes requests, int refinement) {
-        var stride = StrideReaching(refinement, Math.Min(requests.Max, refinement));
-        var needs = Needs(requests, refinement);
+    private static (int Stride, SdfLatticeAxes Factors) SplitOf(SdfLatticeAxes needs, int refinement) {
+        var stride = StrideReaching(refinement, needs.Max);
 
         int Factor(int needed) {
             var factor = refinement;
@@ -2579,9 +2563,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// about 0.4 m.</summary>
     public const float SilhouetteError = 2.0e-4f;
 
-    // Convert each axis's second difference to a split using that axis's step. Curvature across a short axis would
-    // overrefine every direction if measured against the longest step. Return each axis's split to the plan.
-    private SdfLatticeAxes CurvedSplit(int x, int y, int z) {
+    // Use each axis's step to estimate how much the surface turns within the cell. A turn anywhere sets the region's
+    // split. A flat stencil on another axis cannot rule out a crease between its samples.
+    private int CurvedSplit(int x, int y, int z) {
         var bend = Vector3.Zero;
         // Stencils in the short axis's surface band track the zero surface. Farther out, a plate's field bends
         // around its edge even though the plate faces themselves are flat.
@@ -2600,10 +2584,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             if (MathF.Abs(x: value) > (surfaceBand * slope)) { continue; }
             var second = new Vector3(bx, by, bz);
             if (slope > 0f) { bend = Vector3.Max(bend, second / slope); }
-            else if (second != Vector3.Zero) { return new SdfLatticeAxes(64); }
+            else if (second != Vector3.Zero) { return 64; }
         }
 
-        return new SdfLatticeAxes(Needed(m_cell.X, bend.X), Needed(m_cell.Y, bend.Y), Needed(m_cell.Z, bend.Z));
+        return Math.Max(Needed(m_cell.X, bend.X), Math.Max(Needed(m_cell.Y, bend.Y), Needed(m_cell.Z, bend.Z)));
 
         static int Needed(float step, float bend) => bend > 0f
             ? (int)MathF.Min(64f, MathF.Ceiling(step / RoundCell(radius: (step * step) / bend))) : 1;
