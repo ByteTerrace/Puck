@@ -94,6 +94,55 @@ The restart runs in this order (owner):
 5. **The sharing reshape:** the two disclosure defects, then the
    viewer-relative windows.
 
+### How the work folds into leaps
+
+The rows below are not separate projects. Most answer one of a few questions
+that several systems now each answer for themselves, so each leap builds the
+one answer and lets its rows fall out of it ([AGENTS.md](../../AGENTS.md#how-code-is-written),
+systems that answer the same question become one). The system map
+(`steam/system-map`) names the confirmed overlaps; its merges come first, so
+each leap builds on the merged form.
+
+- **What is this surface, and what changed? (the ground and edits leap, lead
+  machine).** Construction, the cold bake and the height-function question are
+  one design:
+  - ground proven a height function takes a displacement grid, and the rest
+    keeps the contoured mesh;
+  - an edit writes a delta layer and the bake's one dirty set, which the bake,
+    the lighting, shadows and the far product all read;
+  - the levelling primitive and an edit's signed volume serve every
+    construction tool.
+
+  The moon's 50.8 million triangles are the opening evidence; the research
+  pass decides the split before the lattice is rebuilt.
+- **What does work cost, and what memory is held? (the bake's admission,
+  RTX 2060 then lead).** One measured answer replaces the guesses:
+  - the allocator decommits what the bake frees, and the physical pool reads
+    resident bytes;
+  - admission prices jobs from measured timestamps, not estimates;
+  - while no gameplay frame is presented, background work takes the whole GPU.
+
+  The cold bake's admission wait, refusals and GPU occupancy are read before
+  and after on every machine.
+- **What does this screen tile need, and what does the viewer need at what
+  detail? (the GPU frame leap, the partners).** Views (Steam Machine) and resolve (RTX 2060) lead on every device:
+  - one per-tile survey, paid once, feeds the shading rate, the light lists,
+    reflections and the filter;
+  - level of detail conserves what it replaces (scatter coverage, an aggregate
+    rung the far product holds, the crack and opacity laws);
+  - the pop instrument judges every hand-over in motion.
+
+  The relight that trails a moving sun is measured inside the same frame
+  budget.
+- **Is the state the same everywhere? (determinism and the language, RTX 2060
+  and Steam Machine).** The route's per-run hash split, the `let` division
+  meaning, generated identities for every stored format, labelled seeds,
+  particles as events, and kind and frame in the language all keep one
+  document and one input giving one state on every seat and machine.
+- **Later, on the same answers:** the sharing reshape's viewer-relative
+  windows read the frame leap's one viewer demand, and its shared products
+  read the bake's content keys.
+
 Only the lead merges into `lead/winter`; a partner pushes its branch and says
 so.
 
@@ -142,6 +191,7 @@ the owner column names the branch where work has begun.
 | health | A distance-banded temporal instrument: the resolve's motion-compensated residual binned by depth along the benchmark route, so pop at a tier hand-over, the `farProductBelow` switch or a far-product swap is measured in motion rather than judged from stills | unassigned | nothing |
 | health | The language types quantity kind and frame beside dimension (after Moppe's typed quantities): point, difference or direction, in the world, creation-local `u`, body or seam-face frame, so a cross-world offset in the wrong frame is a diagnostic, starting with the creation-local `u` open item | unassigned | nothing |
 | health | Labelled seed derivation: the leaf salts (`WorldScatter` XOR constants, `shade-flow.hlsli`, `shade-weathering.hlsli`) become one `Puck.Maths` derive step with its law and its generated HLSL twin | unassigned | nothing |
+| health | The bake throttles itself against memory it has already freed. After the official world's cold bake on the Steam Machine, resident memory falls back to 2.4 GB, but mimalloc keeps 6.88 GB committed (reset, not decommitted; `host.native-allocator residual=6.70 GB`), and the host pool charges committed bytes (`pool host physical` = native committed + managed + device blocks + native direct). During the bake the pool refused 691 times and forced 358 jobs, the last owner `mesh-bake-samples`, which may be most of the cold bake's admission wait. Two fixes at the cause: the allocator decommits what the bake frees (mimalloc's purge-decommits, or a full collect at the bake's end), so committed equals use on Windows and the Deck too; and the physical pool reads resident bytes, leaving commit to the commit limit. Before and after: the cold bake's admission wait and refusals on every machine | unassigned | nothing |
 | health | An author edit rebuilds whole categories: one prototype change rebuilt the world's solids, add-ons, population and input (`WorldDocument.Products`). An edit rebuilds only what it changes, measured as an edit's time to show | unassigned | nothing |
 | health | The upstream reports are the lead's (owner): every page under [upstream bugs](../upstream/README.md) made ready to file, with its version, hardware and the smallest reproduction (the NVIDIA Vulkan page has none of the three yet), each checked again on current drivers. Filing stays the owner's | lead | nothing |
 | later | Expand the Sudoku lab (`worlds/debug/labs/sudoku.puck`, a rules-only probe whose 7 verdicts pass) into a played table | lead | the owner says how |
