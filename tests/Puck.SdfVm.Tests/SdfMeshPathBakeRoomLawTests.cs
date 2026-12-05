@@ -6,7 +6,7 @@ using static Puck.SdfVm.Tests.SdfMeshPathBakeLawTests;
 namespace Puck.SdfVm.Tests;
 
 // A bake on an account whose free memory leaves authoring no room past its margin and no working set within it, only the
-// gap between the margin and the headroom that the forced job and the progress floors may spend: every admission and
+// gap between the margin and the authoring floor that the forced job and the progress floors may spend: every admission and
 // refinement goes through the forced allowance, and every readback through a progress floor beside them. The account
 // half of the ordering (a forced head leaves a readback window, passed reservations stay under the cap) is
 // MemoryAdmissionLawTests'. The refinement queue is one for the process, so the law runs alone.

@@ -806,8 +806,12 @@ update touches, including the types behind marked boundaries.
 scheduling boundary decides when work runs. The derivation decides whether the
 work is still current, handles faults, and passes its callbacks from code the
 main walk reaches. `CodeClosure` follows marked bodies in a shadow walk and
-requires a reason for every non-boundary member reached only there. The shadow
-walk contributes no bytes to the hash.
+folds a hidden dependency into the identity unless that walk has a neutrality
+reason for it. A reason can cover a whole type or namespace that only measures
+or admits work. For mixed types, cite the exact neutral members. The World
+reports each unlisted member once per process with its reachability chain,
+including when it reads a remembered identity. The conservative identity can
+cost a cache miss and the product derives again.
 
 Why: the owner's ruling. Shipped bake products are acceptable so long as Puck
 never again becomes a slave to a recorded artifact, as it did with the deleted

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions.Memory;
 using Puck.DirectX.Interfaces;
 using Puck.DirectX.Interop;
 using Windows.Win32;
@@ -295,14 +296,19 @@ public static unsafe partial class DirectXCommandCalls {
 
         return resource;
     }
-    /// <summary>Maps subresource zero of a resource for writing.</summary>
+    /// <summary>Maps subresource zero of a resource for writing and lists the view under the resource in
+    /// <see cref="HostMappedViews"/>, named by its family, until the resource's release
+    /// (<see cref="DirectXDeviceMemory.CountReleased"/>) ends it: the one door through which the backend maps host
+    /// memory.</summary>
     /// <typeparam name="TCalls">The calls' answerer.</typeparam>
     /// <param name="calls">The calls.</param>
     /// <param name="resource">The resource mapped.</param>
+    /// <param name="sizeBytes">The bytes the resource spans.</param>
+    /// <param name="family">The family the ledger charges the resource to.</param>
     /// <returns>The mapped pointer.</returns>
     /// <exception cref="DeviceLostException">The device was removed.</exception>
     /// <exception cref="DirectXException">The map failed for another reason.</exception>
-    public static void* Map<TCalls>(TCalls calls, ID3D12Resource* resource) where TCalls : IDirectXCommandCalls {
+    public static void* Map<TCalls>(TCalls calls, ID3D12Resource* resource, ulong sizeBytes, string family) where TCalls : IDirectXCommandCalls {
         void* mapped = null;
 
         calls.Map(
@@ -312,6 +318,7 @@ public static unsafe partial class DirectXCommandCalls {
             calls: calls,
             operation: "ID3D12Resource::Map"
         );
+        HostMappedViews.Add(address: ((nint)mapped), bytes: checked((long)sizeBytes), key: ((nint)resource), name: family);
 
         return mapped;
     }

@@ -123,8 +123,9 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// <summary>Gets who took the pool's over-limit grants (<see cref="OverLimitGrants"/>), most bytes first: the
     /// device family or host owner each grant was charged to, with its grants and bytes over the account's life.</summary>
     public IReadOnlyList<MemoryOverLimitTaker> OverLimitTakers { get; init; } = [];
-    /// <summary>Gets the sampled private bytes beyond what the host pool holds (its owners and its device blocks), which
-    /// reduce the machine's room; zero without a host bar and outside host memory.</summary>
+    /// <summary>Gets the sampled bytes the process holds as its own (<see cref="HostMemory.HeldBytes"/>: its private
+    /// resident bytes and the resident sections it maps) beyond what the host pool holds (its owners and its device
+    /// blocks), which reduce the machine's room; zero without a host bar and outside host memory.</summary>
     public long PrivateBeyondHeld { get; init; }
     /// <summary>Gets play's part of <see cref="PrivateBeyondHeld"/>, which marks pressure when it stands past the play bar
     /// with what play holds, and never narrows the bar's room: the whole until
@@ -143,8 +144,8 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// the owners (a quarter of a second apart at most while admissions run); zero without a bar and outside host
     /// memory.</summary>
     public long BarPeak { get; init; }
-    /// <summary>Gets the most private resident bytes the process has held at those samples, play's and authoring's
-    /// together, in bytes; zero without a bar and outside host memory.</summary>
+    /// <summary>Gets the most bytes the process has held as its own (<see cref="HostMemory.HeldBytes"/>) at those samples,
+    /// play's and authoring's together, in bytes; zero without a bar and outside host memory.</summary>
     public long PrivateResidentPeak { get; init; }
     /// <summary>Gets the times a reservation stepped down its ladder in this pool over the account's life
     /// (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>): the owner holds a coarser rung rather than reading
