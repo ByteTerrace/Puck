@@ -135,7 +135,7 @@ cells are listed again.
 
 ### One readiness, published through residency's record
 
-The residency plan (`docs/plans/residency.md`, on `lane/residency` until it lands)
+The residency plan (on `lane/residency` until it lands)
 owns the readiness record: one ticket per content key, with milestones through
 ready, empty, refused or failed. Probe lighting builds no record of its own. It
 computes one verdict for its volume and publishes it as the milestones of its
@@ -237,14 +237,14 @@ joins the local key, since the masks read it.
 | `Converged`, `MeasurementPending` | Read the one verdict's lit and settled, named apart, through the `Readiness` adapter until residency's record carries them | 2 |
 | `StaticKey` alone as scene identity | Joined by the eligibility digest | 4 |
 | `OwesRelight`'s drain path | Every probe for a drain | 5 |
-| `SelectProbeLights` | Reach first, then distance | 6 |
-| Refill's count | Exact, one door (`NoteLanded`) | 7 |
-| `RelightRays` | Prices a point light by its range plus the probe's reach, as the shader tests each hit | 1 |
-| `ChangedBoxes` | Read from the change record's box door once the trace scene builds incrementally ([change record](change-record.md#steps), step 1) | 8 |
-| `CaptureViewCameras`, `CoversReaders`, `HasReceiver`'s cameras | One adapter (`CaptureViewCameras`) now, residency's display demand snapshot once it lands, keeping the volume's own support margins ([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)) | 9 |
-| The light scans | A query of `SdfLightGrid`'s conservative bounds for a probe's hit extent, with emitting patches and openings entered at their range | 10 |
+| `SelectProbeLights` | Reach first, then distance | none |
+| Refill's count | Exact, one door (`NoteLanded`) | none |
+| `RelightRays` | Prices a point light by its range plus the probe's reach, as the shader tests each hit | none |
+| `ChangedBoxes` | Read from the change record's box door once the trace scene builds incrementally ([change record](change-record.md#steps), step 1) | 6 |
+| `CaptureViewCameras`, `CoversReaders`, `HasReceiver`'s cameras | One adapter (`CaptureViewCameras`) now, residency's display demand snapshot once it lands, keeping the volume's own support margins ([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)) | 7 |
+| The light scans | A query of `SdfLightGrid`'s conservative bounds for a probe's hit extent, with emitting patches and openings entered at their range | 8 |
 | Directional visibility | Stays in both systems: the cascades answer near on-screen receivers, the probes answer offscreen hits and bounce. Shared: caster identity and light roles | none |
-| Reservation | Charges the keyed light-mask buffers and the camera cache at their real size; the trace roster comes from the scene's own | 11 |
+| Reservation | Charges the keyed light-mask buffers and the camera cache at their real size; the trace roster comes from the scene's own | 9 |
 
 ## The bounds
 
@@ -255,20 +255,20 @@ joins the local key, since the masks read it.
 | Batches waiting | `RelightsAhead` |
 | A check charge past the bank | One batch's probes of debt |
 | Geometry event ring | 64 events; the oldest two merge, keeping the older time |
-| Camera and medium sample | One job a volume in flight, holding every distinct origin; cut by origins in step 12 |
-| Retained cache tables | Unbounded chain today; one successor a level in step 13 |
-| A light rank change | Rekeys every slot in one commit, and mask memory grows with slots times ranks; bounded in step 14 |
+| Camera and medium sample | One job a volume in flight, holding every distinct origin; cut by origins in step 10 |
+| Retained cache tables | An unbounded chain; one successor a level in step 11 |
+| A light rank change | Rekeys every slot in one commit, and mask memory grows with slots times ranks; bounded in step 12 |
 | Scene snapshot on the frame thread | One copy of the static rows a build, and builds are paced by `PendingSceneInterval` and the trace's progress |
 | Lighting capture on the frame thread | The lights and the sky's fixed texels, at most once per `LightingInterval` unless a converging frame asks |
 
 The last two are bounded by content, not by a fixed figure. Bounding them by a
-figure needs the incremental trace scene (step 8), which keeps its snapshot as
+figure needs the incremental trace scene (step 6), which keeps its snapshot as
 the row journal changes.
 
 ## Steps
 
 Each step deletes what it replaces and builds the projects it changes. Steps 1
-to 7 are built; each stays here until its check has been read.
+to 5 owe only their check, read in a World.
 
 1. **The publication door.** `Accept` decides per cell and owns hit adoption.
    *Check:* walking the light lab's corridor, `sdf.mesh-gi.gpu-cancelled` stays
@@ -288,22 +288,20 @@ to 7 are built; each stays here until its check has been read.
 5. **Lockstep lists every probe.** *Check:* two lockstep captures of the same
    scene, lighting and window, one taken cold and one after the background
    history filled, hash equal.
-6. **Centre lights by reach, and face reach in the key.**
-7. **An exact refill count.**
-8. **The light reads the change record** (with the incremental trace scene).
-9. **The windows read residency's demand snapshot** through `CaptureViewCameras`.
-10. **The light grid answers which lights reach a probe.**
-11. **The reservation charges what jobs allocate.**
-12. **The camera sample is cut by origins** to the frame allowance, as a trace
+6. **The light reads the change record** (with the incremental trace scene).
+7. **The windows read residency's demand snapshot** through `CaptureViewCameras`.
+8. **The light grid answers which lights reach a probe.**
+9. **The reservation charges what jobs allocate.**
+10. **The camera sample is cut by origins** to the frame allowance, as a trace
     is (`SdfMeshProbeGpuWork.Trace`), with each origin priced by its mode (a
     gather's visibility tests, or a private trace and its relight).
-13. **One successor table a level.** A probe cache grows only once upkeep has
+11. **One successor table a level.** A probe cache grows only once upkeep has
     drained the older chain, and a write that finds no reserved table waits a
     batch rather than allocating under the gate (`ProbeCache.TakeTable`).
-14. **A light rank change rekeys a bounded run of slots a commit**, and mask
+12. **A light rank change rekeys a bounded run of slots a commit**, and mask
     memory is reserved at the level's rank rung.
 
-Steps 8 to 11 merge this system into others. Each needs the other system's
+Steps 6 to 9 merge this system into others. Each needs the other system's
 owner to agree its query, so each is built when its owner's area is ready.
 
 ## The readings that decide it
