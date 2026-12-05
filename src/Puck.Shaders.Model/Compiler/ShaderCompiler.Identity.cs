@@ -21,29 +21,40 @@ public sealed partial class ShaderCompiler {
     /// levels are even, and -O0 spills less local memory in the same two bake kernels. Both levels compile correct
     /// kernels. Build-time level selection is <c>PuckSpirvOptimization</c> (build/Shaders.targets).</summary>
     public const int DefaultSpirvOptimization = 0;
+    /// <summary>The runtime configuration option (set by the build's <c>PuckDxilOptimization</c> property) that names the
+    /// DXC optimization level DXIL compiles at.</summary>
+    public const string DxilOptimizationOption = "Puck.Shaders.DxilOptimization";
+    /// <summary>The DXC optimization level DXIL compiles at when nothing configures one. A lower level is a diagnostic:
+    /// it tells a defect DXC's optimizer exposes from one in the source (<c>PuckDxilOptimization</c>,
+    /// build/Shaders.targets).</summary>
+    public const int DefaultDxilOptimization = 3;
 
     /// <summary>Gets the DXC optimization level, 0 to 3, SPIR-V compiles at in this process: the
     /// <see cref="SpirvOptimizationOption"/> runtime option the build wrote, else
     /// <see cref="DefaultSpirvOptimization"/>.</summary>
     /// <exception cref="InvalidOperationException">The runtime option holds something other than a level from 0 to 3.</exception>
-    public static int ConfiguredSpirvOptimization {
-        get {
-            var configured = AppContext.GetData(name: SpirvOptimizationOption);
+    public static int ConfiguredSpirvOptimization => ConfiguredOptimization(option: SpirvOptimizationOption, fallback: DefaultSpirvOptimization);
+    /// <summary>Gets the DXC optimization level, 0 to 3, DXIL compiles at in this process: the
+    /// <see cref="DxilOptimizationOption"/> runtime option the build wrote, else
+    /// <see cref="DefaultDxilOptimization"/>.</summary>
+    /// <exception cref="InvalidOperationException">The runtime option holds something other than a level from 0 to 3.</exception>
+    public static int ConfiguredDxilOptimization => ConfiguredOptimization(option: DxilOptimizationOption, fallback: DefaultDxilOptimization);
+    private static int ConfiguredOptimization(string option, int fallback) {
+        var configured = AppContext.GetData(name: option);
 
-            if (configured is null) { return DefaultSpirvOptimization; }
-            if (configured is int number) { return CheckedSpirvOptimization(level: number); }
-            if (int.TryParse(provider: CultureInfo.InvariantCulture, result: out var parsed, s: configured.ToString(), style: NumberStyles.None)) {
-                return CheckedSpirvOptimization(level: parsed);
-            }
-
-            throw new InvalidOperationException(message: $"Runtime option {SpirvOptimizationOption} is '{configured}', not an optimization level from 0 to 3.");
+        if (configured is null) { return fallback; }
+        if (configured is int number) { return CheckedOptimization(level: number); }
+        if (int.TryParse(provider: CultureInfo.InvariantCulture, result: out var parsed, s: configured.ToString(), style: NumberStyles.None)) {
+            return CheckedOptimization(level: parsed);
         }
+
+        throw new InvalidOperationException(message: $"Runtime option {option} is '{configured}', not an optimization level from 0 to 3.");
     }
-    /// <summary>Returns a SPIR-V optimization level once it is known to be one DXC accepts.</summary>
+    /// <summary>Returns a DXC optimization level once it is known to be one DXC accepts.</summary>
     /// <param name="level">The level.</param>
     /// <returns><paramref name="level"/>.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is not from 0 to 3.</exception>
-    public static int CheckedSpirvOptimization(int level) {
+    public static int CheckedOptimization(int level) {
         ArgumentOutOfRangeException.ThrowIfNegative(value: level);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: level, other: 3);
 
@@ -75,13 +86,17 @@ public sealed partial class ShaderCompiler {
     /// nothing.</param>
     /// <param name="spirvOptimization">The DXC optimization level, 0 to 3, the SPIR-V step compiles at: a compiler's
     /// <see cref="SpirvOptimization"/>.</param>
+    /// <param name="dxilOptimization">The DXC optimization level, 0 to 3, the DXIL step compiles at: a compiler's
+    /// <see cref="DxilOptimization"/>.</param>
     /// <param name="probeKernel">Whether the stage is a kernel-class probe's, whose SPIR-V step adds
     /// <see cref="ProbeKernelBindings.SpirvOptions"/>.</param>
     /// <returns>The SPIR-V step, then the DXIL step.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spirvOptimization"/> is not from 0 to 3.</exception>
-    public static IReadOnlyList<ShaderCompileStep> StepsOf(ShaderStage stage, string entryPoint, int spirvOptimization, QualityTier? tier = null, bool probeKernel = false) {
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spirvOptimization"/> or
+    /// <paramref name="dxilOptimization"/> is not from 0 to 3.</exception>
+    public static IReadOnlyList<ShaderCompileStep> StepsOf(ShaderStage stage, string entryPoint, int spirvOptimization, int dxilOptimization, QualityTier? tier = null, bool probeKernel = false) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: entryPoint);
-        _ = CheckedSpirvOptimization(level: spirvOptimization);
+        _ = CheckedOptimization(level: spirvOptimization);
+        _ = CheckedOptimization(level: dxilOptimization);
 
         var profile = ProfileOf(stage: stage);
         string[] defines = ((tier is { } named)
@@ -90,14 +105,14 @@ public sealed partial class ShaderCompiler {
 
         // Both targets pin the capability floor, an explicit optimization level and 16-bit types. SPIR-V renames the entry
         // point to main; the vk:: attributes are SPIR-V's alone, so DXIL suppresses the warning that it ignores them.
-        // SPIR-V's level is the build's (DefaultSpirvOptimization says why it defaults to -O0); -O0 still legalizes.
+        // Each target's level is the build's (DefaultSpirvOptimization says why SPIR-V defaults to -O0); -O0 still legalizes.
         return [
             new ShaderCompileStep(
                 Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", $"-O{spirvOptimization.ToString(provider: CultureInfo.InvariantCulture)}", "-T", profile, "-E", entryPoint, .. defines, .. (probeKernel ? ProbeKernelBindings.SpirvOptions : [])],
                 Tool: DxcTool
             ),
             new ShaderCompileStep(
-                Options: ["-Wno-ignored-attributes", "-enable-16bit-types", "-O3", "-T", profile, "-E", entryPoint, .. defines],
+                Options: ["-Wno-ignored-attributes", "-enable-16bit-types", $"-O{dxilOptimization.ToString(provider: CultureInfo.InvariantCulture)}", "-T", profile, "-E", entryPoint, .. defines],
                 Tool: DxcTool
             ),
         ];
@@ -131,6 +146,7 @@ public sealed partial class ShaderCompiler {
                     entryPoint: stage.EntryPoint,
                     probeKernel: stage.ProbeKernel,
                     spirvOptimization: SpirvOptimization,
+                    dxilOptimization: DxilOptimization,
                     stage: stage.Stage,
                     tier: request.Tier
                 )

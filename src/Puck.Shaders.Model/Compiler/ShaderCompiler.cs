@@ -78,16 +78,20 @@ public sealed partial class ShaderCompiler {
     /// process.</param>
     /// <param name="spirvOptimization">The DXC optimization level, 0 to 3, SPIR-V compiles at, or
     /// <see langword="null"/> for <see cref="ConfiguredSpirvOptimization"/>.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spirvOptimization"/> is not from 0 to 3.</exception>
-    /// <exception cref="InvalidOperationException">No level is given and the configured one is malformed.</exception>
-    public ShaderCompiler(string cacheDirectory, ShaderToolchain toolchain, IShaderProcessRunner? processRunner = null, int? spirvOptimization = null) {
+    /// <param name="dxilOptimization">The DXC optimization level, 0 to 3, DXIL compiles at, or
+    /// <see langword="null"/> for <see cref="ConfiguredDxilOptimization"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spirvOptimization"/> or
+    /// <paramref name="dxilOptimization"/> is not from 0 to 3.</exception>
+    /// <exception cref="InvalidOperationException">A level is not given and the configured one is malformed.</exception>
+    public ShaderCompiler(string cacheDirectory, ShaderToolchain toolchain, IShaderProcessRunner? processRunner = null, int? spirvOptimization = null, int? dxilOptimization = null) {
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheDirectory);
         ArgumentNullException.ThrowIfNull(toolchain);
         m_cacheDirectory = Path.GetFullPath(path: cacheDirectory);
         Directory.CreateDirectory(path: m_cacheDirectory);
         m_processRunner = (processRunner ?? new ShaderProcessRunner());
         m_toolchain = toolchain;
-        SpirvOptimization = ((spirvOptimization is { } level) ? CheckedSpirvOptimization(level: level) : ConfiguredSpirvOptimization);
+        SpirvOptimization = ((spirvOptimization is { } spirv) ? CheckedOptimization(level: spirv) : ConfiguredSpirvOptimization);
+        DxilOptimization = ((dxilOptimization is { } dxil) ? CheckedOptimization(level: dxil) : ConfiguredDxilOptimization);
     }
 
     /// <summary>Gets the cache every compiler shares unless it is handed another: <c>shaders</c> in the per-user Puck
@@ -101,6 +105,9 @@ public sealed partial class ShaderCompiler {
     /// <summary>Gets the DXC optimization level, 0 to 3, this compiler's SPIR-V compiles at. It is part of every SPIR-V
     /// output's options, so each level has its own cache entries.</summary>
     public int SpirvOptimization { get; }
+    /// <summary>Gets the DXC optimization level, 0 to 3, this compiler's DXIL compiles at. It is part of every DXIL
+    /// output's options, so each level has its own cache entries.</summary>
+    public int DxilOptimization { get; }
 
     public CompiledShader Compile(ShaderCompilationRequest descriptor) =>
         CompileAsync(descriptor).GetAwaiter().GetResult();
@@ -594,6 +601,7 @@ public sealed partial class ShaderCompiler {
                 entryPoint: stage.EntryPoint,
                 probeKernel: stage.ProbeKernel,
                 spirvOptimization: SpirvOptimization,
+                dxilOptimization: DxilOptimization,
                 stage: stage.Stage,
                 tier: tier
             )

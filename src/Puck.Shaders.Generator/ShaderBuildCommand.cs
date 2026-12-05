@@ -12,6 +12,7 @@ namespace Puck.Shaders.Generator;
 /// line), <c>--lock &lt;file&gt;</c> (the publication lock), <c>--cache &lt;directory&gt;</c> (default
 /// <see cref="ShaderCompiler.DefaultCacheDirectory"/>), <c>--dxc &lt;command&gt;</c> (default <c>dxc</c>),
 /// <c>--spirv-optimization &lt;0-3&gt;</c> (default <see cref="ShaderCompiler.ConfiguredSpirvOptimization"/>),
+/// <c>--dxil-optimization &lt;0-3&gt;</c> (default <see cref="ShaderCompiler.ConfiguredDxilOptimization"/>),
 /// <c>--include &lt;directory&gt;</c> (the include directory every stage source resolves through,
 /// <see cref="ShaderIncludeDirectories.CheckoutDirectory"/>) and
 /// <c>--jobs &lt;n&gt;</c>; a compile also takes <c>--inputs &lt;file&gt;</c>, which it writes after success with every file
@@ -28,7 +29,7 @@ internal static class ShaderBuildCommand {
         for (var index = 1; (index < arguments.Length); index += 2) {
             if (
                 ((index + 1) >= arguments.Length) ||
-                (arguments[index] is not ("--project" or "--request" or "--lock" or "--cache" or "--dxc" or "--jobs" or "--inputs" or "--include" or "--spirv-optimization")) ||
+                (arguments[index] is not ("--project" or "--request" or "--lock" or "--cache" or "--dxc" or "--jobs" or "--inputs" or "--include" or "--spirv-optimization" or "--dxil-optimization")) ||
                 !options.TryAdd(key: arguments[index], value: arguments[(index + 1)])
             ) {
                 return Refuse(reason: $"'{arguments[index]}' is not a shader build option, or it repeats or has no value.");
@@ -44,14 +45,9 @@ internal static class ShaderBuildCommand {
             return Refuse(reason: $"--jobs '{jobsText}' is not a positive number.");
         }
 
-        int? spirvOptimization = null;
-
-        if (options.TryGetValue(key: "--spirv-optimization", value: out var levelText) && !string.IsNullOrEmpty(value: levelText)) {
-            if (!int.TryParse(provider: CultureInfo.InvariantCulture, result: out var level, s: levelText, style: NumberStyles.None) || (level > 3)) {
-                return Refuse(reason: $"--spirv-optimization '{levelText}' is not an optimization level from 0 to 3.");
-            }
-
-            spirvOptimization = level;
+        if (!TryLevel(option: "--spirv-optimization", options: options, level: out var spirvOptimization) ||
+            !TryLevel(option: "--dxil-optimization", options: options, level: out var dxilOptimization)) {
+            return 2;
         }
 
         try {
@@ -61,6 +57,7 @@ internal static class ShaderBuildCommand {
                     ? cache
                     : ShaderCompiler.DefaultCacheDirectory),
                 spirvOptimization: spirvOptimization,
+                dxilOptimization: dxilOptimization,
                 toolchain: ShaderToolchain.OfCommand(command: options.GetValueOrDefault(key: "--dxc"))
             );
             var build = new ShaderBuild(
@@ -110,6 +107,22 @@ internal static class ShaderBuildCommand {
     /// <summary>The line the generator prints when its build was cancelled and every compile it started has ended.</summary>
     private const string CancelledLine = "Shader build cancelled: every compile it started has ended.";
 
+    // Reads an optimization level option, null when it is absent or empty; false, once refused, when it is no level.
+    private static bool TryLevel(string option, Dictionary<string, string> options, out int? level) {
+        level = null;
+        if (!options.TryGetValue(key: option, value: out var text) || string.IsNullOrEmpty(value: text)) {
+            return true;
+        }
+        if (!int.TryParse(provider: CultureInfo.InvariantCulture, result: out var parsed, s: text, style: NumberStyles.None) || (parsed > 3)) {
+            _ = Refuse(reason: $"{option} '{text}' is not an optimization level from 0 to 3.");
+
+            return false;
+        }
+
+        level = parsed;
+
+        return true;
+    }
     private static int Refuse(string reason) {
         Console.Out.WriteLine(value: $"Puck.Shaders.Generator: error PUCKSHADER: {reason.ReplaceLineEndings(replacementText: " ")}");
 
