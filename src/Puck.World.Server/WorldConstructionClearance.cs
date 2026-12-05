@@ -1,6 +1,5 @@
 using Puck.Maths;
 using Puck.Physics;
-using Puck.SignedDistance;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -9,9 +8,9 @@ namespace Puck.World.Server;
 /// stroke adds when it applies, or a cut adds back when it is taken back, against every live body's collider volumes,
 /// all in fixed point. Only the edits whose authored target asks for it are judged: a socket's
 /// <see cref="WorldSocket.Clear"/>, a dig's <see cref="WorldPrototypeDig.Clear"/>.</summary>
-/// <remarks>A module's material is the box of each shape that adds to its field (a box exactly; any other primitive a
-/// box twice its largest scale about its centre, which holds every primitive the creation vocabulary draws), so the
-/// judgement errs toward refusing a module that only grazes a body. A stroke's material is its brush's box at each
+/// <remarks>A module's material is <see cref="WorldSocketMount.AddMaterial"/>'s boxes, so the judgement errs toward
+/// refusing a module that only grazes a body; a module meeting another module is the validator's
+/// (<see cref="WorldSocketMount.Overlaps"/>). A stroke's material is its brush's box at each
 /// placement of its creation that stands on one static frame. A body is judged by the bounding box of each of its
 /// collider volumes (<see cref="FixedOrientedBox.FromVolume"/>).</remarks>
 internal static class WorldConstructionClearance {
@@ -59,27 +58,11 @@ internal static class WorldConstructionClearance {
         if (
             (WorldDefinitionRows.FindPlacement(id: id, placements: definition.Placements) is not { Mount: { } mount, Parent: { } parentId } row) ||
             (WorldDefinitionRows.FindPlacement(id: parentId, placements: definition.Placements) is not { } parent) ||
-            (WorldSocketMount.SocketOf(name: mount.Socket, prototype: WorldDefinitionRows.FindCreation(creations: definition.Creations, id: parent.PrototypeId)) is not { Clear: true }) ||
-            (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: row.PrototypeId)?.Document.Shapes is not { } shapes)
+            (WorldSocketMount.SocketOf(name: mount.Socket, prototype: WorldDefinitionRows.FindCreation(creations: definition.Creations, id: parent.PrototypeId)) is not { Clear: true })
         ) {
             return;
         }
-
-        var frame = WorldDefinitionRows.ResolvedFrame(definition: definition, placement: row);
-
-        foreach (var shape in shapes) {
-            if ((shape.Detail == true) || !AddsMaterial(blend: shape.Blend)) { continue; }
-
-            // A box, sphere or ellipsoid lies within its scale's box; any other primitive is bounded by a cube twice its
-            // largest scale.
-            var extent = FixedVector3.Abs(value: FixedVector3.FromVector3(value: shape.Scale.Value));
-            var reach = (FixedVector3.MaxComponent(value: extent) * FixedQ4816.FromInteger(value: 2));
-            var half = ((shape.Type is SdfSolidPrimitive.Box or SdfSolidPrimitive.Sphere or SdfSolidPrimitive.Ellipsoid)
-                ? extent
-                : new FixedVector3(X: reach, Y: reach, Z: reach));
-
-            Add(frame: frame, half: half, local: FixedVector3.FromVector3(value: shape.Position.Value), material: ref material, rotation: FixedQuaternion.FromQuaternion(value: shape.Rotation.Value));
-        }
+        WorldSocketMount.AddMaterial(boxes: (material ??= []), definition: definition, row: row);
     }
     private static void CollectStroke(WorldDefinition definition, WorldMutation.Stroke stroke, ref List<FixedOrientedBox>? material) {
         if (
@@ -96,12 +79,7 @@ internal static class WorldConstructionClearance {
 
         foreach (var row in definition.Placements) {
             if (!string.Equals(a: row?.ShownPrototypeId, b: stroke.Creation, comparisonType: StringComparison.Ordinal) || !row!.HasStaticFrame || (row.Distribution is not null)) { continue; }
-            Add(frame: WorldDefinitionRows.ResolvedFrame(definition: definition, placement: row), half: half, local: centre, material: ref material, rotation: FixedQuaternion.Identity);
+            (material ??= []).Add(item: WorldDefinitionRows.ResolvedFrame(definition: definition, placement: row).ToWorldBox(center: centre, halfExtents: half, rotation: FixedQuaternion.Identity));
         }
     }
-    private static void Add(CompiledPlacementFrame frame, FixedVector3 local, FixedQuaternion rotation, FixedVector3 half, ref List<FixedOrientedBox>? material) =>
-        (material ??= []).Add(item: FixedOrientedBox.FromRotation(center: frame.ToWorld(point: local), halfExtents: (half * frame.FixedScale), rotation: (frame.FixedRotation * rotation)));
-    // A shape adds material when it joins the field before it (no blend, or a union of any profile); a cut, an
-    // intersection or a seam takes material away or keeps it within what is already there.
-    private static bool AddsMaterial(SdfBlendOp? blend) => ((blend is not { } op) || op.ToString().EndsWith(value: "Union", comparisonType: StringComparison.Ordinal));
 }

@@ -3,10 +3,21 @@ using Xunit;
 namespace Puck.State.Rules.Tests;
 
 public sealed class NumericPromotionTests {
-    [Fact]
-    public void AKindFreeFoldKeepsAQuotientWhoseFixedReadingHasAFraction() {
-        Assert.Null(RuleCompiler.FoldKindFree(ExpressionProgram.Parse("6 / 24")));
-        Assert.Equal(30L, RuleCompiler.FoldKindFree(ExpressionProgram.Parse("6 + 24")));
+    [Theory]
+    [InlineData("6 / 24", false, CellKind.Int, 0L)]
+    [InlineData("6 + 24", true, CellKind.Int, 30L)]
+    [InlineData("4.5 * 1 + 0.05", true, CellKind.Fixed, 298189L)]
+    [InlineData("7 / 2 + 0.5", true, CellKind.Fixed, 262144L)]
+    [InlineData("toFixed(3) / 2", true, CellKind.Fixed, 98304L)]
+    [InlineData("toInt(0.5 + 0.5)", true, CellKind.Int, 1L)]
+    [InlineData("0.5 * 4", true, CellKind.Fixed, 131072L)]
+    [InlineData("toFixed(7 / 2)", false, CellKind.Int, 0L)]
+    public void AContextFreeFoldKeepsOnlyWhatNoPlaceDecides(string program, bool folds, CellKind kind, long raw) {
+        Assert.Equal(folds, RuleCompiler.TryFoldContextFree(ExpressionProgram.Parse(program), out var folded, out var foldedKind));
+        if (folds) {
+            Assert.Equal(kind, foldedKind);
+            Assert.Equal(raw, folded);
+        }
     }
 
     [Fact]

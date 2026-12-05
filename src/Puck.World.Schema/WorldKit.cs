@@ -129,7 +129,7 @@ public readonly record struct FixedAutonomyFar(FixedQ4816 Beyond, ulong MotionTi
     /// <param name="seconds">The interval in seconds; zero or less means every authority tick.</param>
     /// <returns>The interval in engine ticks, or zero for every authority tick.</returns>
     public static ulong Ticks(float seconds) => ((seconds > 0f)
-        ? FixedTickConversion.DurationEngineTicks(seconds: ((decimal)seconds))
+        ? FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: seconds))
         : 0UL);
 }
 /// <summary>Declares how a kit responds to other dynamic bodies. Interactions and targeting remain available in
@@ -221,7 +221,7 @@ public readonly record struct FixedWorldKit(
                     ? FixedQ4816.FromDouble(value: state.Initial)
                     : FixedQ4816.Zero),
                     InitialTicks: ((state.Kind == ActionStateKind.Timer)
-                    ? FixedTickConversion.DurationEngineTicks(seconds: ((decimal)state.Initial))
+                    ? FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: state.Initial))
                     : 0UL),
                     ResetFact: state.ResetFact,
                     Lifetime: lifetime,
@@ -248,7 +248,7 @@ public readonly record struct FixedWorldKit(
     internal static CompiledActionStateEnvelope? CompileEnvelope(ActionStateSlot state) {
         long Compile(float value) => ((state.Kind == ActionStateKind.Counter)
             ? FixedQ4816.FromDouble(value: value).Value
-            : checked((long)FixedTickConversion.DurationEngineTicks(seconds: ((decimal)value)))
+            : checked((long)FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: value)))
         );
 
         return state.Envelope switch {

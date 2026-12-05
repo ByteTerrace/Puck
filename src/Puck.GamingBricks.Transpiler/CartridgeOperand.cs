@@ -62,7 +62,7 @@ public static class CartridgeOperand {
                         // itself, which the cartridge's arithmetic decides as it decides the expression written there.
                         if (DocumentLowering.CarriedLet(name: state.Name.Spelling, scope: scope) is { } carried) {
                             var text = ExpressionSpelling.PrintSyntax(atom: static _ => "0", syntax: carried);
-                            var node = ((ExpressionSpelling.TryParse(error: out _, program: out var parsed, text: text) && (Puck.State.Rules.RuleCompiler.FoldKindFree(expression: parsed) is { } whole))
+                            var node = ((ExpressionSpelling.TryParse(error: out _, program: out var parsed, text: text) && Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && (kind == Puck.State.CellKind.Int))
                                 ? JsonValue.Create(value: whole)
                                 : JsonValue.Create(value: text));
 

@@ -256,25 +256,22 @@ public sealed partial class PuckLanguageServer {
         return lanes;
     }
     // Looks `word` up among the buffer's `state` declarations: first directly in the parsed AST, then in the last
-    // published compile's lowered state section (never compiling synchronously on the message thread).
+    // published compile's lowered state section (never compiling synchronously on the message thread). A row that
+    // writes no kind shows the kind the compiler inferred, which only a compile knows.
     private string? GetStateHoverCard(string uri, string word, DocumentNode? parsedDocument) {
-        if (PuckSymbolResolver.FindStateRowInAst(document: parsedDocument, rowName: word) is { } astRow) {
-            if (astRow.Kind == "enum") {
-                return $"**`{word}`** — enum\n\nMembers: {string.Join(
-                    separator: ", ",
-                    values: astRow.Keys.Select(selector: static member => $"`{member}`")
-                )}";
-            }
+        var astRow = PuckSymbolResolver.FindStateRowInAst(document: parsedDocument, rowName: word);
 
-            return $"**`{word}`** — state row\n\nKind: `{astRow.Kind}`";
+        if (astRow?.Kind == "enum") {
+            return $"**`{word}`** — enum\n\nMembers: {string.Join(
+                separator: ", ",
+                values: astRow.Keys.Select(selector: static member => $"`{member}`")
+            )}";
+        }
+        if (astRow?.Kind is { } written) {
+            return $"**`{word}`** — state row\n\nKind: `{written}`";
         }
 
-        if (
-            !m_lastCompilations.TryGetValue(key: uri, value: out var compilation) ||
-            (compilation.Json?["state"] is not JsonObject stateSection)
-        ) {
-            return null;
-        }
+        var stateSection = ((m_lastCompilations.TryGetValue(key: uri, value: out var compilation) && (compilation.Json?["state"] is JsonObject lowered)) ? lowered : []);
 
         foreach (var (sectionName, section) in stateSection) {
             if (section is not JsonArray rows) {
@@ -313,7 +310,7 @@ public sealed partial class PuckLanguageServer {
                 return $"**`{word}`** — state row\n\nKind: `{kind}`{suffix}";
             }
         }
-        return null;
+        return ((astRow is null) ? null : $"**`{word}`** — state row\n\nKind: inferred from its values when the document compiles");
     }
     // Whether `targetLine`/`targetCol` sits right after `<row>.` or `<row>.<partial key>` — a dot-access read
     // (stage 3) with the key half not yet typed, or only partly typed. `row` excludes a leading `$` (a reserved

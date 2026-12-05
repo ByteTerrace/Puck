@@ -300,7 +300,7 @@ public static partial class BodyActionSpecFactory {
         );
     }
     // Authored seconds → engine ticks, rounded up from the decimal the float field was authored as.
-    private static ulong DurationTicks(float seconds) => FixedTickConversion.DurationEngineTicks(seconds: ((decimal)seconds));
+    private static ulong DurationTicks(float seconds) => FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: seconds));
     // A per-body action-state slot has no world state row to copy from — setState/addState's live 'fromState'/
     // 'fromKey' spelling is legitimate only in a world rule (WorldFactsCompiler); a body-scope effect always writes an
     // authored constant, so 'value' is required here on the same terms compareState's own body-scope 'value' is.

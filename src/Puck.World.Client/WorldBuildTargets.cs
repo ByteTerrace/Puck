@@ -121,7 +121,7 @@ public static class WorldBuildTargets {
                 var distance = Vector3.Distance(value1: point, value2: at);
                 var reach = (MathF.Max(x: 1f, y: VectorFunctions.MaxComponent(value: pitch)) * frame.Scale);
 
-                if ((distance > reach) || (distance >= nearest) || (WorldSocketMount.HolderOf(cell: cell, parent: row.Id, placements: definition.Placements, socket: socket.Name) is not null)) { continue; }
+                if ((distance > reach) || (distance >= nearest) || (WorldSocketMount.HolderOf(cell: cell, definition: definition, parent: row.Id, socket: socket.Name) is not null)) { continue; }
 
                 nearest = distance;
                 found = true;
@@ -167,19 +167,13 @@ public static class WorldBuildTargets {
             var centre = (local + (along * chosen.Depth));
             var cell = new WorldSocketCell(X: Step(axis: 0), Y: Step(axis: 1), Z: Step(axis: 2));
 
-            // The quantum step nearest the centre along one axis among the steps at which the brush stays inside the
-            // bounds (WorldDig.Holds, the authority's own test): the nearest step, clamped to the estimated range, then
-            // moved inward a step at a time while the test refuses it. A brush wider than the bounds keeps the clamped
+            // The quantum step nearest the centre along one axis, clamped to the steps at which the brush stays inside
+            // the bounds (WorldDig.Steps, the authority's own test). A brush wider than the bounds keeps the nearest
             // step, which the authority refuses by name.
             int Step(int axis) {
-                var low = (int)MathF.Ceiling(x: ((dig.Bounds.Min[axis] + chosen.HalfExtent[axis]) / dig.Quantum));
-                var high = Math.Max(val1: low, val2: (int)MathF.Floor(x: ((dig.Bounds.Max[axis] - chosen.HalfExtent[axis]) / dig.Quantum)));
-                var step = Math.Clamp(value: (int)MathF.Round(x: (centre[axis] / dig.Quantum)), min: low, max: high);
+                var step = (int)MathF.Round(x: (centre[axis] / dig.Quantum));
 
-                for (var tries = 0; ((tries < 2) && !WorldDig.Holds(axis: axis, brush: chosen, dig: dig, step: step)); tries++) {
-                    step += ((step <= low) ? 1 : -1);
-                }
-                return step;
+                return (WorldDig.Steps(axis: axis, brush: chosen, dig: dig) is { } steps) ? Math.Clamp(value: step, min: steps.Low, max: steps.High) : step;
             }
 
             target = new WorldStrokeTarget(Brush: index, Cell: cell, Creation: creation, Frame: frame.Rotation, Placement: row,

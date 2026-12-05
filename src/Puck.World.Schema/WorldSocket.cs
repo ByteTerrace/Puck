@@ -2,6 +2,8 @@ using System.Numerics;
 using System.Text.Json.Serialization;
 using Puck.Abstractions.Documents;
 using Puck.Maths;
+using Puck.Physics;
+using Puck.SignedDistance;
 
 namespace Puck.World;
 
@@ -12,7 +14,7 @@ namespace Puck.World;
 /// and one of its own, and its pose is derived from the two (<see cref="WorldSocketMount"/>).</summary>
 /// <remarks>Every default refuses nothing and accepts nothing: a socket with no <see cref="Accepts"/> is a plug that
 /// nothing mounts on, one with no <see cref="Kind"/> mounts on nothing, one turn admits no rotation, and
-/// <see cref="Clear"/> off asks the authority to judge nothing about the bodies about it.</remarks>
+/// <see cref="Clear"/> off asks the authority to judge nothing about the bodies and modules about it.</remarks>
 /// <param name="Name">The socket's name, unique within its creation.</param>
 /// <param name="Position">The socket's point in the creation's frame, in creation units.</param>
 /// <param name="YawDegrees">The socket's heading about the creation's +Y, in degrees.</param>
@@ -22,7 +24,8 @@ namespace Puck.World;
 /// <param name="Turns">How many evenly spaced headings a module may take in the socket about +Y (4 is quarter turns);
 /// <see langword="null"/> is one, no turning.</param>
 /// <param name="Cells">The socket's lattice of mounting points, or <see langword="null"/> for the one point.</param>
-/// <param name="Clear">Whether the authority refuses a module mounted here that would meet a body.</param>
+/// <param name="Clear">Whether the authority refuses a module mounted here that would meet a body or another mounted
+/// module other than its parent and its own children.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldSocket(
     [property: DocumentText("a socket name")] string Name,
@@ -109,6 +112,37 @@ public sealed record WorldPlacementMount(
 /// fixed point throughout, through the rotation every placement frame composes with
 /// (<see cref="CompiledPlacementFrame.FixedRotation"/>).</remarks>
 public static class WorldSocketMount {
+    // One socket cell of one parent, and the first two mounted rows that claim it: a second claim is the conflict the
+    // validator names, from either row's side.
+    private readonly record struct HeldCell(string? Parent, string Socket, WorldSocketCell Cell);
+    private readonly record struct Holders(string First, string? Second);
+
+    // A document's held cells, derived once per document instance: a placement edit is a new document.
+    private static readonly WorldDocumentDerivedTable<Dictionary<HeldCell, Holders>> HeldCells = new();
+    // How far one module may sink into another and still only touch it: 64 raws, 1/1024 m. Derived poses round each
+    // rotation once, so faces that meet read a few raws apart either way.
+    private static readonly FixedQ4816 TouchingSlack = FixedQ4816.FromRawBits(value: 64L);
+
+    private static Dictionary<HeldCell, Holders> IndexHeldCells(IReadOnlyList<WorldPlacement> placements) {
+        var held = new Dictionary<HeldCell, Holders>();
+
+        foreach (var row in placements) {
+            if ((row?.Mount is not { } mount) || !WorldSocketCell.TryOf(indices: mount.Cell, cell: out var cell)) { continue; }
+
+            var key = new HeldCell(Cell: cell, Parent: row.Parent, Socket: mount.Socket);
+
+            if (!held.TryGetValue(key: key, value: out var holders)) {
+                held.Add(key: key, value: new Holders(First: row.Id, Second: null));
+            } else if (holders.Second is null) {
+                held[key] = (holders with { Second = row.Id });
+            }
+        }
+        return held;
+    }
+    // A shape adds material when it joins the field before it (no blend, or a union of any profile); a cut, an
+    // intersection or a seam takes material away or keeps it within what is already there.
+    private static bool AddsMaterial(SdfBlendOp? blend) => ((blend is not { } op) || op.ToString().EndsWith(value: "Union", comparisonType: StringComparison.Ordinal));
+
     /// <summary>Returns a creation's socket by name.</summary>
     /// <param name="prototype">The creation row, or <see langword="null"/>.</param>
     /// <param name="name">The socket's name.</param>
@@ -264,38 +298,124 @@ public static class WorldSocketMount {
     }
     /// <summary>Returns the id of another mounted row holding the same socket cell of the same parent, or
     /// <see langword="null"/> when the cell is free: a socket cell holds one module.</summary>
-    /// <param name="placements">The document's placements.</param>
+    /// <param name="definition">The document.</param>
     /// <param name="row">The mounted row asking.</param>
     /// <returns>The holder's id, or <see langword="null"/>.</returns>
-    public static string? HolderOf(IReadOnlyList<WorldPlacement> placements, WorldPlacement row) {
+    public static string? HolderOf(WorldDefinition definition, WorldPlacement row) {
         ArgumentNullException.ThrowIfNull(argument: row);
 
         return (((row.Mount is { } mount) && WorldSocketCell.TryOf(indices: mount.Cell, cell: out var cell))
-            ? HolderOf(cell: cell, excluding: row.Id, parent: row.Parent, placements: placements, socket: mount.Socket)
+            ? HolderOf(cell: cell, definition: definition, excluding: row.Id, parent: row.Parent, socket: mount.Socket)
             : null);
     }
     /// <summary>Returns the id of the mounted row holding a socket cell of a parent, or <see langword="null"/> when the
-    /// cell is free.</summary>
-    /// <param name="placements">The document's placements.</param>
+    /// cell is free. Reads one index of the document's held cells, built once per document instance, so a seat's
+    /// targeting may ask every frame.</summary>
+    /// <param name="definition">The document.</param>
     /// <param name="parent">The parent placement's id.</param>
     /// <param name="socket">The parent creation's socket.</param>
     /// <param name="cell">The cell.</param>
     /// <param name="excluding">A row that does not count as holding it (the row asking), or <see langword="null"/>.</param>
     /// <returns>The holder's id, or <see langword="null"/>.</returns>
-    public static string? HolderOf(IReadOnlyList<WorldPlacement> placements, string? parent, string socket, WorldSocketCell cell, string? excluding = null) {
-        ArgumentNullException.ThrowIfNull(argument: placements);
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static string? HolderOf(WorldDefinition definition, string? parent, string socket, WorldSocketCell cell, string? excluding = null) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
 
-        foreach (var other in placements) {
-            if (
-                (other?.Mount is { } held) && !string.Equals(a: other.Id, b: excluding, comparisonType: StringComparison.Ordinal) &&
-                string.Equals(a: other.Parent, b: parent, comparisonType: StringComparison.Ordinal) &&
-                string.Equals(a: held.Socket, b: socket, comparisonType: StringComparison.Ordinal) &&
-                WorldSocketCell.TryOf(indices: held.Cell, cell: out var heldCell) && (heldCell == cell)
-            ) {
-                return other.Id;
+        if (!HeldCells.GetValue(definition: definition, derive: static definition => IndexHeldCells(placements: definition.Placements)).TryGetValue(key: new HeldCell(Cell: cell, Parent: parent, Socket: socket), value: out var holders)) {
+            return null;
+        }
+        return (string.Equals(a: holders.First, b: excluding, comparisonType: StringComparison.Ordinal) ? holders.Second : holders.First);
+    }
+    /// <summary>Adds the boxes a mounted module's material fills, in world space: each shape that adds to its field (a
+    /// box exactly; a sphere or an ellipsoid its scale's box; any other primitive a cube twice its largest scale about
+    /// its centre, which holds every primitive the creation vocabulary draws), placed by the row's resolved frame.</summary>
+    /// <param name="definition">The document the row stands in.</param>
+    /// <param name="row">The module's row.</param>
+    /// <param name="boxes">Receives the boxes.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static void AddMaterial(WorldDefinition definition, WorldPlacement row, List<FixedOrientedBox> boxes) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: row);
+        ArgumentNullException.ThrowIfNull(argument: boxes);
+
+        if (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: row.PrototypeId)?.Document.Shapes is not { } shapes) { return; }
+
+        var frame = WorldDefinitionRows.ResolvedFrame(definition: definition, placement: row);
+
+        foreach (var shape in shapes) {
+            if ((shape.Detail == true) || !AddsMaterial(blend: shape.Blend)) { continue; }
+
+            var extent = FixedVector3.Abs(value: FixedVector3.FromVector3(value: shape.Scale.Value));
+            var reach = (FixedVector3.MaxComponent(value: extent) * FixedQ4816.FromInteger(value: 2));
+            var half = ((shape.Type is SdfSolidPrimitive.Box or SdfSolidPrimitive.Sphere or SdfSolidPrimitive.Ellipsoid)
+                ? extent
+                : new FixedVector3(X: reach, Y: reach, Z: reach));
+
+            boxes.Add(item: frame.ToWorldBox(center: FixedVector3.FromVector3(value: shape.Position.Value), halfExtents: half, rotation: FixedQuaternion.FromQuaternion(value: shape.Rotation.Value)));
+        }
+    }
+    /// <summary>Names every module mounted on a clear socket (<see cref="WorldSocket.Clear"/>) whose material meets
+    /// another mounted module's, its parent and its own children apart: what a socket's mating puts together is the
+    /// author's, and a clear socket keeps the rest of its module's space clear.</summary>
+    /// <remarks>Material is <see cref="AddMaterial"/>'s boxes, so a rounded module is judged by its box. Two boxes meet
+    /// when they interpenetrate by more than a millimetre on every axis: a mounted pose is derived through rounded
+    /// rotations, so faces that meet read a few raws apart either way, and touching modules (a tile beside a tile, a
+    /// post on a tile) stand. The pairs are found through one spatial index of the document's modules.</remarks>
+    /// <param name="definition">The document.</param>
+    /// <returns>One reason per pair that meets; empty when none does.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static IReadOnlyList<string> Overlaps(WorldDefinition definition) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        var modules = new Dictionary<string, (string? Parent, bool Clear)>(comparer: StringComparer.Ordinal);
+        var volumes = new List<CompiledSpatialVolume>();
+        var boxes = new List<FixedOrientedBox>();
+        var anyClear = false;
+
+        foreach (var row in definition.Placements) {
+            if ((row?.Mount is not { } mount) || (row.Parent is not { } parentId) || modules.ContainsKey(key: row.Id)) { continue; }
+
+            var parent = WorldDefinitionRows.FindPlacement(id: parentId, placements: definition.Placements);
+            var clear = (SocketOf(name: mount.Socket, prototype: ((parent is null) ? null : WorldDefinitionRows.FindCreation(creations: definition.Creations, id: parent.PrototypeId))) is { Clear: true });
+
+            boxes.Clear();
+            AddMaterial(boxes: boxes, definition: definition, row: row);
+            modules.Add(key: row.Id, value: (parentId, clear));
+            anyClear |= (clear && (boxes.Count > 0));
+            foreach (var box in boxes) {
+                var shape = new FixedSpatialShape(Box: box, Kind: FixedSpatialShapeKind.Box, Radius: FixedQ4816.Zero);
+
+                volumes.Add(item: new CompiledSpatialVolume(Bounds: shape.Bounds, Channel: null, Name: row.Id, Pinned: false, PlacementId: row.Id, Role: WorldPlacementSpatialRole.Occupation, Shape: shape));
             }
         }
-        return null;
+        if (!anyClear) { return []; }
+
+        var index = new WorldSpatialQueryIndex(volumes: volumes);
+        var reported = new HashSet<(string, string)>();
+        var reasons = new List<string>();
+
+        foreach (var volume in volumes) {
+            var (parent, clear) = modules[volume.PlacementId];
+
+            if (!clear) { continue; }
+            foreach (var other in index.Query(bounds: volume.Bounds, mask: WorldSpatialQueryMask.Occupation).Volumes) {
+                if (
+                    string.Equals(a: other.PlacementId, b: volume.PlacementId, comparisonType: StringComparison.Ordinal) ||
+                    string.Equals(a: other.PlacementId, b: parent, comparisonType: StringComparison.Ordinal) ||
+                    string.Equals(a: modules[other.PlacementId].Parent, b: volume.PlacementId, comparisonType: StringComparison.Ordinal) ||
+                    !FixedOrientedBox.TrySeparation(correction: out _, left: volume.Shape.Box, padding: -TouchingSlack, right: other.Shape.Box, tieBreaker: 0)
+                ) {
+                    continue;
+                }
+
+                var pair = ((string.CompareOrdinal(strA: volume.PlacementId, strB: other.PlacementId) < 0) ? (volume.PlacementId, other.PlacementId) : (other.PlacementId, volume.PlacementId));
+
+                if (reported.Add(item: pair)) {
+                    reasons.Add(item: $"module '{volume.PlacementId}', mounted on a clear socket of '{parent}', meets module '{other.PlacementId}'");
+                }
+            }
+        }
+        return reasons;
     }
     /// <summary>Validates a creation's sockets, naming each fault.</summary>
     /// <param name="sockets">The sockets, or <see langword="null"/>.</param>
@@ -383,7 +503,7 @@ public static class WorldSocketMount {
             reason = $"derives yawDegrees {yaw.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)} and a position the row does not hold; a mounted row's pose is its mount's (the authority writes it when the row is attached)";
             return false;
         }
-        if (HolderOf(placements: definition.Placements, row: row) is { } holder) {
+        if (HolderOf(definition: definition, row: row) is { } holder) {
             reason = $"cell {(WorldSocketCell.TryOf(indices: row.Mount!.Cell, cell: out var cell) ? cell : default)} of socket '{row.Mount!.Socket}' on '{row.Parent}' already holds '{holder}'";
             return false;
         }

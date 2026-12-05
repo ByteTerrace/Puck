@@ -69,4 +69,21 @@ public static class NumericLiteral {
         provider: System.Globalization.CultureInfo.InvariantCulture,
         result: out result
     );
+    /// <summary>Returns the literal of fewest decimal places that converts to <paramref name="value"/>: the inverse of
+    /// <see cref="ToFixed"/>, so a value folded in Q48.16 is written back as short as an author would write it
+    /// (0.0399932861328125 is <c>0.04</c>) and reads as the same bits.</summary>
+    /// <param name="value">The fixed-point value.</param>
+    /// <returns>The shortest literal; at most the exact expansion, which always converts back.</returns>
+    public static decimal Shortest(FixedQ4816 value) {
+        var exact = decimal.Parse(s: value.ToString(), provider: System.Globalization.CultureInfo.InvariantCulture);
+
+        // A /2^16 fraction terminates within sixteen places, and rounding to nearest at five already lands within
+        // half a step of the value, so the search ends early in practice and at the exact expansion at worst.
+        for (var places = 0; (places < 16); places++) {
+            var candidate = decimal.Round(d: exact, decimals: places, mode: MidpointRounding.ToEven);
+
+            if (TryToFixed(result: out var read, value: candidate) && (read == value)) { return candidate; }
+        }
+        return exact;
+    }
 }

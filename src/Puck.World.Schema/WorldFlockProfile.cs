@@ -93,7 +93,7 @@ public sealed class FixedWorldFlockProfile {
     public static ulong PeriodOf(WorldFlockProfile source) {
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        return FixedTickConversion.DurationEngineTicks(seconds: ((decimal)source.UpdateSeconds));
+        return FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: source.UpdateSeconds));
     }
     /// <summary>Gets the goal stopping radius.</summary>
     public FixedQ4816 ArrivalDistance { get; }

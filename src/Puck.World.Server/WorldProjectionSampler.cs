@@ -158,7 +158,7 @@ public sealed class WorldProjectionSampler {
         }
 
         m_updateTicks = ((updateSeconds > 0f)
-            ? FixedTickConversion.DurationEngineTicks(seconds: ((decimal)updateSeconds))
+            ? FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: updateSeconds))
             : 0UL
         );
         m_updateSeconds = updateSeconds;

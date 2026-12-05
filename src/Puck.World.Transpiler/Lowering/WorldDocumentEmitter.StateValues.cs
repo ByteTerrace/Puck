@@ -10,23 +10,9 @@ using Puck.Transpiler.Lowering;
 namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
-    private static ExpressionNode ResolveStateLiteral(ExpressionNode expr, DocumentScope scope) => ResolveStateLiteral(
-        expr: expr,
-        refused: out _,
-        scope: scope
-    );
-    // The literal a state value spells; refused when it reads a name whose read was refused where it stands, so the
-    // literal is only that refusal's placeholder.
-    private static ExpressionNode ResolveStateLiteral(ExpressionNode expr, DocumentScope scope, out bool refused) {
-        refused = false;
-
-        if (expr is LiteralExpressionNode) {
-            return expr;
-        }
-        var lowered = DocumentLowering.LowerValue(expr: expr, scope: scope);
-        refused = DocumentLowering.IsRefusedRead(value: lowered);
-        return ResolvedStateLiteral(expr: expr, value: lowered);
-    }
+    // The literal a state value spells.
+    private static ExpressionNode ResolveStateLiteral(ExpressionNode expr, DocumentScope scope) =>
+        ((expr is LiteralExpressionNode) ? expr : ResolvedStateLiteral(expr: expr, value: DocumentLowering.LowerValue(expr: expr, scope: scope)));
 
     private static ExpressionNode ResolvedStateLiteral(ExpressionNode expr, JsonNode? value) {
         object? resolved = (value is not JsonValue scalar ? null
@@ -68,16 +54,6 @@ public static partial class WorldDocumentEmitter {
     };
 
     private static JsonNode LowerResolvedStateScalar(ExpressionNode expr, string kind, string context, DocumentScope scope, JsonNode? value) {
-        // A refused read was reported where it was read; its kind's zero stands in without a second report.
-        if (DocumentLowering.IsRefusedRead(value: value)) {
-            return kind switch {
-                "Bool" => JsonValue.Create(value: false),
-                "Text" => JsonValue.Create(value: string.Empty),
-                "Fixed" => JsonValue.Create(value: "0"),
-                _ => JsonValue.Create(value: 0L),
-            };
-        }
-
         if ((kind == "Int") && (ResolvedValueKind(expr: expr, value: value) == "Fixed")) {
             return LowerStateIntValue(expr: expr, context: context, scope: scope);
         }
