@@ -24,8 +24,4 @@ public interface IVulkanLogicalDeviceApi {
     /// <param name="queueIndex">The index of the queue within the family.</param>
     /// <returns>The native <c>VkQueue</c> handle.</returns>
     nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex);
-    /// <summary>Waits for all queues on the device to become idle.</summary>
-    /// <param name="device">The command table of the logical device.</param>
-    /// <returns>A <see cref="VkResult"/> indicating whether the wait completed successfully.</returns>
-    VkResult WaitIdle(VulkanDeviceCommands device);
 }

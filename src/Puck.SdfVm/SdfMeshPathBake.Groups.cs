@@ -30,7 +30,7 @@ public sealed partial class SdfMeshPathBake {
 
         public Group this[int index] => m_items[index];
 
-        // Whether a demand measure reads the list off the frame's thread (SdfMeshPathBake.PostMeasure): the list does not
+        // Whether a demand measure reads the list off the frame's thread (DemandMeasure.Post): the list does not
         // change until PrepareFrame joins the measure, and a change tried meanwhile throws rather than move under it.
         public bool Frozen {
             get => Volatile.Read(location: ref m_frozen);
