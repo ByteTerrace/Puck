@@ -48,13 +48,23 @@ public sealed partial class SdfProgram {
             }
         }
     }
-    private void PackPaths(int offset) {
+    private void PackPaths(Span<uint> words, int offset) {
         foreach (var path in m_paths) {
             foreach (var edge in path.Edges) {
-                WriteVector4(PackedWords, (offset * WordsPerVector), edge.A.X, edge.A.Y, edge.B.X, edge.B.Y);
-                WriteVector4(PackedWords, ((offset + 1) * WordsPerVector), edge.RadiusA, edge.RadiusB, 0f, 0f);
+                WriteVector4(words, (offset * WordsPerVector), edge.A.X, edge.A.Y, edge.B.X, edge.B.Y);
+                WriteVector4(words, ((offset + 1) * WordsPerVector), edge.RadiusA, edge.RadiusB, 0f, 0f);
                 offset += 2;
             }
         }
+    }
+    // Every program enters through SdfFieldGraph.Admit, which orders paths by InstructionIndex ascending.
+    internal static bool TryFindPathEdges(SdfCompiledPath[] paths, int instructionIndex, out IReadOnlyList<SdfPathEdge> edges) {
+        if (TryFindByInstruction(entries: paths.AsSpan(), found: out var match, indexOf: static entry => entry.InstructionIndex, instructionIndex: instructionIndex)) {
+            edges = match.Edges;
+            return true;
+        }
+
+        edges = [];
+        return false;
     }
 }

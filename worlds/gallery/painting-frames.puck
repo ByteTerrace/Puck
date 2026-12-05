@@ -1,5 +1,5 @@
-// The painting wing's frames and the faces they hang on: what the wing's room (painting-room.puck) and the debug
-// world's showcase paintings (../debug/paintings.puck) share. A module library: it hands its importers lets and emits no
+// The painting wing's frames and the faces they hang on, which the wing's room (painting-room.puck) and any world
+// that hangs paintings share. A module library: it hands its importers lets and emits no
 // document.
 //
 // Every wall painting is the standard's portal module (../standard/portal.puck) hung on a wall, as level 3's routed

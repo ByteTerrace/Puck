@@ -164,8 +164,8 @@ public static class SdfMeshSkin {
         var least = (SdfMeshPathBake.MinimumCell * group.Metre);
         var finest = ((group.Detail > 0f) ? MathF.Min(x: least, y: group.Detail) : least);
 
-        foreach (var (slot, fieldProgram) in skin.MemberFields()) {
-            var field = new SdfMeshCpuField(program: fieldProgram);
+        foreach (var (slot, fieldProjection) in skin.MemberFields()) {
+            var field = new SdfMeshCpuField(projection: fieldProjection);
             var (low, high) = skin.PartBox(slot: slot);
             var piece = SdfMeshPathBake.ContourLevel(field, low, high, SplitCell(low: low, high: high, finest: finest), 0f, group.Geometry.ContainsGlyph, false, null, SplitSamples, 0f, out _);
 
@@ -259,7 +259,7 @@ public static class SdfMeshSkin {
     }
     // The share gradient's central-difference step: a sixteenth of the group's narrowest smooth radius, so the stencil
     // stays inside the blend zone it differentiates, between 4 and 64 raws (1/16384 to 1/1024 unit).
-    private static FixedQ4816 GradientStep(SdfProgram field) {
+    private static FixedQ4816 GradientStep(SdfFieldProjection field) {
         var narrowest = float.PositiveInfinity;
 
         foreach (var instruction in field.Instructions) {

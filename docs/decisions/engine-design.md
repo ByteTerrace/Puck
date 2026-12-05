@@ -647,7 +647,8 @@ What stays exact, each behind its door (the header of
 2. A run belongs to the relief that reads it: a row stands only in a run closed
    by its relief, sharing one instruction owner, so no reset, scope edge or
    instance boundary falls inside a run (`SdfProgram.DecodeReliefRuns`;
-   `SdfProgram.Excerpt` refuses a rewrite that separates them).
+   `SdfFieldProjection` carries each relief's decoded masks directly as an
+   operand).
 3. A row adds nothing to the composed field: it is its own op, and each stream
    walker has a do-nothing arm for it.
 4. Contact and drawing read one masked field, through the same primitive

@@ -233,9 +233,9 @@ public sealed class WorldSolidField : IContactField {
     /// <summary>Gets the deterministic gameplay-query view over the same compiled solid program.</summary>
     public IWorldQuery Query => m_query;
 
-    // The bake's inputs, folded so two fields with equal hashes carry equal grids: the program's field words (its
-    // appearance moves no distance), the cell size, and the contact reach the band starts from. Zero when no grid is
-    // authored.
+    // The bake's inputs, folded so two fields with equal hashes carry equal grids: the program's field key (its
+    // appearance moves no distance, and reading the key keeps the authority's solid field from packing GPU words), the
+    // cell size, and the contact reach the band starts from. Zero when no grid is authored.
     private static ulong BakeHash(SdfProgram program, FixedQ4816 cellSize, FixedQ4816 contactReach) {
         if (cellSize <= FixedQ4816.Zero) {
             return 0UL;
@@ -243,10 +243,8 @@ public sealed class WorldSolidField : IContactField {
 
         var hash = ProbeHash.Create();
 
-        foreach (var word in program.FieldWords) {
-            hash.Add(value: word);
-        }
-
+        hash.Add(value: ((ulong)program.FieldKey));
+        hash.Add(value: ((ulong)(program.FieldKey >> 64)));
         hash.Add(value: cellSize.Value);
         hash.Add(value: contactReach.Value);
 

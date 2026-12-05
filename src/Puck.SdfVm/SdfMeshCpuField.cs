@@ -120,13 +120,13 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
 
     private readonly Reader m_reader;
 
-    /// <summary>Initializes a new instance of the <see cref="SdfMeshCpuField"/> class over a program's render field, one
+    /// <summary>Initializes a new instance of the <see cref="SdfMeshCpuField"/> class over a projected render field, one
     /// shared evaluator with a bounded regional index.</summary>
-    /// <param name="program">The program, in the frame its answers are asked in.</param>
-    /// <param name="glyphAtlas">The atlas bound for glyphs in the program.</param>
+    /// <param name="projection">The projected field, in the frame its answers are asked in.</param>
+    /// <param name="glyphAtlas">The atlas bound for glyphs in the field.</param>
     /// <param name="glyphCell">The bake's minimum cell for lettering in metres.</param>
-    public SdfMeshCpuField(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
-        m_reader = new Reader(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
+    public SdfMeshCpuField(SdfFieldProjection projection, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
+        m_reader = new Reader(projection: projection, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
         StepScale = ((float)((double)m_reader.Field.StepScale));
     }
 
@@ -189,8 +189,8 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
 
         private readonly Func<Vector3, float> m_value;
 
-        public Reader(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas, float glyphCell) {
-            Field = SdfMeshAudit.RenderEvaluator(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
+        public Reader(SdfFieldProjection projection, Puck.Text.FontAtlasImageData? glyphAtlas, float glyphCell) {
+            Field = SdfMeshAudit.RenderEvaluator(projection: projection, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
             m_value = point => Value(material: out _, point: point);
         }
 

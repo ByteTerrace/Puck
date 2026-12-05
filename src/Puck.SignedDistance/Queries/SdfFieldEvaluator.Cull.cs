@@ -44,13 +44,13 @@ public sealed partial class SdfFieldEvaluator {
     // Every cullable instance, in First order, with its certificate over the candidates it can join the answer with and
     // its lowering members' certificates (m_members). Both certificates of an instance share one centre, the mean of its
     // shapes'.
-    private static (CullBound[] Bounds, Reach[] Members) BuildCullBounds(SdfProgram program, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
-        var bounds = new List<CullBound>(capacity: program.Instances.Count);
+    private static (CullBound[] Bounds, Reach[] Members) BuildCullBounds(ISdfFieldSource source, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
+        var bounds = new List<CullBound>(capacity: source.Instances.Count);
         var members = new List<Reach>();
         var lowering = new List<ShapeReach>();
         var steps = new List<ScopeStep>();
 
-        foreach (var instance in program.Instances) {
+        foreach (var instance in source.Instances) {
             if (instance.IsDynamic || !TryCertifyInstance(boxed: out var boxed, compiled: compiled, instance: instance, lowering: lowering, reaches: reaches, scoped: out var scoped, seedFloor: out var seedFloor, steps: steps)) {
                 continue;
             }
@@ -394,7 +394,7 @@ public sealed partial class SdfFieldEvaluator {
     // (SdfFieldBlends.GuardOf). Its guard is the most every shape in it needs: a margin past the answer, a margin past the
     // answer's negation and a floor, each its shapes' greatest, absent where none imposes it. A chain never crosses an
     // instance boundary, so a walk still meets every instance it tests in First order.
-    private static (int[] Slots, SegmentBound[] Bounds, List<ShapeReach> Enclosures) BuildSegments(SdfProgram program, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
+    private static (int[] Slots, SegmentBound[] Bounds, List<ShapeReach> Enclosures) BuildSegments(ISdfFieldSource source, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
         var count = compiled.Length;
         var slots = new int[count];
 
@@ -404,7 +404,7 @@ public sealed partial class SdfFieldEvaluator {
         var boundary = new bool[(count + 1)];
         var shapes = new List<ShapeReach>();
 
-        foreach (var instance in program.Instances) {
+        foreach (var instance in source.Instances) {
             boundary[instance.First] = true;
             boundary[instance.End] = true;
         }
