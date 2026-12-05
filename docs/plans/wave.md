@@ -64,7 +64,7 @@ The baseline so far:
 - **Gallery spawn, RTX 4070, 2560×1440, quiet:** GPU-bound at 15–17 ms busy at 100 % utilisation, so 38 (D3D12) and 59 (Vulkan) of 600 refreshes are missed; `host.frames` 17.7 / 18.3 ms average, p99 33.4 / 34.5; the frame thread's work 3.2 ms. Views 5.8 / 5.3, views-filter 2.3 / 1.9, surface 1.9 / 1.8, resolve 1.7 / 1.3, composite 0.6 / 1.6, sky 0.4 / 0.7 ms (D3D12 / Vulkan).
 - **Cold bake of the fresh debug world from an empty store:**
   - RTX 4070, `puck bench startup --bake`, quiet: 70.9 s on D3D12 and 66.0 s on Vulkan;
-  - Steam Machine, RADV: 134 s, of which 107 s is admission wait;
+  - Steam Machine, RADV: done at 132 s and every group landed at 134 s, of which 107 s is admission wait;
   - RTX 2060, D3D12: 319 s.
 
   The GPU is busy for 7–13 % of each bake.
@@ -99,9 +99,13 @@ The restart runs in this order (owner):
 The rows below are not separate projects. Most answer one of a few questions
 that several systems now each answer for themselves, so each leap builds the
 one answer and lets its rows fall out of it ([AGENTS.md](../../AGENTS.md#how-code-is-written),
-systems that answer the same question become one). The system map
-(`steam/system-map`) names the confirmed overlaps; its merges come first, so
-each leap builds on the merged form.
+systems that answer the same question become one). [The system map](system-map.md)
+and [its engine-wide duplicates](system-map/engine-duplicates.md) name the
+confirmed overlaps and the order to merge them; its merges come first, so each
+leap builds on the merged form. Its first action, pricing a bake job by what
+its bounds counted, opens the admission leap; its scatter findings open the
+level-of-detail row; its verification requests go to the machine whose leap
+needs them.
 
 - **What is this surface, and what changed? (the ground and edits leap, lead
   machine).** Construction, the cold bake and the height-function question are
