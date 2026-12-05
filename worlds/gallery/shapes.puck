@@ -984,8 +984,13 @@ let galleryCopy = {
 let consoleRows = 9
 let galleryCount = length(galleryCatalog)
 let consoleScrollLast = (galleryCount - consoleRows)
-let displayGlassOut = 0.003
+// How far the screen's glass stands out from the plinth's own, in the plinth's units: about a centimetre at
+// displayScale, more than the screen's bake strays from its faces, so the two glasses' fronts stay apart.
+let displayGlassOut = 0.006
 let displayGlassFront = (displayGlassOut + plinthGlassDepth)
+// How far the screen's glass reaches past the plinth's own glass on every side, in the plinth's units, so the two
+// glasses' side faces stand apart rather than in one plane; the interface keeps the plinth glass's extent.
+let displayGlassRim = 0.003
 let consoleColumn = { x0: -0.72, x1: -0.58 }
 let consoleBar = { y0: 0.125, y1: 0.165 }
 let consoleList = { x0: -0.53, x1: 0.105, y0: -0.145, y1: 0.105 }
@@ -1359,7 +1364,7 @@ template consoleScreen(name, paints) {
         material: 0
         position: (plinthOnFace(0, 0, displayGlassOut) * [-1, 1, -1])
         rotation: compose(rotate([0, 1, 0], 180), plinthFace)
-        scale [plinthGlassHalf[0], plinthGlassHalf[1], plinthGlassDepth]
+        scale [(plinthGlassHalf[0] + displayGlassRim), (plinthGlassHalf[1] + displayGlassRim), plinthGlassDepth]
         rounding: 0.01
         // The interface the glass shows lights the plinth's pad and the exhibit before it, in its own colours.
         lightsAs: Face

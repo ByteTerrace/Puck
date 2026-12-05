@@ -840,6 +840,8 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
         // winding (SdfMeshDraw.EnclosesSolid): a ray toward a light is blocked only where it leaves it (TriangleLeaves).
         public required bool Solid { get; init; }
         public required int Material { get; init; }
+        // The draw itself, which a finding about it names (its identity, piece, tier and band).
+        public required SdfMeshDraw Draw { get; init; }
 
         // The contour's precision about a triangle: half the bake cell's diagonal, and the error of the level the geometry
         // traces in place of the mesh's own triangles, each carried out through the draw's transform.
@@ -862,6 +864,7 @@ public sealed partial class SdfMeshIrradianceScene : IDisposable {
                 Identity = matrix.IsIdentity,
                 Solid = draw.EnclosesSolid,
                 Material = draw.Material,
+                Draw = draw,
                 NormalToWorld = normalToWorld,
                 ObjectToWorld = matrix,
 

@@ -76,13 +76,17 @@ public static unsafe class DirectXBarriers {
     };
     /// <summary>Returns one barrier side's sync made compatible with its accesses, both ways: only the sync bits some
     /// access permits stay, and a sync that then serves not every access (or nothing) widens to <c>SYNC_ALL</c>, which
-    /// every access accepts. No access keeps any sync, none included.</summary>
+    /// every access accepts. No access keeps its sync, none included, but for the bits that exist only for one access
+    /// (<see cref="AccessBoundSyncs"/>), which the runtime refuses beside no access; a sync left with none of its bits
+    /// widens to <c>SYNC_ALL</c>, so the side still waits for the work its stages named.</summary>
     /// <param name="sync">The sync the caller's stages name.</param>
     /// <param name="access">The side's accesses.</param>
     /// <returns>The side.</returns>
     public static (D3D12_BARRIER_SYNC Sync, D3D12_BARRIER_ACCESS Access) Paired(D3D12_BARRIER_SYNC sync, D3D12_BARRIER_ACCESS access) {
         if (access == D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_NO_ACCESS) {
-            return (sync, access);
+            var kept = (sync & ~AccessBoundSyncs);
+
+            return ((((kept == D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_NONE) && (sync != D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_NONE)) ? D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_ALL : kept), access);
         }
 
         var permitted = AnySync;
@@ -355,6 +359,14 @@ public static unsafe class DirectXBarriers {
             throw new ArgumentException(message: $"A Direct3D 12 global barrier cannot state the texture access {bound} on its {side} side: it has no layout transition to carry it, so the texture takes a texture barrier naming it.");
         }
     }
+    /// <summary>The sync bits that serve one access alone (<see cref="SyncsServing"/>): a clear of an unordered-access
+    /// view and the raytracing acceleration-structure operations. The runtime refuses each beside no access.</summary>
+    public const D3D12_BARRIER_SYNC AccessBoundSyncs = (
+        D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW |
+        D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE |
+        D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE |
+        D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO
+    );
     // Every sync bit, for an access that accepts any; never ANDed into a sync except with a real one.
     private const D3D12_BARRIER_SYNC AnySync = ~D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_NONE;
     // The three programmable shader stages a stage mask names.

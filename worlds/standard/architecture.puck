@@ -347,26 +347,29 @@ let kitAlong = [0, 0, -0.7071, 0.7071]
 // A window bay's surround, facing -Z: a thick cream head and sill with rounded edges and ochre jambs between them,
 // standing proud of a wall `wall` thick whose centre plane is z 0, about an opening `width` by `height` that starts
 // `sill` above the bay's origin on the floor. Its palette is the kit's from `base`. The sill stands `windowSillProud`
-// proud of the wall's +Z face, so a piece set against that face clears it by that much.
+// proud of the wall's +Z face, so a piece set against that face clears it by that much. Each jamb is `jamb` wide, and
+// the head and sill run `overhang` past the jambs, so the surround spans the opening's width and 2 × (2 × `jamb` +
+// `overhang`) more; bays set closer than that span overlap their neighbours.
 let windowSillProud = 0.14
-template windowSurround(base, width, height, sill, wall) {
+template windowSurround(base, width, height, sill, wall, jamb = 0.22, overhang = 0.04) {
+  let reach = ((width / 2) + ((2 * jamb) + overhang))
   shape Box "bay-head" {
     material: (base + kitCream)
     position [0, ((sill + height) + 0.3), -0.03]
-    scale [((width / 2) + 0.48), 0.3, ((wall / 2) + 0.13)]
+    scale [reach, 0.3, ((wall / 2) + 0.13)]
     rounding: 0.09
   }
   shape Box "bay-sill" {
     material: (base + kitCream)
     position [0, (sill - 0.24), -0.05]
-    scale [((width / 2) + 0.48), 0.24, (((wall / 2) + windowSillProud) + 0.05)]
+    scale [reach, 0.24, (((wall / 2) + windowSillProud) + 0.05)]
     rounding: 0.07
   }
   for side in [-1, 1] {
     shape Box $"bay-jamb-{side}" {
       material: (base + kitOchre)
-      position [(0 - (side * ((width / 2) + 0.22))), (sill + (height / 2)), -0.01]
-      scale [0.22, (height / 2), ((wall / 2) + 0.06)]
+      position [(0 - (side * ((width / 2) + jamb))), (sill + (height / 2)), -0.01]
+      scale [jamb, (height / 2), ((wall / 2) + 0.06)]
       chamfer: 0.03
     }
   }
@@ -376,8 +379,8 @@ template windowSurround(base, width, height, sill, wall) {
 // one pane of glass; and the short bracket a fan shade's hub stands on, at the low transom's crossing. Every shape is a
 // box joined by union, so the bay collides as drawn and glass holds a body in.
 function windowHubHeight(height, sill) = (sill + (height * 0.36))
-template windowBay(base, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3) {
-  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall)
+template windowBay(base, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3, jamb = 0.22, overhang = 0.04) {
+  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall, jamb: jamb, overhang: overhang)
   for side in [-1, 1] {
     shape Box $"bay-frame-{side}" {
       material: (base + kitTeal)
@@ -464,8 +467,8 @@ function stainedGlassPalette(colors, lead = "#2B2C30", depth = 0.008, frost = 0.
 )
 // A window bay glazed with stained glass instead of the kit's frame and pane: the surround (windowSurround, whose kit
 // palette starts at `base`) about a leaded light filling the opening (stainedGlass, whose palette starts at `stained`).
-template stainedGlassBay(base, stained, cells, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3) {
-  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall)
+template stainedGlassBay(base, stained, cells, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3, jamb = 0.22, overhang = 0.04) {
+  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall, jamb: jamb, overhang: overhang)
   stainedGlass(lead: stained, glass: (stained + 1), cells: cells, width: width, height: height, foot: sill)
 }
 
