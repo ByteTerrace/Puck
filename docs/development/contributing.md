@@ -28,7 +28,7 @@ Harness settings a tool reads from the project are versioned: `.claude/settings.
 
 `~/.gemini/antigravity-cli/settings.json` gives Antigravity the same rights as the lead's lanes: every command, with the git-safety hook still refusing lane pushes and shared-state Git, and the `puck` MCP tools, which Antigravity names `puck_operator` (the workspace plugin `puck` registers the server `operator`). `<checkout>` is the checkout's absolute path, with forward slashes in `write_file` and as a Windows path in `trustedWorkspaces`.
 
-Lanes build outside the terminal sandbox, which cannot write a worktree's `obj/` or read `NuGet.Config` under `AppData`. On Windows auto mode keeps the sandbox on whatever `enableTerminalSandbox` says, and only `command(*)` lets a matched command run outside it without a prompt ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the allow list carries it and every launch still passes `--settings '{"enableTerminalSandbox":false}'`. Use an operation timeout of 600 seconds; `-1` fails validation.
+Lanes build outside the terminal sandbox, which cannot write a worktree's `obj/` or read `NuGet.Config` under `AppData`. On Windows auto mode keeps the sandbox on whatever `enableTerminalSandbox` says, and only `command(*)` lets a matched command run outside it without a prompt ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the allow list carries it. A launch passes no `enableTerminalSandbox` setting: it changes nothing on Windows, and the auto-mode classifier refuses a launch that turns the sandbox off. Use an operation timeout of 600 seconds; `-1` fails validation.
 
 ```json
 {
@@ -259,7 +259,7 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
 
 **Shells and sandboxes**
 
-- In Git Bash on Windows, `python` can resolve to the Microsoft Store alias, which waits on stdin until it times out. `kill` and `pkill` don't reach native Windows processes; use `Stop-Process -Id <pid>`. Never search from `/`, which walks every drive.
+- In Git Bash on Windows, `python` can resolve to the Microsoft Store alias, which waits on stdin until it times out. `kill` and `pkill` don't reach native Windows processes, and the permission checks refuse a process kill from a shell ([what passes](../../.claude/skills/delegate/SKILL.md#commands-that-pass-the-permission-checks)). Never search from `/`, which walks every drive.
 - PowerShell can hold a native process's redirected output until it exits; `Puck.World` flushes stderr per line, so late lines come from the harness.
 - The Codex Windows sandbox reads profile folders through an inherited `CodexSandboxUsers` grant. A folder with inheritance disabled (`%LOCALAPPDATA%/Microsoft SDKs`, `%APPDATA%/NuGet`) fails MSBuild with MSB4184 or NuGet with "unauthorized access"; re-enable inheritance or grant read and execute. A folder a sandboxed run created can end up owned by a `CodexSandbox*` account, failing every job with `helper_unknown_error`: recreate it as the user.
 - A sandbox can refuse the .NET SDK's telemetry registry read (`DeviceIdGetter.GetCachedDeviceId`, `SecurityException`); that is an environment block, not a compile failure.

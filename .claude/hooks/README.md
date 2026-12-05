@@ -14,7 +14,8 @@ no policy speaks to gets no output, so the tool's own permission rules decide.
 | `no-coauthor` | A commit, merge, commit-tree or cherry-pick whose message carries `Co-Authored-By` |
 | `no-node-reuse` | `dotnet build`, `msbuild`, `restore`, `pack` or `publish` without `-nodeReuse:false` |
 | `world-devices` | A `Puck.World` boot that names no `--devices` |
-| `opaque-command` | A form the classifier recognizes but cannot see into |
+| `no-tracked-write` | A shell write to a tracked or new, non-ignored file (the lead too): a redirection, `tee`, `Set-Content`, `Out-File`, `sed -i`, or a `python`/`node` program that opens a literal path for writing. The reason names the edit tool; git-ignored paths such as `.claude/scratch/` and paths outside every work tree pass |
+| `opaque-command` | A form the classifier recognizes but cannot see into. A form computed at run time (a program name, a `bash -c` or `cmd /c` text, `eval`) is refused for the lead as well, with the literal form named; a script on stdin or an encoded command asks the lead |
 
 ## Roles
 
@@ -104,7 +105,7 @@ reading's opaque ones, since a PowerShell variable reads there as a computed
 command name. PowerShell commands go through PowerShell's own parser; POSIX shell
 text goes through a tokenizer that knows quoting, `$(...)` and backticks (in
 double quotes too), heredocs, redirections, `NAME=value` prefixes and `(`, `)`,
-`{`, `}` boundaries. It unwraps `env`, `sudo`, `timeout`, `nice`, `xargs`,
+`{`, `}` boundaries. A POSIX command keeps the heredoc bodies it reads as `Stdin`, which only `no-tracked-write` reads (an interpreter's program). It unwraps `env`, `sudo`, `timeout`, `nice`, `xargs`,
 `command` (not `command -v`, `-V` or a cluster such as `-pv`), `find -exec`, a
 lease's `--`, `bash -c`, `pwsh -Command`,
 `cmd /c`, `eval` of literal text, `Invoke-Expression` of a literal and
