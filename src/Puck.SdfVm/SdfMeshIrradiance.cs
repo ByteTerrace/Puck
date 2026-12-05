@@ -1416,7 +1416,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
         }
         // Nothing reads a completed step again: it goes back for a later batch (StepOf).
-        m_freeSteps.Enqueue(item: step);
+        m_steps.Return(item: step);
     }
     private Task? m_volumeBuild;
     private VolumeWords? m_preparedVolume;
@@ -3862,11 +3862,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // The publish steps not in use, kept across batches: a step goes out at Accept and comes back once the device ran it
     // (NotePublished); one lost with its publication is left to the collector.
-    private readonly System.Collections.Concurrent.ConcurrentQueue<SdfMeshProbePublishStep> m_freeSteps = new();
+    private readonly SharedPool<SdfMeshProbePublishStep> m_steps = new(create: static () => new SdfMeshProbePublishStep());
     // A publish step for a batch relit on the device, every row refused until Accept accepts it.
     private SdfMeshProbePublishStep StepOf(BatchState batch) {
         ref readonly var snapshot = ref batch.Snapshot;
-        var step = (m_freeSteps.TryDequeue(result: out var free) ? free : new SdfMeshProbePublishStep());
+        var step = m_steps.Rent();
 
         (step.Publication, step.Generation, step.Stage, step.Count, step.VolumeWords, step.HitCapacity, step.LightTables) = (snapshot.Publication, 0L, batch.Index, batch.Count, batch.VolumeWords, batch.HitCapacity, batch.LightTables);
         (step.Moved, step.Traced, step.Retraced) = (false, false, false);
