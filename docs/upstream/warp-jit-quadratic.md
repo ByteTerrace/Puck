@@ -36,6 +36,11 @@ not depend on load.
 | The cell op, its border search alone | 1,316 | 6,092 | 11,254 | 3 s |
 | The cell op, both searches | 1,421 | 9,044 | 25,954 | 17 s |
 | The whole kernel | 17,050 | 97,054 | not read | over 15 min, unfinished |
+| The whole kernel, the cursor at one site | 16,332 | about 94,000 | not read | over 18 min, unfinished |
+| The whole kernel from an older tree, before the field walk grew | 12,015 | not read | not read | over 20 min, unfinished |
+
+The older kernel stalls as well, so this is not a recent regression. The kernel has been beyond
+WARP's practical reach for as long as the field walk has had its present loop structure.
 
 No single op or construct causes it. Each op case finishes alone, and any group of loop-bearing
 cases combined with the instance cursor does not. `-O0` doesn't help: that build is 33,374
