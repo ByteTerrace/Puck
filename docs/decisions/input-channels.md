@@ -635,7 +635,7 @@ keeps no copy of any of it.
 | Property | Enforced at |
 |---|---|
 | Only the owner and its producer write the history | `WorldInputOwner.TryAdmit` takes the profile only; the script stream is admitted by `WorldInputOwner.TryAdmitScripts` from presses that only `WorldInputRuntime.TryPress` writes |
-| A press ends only by its owner's time, switch, stop or reset | `WorldInputOwner.Press`, `Switch` and `StopPresses`, the only writers of a press |
+| A press ends only by its owner's time, switch, stop or reset | the presses are private to `WorldInputOwner`, written only by `Press`, `StopPresses`, the countdown in `TryAdmitScripts`, a boundary and a restore |
 | Script admission is independent of the body and outside any kit step | `WorldInputRuntime.AdmitScripts`, called once a tick before the bodies step; `TryPublishSnapshotOf` throws inside a kit step |
 | Capture order is monotonic | `WorldInputOwner.Place`, through which every record enters the history |
 | The streams' activations never meet | `ScriptActivationBase`, refused at the profile door in `TryAdmit` |

@@ -98,15 +98,8 @@ public sealed partial class WorldBody {
         }
         // The owners' own presses read through the barrier as the step composes them, so a rule that switched modes on one
         // does not see it drop for the rest of the tick.
-        var composed = accepted;
+        var composed = next.Channels.ComposeImages(a: accepted, b: scripted);
 
-        foreach (var logical in next.Live) {
-            var address = next.Address(logicalId: logical);
-
-            if ((address < 0) || (scripted[address] == FixedQ4816.Zero) || (next.Channels.Shape(ordinal: address) == ChannelShape.Relative)) { continue; }
-            composed = composed.WithChannel(ordinal: address, value: FixedQ4816.FromRawBits(value: WorldChannelTable.ComposeHeld(
-                a: composed[address].Value, b: scripted[address].Value, shape: next.Channels.Shape(ordinal: address))));
-        }
         InputImagesEdit.Submitted = submitted;
         InputImagesEdit.Held = held;
         InputReadbacksEdit.ReadComposed = composed;

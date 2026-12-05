@@ -99,12 +99,7 @@ public sealed partial class WorldInputRuntime {
             if ((owner.Controller is not null) || (owner.Generation != generation) || !owner.Input.HasScripts || !owner.Input.ScriptActive) { continue; }
             var image = Project(image: owner.Input.ScriptImage, mapping: owner.Input.Mapping, target: target);
 
-            if (composed == default) { composed = image; continue; }
-            for (var ordinal = 0; (ordinal < ChannelLimits.MaxChannels); ordinal++) {
-                if (!target.IsDeclared(ordinal: ordinal) || (target.Shape(ordinal: ordinal) == ChannelShape.Relative) || (image[ordinal] == FixedQ4816.Zero)) { continue; }
-                composed = composed.WithChannel(ordinal: ordinal, value: FixedQ4816.FromRawBits(value: WorldChannelTable.ComposeHeld(
-                    a: composed[ordinal].Value, b: image[ordinal].Value, shape: target.Shape(ordinal: ordinal))));
-            }
+            composed = ((composed == default) ? image : target.ComposeImages(a: composed, b: image));
         }
         return composed;
     }
