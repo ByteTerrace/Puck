@@ -531,7 +531,8 @@ not:
   upload estimates (154×) have no instruction count and show the same kind of
   error.
 
-- **Home:** the price is a fixed cost a dispatch plus each lattice's work as
+- **Home:** the one multivariate cost estimator ([the wave](wave.md#items))
+  fits the price as a fixed cost a dispatch plus each lattice's work as
   the walk runs it: the instructions the lattice's visible instances and world
   segments hold, not the group's whole count, which the bake can count when it
   builds the lattice's instance mask. Per-opcode weights come after, only if the
