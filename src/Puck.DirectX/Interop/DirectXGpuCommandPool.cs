@@ -21,6 +21,48 @@ public sealed unsafe class DirectXGpuCommandPool : IGpuCommandPool {
     public DirectXGpuCommandPool(IDirectXDeviceContext deviceContext) {
         ArgumentNullException.ThrowIfNull(deviceContext);
 
+        m_token = GCHandle.Alloc(value: Create(deviceContext: deviceContext));
+    }
+
+    /// <inheritdoc/>
+    public nint CommandBufferHandle => GCHandle.ToIntPtr(value: m_token);
+
+    /// <summary>Replaces a command buffer's allocator and list with new ones, in place, so the buffer's handle stays
+    /// valid. A list whose <c>Close</c> failed holds an invalid recording, and the runtime may refuse its reset and its
+    /// allocator's as well, so recording on the same pair again could never recover. The new pair is made first: a
+    /// failure to make it leaves the old one untouched.</summary>
+    /// <param name="state">The command buffer's state.</param>
+    /// <param name="deviceContext">The device the buffer belongs to.</param>
+    /// <exception cref="DeviceLostException">The device was removed.</exception>
+    /// <exception cref="DirectXException">The new pair could not be made.</exception>
+    internal static void Replace(DirectXCommandBufferState state, IDirectXDeviceContext deviceContext) {
+        var fresh = Create(deviceContext: deviceContext);
+
+        Release(state: state);
+        state.Allocator = fresh.Allocator;
+        state.BarrierDepth = 0;
+        state.CommandList = fresh.CommandList;
+        state.CurrentFramebuffer = null;
+        state.EnhancedCommandList = fresh.EnhancedCommandList;
+        state.PendingBarriers.Clear();
+    }
+
+    /// <inheritdoc/>
+    public void Dispose() {
+        if (m_disposed) {
+            return;
+        }
+
+        m_disposed = true;
+
+        if (m_token.IsAllocated) {
+            Release(state: ((DirectXCommandBufferState)m_token.Target!));
+            m_token.Free();
+        }
+    }
+
+    // A command buffer's state over a new allocator and list, the list closed as a pool hands it out.
+    private static DirectXCommandBufferState Create(IDirectXDeviceContext deviceContext) {
         var calls = DirectXDeviceCommandCalls.Of(deviceContext: deviceContext);
         var commandList = DirectXCommandCalls.CreateCommandList(
             allocator: out var commandAllocator,
@@ -40,43 +82,26 @@ public sealed unsafe class DirectXGpuCommandPool : IGpuCommandPool {
             throw new DirectXException(operation: "ID3D12GraphicsCommandList7", result: result.Value);
         }
 
-        m_token = GCHandle.Alloc(value: new DirectXCommandBufferState {
+        return new DirectXCommandBufferState {
             EnhancedCommandList = (nint)enhanced,
             Allocator = ((nint)commandAllocator),
             CommandList = ((nint)commandList),
-        });
+        };
     }
-
-    /// <inheritdoc/>
-    public nint CommandBufferHandle => GCHandle.ToIntPtr(value: m_token);
-
-    /// <inheritdoc/>
-    public void Dispose() {
-        if (m_disposed) {
-            return;
+    private static void Release(DirectXCommandBufferState state) {
+        if (0 != state.EnhancedCommandList) {
+            _ = ((IUnknown*)state.EnhancedCommandList)->Release();
+            state.EnhancedCommandList = 0;
         }
 
-        m_disposed = true;
+        if (0 != state.CommandList) {
+            _ = ((IUnknown*)state.CommandList)->Release();
+            state.CommandList = 0;
+        }
 
-        if (m_token.IsAllocated) {
-            var state = ((DirectXCommandBufferState)m_token.Target!);
-
-            if (0 != state.EnhancedCommandList) {
-                _ = ((IUnknown*)state.EnhancedCommandList)->Release();
-                state.EnhancedCommandList = 0;
-            }
-
-            if (0 != state.CommandList) {
-                _ = ((IUnknown*)state.CommandList)->Release();
-                state.CommandList = 0;
-            }
-
-            if (0 != state.Allocator) {
-                _ = ((IUnknown*)state.Allocator)->Release();
-                state.Allocator = 0;
-            }
-
-            m_token.Free();
+        if (0 != state.Allocator) {
+            _ = ((IUnknown*)state.Allocator)->Release();
+            state.Allocator = 0;
         }
     }
 }

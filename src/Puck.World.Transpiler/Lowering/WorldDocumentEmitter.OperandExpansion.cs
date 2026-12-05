@@ -319,7 +319,7 @@ public static partial class WorldDocumentEmitter {
         // a name or text as an atom holding it, which WriteValue writes as WriteName writes a bound name, and a list
         // as the list of its elements, which only a fold or a compile-time index may read.
         private Syntax.SyntaxNode ElementSyntax(OperandExpressionNode operand, JsonNode? value) {
-            if (Number(value: value) is { } number) {
+            if (DocumentLowering.OperandNumber(value: value) is { } number) {
                 return new Syntax.Literal(Value: number);
             }
             if ((value is JsonValue scalar) && scalar.TryGetValue<string>(value: out var text)) {

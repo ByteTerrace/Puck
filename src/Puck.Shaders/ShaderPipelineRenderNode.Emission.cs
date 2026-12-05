@@ -139,9 +139,6 @@ public sealed partial class ShaderPipelineRenderNode {
                 recorder.TransitionImageLayout(command, target, barrier.OldLayout, barrier.NewLayout, barrier.SourceAccess, barrier.DestinationAccess,
                     barrier.SourceStage, barrier.DestinationStage);
                 break;
-            case ShaderPipelineBarrierKind.Memory:
-                recorder.MemoryBarrier(command, barrier.SourceAccess, barrier.DestinationAccess, barrier.SourceStage, barrier.DestinationStage);
-                break;
             case ShaderPipelineBarrierKind.Buffer:
                 recorder.TransitionBuffer(command, target, barrier.SourceAccess, barrier.DestinationAccess, barrier.SourceStage, barrier.DestinationStage);
                 break;

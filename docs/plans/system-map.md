@@ -1,0 +1,759 @@
+# The system map
+
+Several of Puck's systems work out the same thing, each in its own way. The
+owner's rule is that one mechanism answers each such question in its home and
+every consumer reads that answer
+([AGENTS.md](../../AGENTS.md#how-code-is-written), "Systems that answer the
+same question become one"). This page finds the places where two CPU-side
+systems answer the same question and judges each from the code.
+
+It covers the CPU side of the presentation and of the world's geometry:
+
+- the field and program compiler;
+- the bake's CPU stages, the mesh store and caches;
+- residency and streaming, and the far tier's planning;
+- mesh irradiance's CPU scheduling and settledness;
+- contact, world fields and water, scatter and placement stamping;
+- admission and estimates;
+- disclosure and windows;
+- measurement.
+
+A GPU pass is named only where it reads a CPU-side answer. Simulation, state,
+networking, hosting, the language and tooling are not covered here.
+
+Each overlap gets one of three verdicts:
+
+- **Agree:** the answers are the same, so one can be a merge candidate. A merge
+  names the one home and what is deleted.
+- **Disagree:** the answers differ where they should not. That is a defect,
+  given with the case that fails.
+- **Looks alike:** the systems answer different questions, so there is nothing
+  to merge. The reason is given.
+
+A claim cites the symbol it was read from. One that rests on inference says so,
+and [what this map did not verify](#what-this-map-did-not-verify) lists those.
+
+## Summary
+
+Six actions come out of the overlaps below. The rest are already answered in
+one place, or only look alike. The actions, in the recommended order:
+
+1. **Price the bake's GPU work by what each instruction costs, and read the
+   estimate error as a distribution.** The bake's price counts a group's
+   instructions as equal, while one noise instruction loops over octaves and
+   27 or 125 cells. The 5,600× figure is one worst job, and the code rules out
+   the static count as its cause
+   ([details](#the-bakes-price-and-what-the-gpu-measures)). This goes into the
+   cold-bake leap's admission step.
+2. **Read the field through projections, and stop packing CPU-only programs
+   for the GPU.** Each bounded bake group keeps its own compiled copy of the
+   field for as long as the bake keeps the group. Every compiled program,
+   including those only the CPU reads, packs GPU words and builds a GPU-only
+   rigid plan ([details](#which-copy-of-the-field-a-reader-walks)). It is a
+   candidate owner of the cold bake's 4.8 GB of `SdfInstruction[]` and 3.2 GB
+   of `RigidLeafPlan[]`; a memory reading decides it first.
+3. **One viewer set for the lighting and scatter.** The lighting windows and
+   scatter each find their own viewers, and both miss viewers the mesh demand
+   counts:
+   - The lighting's half is already favoured in streaming's decision 9.
+   - A world drawn by a session's scene streams no scatter at all
+     ([details](#what-is-near-the-viewer-and-at-what-detail)).
+4. **Bake readiness is spelled once.** The screen binder walks the same
+   conditions three times, and the walks can disagree while a bake moves
+   ([details](#bake-readiness-in-the-screen-binder)).
+5. **Scatter's thinning agrees with the systems around it.** Today it
+   disagrees with four ([details](#scatters-thinning)):
+   - it reads the same rank as the placement's density, so distance erases
+     the authored density pattern;
+   - it ends at its own distance, which nothing ties to the stream radius;
+   - a solid placement would collide with copies it hides;
+   - the lighting and the shadows take its per-view cut as a change to the
+     world.
+6. **One labelled step derives every random value from its key.** Scatter,
+   the standard's `scatterRandom` and the sampling types in `Puck.Maths` each
+   spell it their own way ([details](#which-random-values-a-copy-draws)).
+
+The [order](#the-order) places these against construction, the cold-bake leap,
+the GPU frame leap and the sharing reshape. The [rejected merges](#rejected-merges)
+list what looked like a duplicate and is not worth merging.
+
+## The systems
+
+### The field and program compiler
+
+- **Reads:** what the scene emitters emit into an `SdfProgramBuilder`.
+  `CreationStampEmitter` lowers creations, `WorldPlacementStamper` stamps
+  placements, and screens, bodies and relief are emitted beside them.
+- **Derives:** an `SdfProgram`. `SdfFieldGraph.Admit` builds a canonical
+  schedule. `SdfProgram.Of` keeps a held program whose inputs match
+  (`FieldInputsMatch`: the same canonical root `FieldKey`, appearance outline
+  and bindings), and otherwise builds a new one. The constructor computes the
+  bounds and skip spheres, then packs the GPU's words (`FieldWords`), compiles
+  the rigid plan that `mapCore` walks (`CompileRigidPlan`) and the part
+  programs. `SdfProgram.Excerpt` copies chosen instructions into a program of
+  their own.
+- **Keeps it in:** the composition's program; the GPU tables' copy of its words
+  (`SdfWorldTables`); one excerpt per bounded bake group; and programs of their
+  own on the authority (contact, placement ground) and in presentation (the
+  query field).
+- **Answers:** the distance and material at a point, an enclosure of the field
+  over a box, and whether two programs hold the same field.
+
+### The bake's CPU stages
+
+- **Reads:** the program, the residency's demand, the tier each group is
+  granted, and the mesh library.
+- **Derives:**
+  - **Plan.** Bake groups (`SdfMeshBakeGroup.Plan`).
+  - **Bounds.** Blocks of a lattice that an enclosure proves far from the
+    surface, walked by a CPU field per group (`SdfMeshPathBake.Classify` over
+    `CpuField`).
+  - **Price.** Each lattice's price in GPU work (`TakeLimit.PerSample`).
+  - **The memory door.** Admission of a group's final lattice against the host
+    memory account (`MemoryAccount.Owner.TryReserve`, with `HeavierWantsRoom` and `WantsRoom`
+    deciding which residency gets the room).
+  - **After the GPU.** The contour and landing.
+- **Keeps it in:** each group (`SdfMeshPathBake`'s group list), and the mesh
+  store.
+- **Answers:** what a group looks like at a tier; what a lattice costs; whether
+  the bake still owes anything. One published sum (`PublishOwing`) is read
+  through `Pending`, `DrawsPending` and `StillPending`, beside `DetailSettled`,
+  `Filling`, `Driven` and `FarTierLanded`.
+
+### The mesh store and caches
+
+- **Reads:** a bake identity (`SdfMeshBakeClosure`) and a geometry key.
+- **Derives:** nothing of its own. One key names a mesh at every level: on disk
+  (`SdfMeshStore`), in the process (`SdfMeshLibrary`, with one bake a geometry,
+  `SdfMeshBakeShare`) and on the device (`SdfMeshRegionStore`).
+- **Answers:** whether this geometry was baked under this code before, and
+  whether its words stand on the device (`SdfWorldTables.MeshResidencyPending`).
+
+### Residency and streaming
+
+- **Reads:** the frame's views (`SdfFrame.Views`), the views another residency
+  draws of the same world (`SdfFrameContent.DemandViews`), and where views are
+  heading (`SdfFrameContent.AnticipatedViews`).
+- **Derives:** demand points (`SdfMeshDemand`). A shown view
+  (`SdfViewSnapshot.HasDisplayDemand`) is measured in the pixels its image can
+  show (`SdfViewSnapshot.DetailHeight`). The selector turns the demand points
+  into a tier per group under the memory pools and one bias
+  (`SdfResidencySelector`, `SdfResidencyGrant`).
+- **Keeps it in:** each `SdfWorldResidency`.
+- **Answers:** what is near a viewer, and at what detail, for meshes.
+
+### The far tier's planning
+
+- **Reads:** a frame of the world, and the options' far distance, never a
+  viewer.
+- **Derives:** a far product named by a digest of the world's plan
+  (`SdfFarProduct.Take` and `Key`). On a miss it is derived from a residency
+  that demands every group at its far tier (`SdfMeshPathBake.FarDemand`, taken
+  once `FarTierLanded`). Separately, the screen binder decides each frame whether
+  a window draws its world whole, draws the product, or waits
+  (`WorldScreenBinder.FarWindowOf`).
+- **Keeps it in:** the mesh library's store.
+- **Answers:** what a world looks like from far away, and when a window is far
+  enough to show it.
+
+### Mesh irradiance, on the CPU
+
+- **Reads:** the shown views' cameras (`SdfMeshIrradiance.CaptureViewCameras`),
+  the static draws, the lights and the budget's age bound.
+- **Derives:**
+  - **Windows.** A window of probes a level, kept about the first view's camera
+    and its anchor (`WindowAnchor`, `WindowLow`).
+  - **A trace scene.** The trace scene of the standing static draws, with
+    floors where the judge admits them (`TraceDraws`).
+  - **What changed.** A change hierarchy over the static draws that changed
+    between two trace snapshots (`ChangedBoxes`).
+  - **Settledness.** One test of being at rest, `AtRestUnder`, read by
+    `Converged` and by `MeasurementPending`.
+- **Keeps it in:** one volume a residency (`SdfWorldResidency.MeshIrradiance`).
+- **Answers:** where light is owed, whether the volume is at rest, and what
+  changed in what the light sees.
+
+### Contact, and the presentation's query field
+
+- **Reads:** solid placements and screens.
+- **Derives:**
+  - **The authority's contact field.** Its own fixed-point program
+    (`WorldSolidField`), each solid copy emitted for contact with its margin
+    (`CreationStampEmitter.EmitContact`).
+  - **The analytic set.** Analytic colliders, with a field collider for a
+    relieved creation (`WorldColliderSet`).
+  - **Scatter contact.** Scatter cells as contact (`WorldScatterContact`).
+  - **Navigation's rebake.** Navigation rebakes the box where two static
+    contact fields differ (`IRegionalContactField.TryDifference`).
+  - **The query field.** In presentation, a separate field for camera
+    clearance, limb probes and picks (`WorldPresentationField`,
+    `WorldQueryField`), stamped as the frame draws its static scene.
+- **Keeps it in:** the authority's population, and each presentation and
+  routed scene.
+- **Answers:** what is solid at a point; what a camera or a foot meets.
+
+### World fields and water
+
+- **Reads:** the world's state lattices, stepped by reactions such as `Flow`
+  over an authored bed row.
+- **Derives:** on the authority, the next tick's rows. In presentation, a row
+  with a height scale is drawn as a height field (`WorldFieldEmitter`,
+  `SdfHeightField`): a reference mesh baked once and displaced by the current
+  heights as it is drawn. Nets use the same displaced path
+  (`SdfSheetDisplacement`).
+- **Answers:** the water's height a cell, and the drawn surface of a height
+  field.
+
+### Scatter and placement stamping
+
+- **Reads:** the definition's placements, the world seed and field rows.
+- **Derives:**
+  - **Placement.** Fixed-point occurrences of every placement
+    (`WorldPlacementStamp.Resolve`). A row with a surface policy lands on a
+    ground program compiled from its targets' contact shapes
+    (`WorldPlacementStamp.GroundOf`), marched by
+    `WorldSurfaceProjection`.
+  - **Scatter.** Scatter cells are a pure function of the definition, the cell
+    and the field values (`WorldScatterGenerator`). They are kept once in the
+    process for the authority and every presentation (`WorldScatterStore`), and
+    streamed around viewers (`WorldScatterView`). Each copy's variant, scale,
+    tilt and yaw are drawn from its id unless the placement's program writes
+    them (`WorldScatterGenerator.TryBuild`).
+  - **Thinning.** Each presentation drops copies by their distance to its
+    nearest view (`WorldScatterView.KeptByThinning`). It keeps every copy
+    within `thinFrom` and none beyond `thinTo`; between them, a copy stays while
+    its rank is below the share of the band still ahead of it.
+- **Answers:** where every copy stands, the same on the authority and in
+  presentation, and what ground lies under a candidate.
+
+### Admission and estimates
+
+- **Reads:** each client's next job and its price, the frame's GPU time and the
+  display's period.
+- **Derives:** a frame allowance the background jobs must fit
+  (`SdfGpuWorkBudget`). Turns are weighed by each residency's share of the
+  display's pixels (`SdfGpuWorkBudget.WeightOf`). A learned time per unit comes
+  from each kind's timestamps (`SdfGpuWorkRate`).
+- **Answers:** what a job will cost, and whether it fits before the next frame.
+
+### Disclosure and windows
+
+- **Reads:** the policy, each session's admission, and what its stream
+  delivered.
+- **Derives:** which sessions share a disclosure class (`WorldDisclosureClass`).
+  It also decides which residency draws each window, routed scene and infinity
+  layer (`WorldScreenBinder`).
+- **Answers:** what a viewer may be shown. The two defects the owner's ruling
+  fixes first live here
+  ([the ruling](disclosure/frame-provenance.md#the-owners-ruling)); this map
+  found no other overlap in it.
+
+### Measurement
+
+- **Reads:** the screen binder's bake and residency readiness, shader status,
+  each residency's lighting, and the GPU clock.
+- **Derives:** the reasons a World is not at rest, by kind
+  (`WorldMeasurementState.Reasons`), which the benchmark stamps at each
+  chapter's opening and close (`WorldBenchmarkCommandModule`).
+- **Answers:** whether a reading may be taken.
+
+## The questions
+
+### What changed
+
+| Who answers | How |
+|---|---|
+| The scene emitters | Revisions, a change list for copies and a row journal for draws (`MeshInstanceChanges`, `MeshDrawChanges`) |
+| `SdfMovedTransforms` | The transform slots each frame rewrote, kept so a reader that skipped frames reads every change since its own endpoint |
+| `SdfWorldTables.NoteMotion` | Each staged change with its box before and after, handed to the shadows |
+| `SdfWorldTables.StaticDrawRevision` | One counter for the static casters |
+| `SdfMeshIrradiance.ChangedBoxes` | The trace scene's static draws compared before and after, as multisets of mesh, transform and material |
+| `SdfProgram.Of`, `SharesField` | Whether a new program holds the same field |
+| `WorldDocumentInputs` | Which parts of a document a product read, and which an edit changed |
+| `IRegionalContactField.TryDifference` | The box where two contact fields differ, on the authority |
+
+**Static draws: looks alike.** `NoteMotion`, `StaticDrawRevision` and
+`ChangedBoxes` report different sets, each on purpose:
+
+- **`NoteMotion`** reports every staged row, so the shadows see a tier swap.
+- **`StaticDrawRevision`** moves only when a caster changes
+  (`SdfMeshDraw.SameCaster`). Its documentation excludes "a tier swap the view
+  or the memory budget makes and an eviction", because the distant shadow map
+  draws casters coarser than a tier's step.
+- **`ChangedBoxes`** compares what the light traced (`TraceDraws`), which holds
+  a group's floor where the floor stands. That keeps a view's retier from
+  reaching the light, which streaming's decision 9 requires.
+
+One record would make the light see retiers, or the shadows miss them.
+
+**The same field: agree, already one door.** `SdfProgram.Of` is where a
+program is kept or replaced. After it, `SharesField` (the same storage) is what
+the bake's `Adopt` and the far product's `Take` read. The tables' program upload
+also compares the words (`FieldWords.SequenceEqual`) when the storage differs.
+That answers another question, whether the device needs new words for a
+program built again with equal content.
+
+**An edit's reach: looks alike.** Navigation's `TryDifference` runs on the
+authority in fixed point; presentation's readers run on what was delivered.
+They are different trust domains and stay apart. Construction asks what an
+edit reaches beyond its pages
+([construction](construction.md#what-is-not-yet-known)). What both sides can
+share is one pure function from a delivered edit to its padded box, each side
+calling it on its own data.
+
+**Document parts: agree, already one mechanism.** Products record the parts
+they read and an edit names the parts it changed, in one vocabulary
+(`WorldDocumentInputs`).
+
+### What is near the viewer, and at what detail
+
+| Who answers | Which views count | Measure |
+|---|---|---|
+| Mesh demand (`SdfMeshDemand`) | Shown views, `DemandViews`, `AnticipatedViews` | `DetailHeight` |
+| Lighting windows (`CaptureViewCameras`) | Shown views of this frame; the first leads | A fixed spacing a level |
+| Scatter (`WorldScatterView.NoteViewers`) | The boot presentation's frame views, up to `PlayerRoster.MaxSlots` | Distance |
+| Body update rates (`WorldCreationInstances.RateBy`) | Every view, detail zero when not shown | `DetailHeight` |
+| Exposure and the camera sample (`SdfViewExposures`, `SdfMeshIrradiance.CameraSample.cs`) | Shown views | None |
+| The far window switch (`FarWindowOf`) | Each window | The glass's whole span (`GlassSpanOf`), with hysteresis |
+| Background weights (`SdfWorldResidency.EndPack`) | The frame | Its share of the display's pixels |
+
+**The lighting windows and the demand: disagree. Already tracked.** The windows
+read only the shown views of their own frame (`CaptureViewCameras`). They
+ignore `AnticipatedViews`, and the finest window anchors on the first view
+(`WindowAnchor` reads `m_viewCameras[0]`). The failing cases, inferred from the
+code:
+
+- **A camera easing toward another wall.** The meshes there are demanded
+  before the camera arrives. The light's window moves only once it is there,
+  so the place first shows the camera sample's stand-in.
+- **A split screen.** The second seat's finest probes are what fits around the
+  first.
+
+Streaming's decision 9 already favours the lighting reading the demand's
+points instead of deriving its own
+([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)).
+
+- **Home:** `SdfMeshDemand`.
+- **Deleted:** the view walk in `CaptureViewCameras`.
+
+**Scatter and the demand: disagree.** Scatter streams around the positions the
+boot presentation records (`WorldFramePresenter` calls `NoteScatterViewers`).
+`UpdateScatter` is called only from `WorldSceneEmitter.PrepareFrame`.
+`WorldSessionSceneEmitter` holds rigid assets (`m_pool.Rigid`) but never
+streams scatter, and nothing records where views are heading. The failing case:
+a world drawn by a session's scene (a window or a session screen onto another
+world) draws its meshes and none of its scatter. That is read from the code;
+how it looks, and whether it was meant, is unverified.
+
+- **Home:** the residency's demand points, read by whichever emitter draws the
+  world.
+- **Deleted:** the presenter's own position list.
+
+**The far window switch and the demand: agree, already one door.** Both
+measure a fitted window by `WindowDemandOf` (`WorldWindowFrustumFit.ShownHeight`).
+The switch measures the whole glass rather than the part in view, so turning
+away from a door does not switch it. That is its own documented choice.
+
+**Body rates, exposure and the camera sample: agree, already one definition.**
+Each reads `SdfViewSnapshot.HasDisplayDemand` and `DetailHeight`, defined once
+on the view.
+
+**The two display shares: looks alike.** The graph host measures each view's
+share of the display's height (`DisplayShareOf`, which picks a nested view's
+quality row) and of its pixels (`DisplayAreaOf`, which weighs its background
+work). They are different questions from one source. The names mislead, though:
+`WorldRenderSettings.DisplayShare` is the height share, while
+`SdfFrame.DisplayShare` is the pixel share.
+
+**The bake's weight and the GPU turns: agree, already one input.**
+`SdfWorldResidency.EndPack` sets both from the frame's pixel share, through
+one clamp (`SdfGpuWorkBudget.WeightOf`). They order different resources: the
+bake's workers and memory room, and the GPU's time. The owner's rule keeps
+systems that only compete for a resource apart.
+
+#### Scatter's thinning
+
+Thinning is scatter's answer to "at what detail": a share of the copies, by
+distance. Four other systems answer part of the same question, and it
+disagrees with each.
+
+**What thinning keeps of the authored density: disagree.** The generator keeps
+a copy while its rank is below the density the placement's program writes
+there (`WorldScatterGenerator.TryBuild` drops it when
+`rank >= result.Density`).
+Thinning keeps a copy while the same rank is below 1 − t, where t is how far
+through the band the copy stands (`KeptByThinning`). Two limits on one rank
+make the shown density min(d, 1 − t), where d × (1 − t) was meant:
+
+- A sparse region keeps every copy until late in the band, then loses them
+  all over a short distance. A dense region thins from `thinFrom`.
+- Once 1 − t falls to a region's density, that region shows the same density
+  as every denser one, so the authored pattern is gone.
+
+The failing case is in the scatter lab (`worlds/debug/labs/scatter.puck`). Its
+tufts thin from 18 m to 52 m, and their program scales density by the moisture
+field. Where the program writes 0.3, no copy thins before 41.8 m, and beyond
+that the dry and the wet ground show the same density. This is a cause of the
+coverage loss the open item on detail that conserves what it replaces names
+([wave](wave.md#items)).
+
+- **Fix:** thinning keeps a share of what the density kept. The copy carries
+  the density it was kept at, and thinning compares rank ÷ density with 1 − t.
+- **Deleted:** thinning's reading of the raw rank.
+
+**Where scatter ends: disagree.** Two authored distances answer it, and nothing
+ties them:
+
+- Streaming generates and holds each cell whose box lies within `streamRadius`
+  of the box of the cell a view stands in (`WorldScatterView.Stream`).
+- Thinning drops every copy beyond `thinTo` of the nearest view.
+
+The validator checks only that 0 ≤ `thinFrom` < `thinTo`
+(`WorldDefinitionValidator.Placements`). The failing cases:
+
+- **`thinTo` beyond `streamRadius`.** The band is cut where the streamed cells
+  end. That edge follows the cells, and the copies at it still stand at a
+  share of 1 − t. No live document writes this, and the validator accepts it.
+- **`thinTo` inside the streamed cells.** The outer cells are generated, with
+  each candidate projected onto the ground and run through the program, for
+  copies that are all dropped. The scatter lab's tufts stream every 16 m cell
+  whose box lies within 56 m of the box of the view's cell, and thinning keeps
+  no copy beyond 52 m.
+
+One reach answers both:
+
+- **Home:** a placement with a band streams the cells that can hold a copy
+  within `thinTo`. That is the stream test, with `thinTo` as its radius.
+- **Deleted:** `streamRadius` as a second number on a placement with a band.
+
+**What stands where thinning dropped a copy: disagree, not yet reached.**
+Contact on the authority takes every generated copy of a solid scatter
+placement: `WorldScatterContact` reads the shared `WorldScatterStore` and has
+no rank test. Each presentation draws only what thinning keeps. A solid
+placement with a band would collide with copies no view draws. A body standing
+beyond `thinFrom` of every view, such as an inhabitant seen from a distance,
+would stop against a copy that is not shown. No live document has one: the
+lab's thinned tufts are not solid, and its solid rocks have no band. The
+validator allows the combination.
+
+- **Fix:** what collides is drawn. A view does not thin a placement whose
+  copies collide.
+
+**Thinning taken as a change to the world: disagree.** Thinned copies are drawn
+as static: `WorldScatterView.LayOut` makes them with `isDynamic: false`, so
+`SdfMeshDraw.IsStatic` holds. Thinning lays the copies out again whenever a
+view moves more than half a metre (`ThinningStep`, `ThinningMoved`), adding and
+dropping the copies whose rank the new distance crosses. Each such copy
+reaches two readers:
+
+- The lighting relights the box of each static draw added or dropped
+  (`SdfMeshIrradiance.ChangedBoxes`).
+- The static casters' revision moves (`SdfWorldTables.StaticDrawRevision`).
+  The distant shadow map holds only while that revision stands
+  (`SdfWorldShadows`), so it draws again.
+
+So walking through a placement with a band relights probes and redraws the
+distant shadows for copies whose world did not change. The cost is not
+measured.
+
+- **Home:** the lighting and the shadows read what the world holds, the
+  streamed copies. Thinning cuts only what a view draws. Whether that cut is
+  made on the CPU or in the views pass's culling is for the open item's
+  design section.
+- **Deleted:** the re-layout's changes to static draws.
+
+**Beyond the stream radius: no system answers.** The far product leaves
+incidental draws out (`SdfFarProduct.Take`), and every scatter copy is
+incidental (`WorldScatterView.LayOut` sets `Incidental`). So nothing shows a
+placement's scatter beyond the cells it streams. That is a gap, which the open
+item's aggregate rung fills, and not two answers that differ.
+
+### What this surface is
+
+**Ground that is a height function: no system answers it.** This is a missing
+answer, not a duplicate. The bake contours every surface from a 3D lattice.
+Height fields and nets are 2D displacements because of their type, never
+because a field was found to be one. Construction's open question owns this,
+with its first reading of what the moon's ground costs
+([construction](construction.md#what-is-not-yet-known)). When it is built, the
+answer comes from the field (a bound on its gradient), and the existing
+displacement path draws it.
+
+**The contact-style programs: looks alike.** Each is compiled from a different
+subset for a different reader. All of them share the emitters.
+
+| Program | What it emits |
+|---|---|
+| The authority's contact field (`WorldSolidField`) | Solid placements with their margin and field-backed jitter fields, screens widened by the margin, gated solids included; scatter, dealt templates and moving rows left out |
+| The placement ground (`WorldPlacementStamp.GroundOf`) | The contact shapes of one row's targets, with their margin |
+| The query field (`WorldPresentationField.BuildParts`) | What the frame draws (`WorldPlacementStamper.EmitStatic`), ungated solids only, screens without door glass, no margin |
+| Relief colliders (`WorldColliderSet`) | One relieved creation's own field |
+
+A camera stops at what is drawn and a body at contact shapes, so neither field
+can stand in for the other.
+
+**The water's bed and the drawn ground: looks alike.** The bed is an authored
+lattice row in simulation, and the drawn ground is presentation. Whether
+digging moves the bed is construction's question of what an edit reaches.
+
+### What work costs
+
+#### The bake's price and what the GPU measures
+
+**Verdict: disagree, but not as first inferred.** The take prices a lattice
+per sample as `SampleSetupWork` plus the group's instruction count
+(`SdfMeshPathBake.BakePrice.Of`, with `SdfMeshBakeGroup.FieldInstructions`),
+and a mean-following rate (`SdfGpuWorkRate`) turns those units into seconds
+from the jobs' timestamps. Reading the code settles what the 5,600× is and is
+not:
+
+- **It is one job.** The figure is `max-actual/estimate` in
+  `SdfGpuWork.ClientUnits.DescribeEstimateError`: the largest ratio of measured
+  to estimated seconds over every measured job of the bake, the first jobs
+  included, which are estimated from the rate's prior before any timestamp has
+  taught it. It says nothing about the typical job.
+- **It is an underestimate, which the static count cannot cause.** The GPU walk
+  never runs more instructions than the count: `mapCore` (`sdf-map.hlsli`)
+  walks the world segments and only the lattice's visible instances, skips
+  whole unions by their bounding spheres, and collapses rigid chains into
+  leaves, so the count can only overprice a sample.
+- **What can underprice a job is unequal instructions.** Every instruction is
+  one unit, while a noise instruction loops over its octaves and over 27 or 125
+  cells (`sdf-noise.hlsli`), and the relief rows loop too. Ground is mostly
+  such instructions. The bounds' count (`Classify`, `BoundInstructions`) counts
+  CPU interval-walk instructions over blocks, a different unit that weighs them
+  equally as well, so pricing by it would not fix this.
+- **The cause is generic, not the bake's.** The probe estimates (235×) and the
+  upload estimates (154×) have no instruction count and show the same kind of
+  error.
+
+- **Home:** each instruction kind carries a cost weight beside its opcode, the
+  one table the price, the bounds' `pricedOut` judgement and any other pricing
+  read, learned from the kernels' timestamps as `BakePrice` already learns
+  kernel ratios. `DescribeEstimateError` reports the error's percentiles and
+  excludes or labels jobs estimated from the prior, so a figure describes the
+  rate and not its first job.
+- **Measurement:** a per-job log of estimate, measured seconds, whether the rate
+  had been measured, and the job's lattices' opcode mix, over one cold bake;
+  it names the worst jobs' cause before the weights are built.
+
+**The memory door and the GPU budget: looks alike.** One admits a lattice into
+host memory, and the other admits a job into the frame's GPU time. The owner's
+rule keeps them apart.
+
+### Whether something is settled or current
+
+#### Bake readiness in the screen binder
+
+**Verdict: agree, merge.** `IsSettledSince`, `PendingReasonSince` and
+`PendingBakeSummary` in `WorldScreenBinder.Device.Bakes.cs` walk the same
+conditions separately. The last says it checks "the same conditions as
+IsSettledSince(0) less engine readiness". Traced condition by condition, they
+agree when nothing moves between them.
+
+They can disagree while a bake moves, because each walk reads the bakes'
+published flags (`StillPending`, `Filling`, `Driven`) at its own moment. If
+`IsSettledSince` sees a view's bake owing and `PendingReasonSince`'s own walk
+then finds none, the reason reads `still baking: ` with an empty list. This is
+the hazard of [two copies of one computation](../development/hazards.md#two-copies-of-one-computation).
+
+- **Home:** one walk in `WorldScreenBinder` that returns the first condition
+  holding, without allocating. The test, the long reason and the short reason
+  are its spellings.
+- **Deleted:** two of the three walks.
+
+**Measurement and the binder: agree, already composed.**
+`WorldMeasurementState.Reasons` reads the binder's `PendingBakeSummary` and
+`PendingMeshResidencyReason`, and adds shader status, each driven residency's
+lighting and the clock. The benchmark stamps the same answer.
+
+**The lighting's settledness: agree, already one door.** The iteration clock's
+lit stage reads `SdfMeshIrradiance.Converged`, and measurement reads
+`MeasurementPending`. Both go through `AtRestUnder`; measurement also waits for
+the history fill while nothing moves. `Settling` is a different question, whether
+any work is in flight now (`SdfWorldResidency.OwesPreparation`, a frame's
+`LightingPending`).
+
+**The bake wait and the lighting: looks alike, with a tracked gap.**
+`world.wait bakes` reads bakes only, and measurement reads lighting too. Step 9
+of streaming already records that the wait returns before the trace scene has
+rebuilt over swapped meshes
+([step 9](streaming-and-memory.md#step-9-lighting-on-the-same-demand)).
+
+**Residency arrival: agree, one owner.** `SdfWorldTables.MeshesArriving` and
+`MeshResidencyPending` read the same owed words and copies. `MeshesArriving`
+leaves out the refusals no frame brings, as its documentation says.
+`MeshesResident`, the boolean form, has no reader outside tests.
+
+### Which copy of the field a reader walks
+
+**Verdict: looks alike as readers, with a defect in the copy.** The GPU bake
+walks the one packed program through a selection per lattice. The bake's CPU
+stages instead read a copy per group:
+
+- `CpuField` builds an excerpt of the program for the group
+  (`SdfMeshAudit.Field`, through `SdfProgram.Excerpt`).
+- It keeps the excerpt on the group "for its later stages" (`BoundField`, read
+  again by `DecideMaterials`).
+- Nothing releases it while the group is kept, even once it is done. It is
+  replaced only when the field's version moves or the groups are cleared.
+- Each excerpt is a full `SdfProgram`, whose constructor packs GPU words,
+  compiles the rigid plan and builds part programs.
+
+`SdfFieldEvaluator` reads none of the packed words, the rigid plan or the part
+programs. That is the hazard of [unbounded retention](../development/hazards.md#unbounded-retention),
+paid for each of a bake's groups.
+
+The field programs' graph research already asks for "admitted subtree and
+binding projections" in place of excerpts
+([the graph](field-programs/research-graph.md)).
+
+- **Home:** that projection, read by the bounds and `DecideMaterials`.
+- **Deleted:** `CpuFieldHold`, the group's `BoundField`, and the bake's
+  excerpts.
+
+**Every program packs itself for the GPU.** This is a compiler defect. The
+constructor packs and plans for the GPU unconditionally, so the authority's
+contact field, the placement ground, the query field, relief colliders,
+scatter contact and the bake's excerpts each carry GPU words and a rigid plan
+that no reader of theirs uses. The home is the program itself: pack on the
+first read of `FieldWords`. That needs one check first: the packing patches
+instruction rows (convex polygon and path offsets) before it writes them, and
+no CPU reader may depend on those patches.
+
+### Which random values a copy draws
+
+| Who answers | How |
+|---|---|
+| The scatter generator's own draws (`WorldScatterGenerator.TryBuild`) | Five for each copy (variant, scale, tilt, tilt direction, yaw), each `Pcg3dLatticeNoise.Hash01` of the copy's mixed id, with the placement's seed XORed with its own constant, `0x11111111` to `0x55555555` |
+| The standard's `scatterRandom(stream)` (`worlds/standard/scatter.puck`) | The program's `hash` (`Pcg3dLatticeNoise.Pcg3d`) of the same id and seed, with the stream's float bits XORed into the first word |
+| The placement's salt (`WorldScatterGenerator.Compile`) | `ProbeHash` of the world seed, the placement's id and its authored seed |
+| The sampling types in `Puck.Maths` | Each its own constants: `NoiseSeedStreamY`, `NoiseSeedStreamZ` and `HashTumble` (`Pcg3dLatticeNoise`, public because the GPU's hash is generated from them), the edge and face streams (`ProgressiveBlueNoise`), `ScrambleSeparation` and `StreamStride` (`DigitalNetSampler`) |
+
+A search outside `Puck.Maths` for the golden-ratio and Murmur constants also
+found the presentation's form pieces, which add the piece's index times the
+golden ratio to a seed (`WorldFormPieces`), and, in simulation and outside this
+map, `FixedFlockSteering.IndexPhase`.
+
+**Verdict: agree; a merge candidate, already an open item.** Each of these
+separates the consumers of one key by mixing a label into the key before a
+hash, and `Puck.Maths` has no step for that:
+
+- Its only public forms serve the digital nets:
+  `DigitalNetSampler.DeriveKey(x, y, stream)` takes only a 16-bit site, and
+  `DeriveScramble` separates two coordinates by one fixed constant.
+- The sampling wing's rule of one stream per system, with small consecutive
+  ids, is for the sequential `Pcg32XshRr`, which keeps state. A copy's draws
+  must keep none.
+- The placement's salt borrows `ProbeHash`, the determinism probe. Its hashing
+  rule names one algorithm for each purpose, and deriving a seed is not among
+  them.
+
+Nothing disagrees today. Within a placement, the generator's constants go into
+the hash's third word and none is zero. The program's streams go into the
+first word and leave the third as the seed. So no authored draw repeats the
+input of one of the generator's draws. The cost is several spellings of one
+step, and the next consumer inventing another.
+
+- **Home:** one labelled derive step in the sampling wing of `Puck.Maths`,
+  beside `InvertibleBitMix`, with its law. The generator, the placement's salt
+  and the wing's own types take their labels from it. `scatterRandom` reaches
+  it through a program op, which is the language's to add.
+- **Deleted:**
+  - the five constants in `TryBuild`, and the wing's own stream constants;
+  - the second fold of the authored seed: the placement's `Seed` XORs the
+    authored seed in again after `ProbeHash` has taken it;
+  - `NoiseSeedStreamZ`, which differs from `HashStreamB` only in its low byte.
+    Its comment keeps it because baked fields were hashed under it, but a
+    baked field is a cache, so that is no reason to keep it.
+
+The open item names the same step, with its generated HLSL twin
+([wave](wave.md#items), "Labelled seed derivation"). Its HLSL sites are outside
+this map.
+
+## The order
+
+- **Construction** runs its research with today's change channels. From this
+  map it takes the edit's padded box as one function both sides call, and
+  ground as a height function remains its own open question.
+- **The cold-bake leap** takes items 1 and 2 of the summary first, as its
+  admission and estimates step. Item 2 starts with its memory reading. Both go
+  before the per-axis splits and the sparse slot index
+  ([field programs](field-programs.md)), whose stages then read the
+  projection.
+- **The GPU frame leap** is outside this map. Nothing here blocks it.
+- **The sharing reshape** comes after item 3. Sharing compiled programs by
+  digest pairs with item 2: a reader that never uploads should not hold a
+  packed copy. A lighting volume shared by content key must follow every
+  residency's viewers, which only the demand holds.
+- **Item 4** fits any lane that touches the binder.
+- **Item 5** goes into the design section the open item on detail that
+  conserves what it replaces asks for, before that item lands with
+  visibility's V2a. Once thinning is gated by projected pixels, where the
+  copies end depends on the view, so the stream reach has to be derived from
+  the band rather than written beside it. The scatter half of item 3 touches
+  the same file and can land with it.
+- **Item 6** needs nothing first. It moves every scatter copy and changes its
+  variant, scale, tilt and yaw, and it changes the noise that baked fields and
+  field lattices read. The replay hashes of the worlds that read these are
+  recorded again. State kept by a copy's id, such as a harvest, then marks
+  another copy; deployed data is scratch, so it is reset with the change.
+
+## Rejected merges
+
+- **One change journal for the static scene.** The three channels differ on
+  purpose ([what changed](#what-changed)).
+- **One contact program.** Each subset serves its reader, and the authority's
+  programs are fixed-point state that presentation never feeds.
+- **Line of sight on the analytic colliders.** A world that needs line of sight
+  but not field contact compiles the solid field for sight alone
+  (`WorldDocument.RequiresSolidField`, `WorldPopulation`'s target field).
+  Whether the analytic set can answer a segment was not checked, so this is not
+  proposed.
+- **One scheduler for memory and GPU time.** These resources only compete, and
+  the owner's rule keeps them apart.
+- **The far product's plan from the bake's.** `SdfFarProduct.Take` plans the
+  groups again at the options' far distance. It must name a product from a
+  frame alone, with no bake, and it plans once per naming.
+- **Authority interest with residency demand.** The authority decides what a
+  session may receive. Letting a client's view drive that would let it shape
+  its own disclosure.
+- **The water's bed from the drawn ground,** and **height fields into the
+  bake's lattice.** The first crosses the determinism boundary. The second
+  undoes the reason a height field exists, which is that a moving height keys
+  no new mesh.
+
+## What this map did not verify
+
+Each item is a request to the lead.
+
+- **Which jobs make the 5,600× bake error.** Log each job's estimate, measured
+  seconds, whether its rate had been measured, and its lattices' opcode mix over
+  a cold bake of the debug world (the code rules out the static count; see
+  [the bake's price](#the-bakes-price-and-what-the-gpu-measures)).
+- **Which owners hold the cold bake's `SdfInstruction[]` and `RigidLeafPlan[]`.**
+  Read `host.memory owners` at the peak of a cold bake on the Steam Machine.
+  It decides item 2.
+- **Whether packing can be made lazy.** This means reading whether any CPU
+  reader depends on the instruction rows the constructor patches.
+- **Whether a world drawn by a session's scene shows no scatter, and whether
+  that was meant.** Look through a window onto a world with scatter, from the
+  integration tip.
+- **Whether the lighting's stand-in shows on a camera ease.** On the gallery
+  route, count frames lit by the camera sample and frames owing first light
+  across its cuts.
+- **The probe and upload estimate errors** (235× and 154×).
+- **How the density pattern looks with the band.** The arithmetic is read from
+  the code. In the scatter lab, from the `hero` spawn, compare the tufts across
+  the moisture gradient with and without `thinFrom` and `thinTo`.
+- **What thinning costs the lighting and the shadows.** Walk the scatter lab's
+  tufts along one path with and without the band, and count the boxes the
+  lighting relights and the distant shadow map's redraws.
+- **Whether one dropped copy restages every later copy.** The scatter's pool is
+  filled in order (`m_pool[used]` in `WorldScatterView.LayOut`), so dropping a
+  copy moves each later copy into the slot before it. Whether the tables then
+  restage each moved row was not read.
+
+---
+
+[Plans](README.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md) · [Frame provenance](disclosure/frame-provenance.md)

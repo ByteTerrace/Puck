@@ -465,14 +465,22 @@ The two evaluators fold a name differently, on purpose:
 - A comparison, and the ordering and equality `sort` and `distinct` use, is decided on the
   exact value of each number, whether it is held as an integer, a decimal or a double. `1.0000000000000001 > 1`
   is true, and the double nearest `0.1` is not equal to the decimal `0.1`.
-- An infix operator means what its row in `ExpressionOperators` means, over the numbers a document holds: the rule
-  language's `Fixed` reading of it, carried at the document's own precision rather than quantized to `Q48.16`.
-  Two whole numbers whose result is whole are handed to the engine's own `ExpressionArithmetic` Int arm, so a
-  whole-number sum, difference, product, remainder or exact quotient is the rule's own answer, and a result past
-  signed 64 bits is refused as a rule refuses it. The one place a value and an `Int` rule part ways is `/` of two
-  whole numbers whose quotient is not whole: `7 / 2` is `3.5` in a value, as it is over `Fixed`, where an `Int`
-  rule truncates to `3`. Write `floor(7 / 2)` for the whole part. A binary node whose operator the table does not
-  spell has no value and is refused.
+- A compile-time expression means what the same expression means written where it lands, and the language has one
+  arithmetic: the rule evaluator's, `ExpressionArithmetic`, in the kind of the place. A rule operand, and a cell's
+  value or `min`/`max` in a row of kind `Int` or `Fixed`, are places of a kind, and the expression folds there
+  through the rule compiler's constant folder (`RuleCompiler.TryFoldConstant`). A `let` carries its expression rather
+  than a number, so its kind is the kind of each place that reads it: with `let half = 7 / 2`, a rule writing an
+  `Int` cell writes 3, one writing a `Fixed` cell writes 3.5, and `slot n: Int = half` holds 3, exactly as `7 / 2`
+  written in each place does. A let whose arithmetic has no real value (a zero divisor, a whole result past signed
+  64 bits) is refused where it is declared.
+- Every place the document itself reads (a shape's size, a colour, a `range` bound, an index, a family's size) holds
+  a real and keeps the document's own arithmetic, an infix operator meaning what its row in `ExpressionOperators`
+  means over the reals, at the document's own precision rather than quantized to `Q48.16`. Two whole numbers whose
+  result is whole are handed to `ExpressionArithmetic`'s Int arm, so a whole-number sum, difference, product,
+  remainder or exact quotient is the rule's own answer, and a result past signed 64 bits is refused as a rule
+  refuses it; `7 / 2` is `3.5` there. A place that needs a whole number refuses a fraction rather than truncating
+  it, so a count computed from real geometry is written `floor(length / pitch) + 1`. A binary node whose operator
+  the table does not spell has no value and is refused.
 - A conditional, `condition ? whenTrue : whenFalse`, reads its condition first and lowers only the arm it
   takes—the other arm is never evaluated, which is what lets an untaken arm reference something the taken one does
   not need. Either arm may hold any value: a number, a string, an array or an object.
@@ -718,8 +726,8 @@ and `maximum`, and a shade program reads either spelling.
 
 This is why there is no `//` integer-division operator: `//` opens a line comment (`PuckWhiteSpaceParser` skips it
 everywhere, not only at statement starts), so `a // b` can only ever read as `a` followed by a comment. `floorDivide(a, b)` is the spelling of
-the floored quotient in both languages, and `floorModulo(a, b)` its partner; in an Int rule `a / b` truncates, so
-`floor(a / b)` floors only a document's real quotient and is not the same operation.
+the floored quotient in both languages, and `floorModulo(a, b)` its partner. In an Int cell or rule `a / b`
+truncates toward zero, so `-7 / 2` is -3 there, while `floor(-7 / 2)` in a document value is -4.
 
 ## State engine dependency
 

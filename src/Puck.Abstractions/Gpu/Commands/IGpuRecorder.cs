@@ -215,7 +215,9 @@ public interface IGpuRecorder {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeBytes"/> is zero or not a multiple of four, or
     /// <paramref name="offsetBytes"/> is not a multiple of four.</exception>
     void ClearStorageBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, ulong offsetBytes = 0);
-    /// <summary>Records a barrier moving an image between layouts over the given access and stage scopes.</summary>
+    /// <summary>Records a barrier on one image over the given access and stage scopes: a move between layouts, or, with
+    /// the same layout on both sides, an ordering of the image's accesses alone. Every access of an image takes this
+    /// barrier, never <see cref="MemoryBarrier"/>, which names no image and cannot carry an attachment access.</summary>
     /// <param name="commandBufferHandle">The command buffer being recorded.</param>
     /// <param name="imageHandle">The image.</param>
     /// <param name="oldLayout">The layout the image is in.</param>
@@ -225,7 +227,9 @@ public interface IGpuRecorder {
     /// <param name="sourceStageMask">The prior stages.</param>
     /// <param name="destinationStageMask">The following stages.</param>
     void TransitionImageLayout(nint commandBufferHandle, nint imageHandle, GpuImageLayout oldLayout, GpuImageLayout newLayout, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask);
-    /// <summary>Records a global memory barrier over the given access and stage scopes.</summary>
+    /// <summary>Records a global memory barrier over the given access and stage scopes. The accesses are buffer and
+    /// shader accesses: an attachment access exists only inside an image layout, which a global barrier does not change, so
+    /// Direct3D 12 refuses one with an <see cref="ArgumentException"/>.</summary>
     /// <param name="commandBufferHandle">The command buffer being recorded.</param>
     /// <param name="sourceAccessMask">The prior accesses.</param>
     /// <param name="destinationAccessMask">The following accesses.</param>

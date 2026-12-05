@@ -450,14 +450,6 @@ public sealed partial class ShaderPipelineRenderNode {
                     sourceBarrier.SourceStage,
                     sourceBarrier.DestinationStage
                 );
-            } else if (sourceBarrier.Kind == ShaderPipelineBarrierKind.Memory) {
-                recorder.MemoryBarrier(
-                    command,
-                    sourceBarrier.SourceAccess,
-                    sourceBarrier.DestinationAccess,
-                    sourceBarrier.SourceStage,
-                    sourceBarrier.DestinationStage
-                );
             }
             var target = m_targets[slot];
             var targetOld = (m_targetInitialized[slot]
