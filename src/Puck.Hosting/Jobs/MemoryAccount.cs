@@ -2079,12 +2079,19 @@ public sealed class MemoryAccount {
         }
         /// <summary>Releases the future promise after work ends; any still-owned storage remains accounted.</summary>
         public void ReleaseReservation() {
-            // A slot coming back may be retired, which reads the machine's room (ReturnSlotLocked).
+            RefreshBeforeRelease();
+            lock (m_account.m_gate) { ReleaseReservationLocked(); }
+        }
+        // A slot coming back may be retired, which reads the machine's room (ReturnSlotLocked). The reading is taken
+        // before the account's lock: RefreshAvailable takes m_availableGate and then m_gate, so a caller that refreshed
+        // while holding m_gate would deadlock against another thread's refresh.
+        private void RefreshBeforeRelease() {
             if (Pooled) { m_account.RefreshAvailable(); }
-            lock (m_account.m_gate) {
-                if (Slot >= 0) { m_account.ReturnSlotLocked(owner: this); }
-                if (m_kind == OwnerKind.Admitted) { SetPeak(peak: 0); }
-            }
+        }
+        // Under the account's lock.
+        private void ReleaseReservationLocked() {
+            if (Slot >= 0) { m_account.ReturnSlotLocked(owner: this); }
+            if (m_kind == OwnerKind.Admitted) { SetPeak(peak: 0); }
         }
         // Under the account's lock: whether no other owner holds a promise in the host pool, so nothing admitted is still
         // to allocate and no wait would bring room an admission elsewhere is about to take: the alone rule a waiting
@@ -2279,8 +2286,9 @@ public sealed class MemoryAccount {
 
         /// <inheritdoc/>
         public void Dispose() {
+            RefreshBeforeRelease();
             lock (m_account.m_gate) {
-                ReleaseReservation();
+                ReleaseReservationLocked();
                 m_closed = true;
                 // Charges are released by the storage's actual disposer, never inferred from an owner's shutdown.
             }
