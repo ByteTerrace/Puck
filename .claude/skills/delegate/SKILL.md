@@ -21,7 +21,7 @@ You work autonomously: the lead may be offline, and only your commits and hand-b
 - Report no timing as a result. A timing question goes in the hand-back as a measurement request (the before and after builds, the command, what decides it). Evidence is load-independent: counters, hashes, bytes, laws, captures. Never re-run a check for confidence.
 - Run `puck` verbs from a lane-named private copy of your worktree's CLI, rebuilt after each merge of the tip ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)).
 - A law holding gigabytes runs under `puck lease heavy` ([verification](../verification/SKILL.md#what-uses-the-gpu)); a script forwarded to a lease names Git Bash by full path (`"C:/Program Files/Git/usr/bin/bash.exe" <script>`), since bare `bash` is WSL's.
-- Keep working while a lease ticket waits. Builds by `puck` verbs queue on `obj/puck-build.lock`; a hand `dotnet build` does not, so run it as `puck lease build -- dotnet build …` when the lead may be building your checkout. Two builds writing one checkout leave a half-written reference assembly (`CS0009`).
+- Keep working while a lease ticket waits. Follow the [checkout build rules](../../../docs/development/contributing.md#build-output-and-hard-links) when the lead may be building your checkout.
 
 ## Shell under the worktree guard
 
@@ -29,6 +29,20 @@ You work autonomously: the lead may be offline, and only your commits and hand-b
 - Never rewrap a refused command in a script, `bash -c`, `cmd /c` or `pwsh -c`. Rewrite it as one plain command, or put the need under **Needs you**.
 - Scratch goes in `<worktree>/.claude/scratch/<lane>-*` and does not survive you. A document your brief asks for goes in full in your hand-back, or is committed if it belongs in the tree. A Codex or Antigravity lane writes to the path its brief names.
 - Before anything takes uncommitted work out of the tree, commit it as WIP. Never let `git checkout --` or `git restore` remove uncommitted edits.
+
+## Commands that pass the permission checks
+
+The command policy ([hooks](../../hooks/README.md)) and the auto-mode classifier refuse the classes on the left, and each costs a prompt to the owner or a failed call. Use the form beside it. The hook refuses the second and third rows itself, naming the passing form.
+
+| Refused | Passes |
+|---|---|
+| A process kill (`taskkill`, `Stop-Process`, `kill`, `pkill`) | `puck_world_stop` for a World; `TaskStop` for a background task. A process neither started goes under **Needs you** |
+| A computed program name (`$P compile`, `cmd /c $x`, `eval "$CMD"`) | The program as a literal word (`puck compile`); variables only as arguments. A multi-step command goes in a reviewed script file whose first word is a literal program |
+| A shell write to a tracked file: a redirect or `tee` that rewrites a document, `sed -i`, a `python` or `node` heredoc that opens a tracked path for writing | The edit tool (Edit, Write; `apply_patch` for Codex) for every tracked file. Scratch output under `.claude/scratch/`, `.tmp/`, `bin/` or `obj/`, which git ignores, may be written by shell |
+| `bash -c "until …"` or a `sleep` loop as a wait | `run_in_background` and its exit notice, or one `Monitor` with an until-loop condition |
+| A foreground run past the tool timeout (600 s at most): a build chain, a bake, a lease wait | `run_in_background`; a World through the `puck` server (`puck_world_start`, `puck_world_start_wait`), never a hand-written boot line |
+| A cross-session message sent in the same response as another tool call | The message alone in its response |
+| Launching an Antigravity lane with `--settings '{"enableTerminalSandbox":false}'` | The launch without that setting, from a reviewed script file: on Windows the setting changes nothing, and the allow list's `command(*)` runs builds outside the sandbox ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)) |
 
 ## Evidence
 
@@ -40,7 +54,8 @@ You work autonomously: the lead may be offline, and only your commits and hand-b
 
 - A new refusal of something an author, player or addon could do before removes a capability. Fix the cause so it keeps working; if out of scope, land the refusal only with an open item for the cause, named first under **Needs you**.
 - Done is a state: every job you started has exited, its watcher is stopped, your leases are released, and output that must survive is preserved. Every hand-back reaches it, a blocked one and one a stop order forces included.
-- Wait on a job by its exit notice (`run_in_background`) or one `Monitor`, never by polling, `sleep` or a `bash -c` loop. When resumed, first stop the background tasks your previous step started.
+- Wait on a job as [the table](#commands-that-pass-the-permission-checks) says, never by polling. When resumed, first stop the background tasks your previous step started.
+- Arm one wait per job and never a second: a wait's own timeout or notice is no reason to arm another while the first lives, so check your running tasks before arming. Wait on the job's process id or its own exit notice, never on `pgrep -f <text>`, which matches the waiting shell's own command line and waits forever.
 - Code first defers verification, never code quality: search before building a mechanism, and fix duplicates you read or write in the same change. One too large goes into the refactoring packet and under **Found**.
 - When your finish line holds on the merged head, hand back. Start no review or hardening round of your own.
 - Take each piece of evidence once, on the final content: merge the integration tip last, then build and run the two scans below and any check your brief names, before your final commit. Don't re-merge because the tip moved meanwhile.

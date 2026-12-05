@@ -835,11 +835,15 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
                     return error;
                 }
 
-                return link.Submit(mutation: new WorldMutation.RemoveStateCell(
-                    Principal: context.Principal,
-                    Row: args[0].ToString(),
-                    Key: args[1].ToString()
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.RemoveStateCell(
+                        Principal: context.Principal,
+                        Row: args[0].ToString(),
+                        Key: args[1].ToString()
+                    ),
+                    verb: "world.state.cell.remove"
+                );
             },
             routing: CommandRouting.Simulation
         );
@@ -1006,11 +1010,15 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
                     return error;
                 }
 
-                return link.Submit(mutation: new WorldMutation.Generate(
-                    Principal: context.Principal,
-                    Row: args[0].ToString(),
-                    Keys: keys
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.Generate(
+                        Principal: context.Principal,
+                        Row: args[0].ToString(),
+                        Keys: keys
+                    ),
+                    verb: "world.generate"
+                );
             },
             routing: CommandRouting.Simulation
         );

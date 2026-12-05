@@ -49,7 +49,22 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
     private readonly SlotResources[] m_slots = new SlotResources[SdfGpuWork.SlotCount];
     private readonly byte[] m_block = new byte[SdfMeshBakeBlock.SizeBytes];
-    private readonly SdfGpuWorkRate m_rate = new(priorSecondsPerUnit: 4e-9 / SdfMeshPathBake.SampleSetupWork, rise: SdfGpuWorkRate.Fall);
+    // The jobs' rate: a fixed part a dispatch, a part a tap (a walk's own setup) and a part an instruction a tap walks under
+    // its lattice's instance mask (SdfMeshBakeBatch.CostFeatures), sized in instruction walks, a tap counting as the
+    // price's setup (BakePrice.Setup, the rate's exchange of a tap). The prior is the old price: no fixed part, a tap at
+    // SampleSetupWork instructions and an instruction at a quarter nanosecond.
+    private readonly SdfGpuWorkRate m_rate = new(mostExchange: MostSetupWork, priorSecondsPerFeature: [4e-9, (4e-9 / SdfMeshPathBake.SampleSetupWork)], priorSecondsPerJob: 0.0);
+    // The most instructions a tap's own setup may cost (BakePrice.Setup): a fit that finds instructions nearly free still
+    // sizes jobs by their taps.
+    private const double MostSetupWork = 4096.0;
+    // The jobs' rate is kept across runs as a warm prior (SdfMeshStore.KeepModel), in the set of the bake kernel's
+    // bytecode, since what a job costs is a function of the kernel it dispatches and the device; a machine's store serves
+    // its one device. Read once, on the store's writer, at the first take whose bake knows its kernel; written every
+    // KeptEvery measurements and when the client is disposed. A miss starts from the prior.
+    private static readonly UInt128 RateModelKey = System.IO.Hashing.XxHash128.HashToUInt128(source: "sdf.mesh-bake.rate"u8);
+    private const int KeptEvery = 64;
+    private int m_rateWarmed;
+    private int m_sinceKept;
     // The value, gradient and surface kernels' own rates, each over its rows' prior-priced work (KernelWork) and its span
     // of the jobs' timestamps: what the price (Price) learns each kernel's walks a row from.
     private readonly SdfGpuWorkRate[] m_kernelRates = [
@@ -142,6 +157,8 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         job = null;
         estimatedSeconds = 0.0;
         if (tables.BackgroundProgram is not { } field) { return false; }
+
+        WarmRate();
 
         var mostWork = allowance.UnitsWithin(most: long.MaxValue, rate: m_rate);
         var held = 0L;
@@ -243,10 +260,6 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
         var recorder = recording.Recorder;
         var commandBuffer = recording.CommandBuffer;
-        var mask = m_tables.Pipeline(kernel: SdfKernel.MeshBakeMask);
-        var sampler = m_tables.Pipeline(kernel: SdfKernel.MeshBake);
-        var gradientSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeGradient);
-        var surfaceSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeSurface);
         var values = false;
         var gradients = false;
         var searches = false;
@@ -260,8 +273,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderRead, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-            Bind(commandBuffer: commandBuffer, pass: slot.MaskSet, pipeline: mask, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: (uint)batch.Lattices.Length, groupCountY: 1, groupCountZ: 1);
+            Dispatch(groups: (uint)batch.Lattices.Length, kernel: SdfKernel.MeshBakeMask, pass: slot.MaskSet, recording: in recording, world: world);
             recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
@@ -277,23 +289,18 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         var groups = ((uint)samples.CeilingDivide(divisor: 64));
         var dispatched = false;
 
-        void Sample(IGpuComputePipeline pipeline, uint count) {
-            if (dispatched) {
-                recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
-                    sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                    destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+        foreach (var (kernel, sampling, count) in (ReadOnlySpan<(SdfKernel, bool, uint)>)[(SdfKernel.MeshBake, values, groups), (SdfKernel.MeshBakeGradient, gradients, groups), (SdfKernel.MeshBakeSurface, searches, SurfaceGroups(groups: groups))]) {
+            if (sampling) {
+                if (dispatched) {
+                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
+                        sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                        destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                }
+                Dispatch(groups: count, kernel: kernel, pass: slot.BakeSet, recording: in recording, world: world);
+                dispatched = true;
             }
-            Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: pipeline, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: count, groupCountY: 1, groupCountZ: 1);
-            dispatched = true;
+            recording.Mark();
         }
-
-        if (values) { Sample(pipeline: sampler, count: groups); }
-        recording.Mark();
-        if (gradients) { Sample(pipeline: gradientSampler, count: groups); }
-        recording.Mark();
-        if (searches) { Sample(pipeline: surfaceSampler, count: SurfaceGroups(groups: groups)); }
-        recording.Mark();
         if (gradients) { RecordCapture(batch: batch, groups: groups, masks: masks, program: program, recording: in recording); }
         recording.CopyToReadback(bytes: sampleBytes, source: samplesBuffer);
         // Recorded whole: the slot's mask buffer holds this job's lattice's mask once it runs. A job handed back before
@@ -308,7 +315,11 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// bake's pool ahead of its stages; a batch whose samples could not be read goes back to its groups.</remarks>
     public void Complete(object job, SdfGpuWorkReadback readback) {
         if (readback.Measured && readback.GpuSeconds is { } seconds) {
-            m_rate.Observe(DispatchOf(job).GpuWork, seconds, readback.EstimatedSeconds);
+            var dispatch = DispatchOf(job);
+            var (taps, work) = dispatch.CostFeatures;
+
+            m_rate.Observe(features: [taps, work], seconds: seconds, units: dispatch.GpuWork);
+            KeepRate(now: false);
             m_bake.NoteGpu(seconds: seconds);
             NoteKernels(batch: DispatchOf(job), readback: readback);
         }
@@ -327,19 +338,39 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
     /// <summary>Gets the price the next take charges each kind of sample (<see cref="SdfMeshPathBake.BakePrice"/>): the
     /// prior's walks a row times how much more or less a unit of each kernel's prior-priced work has measured than a
-    /// unit of the value kernel's, once both have been measured.</summary>
+    /// unit of the value kernel's, once both have been measured, and a walk's setup at what a tap costs in instructions
+    /// by the jobs' rate (<see cref="SdfGpuWorkRate.Exchange"/>).</summary>
     internal SdfMeshPathBake.BakePrice Price {
         get {
             var prior = SdfMeshPathBake.BakePrice.Prior;
             var value = m_kernelRates[0];
+            var setup = m_rate.Exchange(feature: 0);
 
-            if (!value.Measured) { return prior; }
+            if (!value.Measured) { return (prior with { Setup = setup }); }
             var unit = value.SecondsPerUnit;
 
             double Of(SdfGpuWorkRate rate, double walks) => (rate.Measured ? (walks * Math.Clamp(value: (rate.SecondsPerUnit / unit), min: LeastPriceRatio, max: MostPriceRatio)) : walks);
 
-            return new(Gradient: Of(rate: m_kernelRates[1], walks: prior.Gradient), Search: Of(rate: m_kernelRates[2], walks: prior.Search));
+            return new(Gradient: Of(rate: m_kernelRates[1], walks: prior.Gradient), Search: Of(rate: m_kernelRates[2], walks: prior.Search), Setup: setup);
         }
+    }
+
+    // Starts the jobs' rate from the model an earlier run kept, once a take finds the bake's kernel known.
+    private void WarmRate() {
+        if ((Volatile.Read(location: ref m_rateWarmed) != 0) || !(m_bake.Identity is { HasParts: true } identity) || (m_bake.Library.Disk is not { } disk)) { return; }
+        if (Interlocked.Exchange(location1: ref m_rateWarmed, value: 1) != 0) { return; }
+        disk.OnWriter(work: () => {
+            if (disk.ReadModel(identity: identity.BakeKernel, key: RateModelKey) is { } model) { _ = m_rate.TryWarm(source: model); }
+        });
+    }
+    // Keeps the jobs' rate every KeptEvery measurements, or now.
+    private void KeepRate(bool now) {
+        if (!now && ((Interlocked.Increment(location: ref m_sinceKept) % KeptEvery) != 0)) { return; }
+        if (!(m_bake.Identity is { HasParts: true } identity) || (m_bake.Library.Disk is not { } disk)) { return; }
+
+        var model = m_rate.Persist();
+
+        if (model.Length > 0) { disk.KeepModel(identity: identity.BakeKernel, key: RateModelKey, model: model); }
     }
 
     // Counts a measured job's parts (SdfMeshBakeReport.Kernel): each kernel's rows and their prior-priced work, a walk
@@ -529,9 +560,19 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public bool Awaited => m_bake.Awaited;
 
     /// <inheritdoc/>
+    /// <remarks>Names the samples each of the batch's kernels takes (its value, gradient and searched rows, as
+    /// <see cref="Record"/> dispatches them), its lattices and the most instructions a lattice's field walks, so a job a
+    /// stalled wait names (<see cref="SdfGpuWork"/>'s witness) is told apart by kernel and field size.</remarks>
     public string Describe(object job) {
         var batch = DispatchOf(job);
-        return FormattableString.Invariant($"bake-batch samples={batch.Samples} field-work={batch.GpuWork} input-rows={batch.InputRows}");
+        var (values, gradients, searched, instructions) = (0, 0, 0, 0);
+
+        foreach (var lattice in batch.Lattices) {
+            if (lattice.WithGradient) { gradients += lattice.Samples; } else { values += lattice.Samples; }
+            if (lattice.Searches) { searched += lattice.SearchedRows; }
+            instructions = Math.Max(val1: instructions, val2: lattice.Instructions);
+        }
+        return FormattableString.Invariant($"bake-batch samples={batch.Samples} field-work={batch.GpuWork} input-rows={batch.InputRows} lattices={batch.Lattices.Length} value-samples={values} gradient-samples={gradients} searched-rows={searched} most-instructions={instructions}");
     }
 
     /// <inheritdoc/>
@@ -550,6 +591,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public void Dispose() {
         if (m_disposed) { return; }
         m_disposed = true;
+        KeepRate(now: true);
         m_owedSampling?.Dispose(m_bake);
         m_backgroundSampling?.Dispose(m_bake);
         foreach (var slot in m_slots) { slot.Block.Dispose(); }
@@ -567,6 +609,14 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             if ((written[index].Handle != batch.Sampled[index].Handle) || !ReferenceEquals(objA: written[index].Snapshot, objB: batch.Sampled[index].Snapshot)) { return false; }
         }
         return true;
+    }
+    // Records one kernel's dispatch over its groups as a step of the job named by its kernel (SdfGpuWorkRecording.Step),
+    // so a queue that stalls inside the job names the kernel it stands at.
+    private void Dispatch(in SdfGpuWorkRecording recording, SdfKernel kernel, nint pass, nint world, uint groups) {
+        using var step = recording.Step(label: SdfKernelSet.StemOf(kernel: kernel));
+
+        Bind(commandBuffer: recording.CommandBuffer, pass: pass, pipeline: m_tables.Pipeline(kernel: kernel), recorder: recording.Recorder, world: world);
+        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
     }
     // Binds a kernel and its three groups: the client's frame set, the job's pass set and its World set.
     private void Bind(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint pass, nint world) {

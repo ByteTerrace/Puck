@@ -226,7 +226,8 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
             name: "player.camera.reset",
             description: "Resets this seat's live orbit angles and distance to its authored rig defaults, the camera behind the body it frames.",
             handler: (context, args) => {
-                if (context.Phase is CommandPhase.Completed or CommandPhase.Canceled) { return CommandResult.None; }
+                // A binding's release is not a second press; a typed command carries no phase worth reading.
+                if ((context.Origin == CommandOrigin.Binding) && (context.Phase is CommandPhase.Completed or CommandPhase.Canceled)) { return CommandResult.None; }
                 var seat = roster.Seat(slot: context.Slot);
 
                 if (seat is null) { return CommandResult.Error(output: "[player.camera.reset: no occupied seat]"); }

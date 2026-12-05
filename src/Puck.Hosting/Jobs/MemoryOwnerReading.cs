@@ -25,9 +25,7 @@ public readonly record struct MemoryRowBytes(long NativeAllocator, long NativeDi
 /// one (<see cref="MemoryAccount.DeviceOwners"/>).</param>
 /// <param name="Rows">The bytes it holds in each row; they add to <paramref name="Owned"/>.</param>
 /// <param name="Class">What its storage is for; cached storage reads as <see cref="MemoryClass.Cached"/>.</param>
-/// <param name="Forced">Whether the owner holds the process's one forced admission
-/// (<see cref="MemoryAccount.Owner.TryReserveForced"/>).</param>
-public readonly record struct MemoryOwnerReading(string Name, MemoryCategory Category, long Owned, long Reserved, long PeakOwned, long ReservationPeak, bool Disposed, PhysicalMemory Pool, bool Observed, bool Row, MemoryRowBytes Rows, MemoryClass Class, bool Forced) {
+public readonly record struct MemoryOwnerReading(string Name, MemoryCategory Category, long Owned, long Reserved, long PeakOwned, long ReservationPeak, bool Disposed, PhysicalMemory Pool, bool Observed, bool Row, MemoryRowBytes Rows, MemoryClass Class) {
     /// <summary>Gets the allowance the owner's storage draws on; device families and segments are play.</summary>
     public MemoryAllowance Allowance { get; init; }
 }
@@ -74,10 +72,10 @@ public readonly record struct MemoryRowReading(string Name, PhysicalMemory Pool,
     public long? Residual => ((Bytes is { } bytes) ? Math.Max(val1: 0L, val2: (bytes - Named)) : null);
 }
 /// <summary>One pool's admission figures, in bytes, read under the account's lock: every admission holds
-/// <paramref name="Held"/> plus <paramref name="Promised"/> under <paramref name="Limit"/>, apart from the two counted
-/// exceptions, the forced job (<paramref name="Forced"/>) and storage that cannot give way
-/// (<paramref name="OverLimitBytes"/>). A limit that falls leaves what is held standing: admission stops growth and
-/// gives nothing back.</summary>
+/// <paramref name="Held"/> plus <paramref name="Promised"/> under <paramref name="Limit"/>, apart from the counted
+/// exceptions: work admitted alone (<paramref name="Alone"/>), authoring charges past their reservations
+/// (<paramref name="Overrun"/>) and storage that cannot give way (<paramref name="OverLimitBytes"/>). A limit that falls
+/// leaves what is held standing: admission stops growth and gives nothing back.</summary>
 /// <param name="Pool">The physical memory.</param>
 /// <param name="Limit">What may be spent of the pool, or <see langword="null"/> where nothing bounds it (a discrete
 /// adapter's memory no reading names). In host memory it is play's limit: the authored bar where a profile sets one,
@@ -91,9 +89,13 @@ public readonly record struct MemoryRowReading(string Name, PhysicalMemory Pool,
 /// <param name="Retired">The part of <paramref name="Held"/> that belongs to replaced objects waiting on their last
 /// readers, as their holders state it (<see cref="MemoryAccount.DeviceReservation.Retiring"/>, the
 /// <see cref="MemoryCategory.Retirement"/> category).</param>
-/// <param name="Forced">The peak the process's one forced job was admitted with, zero when none is admitted; host
-/// memory only.</param>
-/// <param name="ForcedJobs">The forced admissions made over the account's life; host memory only.</param>
+/// <param name="Alone">The reservations admitted past the room because nothing else could make progress, over the
+/// account's life: finishing work given the authoring pool's progress slot
+/// (<see cref="MemoryAccount.Owner.TryReserve(long, bool)"/>), and a play store read admitted while no other owner held a
+/// promise (<see cref="MemoryAccount.Owner.TryReserveWithin"/>); host memory only.</param>
+/// <param name="Overrun">The most bytes authoring owners have held past their reservations at once, summed over the
+/// owners, over the account's life: what the reservations' estimates missed, every byte of it granted
+/// (<see cref="MemoryAccount.Owner.TryAcquire"/>); host memory only.</param>
 /// <param name="OverLimitBytes">The bytes admitted past the limit, over the account's life, for storage that cannot
 /// give way.</param>
 /// <param name="OverLimitGrants">The allocations admitted past the limit over the account's life.</param>
@@ -105,9 +107,13 @@ public readonly record struct MemoryRowReading(string Name, PhysicalMemory Pool,
 /// blocks no reserving family names are fixed.</param>
 /// <param name="ClassPromised">The promised bytes by <see cref="MemoryClass"/>, which add to
 /// <paramref name="Promised"/>: grants in flight are fixed.</param>
-public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, long Held, long Peak, long Promised, long Retired, long Forced, long ForcedJobs, long OverLimitBytes, long OverLimitGrants, long Refusals, long DeviceRefusals, long PressureTrims, long Floor, IReadOnlyList<long> ClassHeld, IReadOnlyList<long> ClassPromised) {
+public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, long Held, long Peak, long Promised, long Retired, long Alone, long Overrun, long OverLimitBytes, long OverLimitGrants, long Refusals, long DeviceRefusals, long PressureTrims, long Floor, IReadOnlyList<long> ClassHeld, IReadOnlyList<long> ClassPromised) {
     /// <summary>Gets the owner of the most recent refusal in this pool.</summary>
     public string? LastRefusedOwner { get; init; }
+    /// <summary>Gets the pool's refusals over the account's life by owner name and the door that refused them, as
+    /// <c>owner/door</c> (<c>reserve</c>: a reservation past the room; <c>cache</c>: a cache's charge past it;
+    /// <c>past-bar</c>: storage that gives way past the authored bar), most first.</summary>
+    public IReadOnlyList<(string Owner, long Refusals)> RefusedBy { get; init; } = [];
     /// <summary>Gets how many times each cause marked pressure over the account's life, for every pool together, as
     /// <c>cause:count</c> pairs joined by commas: play refused under the host bar while play's caches held bytes
     /// (<c>play-refused</c>), storage admitted past a limit (<c>past-limit</c>), a pool's excess over its limit growing
@@ -115,16 +121,46 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// allocation (<c>device-refused</c>). Several marks before one frame's service make one trim
     /// (<see cref="PressureTrims"/>).</summary>
     public string PressureMarks { get; init; } = "";
-    /// <summary>Gets the bytes past the room that owners which handed the forced allowance on still reserve
-    /// (<see cref="MemoryAccount.Owner.PassForced()"/>), never more than the largest forced grant among them and the
-    /// holder's, with what finishing reservations passed on (<see cref="MemoryAccount.Owner.PassForced(bool)"/>), which no
-    /// cap holds; host memory only.</summary>
-    public long Passed { get; init; }
+    /// <summary>Gets the authoring reservations the room deferred over the account's life, each counted once per peak
+    /// asked: work that waits for room, nothing done without, so they are not <see cref="Refusals"/>; host memory
+    /// only.</summary>
+    public long AuthoringWaits { get; init; }
+    /// <summary>Gets the charges authoring owners made past their reservations over the account's life; host memory
+    /// only.</summary>
+    public long OverrunCharges { get; init; }
+    /// <summary>Gets the budget the authoring pool was last carved from, in bytes: the OS's free memory at the carving,
+    /// with what the account's owners held then, less the margin and what the host pool held and had promised; or
+    /// <see langword="null"/> while no carving stands, and outside host memory.</summary>
+    public long? AuthoringBudget { get; init; }
+    /// <summary>Gets the most bytes the authoring pool's budget has held over the account's life, across its carvings and
+    /// the growth while slots were held (<see cref="PoolResizes"/>); host memory only.</summary>
+    public long AuthoringBudgetPeak { get; init; }
+    /// <summary>Gets the authoring pool's slots as <c>size:free/carved</c> by class, then whether the progress slot is
+    /// free; empty while no carving stands, and outside host memory.</summary>
+    public string AuthoringSlots { get; init; } = "";
+    /// <summary>Gets the times the authoring pool was carved over the account's life: once each time a slot was asked
+    /// for with none held; host memory only.</summary>
+    public long Carvings { get; init; }
+    /// <summary>Gets the times the authoring pool grew or shrank while slots were held: grown when the OS's free memory
+    /// came back past the carving, shrunk by retiring slots as they came back free when it fell; host memory only.</summary>
+    public long PoolResizes { get; init; }
+    /// <summary>Gets the finishing jobs that ran past the pool: a job larger than the progress slot and every free byte
+    /// it could add, started once every other job holding a slot waited on it; host memory only.</summary>
+    public long PastPool { get; init; }
+    /// <summary>Gets the most bytes one job ran past the pool by (<see cref="PastPool"/>); host memory only.</summary>
+    public long PastPoolLargest { get; init; }
+    /// <summary>Gets what the host held at the sample that read <see cref="PrivateResidentPeak"/>; zero without a bar and
+    /// outside host memory.</summary>
+    public MemoryPeakSplit PrivateResidentPeakSplit { get; init; }
+    /// <summary>Gets what the host held at the sample that read the most native allocator commit; zero without a bar and
+    /// outside host memory.</summary>
+    public MemoryPeakSplit AllocatorPeakSplit { get; init; }
     /// <summary>Gets who took the pool's over-limit grants (<see cref="OverLimitGrants"/>), most bytes first: the
     /// device family or host owner each grant was charged to, with its grants and bytes over the account's life.</summary>
     public IReadOnlyList<MemoryOverLimitTaker> OverLimitTakers { get; init; } = [];
-    /// <summary>Gets the sampled private bytes beyond what the host pool holds (its owners and its device blocks), which
-    /// reduce the machine's room; zero without a host bar and outside host memory.</summary>
+    /// <summary>Gets the sampled bytes the process holds as its own (<see cref="HostMemory.HeldBytes"/>: its private
+    /// resident bytes and the resident sections it maps) beyond what the host pool holds (its owners and its device
+    /// blocks), which reduce the machine's room; zero without a host bar and outside host memory.</summary>
     public long PrivateBeyondHeld { get; init; }
     /// <summary>Gets play's part of <see cref="PrivateBeyondHeld"/>, which marks pressure when it stands past the play bar
     /// with what play holds, and never narrows the bar's room: the whole until
@@ -143,8 +179,8 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// the owners (a quarter of a second apart at most while admissions run); zero without a bar and outside host
     /// memory.</summary>
     public long BarPeak { get; init; }
-    /// <summary>Gets the most private resident bytes the process has held at those samples, play's and authoring's
-    /// together, in bytes; zero without a bar and outside host memory.</summary>
+    /// <summary>Gets the most bytes the process has held as its own (<see cref="HostMemory.HeldBytes"/>) at those samples,
+    /// play's and authoring's together, in bytes; zero without a bar and outside host memory.</summary>
     public long PrivateResidentPeak { get; init; }
     /// <summary>Gets the times a reservation stepped down its ladder in this pool over the account's life
     /// (<see cref="MemoryAccount.DeviceReservation.ReserveRung"/>): the owner holds a coarser rung rather than reading
@@ -181,10 +217,9 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// <summary>Gets the room left for a new promise, at least zero, or <see langword="null"/> where nothing bounds the
     /// pool.</summary>
     public long? Room => ((Limit is { } limit) ? Math.Max(val1: 0L, val2: ((limit - Held) - Promised)) : null);
-    /// <summary>Gets the bytes held and promised past the limit beyond the forced job's and those it passed on
-    /// (<see cref="Passed"/>), at least zero: what a limit that fell leaves standing, and storage that cannot give
-    /// way.</summary>
-    public long OverLimit => ((Limit is { } limit) ? Math.Max(val1: 0L, val2: ((((Held + Promised) - Forced) - Passed) - limit)) : 0L);
+    /// <summary>Gets the bytes held and promised past the limit, at least zero: what a limit that fell leaves standing,
+    /// and storage that cannot give way.</summary>
+    public long OverLimit => ((Limit is { } limit) ? Math.Max(val1: 0L, val2: ((Held + Promised) - limit)) : 0L);
 }
 /// <summary>One taker of a pool's over-limit grants.</summary>
 /// <param name="Taker">The device family (<c>owner/part</c>) or host owner the grants were charged to, or a segment's name
@@ -244,6 +279,26 @@ public readonly record struct MemorySegmentLimit(GpuMemorySegment Segment, long 
 /// <param name="NegativeResiduals">The readings, over the account's life, in which a row held less than its owners
 /// named, which sampling skew causes; each read such a residual as zero.</param>
 public sealed record MemoryPoolsReading(MemoryPoolReading Host, MemoryPoolReading Device, GpuMemoryReading DeviceReading, IReadOnlyList<MemorySegmentLimit> SegmentLimits, IReadOnlyList<MemorySegmentAdmission> SegmentAdmissions, HostMemorySample? Sample, TimeSpan? SampleAge, long NegativeResiduals);
+/// <summary>What the host held at one sample of the bytes the process holds as its own, split by who names them, so a
+/// peak past the pool's budget names its part: authoring's owners and the slot bytes they had not yet allocated, play's
+/// owners, the host-placed device blocks, the native allocator's commit against what owners name in it, and the
+/// collector's commit. All figures are bytes.</summary>
+/// <param name="Held">The bytes the process held as its own (<see cref="HostMemory.HeldBytes"/>).</param>
+/// <param name="Authoring">The bytes authoring's owners held.</param>
+/// <param name="AuthoringPromised">The slot bytes authoring's owners held reserved and had not allocated.</param>
+/// <param name="Play">The bytes play's owners held in the host pool.</param>
+/// <param name="HostDeviceBlocks">The device blocks placed in host memory.</param>
+/// <param name="AllocatorCommitted">The native allocator's committed bytes, or zero where it reports none.</param>
+/// <param name="AllocatorNamed">The bytes owners named in the native allocator.</param>
+/// <param name="ManagedCommitted">The collector's committed bytes.</param>
+public readonly record struct MemoryPeakSplit(long Held, long Authoring, long AuthoringPromised, long Play, long HostDeviceBlocks, long AllocatorCommitted, long AllocatorNamed, long ManagedCommitted) {
+    /// <summary>Gets the held bytes no owner names: the allocator's slack, the collector's heap, the runtime's and the
+    /// driver's private memory and mapped files.</summary>
+    public long Unnamed => (Held - ((Authoring + Play) + HostDeviceBlocks));
+    /// <summary>Gets the native allocator's committed bytes no owner names: its slack and any allocation made with no
+    /// owner.</summary>
+    public long AllocatorUnnamed => (AllocatorCommitted - AllocatorNamed);
+}
 /// <summary>One sample of the host rows the account cannot count itself: the native allocator's commit as its own
 /// statistics count it, the collector's committed bytes as its last collection left them, and optionally a walk of the
 /// process's address space, which alone reads what is resident. The figures are read one after another, so they

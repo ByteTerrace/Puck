@@ -159,7 +159,7 @@ public static class MeshCommand {
         // A run that names no group or prototype reads every group, so it is admitted as an offline bake before it loads the
         // document, whose compiled form alone holds over a gigabyte. A filtered run's size is known only from the plan, so it
         // is admitted below.
-        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
+        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(document: request.World, kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
 
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: request.World, verb: Verb)) {
             return CliExit.Refused;
@@ -172,7 +172,8 @@ public static class MeshCommand {
 
         if (!request.Cpu && !TryIdentity(build: request.Build, buildDirectory: buildDirectory, extension: extension, identity: out identity, named: request.Identity, verb: Verb)) { return 2; }
 
-        var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
+        // Named prototypes are composed alone, so the rest of the world is never emitted or planned.
+        var scene = RestScene.Compose(definition: definition, prototypes: request.Prototypes, sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);
         var groups = scene.Plan(farDistance: farDistance, tier: tier);
@@ -205,31 +206,67 @@ public static class MeshCommand {
         var work = new StringBuilder();
         var window = new WorkCounterWindow();
 
-        window.Open(sources: MeshCpuBake.WorkSources);
-        var baked = (request.Cpu ? MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, refinements: refinements, scene: scene, taps: taps, tier: tier) : null);
-
-        if (request.Cpu) {
-            MeshCpuBake.AppendWork(heading: "cpu bake", output: work, window: window);
-            window.Open(sources: MeshCpuBake.WorkSources);
-        }
-        // A CPU bake can share one geometry between several selectors. Its closure evidence is in that geometry's frame.
-        var byGeometry = new Dictionary<SdfMeshGeometry, SdfRefinementMap>();
-
-        foreach (var group in selected) {
-            if (refinements.TryGetValue(key: group.Selector, value: out var map)) { _ = byGeometry.TryAdd(key: group.Sealed, value: map); }
-        }
+        // A CPU bake can share one geometry between several selectors. Its closure evidence is in that geometry's frame:
+        // the map of whichever selected group of the geometry contoured it, observed before any group of it lands.
+        var geometrySelectors = selected.GroupBy(keySelector: static group => group.Sealed).ToDictionary(keySelector: static shared => shared.Key, elementSelector: static shared => shared.Select(selector: static group => group.Selector).ToArray());
         // An operand's pose was planned into its group's geometry, so that group's mesh is posed by no member pose.
         IReadOnlyDictionary<int, Puck.SignedDistance.DynamicTransform> MemberPoses(SdfMeshBakeGroup group) => (group.Geometry.ReadsOperands ? NoPoses : poses);
         // A posed mesh is no longer in the lattice's frame, so no map reads its cells.
-        SdfRefinementMap? RefinementOf(SdfMeshBakeGroup group) => ((MemberPoses(group: group).Count == 0) ? byGeometry.GetValueOrDefault(key: group.Sealed) : null);
+        SdfRefinementMap? RefinementOf(SdfMeshBakeGroup group) {
+            if ((MemberPoses(group: group).Count > 0) || !geometrySelectors.TryGetValue(key: group.Sealed, value: out var sharing)) { return null; }
+            foreach (var selector in sharing) {
+                if (refinements.TryGetValue(key: selector, value: out var map)) { return map; }
+            }
+            return null;
+        }
 
-        _ = Parallel.For(fromInclusive: 0, toExclusive: groups.Count, body: ordinal => {
+        // Only a report that reads a group's mesh and field again keeps them past its own audit line.
+        var keepMeshes = (request.History || request.FieldLevels || (request.Images is not null));
+        var ordinals = new Dictionary<int, int>(capacity: selected.Length);
+        var selectedSet = selected.ToHashSet();
+        Dictionary<int, SdfMesh>? baked = null;
+
+        for (var ordinal = 0; (ordinal < groups.Count); ordinal++) {
+            if (selectedSet.Contains(item: groups[ordinal])) { ordinals[groups[ordinal].Selector] = ordinal; }
+        }
+        void AuditAt(int ordinal) {
             var group = groups[ordinal];
 
-            if (!selected.Contains(value: group)) { return; }
-            results[ordinal] = Audit(baked: baked, group: group, options: options, owner: scene.Owner(group: group), poses: MemberPoses(group: group), refinement: RefinementOf(group: group), scene: scene, store: store, identity: identity) with { Operands = Operands(group: group) };
+            results[ordinal] = (Audit(baked: baked, group: group, options: options, owner: scene.Owner(group: group), poses: MemberPoses(group: group), refinement: RefinementOf(group: group), scene: scene, store: store, identity: identity) with { Operands = Operands(group: group) }).Sealed(keep: keepMeshes);
+            if ((baked is not null) && !keepMeshes) {
+                lock (baked) { _ = baked.Remove(key: group.Selector); }
+            }
+        }
+
+        window.Open(sources: MeshCpuBake.WorkSources);
+        if (request.Cpu) {
+            // Each group is audited as its mesh lands, while the bake goes on, and its mesh is let go once its line is
+            // sealed, so the run holds the meshes still landing or still being read, never the whole selection's. The
+            // bake's and the audit's work overlap, so one window counts both.
+            // Each audit is its own pool task started as its mesh lands: no worker blocks waiting for the next landing,
+            // which would hold pool threads the bake's own stages run on.
+            baked = [];
+            var auditing = new List<Task>();
+
+            void Land(int selector, SdfMesh mesh) {
+                var ordinal = ordinals[selector];
+
+                lock (baked) { baked[selector] = mesh; }
+                auditing.Add(item: Task.Run(action: () => AuditAt(ordinal: ordinal)));
+            }
+            try {
+                foreach (var (selector, mesh) in MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, landed: Land, refinements: refinements, scene: scene, taps: taps, tier: tier)) {
+                    Land(selector: selector, mesh: mesh);
+                }
+            } finally {
+                Task.WaitAll(tasks: auditing);
+            }
+        }
+        // What the bake landed no mesh for, and every group of a run that reads the store.
+        _ = Parallel.For(fromInclusive: 0, toExclusive: groups.Count, body: ordinal => {
+            if ((results[ordinal] is null) && ordinals.ContainsKey(key: groups[ordinal].Selector)) { AuditAt(ordinal: ordinal); }
         });
-        MeshCpuBake.AppendWork(heading: "audit", output: work, window: window);
+        MeshCpuBake.AppendWork(heading: (request.Cpu ? "cpu bake and audit" : "audit"), output: work, window: window);
 
         var audited = results.Count(predicate: static result => (result?.Report is not null));
         var stored = results.Count(predicate: static result => (result is { Stored: true }));
@@ -246,7 +283,7 @@ public static class MeshCommand {
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  tiers: {(eye.HasValue ? "the tier the eye demands of each group" : ((request.Tier == 0) ? "each group's finest" : $"tier {request.Tier}, held to each group's rungs"))}\n")));
         if (request.Level > 0) { output.Append(provider: CultureInfo.InvariantCulture, handler: $"  rendered level {request.Level}, thresholds from level zero\n"); }
         output.Append(value: (request.Cpu
-            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  baked offline on the CPU through the field evaluator; levels: {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Runs)} run, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Kept)} kept, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Passes)} passes, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Priced)} places priced, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Quiet)} left out quiet, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Tried)} collapses tried, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Taken)} taken,{SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Listed)} samples listed, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Measured)} measured\n")
+            ? "  baked offline on the CPU through the field evaluator\n"
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  store {meshes}, bake identity {identity:x32} ({((request.Identity is null) ? $"{request.Backend}, build {buildDirectory}" : "named")})\n")));
         output.Append(value: work);
         WriteProgramCoverage(output: output, scene: scene);
@@ -382,7 +419,7 @@ public static class MeshCommand {
         var label = MeshAuditLines.Label(group: group, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
         var toWorld = scene.ToWorld(group: group);
 
-        if (!SdfMeshAudit.TryEvaluator(field: out var field, program: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell)) {
+        if (!SdfMeshAudit.TryEvaluator(field: out var field, projection: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell)) {
             SdfMesh? stored = null;
             var held = ((baked is null) && store.TryPeek(geometry: group.Sealed, identity: identity, materials: out _, mesh: out stored, refusal: out _));
             // A group no evaluator reads (text) is still described by its stored mesh's size and cell.
@@ -399,7 +436,7 @@ public static class MeshCommand {
         var shapeFields = SdfMeshAudit.ShapeFields(group: group, program: scene.Program);
         var built = new SdfFieldEvaluator?[shapeFields.Count];
 
-        _ = Parallel.For(fromInclusive: 0, toExclusive: shapeFields.Count, body: at => built[at] = (SdfMeshAudit.TryEvaluator(field: out var own, program: shapeFields[at].Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell) ? own : null));
+        _ = Parallel.For(fromInclusive: 0, toExclusive: shapeFields.Count, body: at => built[at] = (SdfMeshAudit.TryEvaluator(field: out var own, projection: shapeFields[at].Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell) ? own : null));
 
         var shapes = new List<(string, SdfFieldEvaluator)>(capacity: shapeFields.Count);
 
@@ -408,7 +445,9 @@ public static class MeshCommand {
         }
 
         if (baked is not null) {
-            var own = baked.GetValueOrDefault(key: group.Selector);
+            SdfMesh? own;
+
+            lock (baked) { own = baked.GetValueOrDefault(key: group.Selector); }
 
             if ((own is not null) && (poses.Count > 0)) { own = SdfMeshSkin.Pose(mesh: own, poses: poses); }
 
@@ -460,7 +499,7 @@ public static class MeshCommand {
             return;
         }
 
-        output.Append(value: MeshAuditLines.Heading(boxCentre: ((outcome.Mesh is { } mesh) ? new VectorText(decimals: 3, padded: true, value: outcome.ToWorld(arg: ((mesh.PositionLow + mesh.PositionHigh) * 0.5f))).ToString() : null), cell: Millimetres(metres: report.Cell), label: outcome.Label, ordinal: ordinal, report: report)).Append(value: '\n');
+        output.Append(value: MeshAuditLines.Heading(boxCentre: outcome.BoxCentre, cell: Millimetres(metres: report.Cell), label: outcome.Label, ordinal: ordinal, report: report)).Append(value: '\n');
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  off surface (mm): vertex {Statistic(statistic: report.VertexError, scale: 1000f)} | centroid {Statistic(statistic: report.CentroidError, scale: 1000f)} | midpoint {Statistic(statistic: report.MidpointError, scale: 1000f)}\n");
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  normal (deg): face {Statistic(statistic: report.NormalError, scale: 1f)} | shading {Statistic(statistic: report.ShadingError, scale: 1f)} | rough {Statistic(statistic: report.RoughError, scale: 1f)}\n");
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  field slope deficit: {Statistic(statistic: report.SlopeDeficit, scale: 1f)}{((report.LooseShapes.Count == 0) ? string.Empty : $"; loose near {string.Join(separator: ", ", values: report.LooseShapes.Select(selector: static shape => $"{shape.Name} {shape.Count}"))}")}\n");
@@ -481,16 +520,7 @@ public static class MeshCommand {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  cpu taps: {taps.Tapped} of {taps.Samples} gradient samples took four taps where the exact walk met an op it has no dual of, {taps.Widened} of them {(SdfMeshCpuField.ResolutionSpacing * 1.0e6f):0} um out where the lattice's lie as close as {(taps.Narrowest * 1.0e6f):0} um; crease normals near them are not the device's\n");
         }
         if (outcome.Operands.Length > 0) { output.Append(value: outcome.Operands).Append(value: '\n'); }
-        if (outcome.Mesh is { } levelled) {
-            var bakeCell = levelled.BakeCell;
-            output.Append(provider: CultureInfo.InvariantCulture, handler: $"  contour grid (mm): {Millimetres(bakeCell.X)} × {Millimetres(bakeCell.Y)} × {Millimetres(bakeCell.Z)}\n");
-            output.Append(value: MeshAuditLines.LevelsLine(mesh: levelled)).Append(value: '\n');
-        }
-        if (outcome.Mesh is { } skin) {
-            var influences = SdfMeshSkin.Audit(mesh: skin);
-
-            output.Append(CultureInfo.InvariantCulture, $"  skin: {influences.Root} root vertices, {influences.Member} rigid member vertices, {influences.Blended} blend-zone vertices, {influences.SplitPlaces} places with split tuples\n");
-        }
+        output.Append(value: outcome.MeshLines);
         for (var rank = 0; (rank < Math.Min(val1: top, val2: report.Clusters.Count)); rank++) {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  cluster {(rank + 1)}: {Describe(cluster: report.Clusters[rank], outcome: outcome)}\n");
         }
@@ -711,6 +741,31 @@ public static class MeshCommand {
     // A group's audit: its report, or why there is none, with its label, the map from its frame to world space, and the
     // mesh and fields it was measured with.
     private sealed record Outcome(string Label, string? Refusal, SdfMeshAuditReport? Report, bool Stored, Func<Vector3, Vector3> ToWorld, RestBody? Owner, SdfMesh? Mesh, SdfFieldEvaluator? Field) {
+        // The mesh's centre in world space and the lines its levels and skin print: read off the mesh once, so the mesh and
+        // its field can be released after the audit when no later report reads them (Sealed).
+        public string? BoxCentre { get; init; }
+        public string MeshLines { get; init; } = string.Empty;
+
+        // The outcome with its mesh's text taken, and its mesh and field dropped unless keep says a later report reads them.
+        public Outcome Sealed(bool keep) {
+            var lines = new StringBuilder();
+
+            if (Mesh is { } mesh) {
+                var bakeCell = mesh.BakeCell;
+                var influences = SdfMeshSkin.Audit(mesh: mesh);
+
+                lines.Append(provider: CultureInfo.InvariantCulture, handler: $"  contour grid (mm): {Millimetres(bakeCell.X)} × {Millimetres(bakeCell.Y)} × {Millimetres(bakeCell.Z)}\n");
+                lines.Append(value: MeshAuditLines.LevelsLine(mesh: mesh)).Append(value: '\n');
+                lines.Append(CultureInfo.InvariantCulture, $"  skin: {influences.Root} root vertices, {influences.Member} rigid member vertices, {influences.Blended} blend-zone vertices, {influences.SplitPlaces} places with split tuples\n");
+            }
+
+            return this with {
+                BoxCentre = ((Mesh is { } box) ? new VectorText(decimals: 3, padded: true, value: ToWorld(arg: ((box.PositionLow + box.PositionHigh) * 0.5f))).ToString() : null),
+                Field = (keep ? Field : null),
+                Mesh = (keep ? Mesh : null),
+                MeshLines = lines.ToString(),
+            };
+        }
         // The operands the group reads, each slot offset and its snapped pose in the group's frame; empty for none.
         public string Operands { get; init; } = string.Empty;
     }

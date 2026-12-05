@@ -116,7 +116,5 @@ public sealed unsafe class VulkanDeviceOwnershipLawTests {
             Destroyed.Add(item: device);
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) =>
             throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) =>
-            VkResult.Success;
     }
 }

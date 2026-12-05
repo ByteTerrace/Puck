@@ -948,38 +948,41 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// every capture, the trace, refill and relight of the probes a moved window takes in, the camera samples and the
     /// history fill between them. That owed work is the steady state while it stays within its bound, so the volume is at
     /// rest once no contained fault holds its work back, a relight cycle has been measured, the relight keeps every
-    /// readable probe within its age bound, and the geometry work owed is no older than the finest level's age bound
-    /// (<see cref="SdfMeshProbeRelight.AgeBoundOf"/> of the budget's <see cref="SdfIndirectBudget.Age"/>). Otherwise the
-    /// answer names the settling terms (the worker's with the traces and relights its list still owes) and what holds:
-    /// geometry changing under a fault (<c>moving-geometry-settling:</c> its terms), no relight cycle yet
-    /// (<c>moving-no-relight-cycle</c>), geometry work owed past its bound (<c>moving-geometry-behind:</c> its terms), or
+    /// readable probe within its age bound, and the geometry is settled or, while the windows move, its work owed is no
+    /// older than the finest level's age bound (<see cref="SdfMeshProbeRelight.AgeBoundOf"/> of the budget's
+    /// <see cref="SdfIndirectBudget.Age"/>). Otherwise the answer names the settling terms (the worker's with the traces
+    /// and relights its list still owes) and what holds: geometry still changing under still windows or a fault
+    /// (<c>moving-geometry-settling:</c> its terms), no relight cycle yet (<c>moving-no-relight-cycle</c>), geometry work
+    /// owed past its bound while the windows move (<c>moving-geometry-behind:</c> its terms), or
     /// the relight behind its age bound (<c>moving-relight-behind</c>). Safe to read from any thread.</summary>
     /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
     public string? MeasurementPending() => MeasurementPending(behind: out _);
     /// <summary>Names what keeps this irradiance volume from being at rest for measurement, as
     /// <see cref="MeasurementPending()"/> does, and says whether that is the device's own standing state rather than work
     /// still settling: while something moves, owed work past its bound, the relight behind its age bound
-    /// (<c>moving-relight-behind</c>) or the geometry work a moved window or a changed scene owes older than the finest
-    /// level's age bound (<c>moving-geometry-behind:</c>). That is a frame-bar failure a player sees as stale or missing
-    /// light, which waiting does not end; every other term settles given time.</summary>
+    /// (<c>moving-relight-behind</c>) or, while the windows move, the geometry work owed older than the finest level's
+    /// age bound (<c>moving-geometry-behind:</c>). That is a frame-bar failure a player sees as stale or missing light,
+    /// which waiting does not end; every other term settles given time, among them the geometry a single jump owes (a
+    /// posed camera, a changed scene) under a moving lighting.</summary>
     /// <param name="behind">Whether the answer is owed work past its bound.</param>
     /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
     public string? MeasurementPending(out bool behind) {
         behind = false;
         lock (m_gate) {
             var names = new List<string>();
-            var moving = (MovingLighting || MovingWindows);
+            var movingWindows = MovingWindows;
+            var moving = (MovingLighting || movingWindows);
 
             if (SettlingTerms(names: names) != SdfMeshSettling.None) {
-                if (AtRestUnder(moving: moving)) { return null; }
+                if (AtRestUnder(movingLighting: MovingLighting, movingWindows: movingWindows)) { return null; }
                 if (moving && !RecoveringFromFault) {
                     var geometry = new List<string>();
                     var settling = GeometryTerms(names: geometry);
 
-                    if (settling && GeometryBehind) {
+                    if (settling && movingWindows && GeometryBehind) {
                         behind = true;
                         names.Add(item: $"moving-geometry-behind:{string.Join(separator: '+', values: geometry)}");
-                    } else if (settling && (m_worker is { IsFaulted: true })) {
+                    } else if (settling && (!movingWindows || (m_worker is { IsFaulted: true }))) {
                         names.Add(item: $"moving-geometry-settling:{string.Join(separator: '+', values: geometry)}");
                     } else {
                         behind = (m_cycleStart != 0L);
@@ -1018,29 +1021,35 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// at all (<see cref="Settling"/>), or, while something moves (a lighting whose directionals or sky map moved with the
     /// presented clock, or windows the views' cameras moved across cells, twice within the motion span, the later within
     /// it of now), its owed work is within its bound: no contained fault holds its work back, the latest relight cycle
-    /// kept every level's oldest probe a reader can read within its age bound, and the geometry work owed (a scene build,
-    /// a trace, a window's refill, probes unwritten) is no older than the finest level's age bound, so the light it shows
+    /// kept every level's oldest probe a reader can read within its age bound, and the geometry (a scene build, a trace, a
+    /// window's refill, probes unwritten) is settled or, while the windows move, owes work no older than the finest
+    /// level's age bound, so the light it shows
     /// trails the lighting and the views by no more than the budget allows. A probe no view or bounce can read is relit
     /// once a reader can, and is not judged. <see langword="false"/> before a relight cycle has been measured while
     /// something moves.</summary>
     public bool Converged {
         get {
             lock (m_gate) {
-                return AtRestUnder(moving: (MovingLighting || MovingWindows));
+                return AtRestUnder(movingLighting: MovingLighting, movingWindows: MovingWindows);
             }
         }
     }
     // The arrival's test, stricter than Converged's: at rest, or under a moving lighting with the geometry settled and the
     // relight within its age bound, so the unbudgeted first fill runs until the geometry has none owed. Under the gate.
-    private bool ConvergedTerms => AtRestUnder(moving: MovingLighting, geometryOwed: false);
+    private bool ConvergedTerms => AtRestUnder(movingLighting: MovingLighting, movingWindows: false);
     // Converged's and MeasurementPending's test, which a caller that also names what it found reads once, since its answer
     // turns as time passes: at rest, or, while something moves, no fault held, a relight cycle measured, the relight within
-    // its age bound, and the geometry either settled or, where `geometryOwed` admits owed work, its work owed within the
-    // finest level's bound (see Converged). Under the gate.
-    private bool AtRestUnder(bool moving, bool geometryOwed = true) =>
+    // its age bound, and the geometry either settled or, while the windows move, its work owed within the finest level's
+    // bound (see Converged).
+    // Invariant: geometry work owed is steady state only while the windows move, since only moving windows make it recur.
+    // A moving lighting alone owes relights, never geometry: the geometry a single jump owes (a posed camera's window, a
+    // changed scene) ends given time however the lighting moves, so it is work still settling, never the device's standing
+    // state. This test is the one place that admits owed geometry, and MeasurementPending names it as it decides. Under the
+    // gate.
+    private bool AtRestUnder(bool movingLighting, bool movingWindows) =>
         ((SettlingTerms(names: null) == SdfMeshSettling.None) ||
-            (moving && !RecoveringFromFault && (m_cycleStart != 0L) && !m_behind &&
-                (geometryOwed ? ((m_worker is not { IsFaulted: true }) && !GeometryBehind) : !GeometrySettling)));
+            ((movingLighting || movingWindows) && !RecoveringFromFault && (m_cycleStart != 0L) && !m_behind &&
+                (movingWindows ? ((m_worker is not { IsFaulted: true }) && !GeometryBehind) : !GeometrySettling)));
 
     // Whether the latest relight cycle (Measure) found a level whose oldest probe exceeds its age bound.
     private bool m_behind;

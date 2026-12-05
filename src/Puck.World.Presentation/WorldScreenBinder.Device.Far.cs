@@ -334,7 +334,7 @@ public sealed partial class WorldScreenBinder {
         Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} {((key is { } named) ? $"key={named:x32} " : string.Empty)}missed: derived from its far tier]"));
     }
     // Whether a read or build failed because the account had no room for it: nothing was kept, and it is asked again after
-    // a wait, as a bake's group is readmitted, rather than marked answered with nothing to show.
+    // a wait, rather than marked answered with nothing to show.
     private static bool Refused(AggregateException? fault, string instance, FarProductState state) {
         if ((fault is null) || (HostMemoryRefusedException.Of(exception: fault) is not { } refused)) { return false; }
         state.RetrySeconds = ExponentialBackoff.Next(ceiling: FarRetryCeilingSeconds, current: state.RetrySeconds, first: FarRetrySeconds);
@@ -406,7 +406,7 @@ public sealed partial class WorldScreenBinder {
         public SdfFrame? Capture() {
             var frame = m_source.CaptureFrame(deltaSeconds: 0f, height: 1u, interpolationAlpha: 0f, width: 1u);
 
-            return ((m_source.Waiting is null) ? frame : null);
+            return ((!m_source.Building && (m_source.Waiting is null)) ? frame : null);
         }
         public void Dispose() {
             m_source.Dispose();

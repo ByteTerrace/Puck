@@ -216,21 +216,18 @@ public sealed partial class SdfWorldTables {
 
     private ulong[] m_stagedOccupancies = [];
     // Per staged row, its static caster's (SdfMeshDraw.SameCaster) state since the caster last changed: CasterNeverStood,
-    // CasterStands, or the value of m_castersRead when its mesh went absent. A landing moves the static revision when the
-    // caster never stood, or when a pass read the casters (CastersRead) while it was absent; a tier swap or an eviction no
-    // pass saw leaves the held map's shadow standing for the same caster.
+    // CasterStands, or the value of m_castersRead when its mesh went absent. A landing is a caster change
+    // (StaticCasterChanged) when the caster never stood, or when a pass read the casters (CastersRead) while it was absent;
+    // a tier swap or an eviction no pass saw leaves the held map's shadow standing for the same caster.
     private long[] m_stagedCasterState = [];
     private const long CasterNeverStood = long.MinValue;
     private const long CasterStands = -1;
-    // One more for every recording of a pass that draws the static casters alone (the distant shadow map, the far
-    // cascade's static layer).
+    // One more for every recording of a pass that draws the static casters alone (the distant shadow map).
     private long m_castersRead;
 
-    /// <summary>Records that a pass drawing the static casters alone and holding them (the distant shadow map, the far
-    /// cascade's static layer) recorded
-    /// over the staged records as they stand now: a caster absent now and landing later moves
-    /// <see cref="StaticDrawRevision"/>, since the map may have been drawn without it. Called on the frame thread by the
-    /// recording.</summary>
+    /// <summary>Records that a pass drawing the static casters alone and holding them (the distant shadow map) recorded
+    /// over the staged records as they stand now: a caster absent now and landing later is a caster change the map is
+    /// owed, since the map may have been drawn without it. Called on the frame thread by the recording.</summary>
     internal void CastersRead() => m_castersRead++;
 
     private SdfMeshDraws m_currentDrawRows;
@@ -246,21 +243,34 @@ public sealed partial class SdfWorldTables {
     /// frame thread.</summary>
     public long MeshRevision => m_meshRevision;
 
-    // Every table's static revisions come from one sequence, so tables replaced after a device loss never repeat one an
-    // earlier table published and a held distant map drawn from the old records never stands for the new ones.
-    private static long StaticDrawRevisions;
-    private long m_staticDrawRevision = Interlocked.Increment(location: ref StaticDrawRevisions);
+    // A change to the static scene's casters (SdfMeshDraw.IsStatic), noted by the staging that makes it, the one door every
+    // such change passes: a row adds or removes a static draw, changes its caster (SdfMeshDraw.SameCaster: its world
+    // placement, flags or clip, or its mesh other than by the tier of one bake group), or lands a caster that has not
+    // stood since it changed. A moving body, a mesh the store only moved, a copy that took another roster position, slot
+    // or palette offset, a tier swap the view or the memory budget makes and an eviction are no such change. The world's shadows owe the boxes the caster held and holds to the pass that draws
+    // the static casters alone at a texel coarser than a tier's step and holds them (the distant shadow map,
+    // SdfWorldShadows.CasterChanged), or that pass's whole layer when a side has no box the host can bound (a mesh with
+    // members). A static draw is never placed by its slot, so its matrix is its world placement, the pose a rigid copy's
+    // root row holds where it rides one (SdfMeshDraw.SameCaster), and the box is read from the draw itself: the record
+    // of an absent caster holds none, though the held map may still draw it where it stood.
+    private void StaticCasterChanged(in SdfMeshDraw was, in SdfMeshDraw now) {
+        if (m_shadows is not { } shadows) { return; }
+        if (CasterBox(draw: in was, box: out var before) && CasterBox(draw: in now, box: out var after)) {
+            shadows.CasterChanged(before: in before, after: in after);
+        } else {
+            shadows.CastersChangedEverywhere();
+        }
 
-    /// <summary>Gets the revision of the static scene's casters (<see cref="SdfMeshDraw.IsStatic"/>): a new value whenever
-    /// a staging adds or removes such a draw, changes its caster (<see cref="SdfMeshDraw.SameCaster"/>: its placement,
-    /// material or clip, or its mesh other than by the tier of one bake group), or lands a caster that has not stood since
-    /// it changed, and never otherwise, so a moving body, a pose, a mesh the store only moved, a tier swap the view or
-    /// the memory budget makes and an eviction leave it as it was. Unique across every table of the process. A pass that
-    /// draws static casters alone at a texel coarser than a tier's step and holds them (the distant shadow map) draws again
-    /// when it changes. Read on the frame thread.</summary>
-    public long StaticDrawRevision => m_staticDrawRevision;
+        // A side that casts no static shadow owes nothing (a null box); false for a caster the host cannot box.
+        static bool CasterBox(in SdfMeshDraw draw, out SdfMeshBox? box) {
+            box = null;
+            if (!draw.IsStatic || draw.CastsNoShadow) { return true; }
+            if (!SdfMeshBox.TryOfFixed(draw: in draw, box: out var held)) { return false; }
+            box = held;
 
-    private void StaticDrawsChanged() => m_staticDrawRevision = Interlocked.Increment(location: ref StaticDrawRevisions);
+            return true;
+        }
+    }
 
     internal SdfMeshRowStamp RowStamp => new(m_currentDrawRows.Rows, m_meshSourceRevision);
 
@@ -484,7 +494,7 @@ public sealed partial class SdfWorldTables {
     }
     private void Unname(int row) {
         RowChanged(row: row);
-        if (m_stagedDraws[row].IsStatic) { StaticDrawsChanged(); }
+        if (m_stagedDraws[row].IsStatic) { StaticCasterChanged(was: in m_stagedDraws[row], now: default); }
         if (m_stagedDraws[row].Mesh is { } mesh) { m_meshStore.Unname(client: this, mesh: mesh); m_meshClaims!.Release(mesh: mesh); m_clusterCommands -= ClusterCommandsOf(mesh: mesh); }
         m_rowsByMesh.Remove(row: row); m_absentRows.Remove(item: row); m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
         m_stagedDraws[row] = default; m_stagedOccupancies[row] = 0; m_stagedCasterState[row] = CasterNeverStood;
@@ -544,8 +554,8 @@ public sealed partial class SdfWorldTables {
                     var record = records.Slice(length: SdfMeshRecord.DrawWords, start: (index * SdfMeshRecord.DrawWords));
                     ref readonly var previous = ref m_stagedDraws[index];
 
-                    // What the static scene casts changed: a static row's caster (SdfMeshDraw.SameCaster: its placement,
-                    // material and clip, its mesh up to the tier of one bake group) appeared or changed, or it lands
+                    // What the static scene casts changed: a static row's caster (SdfMeshDraw.SameCaster: its world
+                    // placement, flags and clip, its mesh up to the tier of one bake group) appeared or changed, or it lands
                     // where a held map may lack it (m_stagedCasterState). A relocation, an occupancy change, and a tier
                     // swap or an eviction of a caster that stood while no pass read the casters cast the same shadow.
                     var stands = ((draw.Mesh is not null) && MeshStands(mesh: draw.Mesh));
@@ -557,10 +567,10 @@ public sealed partial class SdfWorldTables {
                         ref var state = ref m_stagedCasterState[index];
 
                         if ((index >= m_stagedCount) || (draw.IsStatic != previous.IsStatic) || !draw.SameCaster(other: in previous)) {
-                            StaticDrawsChanged();
+                            StaticCasterChanged(was: in previous, now: in draw);
                             state = ((draw.IsStatic && stands) ? CasterStands : CasterNeverStood);
                         } else if (stands) {
-                            if ((state == CasterNeverStood) || ((state >= 0) && (state != m_castersRead))) { StaticDrawsChanged(); }
+                            if ((state == CasterNeverStood) || ((state >= 0) && (state != m_castersRead))) { StaticCasterChanged(was: in previous, now: in draw); }
                             state = CasterStands;
                         } else if (state == CasterStands) {
                             state = m_castersRead;
@@ -584,6 +594,10 @@ public sealed partial class SdfWorldTables {
                     m_stagedDraws[index] = draw;
                     m_stagedOccupancies[index] = draws.Occupancy(row: index);
                 } else if (difference == SdfMeshDrawDifference.Slot) {
+                    // A static copy whose pose moved keeps its record, which its root row poses, but casts elsewhere.
+                    if ((draw.IsStatic || m_stagedDraws[index].IsStatic) && !draw.SameCaster(other: in m_stagedDraws[index])) {
+                        StaticCasterChanged(was: in m_stagedDraws[index], now: in draw);
+                    }
                     m_stagedDraws[index] = draw;
                 }
             }

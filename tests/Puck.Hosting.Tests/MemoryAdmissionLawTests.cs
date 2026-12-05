@@ -8,8 +8,8 @@ namespace Puck.Hosting.Tests;
 /// Laws for the account's admission (<see cref="MemoryAccount"/>): what a pool holds and has promised stays under its
 /// limit through every admission, apart from the counted exceptions; a device allocation is admitted before it is
 /// counted and a reservation it consumes adds nothing; a growth reserves the old and the new buffer together; the
-/// device's own refusal lowers its segment's limit; one forced job is admitted at a time; and a limit that falls under
-/// what a pool holds fires one trim.
+/// device's own refusal lowers its segment's limit; authoring work takes a slot of the authoring pool or waits, and is
+/// never refused a charge once it holds one; and a limit that falls under what a pool holds fires one trim.
 /// </summary>
 public sealed class MemoryAdmissionLawTests {
     [Fact]
@@ -230,106 +230,146 @@ public sealed class MemoryAdmissionLawTests {
         Assert.True(condition: (account.ReadAdmission(pool: PhysicalMemory.Device).Limit!.Value > (6L * Gibibyte)));
         Assert.True(condition: region.TryReserve(peak: Mebibyte));
     }
-    // Free memory at the authoring margin: authoring has no room, and the forced job and what it hands on share the gap to
-    // the headroom (384 MiB on a 4 GiB machine). Each bake forces its readback window and the one group it admits with
-    // nothing else of it admitted, and hands both on uncapped; refinements are forced heads that narrow and hand the
-    // allowance on under the passed total's cap.
+    // A 16 GiB machine with 5 GiB free leaves the authoring pool 3 GiB past its 2 GiB margin: the progress slot, and the
+    // other two gibibytes carved as whole slots, each class its fifth and the rest in the largest slots it holds. Each
+    // ask reads the machine afresh (the clock moves a reading's interval every call).
+    private static MemoryAccount PoolAccount(Func<long?>? free = null) {
+        var now = 0L;
+
+        return new(availablePhysicalBytes: (free ?? (static () => (5L * Gibibyte))), clock: () => (now += MemoryAccount.AvailableInterval), installedPhysicalBytes: (16L * Gibibyte), reclaim: static () => { });
+    }
+    private static MemoryAccount.Owner Authoring(MemoryAccount account, string name) => account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: name);
+
+    // A job takes the smallest free slot that holds its peak, a larger class's when its own is empty, and waits when none
+    // is free; a narrowed peak moves it down to a smaller free slot.
     [Fact]
-    public void TwoBakesForcedWindowsAndFirstGroupsLeaveTheAllowanceToEachOthersRefinements() {
-        const long Readback = (64L * Mebibyte);
-        // No working set past the margin: every step here stands past the room, as on a machine whose bakes fill theirs.
-        var account = new MemoryAccount(authoringWorkingSet: 0L, availablePhysicalBytes: static () => (512L * Mebibyte), clock: static () => 1L, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
-
-        Assert.Equal(expected: ((128L * Mebibyte), (512L * Mebibyte)), actual: (account.Headroom, account.AuthoringMargin));
-
-        MemoryAccount.Owner Authoring(string name) => account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: name);
-        using var windowA = Authoring(name: "a-readback");
-        using var windowB = Authoring(name: "b-readback");
-        using var windowC = Authoring(name: "c-readback");
-        using var groupA = Authoring(name: "a-group");
-        using var groupB = Authoring(name: "b-group");
-        using var groupC = Authoring(name: "c-group");
+    public void AJobTakesTheSmallestFreeSlotThatHoldsItAndWaitsWhenNoneIs() {
+        var account = PoolAccount();
+        using var small = Authoring(account: account, name: "small");
+        using var large = Authoring(account: account, name: "large");
+        using var waiting = Authoring(account: account, name: "waiting");
         MemoryAdmissionReading Host() => account.ReadAdmission(pool: PhysicalMemory.Host);
 
-        // Each bake's take forces its window, then its first group, and hands each on at once. Under the cap a window's
-        // pass would set, the group's pass would cross it, and the group would keep the allowance from every refinement
-        // queued ahead of its own.
-        foreach (var (window, group) in new[] { (windowA, groupA), (windowB, groupB) }) {
-            Assert.False(condition: window.TryReserve(peak: Readback));
-            Assert.True(condition: window.TryReserveForced(peak: Readback));
-            window.PassForced(finishes: true);
-            Assert.True(condition: group.TryReserveForced(peak: (30L * Mebibyte)));
-            group.PassForced(finishes: true);
-            Assert.Equal(expected: (0L, false), actual: (Host().Forced, group.HoldsForced));
-        }
-        Assert.Equal(expected: (188L * Mebibyte), actual: Host().Passed);
-        // Bake B's refinement reaches the queue's head first and is forced, taking back what its admission handed on; it
-        // narrows and hands the allowance on under the cap, and bake A's refinement is forced in turn.
-        Assert.True(condition: groupB.TryReserveForced(peak: (100L * Mebibyte)));
-        Assert.Equal(expected: ((100L * Mebibyte), (158L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        Assert.True(condition: groupB.TryReserve(peak: (40L * Mebibyte)));
-        groupB.PassForced();
-        Assert.Equal(expected: (0L, (198L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        Assert.True(condition: groupA.TryReserveForced(peak: (100L * Mebibyte)));
-        Assert.True(condition: groupA.TryReserve(peak: (50L * Mebibyte)));
-        groupA.PassForced();
-        Assert.Equal(expected: (0L, (218L * Mebibyte)), actual: (Host().Forced, Host().Passed));
-        // A refinement whose pass would take the capped total past the largest forced grant keeps the allowance: no other
-        // step is forced, a third bake's window included, until passed refinements end.
-        Assert.True(condition: groupC.TryReserveForced(peak: (150L * Mebibyte)));
-        Assert.True(condition: groupC.TryReserve(peak: (120L * Mebibyte)));
-        groupC.PassForced();
-        Assert.Equal(expected: ((150L * Mebibyte), (218L * Mebibyte), true), actual: (Host().Forced, Host().Passed, groupC.HoldsForced));
-        Assert.False(condition: windowC.TryReserveForced(peak: Readback));
-        groupB.ReleaseReservation();
-        Assert.True(condition: groupC.HoldsForced);
-        // The last passed refinement ending leaves the waiting pass room: the allowance passes on by itself.
-        groupA.ReleaseReservation();
-        Assert.Equal(expected: (0L, (248L * Mebibyte), false), actual: (Host().Forced, Host().Passed, groupC.HoldsForced));
-        Assert.True(condition: windowC.TryReserveForced(peak: Readback));
-        windowC.PassForced(finishes: true);
-        foreach (var owner in new[] { windowA, windowB, windowC, groupC }) { owner.ReleaseReservation(); }
-        Assert.Equal(expected: (0L, 0L, 0L), actual: (Host().Forced, Host().Passed, Host().AuthoringPromised));
+        Assert.True(condition: small.TryReserve(peak: (10L * Mebibyte)));
+        Assert.Equal(expected: ((long?)(3L * Gibibyte), "4MiB:104/104,16MiB:25/26,64MiB:7/7,256MiB:3/3,1024MiB:0/0,progress:free"), actual: (Host().AuthoringBudget, Host().AuthoringSlots));
+        Assert.Equal(expected: (16L * Mebibyte), actual: Host().AuthoringPromised);
+        // No 1 GiB slot is carved: free smaller ones merge into one.
+        Assert.True(condition: large.TryReserve(peak: (600L * Mebibyte)));
+        // What is free no longer makes a gibibyte, and only finishing work takes the progress slot: a second large job
+        // waits.
+        Assert.False(condition: waiting.TryReserve(peak: (600L * Mebibyte)));
+        Assert.Equal(expected: (1L, 0L), actual: (Host().AuthoringWaits, Host().Refusals));
+        // A plan known, the large job narrows and moves down to a 256 MiB slot split from its own, and the waiting job's
+        // turn comes.
+        Assert.True(condition: large.TryReserve(peak: (200L * Mebibyte)));
+        Assert.True(condition: waiting.TryReserve(peak: (600L * Mebibyte)));
+        Assert.Equal(expected: "4MiB:104/104,16MiB:21/22,64MiB:0/0,256MiB:0/1,1024MiB:0/1,progress:free", actual: Host().AuthoringSlots);
+        foreach (var owner in new[] { small, large, waiting }) { owner.ReleaseReservation(); }
+        Assert.Equal(expected: (0L, 1L), actual: (Host().AuthoringPromised, Host().Carvings));
     }
-    // A holder kept past the cap hands the allowance on as soon as room comes back, without being asked again; one that
-    // took a new forced step meanwhile asks again before it does.
+    // A class with no free slot splits the smallest larger free slot, or merges free slots of smaller classes whose bytes
+    // make one, so the classes' shares follow the work while the bytes carved stay the budget's.
     [Fact]
-    public void AHolderKeptPastTheCapHandsOnWhenRoomComesBackUnlessItWasForcedAgain() {
-        var now = 1L;
-        var free = (512L * Mebibyte);
-        var account = new MemoryAccount(authoringWorkingSet: 0L, availablePhysicalBytes: () => free, clock: () => now, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
+    public void AClassWithNoFreeSlotSplitsALargerOneOrMergesSmallerOnes() {
+        var account = PoolAccount();
+        MemoryAccount.Owner[] jobs = [.. Enumerable.Range(start: 0, count: 9).Select(selector: index => Authoring(account: account, name: $"job-{index}"))];
 
-        MemoryAccount.Owner Authoring(string name) => account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: name);
-        using var first = Authoring(name: "first");
-        using var second = Authoring(name: "second");
-        using var third = Authoring(name: "third");
-        MemoryAdmissionReading Read(long freeBytes) {
-            free = freeBytes;
-            now += MemoryAccount.AvailableInterval;
-            return account.ReadAdmission(pool: PhysicalMemory.Host);
-        }
+        // Seven 64 MiB slots, then a 256 MiB slot split into four more.
+        for (var index = 0; (index < 8); index++) { Assert.True(condition: jobs[index].TryReserve(peak: (60L * Mebibyte))); }
+        // No 1 GiB slot is carved: the two free 256 MiB slots, three 64 MiB ones and twenty 16 MiB ones merge into one.
+        Assert.True(condition: jobs[8].TryReserve(peak: (900L * Mebibyte)));
+        Assert.Equal(expected: "4MiB:104/104,16MiB:6/6,64MiB:0/8,256MiB:0/0,1024MiB:0/1,progress:free", actual: account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringSlots);
+        foreach (var job in jobs) { job.Dispose(); }
+    }
+    // Finishing work past the largest class grows the progress slot by free slots, keeping what it has while other jobs
+    // run; once every other holder waits on it at the finishing door, a job larger than the pool runs past it, counted.
+    [Fact]
+    public void FinishingWorkPastTheLargestClassGrowsTheProgressSlot() {
+        var account = PoolAccount();
+        using var running = Authoring(account: account, name: "running");
+        using var large = Authoring(account: account, name: "large");
+        MemoryAdmissionReading Host() => account.ReadAdmission(pool: PhysicalMemory.Host);
 
-        Assert.True(condition: first.TryReserveForced(peak: (200L * Mebibyte)));
-        Assert.True(condition: first.TryReserve(peak: (100L * Mebibyte)));
-        first.PassForced();
-        Assert.True(condition: second.TryReserveForced(peak: (150L * Mebibyte)));
-        Assert.True(condition: second.TryReserve(peak: (120L * Mebibyte)));
-        second.PassForced();
-        Assert.True(condition: second.HoldsForced);
-        // The machine frees memory: the reading that sees it signals room, and the waiting pass runs.
-        Assert.Equal(expected: 0L, actual: Read(freeBytes: (2L * Gibibyte)).Forced);
-        Assert.False(condition: second.HoldsForced);
-        // Short again, a third holder is kept past the cap, then takes a new forced step: the room coming back hands
-        // nothing on for it until it asks.
-        _ = Read(freeBytes: (512L * Mebibyte));
-        Assert.True(condition: third.TryReserveForced(peak: (150L * Mebibyte)));
-        Assert.True(condition: third.TryReserve(peak: (120L * Mebibyte)));
-        third.PassForced();
-        Assert.True(condition: third.HoldsForced);
-        Assert.True(condition: third.TryReserveForced(peak: (150L * Mebibyte)));
-        Assert.Equal(expected: (150L * Mebibyte), actual: Read(freeBytes: (2L * Gibibyte)).Forced);
-        third.PassForced();
-        Assert.False(condition: third.HoldsForced);
+        Assert.True(condition: large.TryReserve(finishing: true, peak: (1536L * Mebibyte)));
+        Assert.EndsWith(expectedEndString: "progress:held+512MiB", actualString: Host().AuthoringSlots);
+        Assert.Equal(expected: (1536L * Mebibyte), actual: Host().AuthoringPromised);
+        // Past the pool, with a running job holding a slot: it waits, keeping what it grew by.
+        Assert.True(condition: running.TryReserve(peak: (200L * Mebibyte)));
+        Assert.False(condition: large.TryReserve(finishing: true, peak: (5L * Gibibyte)));
+        // The running job reaches the door and waits on the progress slot: nothing can come back, so the large job runs.
+        Assert.False(condition: running.TryReserve(finishing: true, peak: (1536L * Mebibyte)));
+        Assert.True(condition: large.TryReserve(finishing: true, peak: (5L * Gibibyte)));
+        Assert.Equal(expected: 1L, actual: Host().PastPool);
+        Assert.True(condition: (Host().PastPoolLargest > 0L));
+        large.ReleaseReservation();
+        Assert.True(condition: running.TryReserve(finishing: true, peak: (1536L * Mebibyte)));
+        running.ReleaseReservation();
+        Assert.Equal(expected: 0L, actual: Host().AuthoringPromised);
+    }
+    // Finishing work takes the progress slot when no ordinary slot holds it, so it never waits on admissions that wait on
+    // it; nothing else takes that slot, and a take of it is counted.
+    [Fact]
+    public void FinishingWorkTakesTheProgressSlotWhenNoOrdinarySlotHoldsIt() {
+        var account = PoolAccount();
+        using var first = Authoring(account: account, name: "first");
+        using var second = Authoring(account: account, name: "second");
+        using var finishing = Authoring(account: account, name: "finishing");
+        using var other = Authoring(account: account, name: "other");
+
+        // Two jobs hold the two gibibytes the classes carve, merged into two 1 GiB slots.
+        Assert.True(condition: first.TryReserve(peak: (1000L * Mebibyte)));
+        Assert.True(condition: second.TryReserve(peak: (1000L * Mebibyte)));
+        Assert.True(condition: finishing.TryReserve(finishing: true, peak: (900L * Mebibyte)));
+        Assert.False(condition: other.TryReserve(finishing: true, peak: (900L * Mebibyte)));
+
+        var host = account.ReadAdmission(pool: PhysicalMemory.Host);
+
+        Assert.Equal(expected: (1L, "4MiB:0/0,16MiB:0/0,64MiB:0/0,256MiB:0/0,1024MiB:0/2,progress:held"), actual: (host.Alone, host.AuthoringSlots));
+        finishing.ReleaseReservation();
+        Assert.True(condition: other.TryReserve(finishing: true, peak: (900L * Mebibyte)));
+    }
+    // Nothing admitted is refused: an authoring owner's charge past its slot is granted and counted as overrun, whatever
+    // the pool holds.
+    [Fact]
+    public void AnAuthoringChargePastItsSlotIsGrantedAndCounted() {
+        var account = PoolAccount();
+        using var owner = Authoring(account: account, name: "group");
+
+        Assert.True(condition: owner.TryReserve(peak: (3L * Mebibyte)));
+        Assert.True(condition: owner.TryAcquire(backing: MemoryBacking.NativeAllocator, bytes: (12L * Mebibyte)));
+        Assert.Equal(expected: ((8L * Mebibyte), (12L * Mebibyte)), actual: (account.ReadAdmission(pool: PhysicalMemory.Host).Overrun, owner.Bytes));
+        owner.Change(backing: MemoryBacking.NativeAllocator, bytes: -(12L * Mebibyte));
+    }
+    // The pool follows the machine without taking back a slot: a refused job finds the free memory come back and the pool
+    // grows by it; free memory that falls retires slots only as they come back free; and once every slot is back the next
+    // carving reads the machine afresh.
+    [Fact]
+    public void ThePoolGrowsWhenTheMachineComesBackAndShrinksOnlyAsSlotsReturn() {
+        var free = (5L * Gibibyte);
+        var account = PoolAccount(free: () => free);
+        using var first = Authoring(account: account, name: "first");
+        using var second = Authoring(account: account, name: "second");
+        using var third = Authoring(account: account, name: "third");
+        MemoryAdmissionReading Host() => account.ReadAdmission(pool: PhysicalMemory.Host);
+
+        Assert.True(condition: first.TryReserve(peak: (1000L * Mebibyte)));
+        Assert.True(condition: second.TryReserve(peak: (1000L * Mebibyte)));
+        Assert.False(condition: third.TryReserve(peak: (1000L * Mebibyte)));
+        // Two gibibytes come back to the machine: the waiting job's ask grows the pool by them and takes its slot.
+        free = (7L * Gibibyte);
+        Assert.True(condition: third.TryReserve(peak: (1000L * Mebibyte)));
+        Assert.Equal(expected: ((long?)(5L * Gibibyte), 1L, 1L), actual: (Host().AuthoringBudget, Host().PoolResizes, Host().Carvings));
+        // The machine falls short: the slot that comes back is retired, not freed; the slots still held stay.
+        free = (2L * Gibibyte);
+        third.ReleaseReservation();
+        Assert.Equal(expected: (2L, 1L), actual: (Host().PoolResizes, Host().Carvings));
+        Assert.True(condition: (Host().AuthoringBudget < (5L * Gibibyte)));
+        Assert.Equal(expected: (2L * Gibibyte), actual: Host().AuthoringPromised);
+        first.ReleaseReservation();
+        second.ReleaseReservation();
+        free = (20L * Gibibyte);
+        Assert.True(condition: first.TryReserve(peak: Mebibyte));
+        Assert.Equal(expected: ((long?)(18L * Gibibyte), 2L), actual: (Host().AuthoringBudget, Host().Carvings));
     }
     // A caller refused on its own retries when the room epoch moves, so every change that may give room moves it.
     [Fact]
@@ -369,9 +409,11 @@ public sealed class MemoryAdmissionLawTests {
         Moves(change: "the measured limit rose with what the pool holds", act: Read);
         // A reclaim's collection finishing after the reclaim returned: here the reclaim is the host's, which shows
         // nothing, so its wait bounds it.
+        // The authoring pool's carving gives the process's garbage back before it reads the machine.
         free = Gibibyte;
         Read();
-        Assert.False(condition: bake.TryReserve(peak: (2L * Gibibyte)));
+        Assert.True(condition: bake.TryReserve(peak: Mebibyte));
+        bake.ReleaseReservation();
         Assert.Equal(expected: 1, actual: reclaims);
         Moves(change: "a reclaim's collection ended", act: () => now += MemoryAccount.ReclaimInterval);
 
@@ -441,98 +483,6 @@ public sealed class MemoryAdmissionLawTests {
         account.SetBudget(bytes: Mebibytes(count: 600), pool: PhysicalMemory.Device);
         Assert.True(condition: lighting.TryReserve(peak: Mebibytes(count: 270)));
         Assert.Equal(expected: (0, 0, false), actual: (lighting.Rung, Owner().Stepped, lighting.AtFloor));
-    }
-    [Fact]
-    public void OneForcedJobIsAdmittedAtATimeAcrossEveryOwner() {
-        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L * Gibibyte));
-
-        account.SetBudget(bytes: account.Headroom);
-
-        using var first = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "bake-a");
-        using var second = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "bake-b");
-        using var third = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "bake-c");
-
-        Assert.False(condition: first.TryReserve(peak: Gibibyte));
-        Assert.True(condition: first.TryReserveForced(peak: Gibibyte));
-        Assert.False(condition: second.TryReserveForced(peak: Gibibyte));
-        Assert.False(condition: third.TryReserveForced(peak: Mebibyte));
-
-        var forced = account.ReadAdmission(pool: PhysicalMemory.Host);
-
-        // The one forced job is what stands past the limit, and it is counted.
-        Assert.Equal(expected: (Gibibyte, 1L, 0L, Gibibyte), actual: (forced.Forced, forced.ForcedJobs, forced.OverLimit, forced.Promised));
-        Assert.Single(collection: account.ReadOwners().Owners, predicate: static owner => owner.Forced);
-        first.ReleaseReservation();
-        Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: PhysicalMemory.Host).Forced);
-        Assert.True(condition: second.TryReserveForced(peak: Gibibyte));
-        Assert.False(condition: first.TryReserveForced(peak: Gibibyte));
-        second.Dispose();
-        Assert.True(condition: third.TryReserveForced(peak: Mebibyte));
-        Assert.Equal(expected: 3L, actual: account.ReadAdmission(pool: PhysicalMemory.Host).ForcedJobs);
-    }
-    // A machine whose free memory other programs took below the authoring margin still admits authoring's bounded working
-    // set, down to the headroom and never past it, and none of it while the system signals low memory.
-    [Fact]
-    public void AuthoringKeepsItsWorkingSetWhenOtherProgramsTakeTheMargin() {
-        var now = 1L;
-        var low = false;
-        var free = (400L * Mebibyte);
-        var account = new MemoryAccount(availablePhysicalBytes: () => free, clock: () => now, installedPhysicalBytes: (4L * Gibibyte), lowMemorySignaled: () => low, reclaim: static () => { });
-        using var first = account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "first");
-        using var second = account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "second");
-
-        Assert.Equal(expected: ((128L * Mebibyte), (512L * Mebibyte), (256L * Mebibyte)), actual: (account.Headroom, account.AuthoringMargin, account.AuthoringWorkingSet));
-        Assert.True(condition: first.TryReserve(peak: (200L * Mebibyte)));
-        Assert.False(condition: second.TryReserve(peak: (100L * Mebibyte)));
-        Assert.True(condition: second.TryReserve(peak: (56L * Mebibyte)));
-        second.ReleaseReservation();
-        // The machine's floor bounds the working set: with 300 MiB free, 172 MiB is all the pool may promise.
-        free = (300L * Mebibyte);
-        now += MemoryAccount.AvailableInterval;
-        Assert.False(condition: second.TryReserve(peak: Mebibyte));
-        first.ReleaseReservation();
-        Assert.True(condition: second.TryReserve(peak: (172L * Mebibyte)));
-        second.ReleaseReservation();
-        low = true;
-        now += MemoryAccount.AvailableInterval;
-        Assert.False(condition: second.TryReserve(peak: Mebibyte));
-    }
-    [Fact]
-    public void AuthoringDrawsOnTheMachinesMeasuredRoomApartFromThePlayBarUnlessThePlayBarHoldsIt() {
-        var now = 1L;
-        var low = false;
-        var account = new MemoryAccount(availablePhysicalBytes: static () => (32L * Gibibyte), clock: () => now, installedPhysicalBytes: (64L * Gibibyte), lowMemorySignaled: () => low);
-        using var play = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "play");
-        using var bake = account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "bake");
-
-        account.SetHostBar(bytes: (8L * Gibibyte));
-        Assert.Equal(expected: (8L * Gibibyte), actual: account.AuthoringMargin);
-        Assert.True(condition: play.TryReserve(peak: (4L * Gibibyte)));
-        Assert.True(condition: bake.TryReserve(peak: (16L * Gibibyte)));
-        Assert.False(condition: play.TryReserve(peak: (9L * Gibibyte)));
-
-        var host = account.ReadAdmission(pool: PhysicalMemory.Host);
-
-        // Authoring's room is the free memory less the margin and what the pool has promised (play's 4 GiB, the bake's
-        // 16): the 4 GiB of play's bar that play does not hold are not kept from it.
-        Assert.Equal(expected: ((4L * Gibibyte), (16L * Gibibyte), false, (4L * Gibibyte)), actual: (host.Promised, host.AuthoringPromised, host.AuthoringOnPlayBar, host.AuthoringRoom));
-        Assert.True(condition: bake.TryReserve(peak: (19L * Gibibyte)));
-        Assert.False(condition: bake.TryReserve(peak: (21L * Gibibyte)));
-        // While the system signals low memory, authoring has no room, and the caches are asked to give back.
-        low = true;
-        now += MemoryAccount.AvailableInterval;
-        Assert.False(condition: bake.TryReserve(peak: (19L * Gibibyte) + Mebibyte));
-        Assert.Equal(expected: (0L, true), actual: (account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringRoom, account.ReadAdmission(pool: PhysicalMemory.Host).MachineLowMemory));
-        Assert.True(condition: account.ServicePressure());
-        low = false;
-        now += MemoryAccount.AvailableInterval;
-        Assert.True(condition: bake.TryReserve(peak: (19L * Gibibyte) + Mebibyte));
-        // A player's build holds authoring to the play bar: a bake there is refused and degrades.
-        bake.ReleaseReservation();
-        account.SetAuthoringOnPlayBar(onPlayBar: true);
-        Assert.False(condition: bake.TryReserve(peak: (5L * Gibibyte)));
-        Assert.Equal(expected: ((4L * Gibibyte), 0L), actual: (account.ReadAdmission(pool: PhysicalMemory.Host).Promised, account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringPromised));
-        account.SetHostBar(bytes: null);
     }
     [Fact]
     public void TheHostPoolIsHeldToTheFreeMemoryTheAccountReads() {
@@ -700,23 +650,23 @@ public sealed class MemoryAdmissionLawTests {
 
         account.SetBudget(bytes: account.Headroom);
 
-        using var forced = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "forced");
+        using var first = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "first");
         using var scratch = account.CreateOwner(memoryClass: MemoryClass.Workspace, name: "scratch");
 
-        // With no room and the forced allowance held by another job, transient work is not admitted: it holds nothing,
-        // and what the pool has promised is the forced job's alone.
-        Assert.True(condition: forced.TryReserveForced(peak: Gibibyte));
+        // With no room, transient work is admitted alone while no other owner holds a promise, and otherwise it waits and,
+        // its patience out, holds nothing: what the pool has promised is the first job's alone.
+        Assert.True(condition: first.TryReserveWithin(patience: TimeSpan.Zero, peak: Gibibyte, reason: in reason));
         Assert.False(condition: scratch.TryReserveWithin(patience: TimeSpan.FromMilliseconds(milliseconds: 100), peak: Mebibyte, reason: in reason));
         Assert.Equal(expected: Gibibyte, actual: account.ReadAdmission(pool: PhysicalMemory.Host).Promised);
 
-        // Once the forced job ends while it waits, it is admitted, as the one forced job.
+        // Once the first job ends while it waits, it is admitted alone in turn.
         var release = Task.Run(action: () => {
             Thread.Sleep(millisecondsTimeout: 50);
-            forced.ReleaseReservation();
+            first.ReleaseReservation();
         }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(condition: scratch.TryReserveWithin(patience: TimeSpan.FromSeconds(seconds: 30), peak: Mebibyte, reason: in reason));
         await release;
-        Assert.Equal(expected: (Mebibyte, 2L), actual: (account.ReadAdmission(pool: PhysicalMemory.Host).Forced, account.ReadAdmission(pool: PhysicalMemory.Host).ForcedJobs));
+        Assert.Equal(expected: (Mebibyte, 2L), actual: (account.ReadAdmission(pool: PhysicalMemory.Host).Promised, account.ReadAdmission(pool: PhysicalMemory.Host).Alone));
     }
 }

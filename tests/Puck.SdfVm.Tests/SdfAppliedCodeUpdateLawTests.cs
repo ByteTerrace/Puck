@@ -111,7 +111,7 @@ public sealed class SdfAppliedCodeUpdateLawTests {
         Assert.Equal(expected: repacked.Value, actual: SdfMeshBakeIdentity.Of(code: closure, kernels: kernels).Value);
     }
 
-    private static SdfProgram Capture(SdfCompositionFrameSource source) => source.CaptureFrame(
+    private static SdfProgram Capture(SdfCompositionFrameSource source) => source.CaptureOfflineFrame(
         deltaSeconds: 0f,
         height: 8,
         interpolationAlpha: 0f,

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Puck.Commands;
 using Puck.World.Protocol;
@@ -41,6 +42,28 @@ public sealed partial class WorldDocument {
         /// moves grants or admission) instead of applying the candidate's change to it.</summary>
         public bool ResetAuthority { get; init; }
     }
+    /// <summary>The wall time, in microseconds, an install spent on each product it rebuilds: measurement only, read by
+    /// the <c>world.products</c> narration and the <c>world.boot</c> counters, never by simulation.</summary>
+    internal struct InstallTimings {
+        /// <summary>The render envelope's fit.</summary>
+        public long Envelope;
+        /// <summary>The solid field's build.</summary>
+        public long Solids;
+        /// <summary>The addon host's preparation.</summary>
+        public long Addons;
+        /// <summary>The machine host's preparation.</summary>
+        public long Machines;
+        /// <summary>The swap of the definition and the runtime products it rebuilds (rules, population, presentation).</summary>
+        public long Install;
+    }
+    // The microseconds since a timestamp, moving the timestamp to now so the next lap starts there.
+    private static long Lap(ref long started) {
+        var now = Stopwatch.GetTimestamp();
+        var elapsed = (long)Stopwatch.GetElapsedTime(endingTimestamp: now, startingTimestamp: started).TotalMicroseconds;
+
+        started = now;
+        return elapsed;
+    }
     /// <summary>A candidate the one install door staged: every refusal has run, nothing live has changed, and the addon
     /// and machine hosts hold the plans they prepared for it. <see cref="CommitInstall"/> installs it, and disposal
     /// releases whichever plan no host committed.</summary>
@@ -67,6 +90,8 @@ public sealed partial class WorldDocument {
         internal (WorldDocumentInputs? Envelope, WorldDocumentInputs? Addons, WorldDocumentInputs? Machines) ProductInputs { get; init; }
         internal InstallRequest Request { get; }
         internal WorldSolidField? Solids { get; }
+        // How long staging spent on each product the install rebuilds, which the install's narration and counters read.
+        internal InstallTimings Timings { get; init; }
 
         /// <summary>Gets what the install rebuilds, decided against the document the candidate was made from.</summary>
         public WorldInstallKind Kind => Request.Kind;
@@ -138,16 +163,21 @@ public sealed partial class WorldDocument {
         if (ExceedsBootDerivedFaceReservation(candidate: candidate, reason: out reason)) { return false; }
 
         WorldDocumentInputs? envelopeInputs = null;
+        var timings = default(InstallTimings);
+        var started = Stopwatch.GetTimestamp();
 
         if (!products.Envelope.IsEmpty) {
             if (!TryFitEnvelope(candidate: candidate, inputs: out var fitted, reason: out reason)) { return false; }
             envelopeInputs = fitted;
         }
+        timings.Envelope = Lap(started: ref started);
         if (!Host.Population.CanInstallFields(definition: candidate, reason: out var fieldReason)) {
             reason = $"the field runtime is incompatible — {fieldReason}";
             return false;
         }
+        started = Stopwatch.GetTimestamp();
         if (!TryStageSolids(candidate: candidate, products: products, reason: out reason, solids: out var solids)) { return false; }
+        timings.Solids = Lap(started: ref started);
 
         IWorldAddonPreparedPlan? addonPlan = null;
         IWorldMachinePreparedPlan? machinePlan = null;
@@ -176,6 +206,7 @@ public sealed partial class WorldDocument {
                     if (entity is not null) { contention = (entity, principal!, collided!); }
                 }
             }
+            timings.Addons = Lap(started: ref started);
             if (!products.Machines.IsEmpty) {
                 if (!TryPrepareMachines(admission: request.Admission, candidate: hosted, current: request.Current, inputs: out var preparedMachines, plan: out machinePlan, reason: out var machineReason, reload: (request.Rebuild == WorldRebuildKind.Reload))) {
                     reason = $"screen machine {(machineReason ?? "preparation refused")}";
@@ -183,6 +214,7 @@ public sealed partial class WorldDocument {
                 }
                 machineInputs = preparedMachines;
             }
+            timings.Machines = Lap(started: ref started);
             if (!Host.Input.TryValidateDefinition(candidate, request.Arena, out reason, fresh: (request.Rebuild is WorldRebuildKind.Load or WorldRebuildKind.Reset))) { return false; }
             if (!(request.ResetAuthority
                 ? Host.GrantTable.TryPrepareReset(actor: request.Principal, candidate: candidate, current: request.Current, prepared: out var authority, reason: out reason)
@@ -195,6 +227,7 @@ public sealed partial class WorldDocument {
                 Contention = contention,
                 MachinePlan = machinePlan,
                 ProductInputs = (envelopeInputs, addonInputs, machineInputs),
+                Timings = timings,
             };
             reason = string.Empty;
             return true;
@@ -216,6 +249,8 @@ public sealed partial class WorldDocument {
         var request = stage.Request;
         var candidate = request.Candidate;
         var previous = m_definition;
+        var timings = stage.Timings;
+        var started = Stopwatch.GetTimestamp();
 
         try {
             if (request.Rebuild is WorldRebuildKind.Load or WorldRebuildKind.Reset) { Host.Input.Restart(); }
@@ -229,7 +264,8 @@ public sealed partial class WorldDocument {
                 case WorldInstallKind.Presentation:
                     stage.Authority.Install();
                     InstallPresentation(definition: candidate);
-                    NarrateProducts(plan: request.Products, population: false);
+                    timings.Install = Lap(started: ref started);
+                    NarrateProducts(plan: request.Products, population: false, timings: timings);
                     break;
                 default:
                     Install(
@@ -241,7 +277,8 @@ public sealed partial class WorldDocument {
                         products: request.Products,
                         rebuildKind: request.Rebuild
                     );
-                    NarrateProducts(plan: request.Products, population: request.Products.RebuildsPopulation);
+                    timings.Install = Lap(started: ref started);
+                    NarrateProducts(plan: request.Products, population: request.Products.RebuildsPopulation, timings: timings);
                     break;
             }
             AdoptProductInputs(addons: stage.ProductInputs.Addons, envelope: stage.ProductInputs.Envelope, machines: stage.ProductInputs.Machines);

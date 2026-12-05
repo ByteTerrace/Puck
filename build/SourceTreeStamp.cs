@@ -63,6 +63,26 @@ internal static class SourceTreeStamp {
         return null;
     }
 
+    /// <summary>Finds the nearest enclosing checkout holding a directory: the nearest directory at or above
+    /// <paramref name="start"/> with both <c>Puck.slnx</c> and its own <c>.git</c> entry. Unlike
+    /// <see cref="CheckoutAbove"/>, a nested <c>git archive</c> tree carrying <c>Puck.slnx</c> without <c>.git</c>
+    /// (such as a frozen <c>puck measure</c> tree under <c>.claude/scratch/measure</c>) continues walking up to the
+    /// enclosing checkout that owns the machine's shared lease directory, while a standalone scratch repository with
+    /// both <c>Puck.slnx</c> and <c>.git</c> still stops at itself.</summary>
+    /// <param name="start">The directory to start from.</param>
+    /// <returns>The enclosing checkout's root, or <see langword="null"/>.</returns>
+    public static string? EnclosingCheckout(string start) {
+        for (var directory = new DirectoryInfo(start); (directory is not null); directory = directory.Parent) {
+            if (File.Exists(System.IO.Path.Combine(directory.FullName, "Puck.slnx"))) {
+                var git = System.IO.Path.Combine(directory.FullName, ".git");
+
+                if (File.Exists(git) || Directory.Exists(git)) { return directory.FullName; }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Reads a checkout's HEAD and the fingerprint of its uncommitted build inputs.</summary>
     /// <param name="checkout">The checkout's root.</param>
     /// <param name="head">The HEAD commit, or empty on failure.</param>

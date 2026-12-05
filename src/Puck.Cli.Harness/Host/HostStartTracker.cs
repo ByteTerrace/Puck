@@ -32,8 +32,8 @@ namespace Puck.Cli.Host;
 /// <param name="LoneOwnGb">The least commit, in gigabytes, the start is admitted at on an idle machine: for a measured
 /// profile the lesser of its expected commit peak and the kind's fallback, which <paramref name="OwnGb"/> is when the
 /// expected peak exceeds what the machine could hold with no admitted start running; for a profile this machine has not
-/// measured, its expected private working set, which a start alone is admitted at, except a windowed World with a cold store,
-/// which is judged as a measured profile is. A start whose lone need the machine
+/// measured, its expected private working set. A windowed World with a cold store always uses the full cold estimate.
+/// A start whose lone need the machine
 /// could never hold is refused by name (<see cref="HostLoadThresholds.NeverFits"/>).</param>
 /// <param name="LoneResidentOwnGb">The lone need in private working set, in gigabytes.</param>
 /// <param name="Profile">The profile the start was judged by, or <see langword="null"/> for its kind alone.</param>
@@ -63,9 +63,8 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 /// machine has not measured and a start that names none.
 /// Before a profile has an observation it uses <see cref="HostLoadThresholds.DefaultPeakGb"/> and, for its private working set,
 /// <see cref="HostLoadThresholds.ResidentFraction"/> of its expected commit peak. After, a profile's expected peak in each
-/// quantity is the high percentile of its recent distribution (<see cref="HostPeakWindow"/>: the last ten processes of the
-/// profile, each observed at a plateau or for a full plateau window), so one outlier session raises it only until a few
-/// ordinary starts follow, a sustained rise is learned, and the estimate moves down as readily as up. The windows are shared
+/// quantity comes from <see cref="HostPeakWindow"/>, which keeps the last ten observed processes of the profile. A cold
+/// bake uses the maximum, and other starts use the high percentile. The windows are shared
 /// between CLI processes under the lease root (<see cref="ObservationDirectory"/>), where the file decides: a long-lived
 /// process adds what it observed since its last write and keeps nothing else of its own. A live process above the
 /// estimate is still counted at its own usage, without clipping it. Growth tapers to zero over <see cref="Plateau"/> without
@@ -86,9 +85,8 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 /// of it alone (no other Puck process holding commit, admitted or still growing) is judged in commit by its expected private
 /// working set, the least commit it can need, and reserves its whole guess; so the first start of the profile runs and records
 /// what it reached when it stops (<see cref="Finish(Process, WorldReadiness)"/>), and only a machine whose commit limit could
-/// not hold even that is refused. A windowed World with a cold store is never lowered so: it is judged as a measured profile
-/// is, by its cold figure (this machine's cold window of its document, else of any document, else the cold fallback), since
-/// a bake of every mesh reaches that figure whatever the first warm session of the profile would have taught.
+/// not hold even that is refused. A cold windowed start always uses its full cold estimate from the document window,
+/// the general cold window for that backend, or the cold fallback.
 /// <para>Admitted starts come from the live processes each reading lists (<see cref="HostSample.Starts"/>, classified by
 /// <see cref="HostProcesses.RunningStart"/>) with their current private bytes, so a process that exits stops counting at
 /// once and nothing is read from a record that can go stale. The one thing a reading cannot show is a start admitted a
@@ -154,7 +152,7 @@ public sealed class HostStartTracker {
     private HostPeakWindow Window(HostStartProfile profile) {
         profile = profile.Class;
         if (!m_windows.TryGetValue(profile, out var window)) {
-            window = new HostPeakWindow();
+            window = new HostPeakWindow(cold: profile.Store == StoreWarmth.Cold);
             m_windows[profile] = window;
         }
 
@@ -162,13 +160,14 @@ public sealed class HostStartTracker {
     }
     // Whether this machine has observed a start of the profile itself (its own class, document and all).
     private bool Measured(HostStartProfile kind) => (m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0));
-    // The one expected-peak door: the recent observations' high percentile once the profile has any; for a document this
-    // machine has not measured, what any World of its kind, backend and store reached here (AnyDocument); else its fallbacks
+    // The one expected-peak door: the profile window's estimate once it has observations. For a document this
+    // machine has not measured, what any World of its kind, backend and store reached here (AnyDocument, a windowed
+    // World's only: SharesAnyDocument); else its fallbacks
     // (the profile's default commit peak, a fixed share of it as the private working set, and no whole working set, which is
     // reported only and has nothing to stand in for it).
     // The fallbacks are held to the machine's size (installedRamGb, the judging thresholds' InstalledRamGb).
     private HostPeaks Expected(HostStartProfile kind, double? installedRamGb) {
-        if ((m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0)) || ((kind.Class.Document is not null) && m_windows.TryGetValue(kind.AnyDocument, out window) && (window.Count > 0))) {
+        if ((m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0)) || (kind.SharesAnyDocument && m_windows.TryGetValue(kind.AnyDocument, out window) && (window.Count > 0))) {
             return new HostPeaks(PrivateGb: window.PrivateGb, ResidentGb: window.ResidentGb, WorkingSetGb: window.WorkingSetGb);
         }
 
@@ -189,19 +188,22 @@ public sealed class HostStartTracker {
     // private working set: every privately resident page is committed, so no start of it can need less, and the first start
     // runs and records what it reached. Beside other work commit judges the whole guess, so admitted work never grows into a
     // start that guessed low. A step is never tracked once it runs, so no start of it teaches a lower figure, and commit
-    // judges its whole guess alone too. A measured profile is never clamped: its own record says what it needs. Nor is a
+    // judges the whole guess alone too; an offline bake runs under a lease hold, whose tree is observed, so it teaches its
+    // profile as a start does. A measured profile's commit is never held to its working set: its own record says what it
+    // needs. Nor is a
     // windowed World with a cold store: its figure (a cold window of this document, else of any document, else the cold
     // fallback) is what a bake of every mesh reaches, which is no guess at a play session, and a cold bake let in at a warm
     // session's least commit exhausts the machine's memory before it can teach the window anything.
     private HostPeaks Lone(HostStartProfile kind, HostLoadThresholds thresholds, HostSample idle, bool alone) {
         var learned = Expected(installedRamGb: thresholds.InstalledRamGb, kind: kind);
+        if (kind.Class.Store == StoreWarmth.Cold) { return learned; }
         var fallback = Fallback(installedRamGb: thresholds.InstalledRamGb, kind: kind);
         var resident = Math.Min(learned.ResidentGb, fallback.ResidentGb);
         var commit = Math.Min(learned.PrivateGb, fallback.PrivateGb);
 
-        if (Measured(kind: kind) || (kind.Class is { Kind: HostStartKind.WindowedWorld, Store: StoreWarmth.Cold })) { return new HostPeaks(PrivateGb: commit, ResidentGb: resident, WorkingSetGb: learned.WorkingSetGb); }
+        if (Measured(kind: kind)) { return new HostPeaks(PrivateGb: commit, ResidentGb: resident, WorkingSetGb: learned.WorkingSetGb); }
 
-        return new HostPeaks(PrivateGb: ((alone && (kind.Kind != HostStartKind.Step)) ? Math.Min(commit, resident) : commit), ResidentGb: Math.Min(resident, thresholds.PhysicalRoomGb(reading: idle)), WorkingSetGb: learned.WorkingSetGb);
+        return new HostPeaks(PrivateGb: ((alone && (kind.Kind is not HostStartKind.Step)) ? Math.Min(commit, resident) : commit), ResidentGb: Math.Min(resident, thresholds.PhysicalRoomGb(reading: idle)), WorkingSetGb: learned.WorkingSetGb);
     }
     // A live process's peaks as one reading shows them.
     private static HostPeaks Reading(HostRunningStart start) => new(PrivateGb: start.PrivateGb, ResidentGb: start.ResidentGb, WorkingSetGb: start.HeldGb);
@@ -241,9 +243,10 @@ public sealed class HostStartTracker {
     // A process is an observation of its profile once it has been seen for a full plateau (live: its growth stopped for one;
     // exited: it was watched for one). Before that it counts only to raise a profile that already has observations, since a
     // short focused check says nothing of an ordinary start's peak. A process already in the window keeps its entry current.
-    // A start of a named document is also an observation of any World of its kind, backend and store (AnyDocument).
+    // A windowed World's start of a named document is also an observation of any World of its kind, backend and store
+    // (AnyDocument, SharesAnyDocument); an offline bake's is its document's alone.
     private void Record(HostStartProfile kind, (int Id, long StartTicks) id, HostPeaks peaks, bool settled) {
-        foreach (var profile in ((kind.Class.Document is null) ? [kind.Class] : (HostStartProfile[])[kind.Class, kind.AnyDocument])) {
+        foreach (var profile in (kind.SharesAnyDocument ? (HostStartProfile[])[kind.Class, kind.AnyDocument] : [kind.Class])) {
             var window = Window(profile: profile);
 
             // Only the judged quantities raise a kind early: a reported working set alone never brings a short run in.
@@ -300,7 +303,7 @@ public sealed class HostStartTracker {
             .OrderBy(static profile => profile.Name, StringComparer.Ordinal)];
     }
 
-    /// <summary>Returns the profile's expected peaks, each the high percentile of its recent observations, read from the
+    /// <summary>Returns the profile's expected peaks, read from the
     /// shared window first. A document this machine has not measured takes the window of its kind, backend and store
     /// (<see cref="HostStartProfile.AnyDocument"/>). Before either has an observation the private bytes are
     /// <see cref="HostLoadThresholds.DefaultPeakGb"/>, the private working set <see cref="HostLoadThresholds.ResidentFraction"/>
@@ -341,7 +344,7 @@ public sealed class HostStartTracker {
             process.Refresh();
             if (process.HasExited) { return; }
 
-            Finish(profile: profile, process: (process.Id, ProcessInspection.StartTicks(processId: process.Id)), peaks: HostProbe.PeaksOf(process: process));
+            Finish(profile: profile, process: (process.Id, ProcessInspection.StartTicks(process: process)), peaks: HostProbe.PeaksOf(process: process));
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or NotSupportedException or Win32Exception or IOException or UnauthorizedAccessException)) { }
     }
     // Ends an owned reservation; a reservation already gone is no error.
@@ -454,20 +457,26 @@ public sealed class HostStartTracker {
 
             foreach (var hold in (reading.Holds ?? [])) {
                 var id = (hold.Id, hold.StartTicks);
-                var (seen, holdBusy) = Follow(clock: clock, cpuSeconds: hold.CpuSeconds, kind: hold.Profile, peaks: new HostPeaks(PrivateGb: hold.PrivateGb, ResidentGb: hold.ResidentGb, WorkingSetGb: double.NaN), seen: m_holds.GetValueOrDefault(id));
+                var (seen, holdBusy) = Follow(clock: clock, cpuSeconds: hold.CpuSeconds, kind: hold.Profile, peaks: new HostPeaks(PrivateGb: hold.PrivateGb, ResidentGb: hold.ResidentGb, WorkingSetGb: hold.WorkingSetGb), seen: m_holds.GetValueOrDefault(id));
                 var holdQuiet = (clock.GetElapsedTime(seen.BusyAt) >= Plateau) || ((hold.IdleSince is not null) && (seen.BusyAt == seen.FirstAt));
                 var tree = Left(clock: clock, expected: Expected(installedRamGb: thresholds.InstalledRamGb, kind: hold.Profile), idle: holdQuiet, privateGb: hold.PrivateGb, residentGb: hold.ResidentGb, seen: seen);
                 var inner = (Commit: 0.0, Resident: 0.0);
 
                 m_holds[id] = seen;
                 Mark(busy: holdBusy, quiet: holdQuiet, markedSince: hold.IdleSince, markKind: hold.Kind, id: hold.Id, startTicks: hold.StartTicks, seen: seen);
+                // A hold's tree is an observation of its profile as a start is, so the next hold of it is admitted at what
+                // this one reached rather than at the fallback.
+                Record(seen.Profile, id, seen.Peaks, settled: (holdQuiet || (clock.GetElapsedTime(seen.GrewAt) >= Plateau)));
                 _ = holdIds.Add(item: id);
                 foreach (var member in hold.Members) {
                     if (covered.Add(item: member) && startsLeft.TryGetValue(key: member, value: out var left)) { inner = ((inner.Commit + left.Commit), (inner.Resident + left.Resident)); }
                 }
                 Add(left: (Math.Max(tree.Commit, inner.Commit), Math.Max(tree.Resident, inner.Resident)));
             }
-            foreach (var gone in m_holds.Keys.Where(predicate: id => !holdIds.Contains(item: id)).ToArray()) { _ = m_holds.Remove(key: gone); }
+            foreach (var (gone, seen) in m_holds.Where(predicate: pair => !holdIds.Contains(item: pair.Key)).ToArray()) {
+                Record(seen.Profile, gone, seen.Peaks, settled: (clock.GetElapsedTime(seen.FirstAt) >= Plateau));
+                _ = m_holds.Remove(key: gone);
+            }
             foreach (var (id, left) in startsLeft) {
                 if (!covered.Contains(item: id)) { Add(left: left); }
             }

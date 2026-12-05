@@ -77,6 +77,20 @@ public sealed class WorldInputCatalog {
         }
         return sources.ToArray();
     }
+    /// <summary>The name prefix of the sources an owner's scripted presses contribute through (<see cref="ScriptSources"/>).
+    /// A producer's profile cannot register a source under it.</summary>
+    public const string ScriptSourcePrefix = "$script:";
+    /// <summary>Builds the sources an input owner's own presses (<c>body.press</c> under the owner's principal on the
+    /// body it routes) contribute through: one level source for each binary, unipolar and bipolar channel, whose handle
+    /// is its logical channel. They are compiled apart from the owner's profile and never addressed by a wire handle, so
+    /// no profile handle can meet one.</summary>
+    /// <returns>The sources, in logical channel order.</returns>
+    public WorldInputSource[] ScriptSources() => SnapshotSources(prefix: ScriptSourcePrefix)
+        .Where(predicate: source => (source.Kind == WorldInputContributionKind.Level)).ToArray();
+    /// <summary>Returns whether a source is one of an owner's scripted-press sources (<see cref="ScriptSources"/>).</summary>
+    /// <param name="source">The source.</param>
+    /// <returns><see langword="true"/> when its name carries <see cref="ScriptSourcePrefix"/>.</returns>
+    public static bool IsScriptSource(WorldInputSource source) => source.Name.StartsWith(value: ScriptSourcePrefix, comparisonType: StringComparison.Ordinal);
     /// <summary>Compares the authored input contract during reload; ordinary state values and presentation edits do not reset input.</summary>
     public static bool SameContract(WorldDefinition left, WorldDefinition right) =>
         (ReferenceEquals(objA: left, objB: right) || (Same(left: left.Channels, right: right.Channels) && Same(left: left.InputModes, right: right.InputModes) &&

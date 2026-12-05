@@ -32,7 +32,8 @@ namespace Puck.World;
 /// <param name="measurement">Optional world measurement state used to stamp probe readouts.</param>
 public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings settings, WorldServer server, IServerLink link, WorldRenderProbe renderProbe, IMeasurementState? measurement = null) : ICommandModule, IWorldQualityPresets {
     private static readonly CommandForms WorldSkyLayerForms = CommandForms.Of(verb: "world.sky-layer", "[solo <index>|solo off|mute <index> on|off]");
-    private static readonly CommandForms WorldShadowsForms = CommandForms.Of(verb: "world.shadows", "[off|low|medium|high]");
+    private static readonly CommandForms WorldShadowsForms = CommandForms.Of(verb: "world.shadows",
+        $"[{string.Join(separator: '|', values: Enum.GetValues<ShadowTier>().Select(selector: ShadowTierName))}]");
     private static readonly CommandForms WorldAoForms = CommandForms.Of(verb: "world.ao", "[on|off]");
     private static readonly CommandForms WorldRaysForms = CommandForms.Of(verb: "world.rays", "[on|off]");
     private static readonly CommandForms WorldReflectionsForms = CommandForms.Of(verb: "world.reflections", "[off|half|full] [<steps>]");
@@ -248,23 +249,20 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             principal: principal
         );
     }
-    // Overload wired to the completion model: SubmitSessionLever is fire-and-forget (it carries no completion of its
-    // own — the accept/reject outcome is already reported loud on stderr and through WorldServer.EchoTap), but the
-    // console echo must still read the settings/pacing service ONLY after the lever has actually applied (or been
-    // refused). Over loopback DeliverSessionLever runs synchronously inside SubmitSessionLever, so formatEcho is
-    // invoked immediately after the submit call returns — never before it, and never from a stale prior read.
-    internal static CommandResult SubmitLever(IServerLink link, Principal principal, string name, double a, Func<CommandResult> formatEcho, double b = 0.0, WorldSection section = WorldSection.Render) {
-        SubmitLever(
-            a: a,
-            b: b,
-            link: link,
-            name: name,
+    // Submits one live presentation-knob write through the server's grant check and settles from its verdict:
+    // accepted runs formatEcho after DeliverSessionLever has applied, denied returns an error naming why.
+    internal static CommandResult SubmitLever(IServerLink link, Principal principal, string name, double a, Func<CommandResult> formatEcho, double b = 0.0, WorldSection section = WorldSection.Render) =>
+        link.SubmitSynchronous(
+            onAccepted: formatEcho,
+            payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(
+                A: a,
+                B: b,
+                Name: name,
+                Section: section
+            )),
             principal: principal,
-            section: section
+            verb: $"world.{name}"
         );
-
-        return formatEcho();
-    }
 
     private static bool TryParseUpscaleSharpness(ReadOnlySpan<char> text, out float sharpness) {
         if (
@@ -441,13 +439,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     return new CommandResult(Output: ShadowEcho(settings: settings));
                 }
 
-                var tier = ((args.Count != 1) ? ((ShadowTier?)null) : args[0] switch {
-                    "off" => ShadowTier.Off,
-                    "low" => ShadowTier.Low,
-                    "medium" => ShadowTier.Medium,
-                    "high" => ShadowTier.High,
-                    _ => ((ShadowTier?)null),
-                });
+                ShadowTier? tier = null;
+                if ((args.Count == 1) && Enum.TryParse(value: args[0], ignoreCase: true, result: out ShadowTier parsed) &&
+                    args.Is(index: 0, value: ShadowTierName(tier: parsed))) {
+                    tier = parsed;
+                }
 
                 if (tier is not { } selected) {
                     return WorldShadowsForms.Refuse(args: in args, got: args[0].ToString());
@@ -592,8 +588,12 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     if ((name != "document") && (program is null)) { return CommandResult.Error(output: $"[world.shade: no admitted program named '{name}' in this scene]"); }
                     var payload = ((program is null) ? null : System.Text.Json.JsonSerializer.Serialize(program.Definition, WorldJsonContext.Default.SdfShadeDefinition));
 
-                    link.SubmitSessionLever(lever: new WorldSessionLever(WorldSection.Render, WorldSessionLevers.ShadeDefault, 0, View: payload), principal: context.Principal);
-                    return new(Output: $"[world.shade default: {name}]");
+                    return link.SubmitSynchronous(
+                        onAccepted: () => new CommandResult(Output: $"[world.shade default: {name}]"),
+                        payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(WorldSection.Render, WorldSessionLevers.ShadeDefault, 0, View: payload)),
+                        principal: context.Principal,
+                        verb: "world.shade"
+                    );
                 }
                 if ((args.Count != 1) || (!args.Is(index: 0, value: "programs") && !args.Is(index: 0, value: "layers"))) { return WorldShadeForms.Refuse(); }
                 return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.ShadePrograms,
@@ -953,9 +953,13 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                 var section = (((command.View == "*") && (command.Operation != WorldRenderScaleOperation.Floor))
                     ? WorldSection.Render : WorldSection.Views);
 
-                link.SubmitSessionLever(lever: new WorldSessionLever(section, WorldSessionLevers.RenderScale,
-                    command.Scale, ((double)command.Operation), View: ((command.View == "*") ? null : command.View)), principal: context.Principal);
-                return new CommandResult(Output: RenderScaleEcho(view: command.View));
+                return link.SubmitSynchronous(
+                    onAccepted: () => new CommandResult(Output: RenderScaleEcho(view: command.View)),
+                    payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(section, WorldSessionLevers.RenderScale,
+                        command.Scale, ((double)command.Operation), View: ((command.View == "*") ? null : command.View))),
+                    principal: context.Principal,
+                    verb: "world.render-scale"
+                );
             }
         );
         yield return CommandDefinition.WithWireArgs(

@@ -3934,7 +3934,7 @@
           "title": "WorldScreenResolution"
         },
         "fallback": {
-          "description": "The colour the face shows, as #RRGGBB, when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it; or null for black. Omitted from the wire when null.",
+          "description": "The colour the face shows, as #RRGGBB, whenever it has no view of its destination to draw: when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it, and while the destination refuses the session (world.screens names why); or null for black. Omitted from the wire when null.",
           "type": [
             "string",
             "null"
@@ -11960,6 +11960,45 @@
       "additionalProperties": false,
       "title": "WorldPlacementScatter"
     },
+    "WorldPlacementMount": {
+      "description": "A placement\u0027s mount facet: the row is a module attached to a socket of its parent\u0027s creation by a socket of its own (its plug), at one of the parent socket\u0027s cells and one of its turns. The row\u0027s pose is the mount\u0027s, derived in fixed point by TryDerive: a submission names the attachment and never a pose, and the validator refuses a mounted row whose stored pose is not its mount\u0027s.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "socket": {
+          "description": "The parent creation\u0027s socket the row mounts on.",
+          "type": "string"
+        },
+        "plug": {
+          "description": "The row\u0027s own creation\u0027s socket that mates with it.",
+          "type": "string"
+        },
+        "cell": {
+          "description": "The socket\u0027s mounting point, three indices; null for the origin.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "default": null
+        },
+        "turn": {
+          "description": "Which of the socket\u0027s evenly spaced headings the row takes, from zero.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "socket",
+        "plug"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementMount"
+    },
     "WorldPlacement": {
       "description": "One placement instance row \u2014 a creation asset stamped into the world by reference: transform \u002B facets as data, addressed by its stable Id. A placement whose creation carries timeline frames is animated: it replays client-side on the render clock through the reserved dynamic-transform pool (distribution/mirror facets are static-stamp-only and reject on an animated row). A placement carrying an Inhabit facet is a live population body rather than furniture (see WorldPlacementInhabit); its declared creation eyes derive WorldCamera feeds and its declared faces derive screens (both at the delivery boundary, never written to the document).",
       "type": "object",
@@ -12121,6 +12160,11 @@
         "scatter": {
           "$ref": "#/$defs/WorldPlacementScatter",
           "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+          "default": null
+        },
+        "mount": {
+          "$ref": "#/$defs/WorldPlacementMount",
+          "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
           "default": null
         }
       },

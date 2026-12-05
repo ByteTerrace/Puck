@@ -175,7 +175,7 @@ refusal inside the rule, such as `gate`, `locals[0]`, or
 | `EffectKindInadmissible` | An effect with no rule-scope meaning, an empty effect list, a nested transaction, or a declaration past a rule ceiling. |
 | `StateRowUnknown` | A name that is neither a declared row nor a reserved channel. |
 | `StateCellUnaddressable` | A keyed row with no key, a text row used as a number, or a malformed dynamic key. |
-| `StateCellUndeclared` | A read of a cell its row doesn't declare. Writes are exempt because a write mints its cell. |
+| `StateCellUndeclared` | A read of a cell its row doesn't declare. Writes are exempt because a write mints its cell, and so is a read whose absence its expression answers (the left side of `??`, or `isAbsent`). |
 | `ComparandAmbiguous`, `ComparandKindMismatch` | A `compareState` with both or neither comparand, or two sides with no common kind (Text or Bool against another kind). |
 | `EffectSourceAmbiguous`, `EffectSourceKindMismatch` | An effect with more or fewer than one value source, or a value of a kind its destination does not take (Int widens to Fixed; Fixed into Int needs `toInt`). |
 | `TargetInadmissible` | A participant target other than `Self`. |

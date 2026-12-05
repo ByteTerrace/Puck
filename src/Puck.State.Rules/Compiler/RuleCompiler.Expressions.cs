@@ -65,22 +65,67 @@ public static partial class RuleCompiler {
             verb: verb
         );
     }
-    /// <summary>Returns the value a program of whole literals has whichever numeric kind reads it: this compiler's
-    /// constant folder run in an Int and in a Fixed carrier. A front end that cannot know a destination's kind
-    /// substitutes a value only when both agree, so its fold never decides what this compiler would decide otherwise.</summary>
+    /// <summary>Returns the constant a program of literals is wherever a rule reads it, for a front end that cannot
+    /// know the kind of the place it lands in, so a fold there never decides what this compiler would decide
+    /// otherwise. A program is a whole constant when its Int and Fixed readings agree on that whole number: an Int
+    /// place refuses a Fixed value, so an Int reading of a fraction succeeds only through a conversion to Int
+    /// (<c>toInt(0.5 + 0.5)</c>, a comparison), whose whole result every kind reads alike. A program of literals and
+    /// arithmetic alone (operations defined over both kinds or over Fixed only) that spells a fraction, converts with
+    /// <c>toFixed</c> or calls a Fixed-only operation is Fixed wherever it is read: every whole literal in it widens
+    /// to Fixed with it, so its constant is its Fixed fold.</summary>
     /// <param name="expression">The authored program.</param>
-    /// <returns>The whole number both readings leave, or <see langword="null"/> when the program reads anything,
-    /// spells a fractional literal, refuses or faults in either kind, or the readings disagree (an Int quotient
-    /// truncates where a Fixed one keeps its fraction).</returns>
-    public static long? FoldKindFree(ExpressionProgram expression) {
+    /// <param name="raw">The constant in the raw encoding of <paramref name="kind"/>, or zero.</param>
+    /// <param name="kind">Int for a whole number every kind agrees on, Fixed for a program that is Fixed wherever it is
+    /// read.</param>
+    /// <returns><see langword="false"/> when the program reads anything, refuses or faults, or the kind of the place
+    /// decides its value (an Int quotient truncates where a Fixed one keeps its fraction; a comparison or a choice
+    /// reads its operands in a kind of its own).</returns>
+    public static bool TryFoldContextFree(ExpressionProgram expression, out long raw, out CellKind kind) {
         ArgumentNullException.ThrowIfNull(argument: expression);
 
-        return ((expression.Instructions.All(predicate: static instruction => ((instruction?.Payload is not InstructionPayload.Constant constant) || (constant.Value.Scale == 0))) &&
-            TryFoldConstant(expression: expression, kind: CellKind.Int, raw: out var whole, refusal: out _) &&
+        kind = CellKind.Int;
+        if (TryFoldConstant(expression: expression, kind: CellKind.Int, raw: out raw, refusal: out _) &&
             TryFoldConstant(expression: expression, kind: CellKind.Fixed, raw: out var fixedRaw, refusal: out _) &&
-            ((fixedRaw & 0xFFFFL) == 0L) && ((fixedRaw >> 16) == whole))
-            ? whole
-            : null);
+            ((fixedRaw & 0xFFFFL) == 0L) && ((fixedRaw >> 16) == raw)) {
+            return true;
+        }
+        kind = CellKind.Fixed;
+        if (IsFixedWherever(expression: expression) && TryFoldConstant(expression: expression, kind: CellKind.Fixed, raw: out raw, refusal: out _)) {
+            return true;
+        }
+        raw = 0L;
+        return false;
+    }
+    // Whether a program of literals carries one kind through every step and that kind is Fixed in any context: each
+    // operation is arithmetic over both kinds (whose operands and result share one kind) or over Fixed alone, or a
+    // `toFixed` of a whole literal, and something in it is Fixed (a fractional spelling, the conversion, a Fixed-only
+    // operation). Context flows back through such arithmetic (CompileInstructions), so a whole literal or a quotient
+    // of whole literals inside it reads as Fixed too, exactly as this compiler's Fixed fold of the program reads it.
+    private static bool IsFixedWherever(ExpressionProgram expression) {
+        if (expression.Subprograms.Count != 0) { return false; }
+        var instructions = expression.Instructions;
+        var widens = false;
+
+        for (var index = 0; (index < instructions.Count); index++) {
+            var instruction = instructions[index];
+
+            if (instruction?.Payload is InstructionPayload.Constant constant) {
+                widens |= (constant.Value.Scale != 0);
+                continue;
+            }
+            if ((instruction is null) || (instruction.Payload is not null) || (ExpressionOperators.Find(operation: instruction.Operation) is not { } row)) { return false; }
+            if (instruction.Operation == ExpressionOp.ToFixed) {
+                if ((index == 0) || (instructions[(index - 1)]?.Payload is not InstructionPayload.Constant { Value.Scale: 0 })) { return false; }
+                widens = true;
+                continue;
+            }
+            if (row.Signature == ExpressionSignature.Fixed) {
+                widens = true;
+            } else if (row.Signature != ExpressionSignature.Numeric) {
+                return false;
+            }
+        }
+        return widens;
     }
     /// <summary>Returns the raw value a program of literals has where a place of <paramref name="kind"/> reads it:
     /// this compiler's own constant folder, which runs the rule evaluator's arithmetic (ExpressionArithmetic) in that
@@ -274,11 +319,13 @@ public static partial class RuleCompiler {
         var literals = new decimal[authored.Count];
         var tokens = new CompiledExpressionToken[authored.Count];
         var producedAt = new int[authored.Count];
-        var promotions = new bool[authored.Count];
+        var promotions = new (ExpressionOp Operation, CellKind Input)?[authored.Count];
         var fixedAt = new bool[authored.Count];
         var inputs = new int[authored.Count][];
         var producers = new Stack<int>();
         Stack<int>? pendingFixed = null;
+        // Each read of a literal cell its row does not declare, by instruction, with the refusal it stands under.
+        Dictionary<int, RuleException>? undeclared = null;
         var changed = false;
         var current = 0;
         var inferLiterals = resultKind is null || authored.Any(static instruction => instruction?.Operation is ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Not);
@@ -338,6 +385,28 @@ public static partial class RuleCompiler {
             }
         } while (changed);
 
+        // A cell read whose consumer answers absence (the left side of `??`, or `isAbsent`) reads a cell its row does not
+        // hold as absent, so `row[k] ?? 1` reads 1 until a write mints the cell; every other read takes such a cell as
+        // zero. A read of a literal cell the row does not declare is admitted only there.
+        var answersAbsence = new bool[authored.Count];
+
+        for (var consumer = 0; (consumer < authored.Count); consumer++) {
+            if ((inputs[consumer] is { Length: > 0 } operands) &&
+                ((tokens[consumer].Operation is ExpressionOp.IsAbsent) || ((tokens[consumer].Operation is ExpressionOp.Coalesce) && (operands.Length == 2)))) {
+                answersAbsence[operands[0]] = true;
+            }
+        }
+        for (var read = 0; (read < authored.Count); read++) {
+            var answered = answersAbsence[read];
+
+            if (answered && (tokens[read].Operand is StateCellOperand cell)) {
+                tokens[read] = (tokens[read] with { Operand = cell.AnsweringAbsence() });
+            }
+            if (!answered && (undeclared is not null) && undeclared.TryGetValue(key: read, value: out var refused)) {
+                throw refused;
+            }
+        }
+
         result = kinds[0];
 
         return FoldConstants(
@@ -346,11 +415,14 @@ public static partial class RuleCompiler {
         );
 
         CompiledExpressionToken[] WithPromotions() {
-            if (!promotions.Contains(true)) { return tokens; }
-            var lowered = new List<CompiledExpressionToken>(tokens.Length + promotions.Count(static promote => promote));
+            var count = promotions.Count(static promotion => promotion.HasValue);
+            if (count == 0) { return tokens; }
+            var lowered = new List<CompiledExpressionToken>(tokens.Length + count);
             for (var index = 0; index < tokens.Length; index++) {
                 lowered.Add(tokens[index]);
-                if (promotions[index]) { lowered.Add(new CompiledExpressionToken(ExpressionOp.ToFixed, CarrierKind: CellKind.Int)); }
+                if (promotions[index] is { } promotion) {
+                    lowered.Add(ConversionToken(operation: promotion.Operation, input: promotion.Input));
+                }
             }
             return lowered.ToArray();
         }
@@ -497,9 +569,9 @@ public static partial class RuleCompiler {
             }
         }
         void RequireKind(ExpressionOp operation, int slot, CellKind required) {
-            if (ImplicitConversion(kinds[slot], required, ruleName, $"{verb} instruction '{operation}'") is not null) {
-                RequireFixed(producedAt[slot]);
-                promotions[producedAt[slot]] = true;
+            if (ImplicitConversion(kinds[slot], required, ruleName, $"{verb} instruction '{operation}'") is { } conversion) {
+                if (required == CellKind.Fixed) { RequireFixed(producedAt[slot]); }
+                promotions[producedAt[slot]] = (conversion, kinds[slot]);
                 kinds[slot] = required;
             }
         }
@@ -797,12 +869,26 @@ public static partial class RuleCompiler {
                 RuleName: ruleName,
                 Verb: verb
             );
-            var resolved = ResolveOperand(
-                context: context,
-                cell: state.Key,
-                operand: state.Name,
-                site: in site
-            );
+            ResolvedOperand resolved;
+
+            try {
+                resolved = ResolveOperand(
+                    context: context,
+                    cell: state.Key,
+                    operand: state.Name,
+                    site: in site
+                );
+            } catch (RuleException refused) when (refused.Refusal is RuleRefusal.StateCellUndeclared) {
+                // Only the finished walk knows the read's consumer, so the read compiles as one that stays absent until
+                // a write mints its cell, and the refusal stands unless that consumer answers the absence.
+                resolved = ResolveOperand(
+                    context: context,
+                    cell: state.Key,
+                    operand: state.Name,
+                    site: (site with { AbsenceAnswered = true })
+                );
+                (undeclared ??= [])[current] = refused;
+            }
 
             // Reads retain their own encoding. Arithmetic checks matching kinds; truth conversion
             // can consume Int and Fixed subexpressions independently without coercing either.

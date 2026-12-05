@@ -8,9 +8,15 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
   `INativeWindowBackend` wrappers), over `Interop/Libc.cs`,
   `Interop/WaylandClient.cs`, `Interop/Xcb.cs`. `AddLinuxPlatformWindowing`
   also registers `Puck.Platform.NullClipboardService`—there is no Linux
-  clipboard backend. The only input either window reads besides XCB's keyboard
-  and pointer is touch: the first `wl_seat`'s `wl_touch` on Wayland, and XInput
-  2.2 touch events on X11 (`XcbNativeWindow.Touch`, through `libxcb-xinput`,
+  clipboard backend. Both windows read the keyboard and pointer, naming keys
+  and buttons through one evdev table (`EvdevInput`). The Wayland window reads
+  the first `wl_seat`'s keyboard through the compositor's xkb keymap
+  (`Interop/Xkb.cs`, `libxkbcommon.so.0`) for layout letters, typed text,
+  Compose sequences and key repeat, and its pointer with relative motion, wheel
+  notches, pointer lock and cursor shapes (`WaylandNativeWindow.Keyboard` and
+  `.Pointer`); the X11 window reads keys at their US-layout positions and types
+  no text. Touch comes from the seat's `wl_touch` on Wayland and XInput 2.2
+  touch events on X11 (`XcbNativeWindow.Touch`, through `libxcb-xinput`,
   which a system without it simply lacks), both into
   `WindowInputQueue.EnqueueContact`. Neither has met a touchscreen yet. Live
   placement (`*.Placement`): the X11 window sizes and moves through

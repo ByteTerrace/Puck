@@ -59,8 +59,12 @@ internal sealed class WorldDebugViewCommandModule(WorldDiagnostics diagnostics, 
             var pose = WorldOperatorCamera.FromLookAt(eye: ((finding.Witness + (normal * 3)) + Vector3.UnitY),
                 target: finding.Witness, fieldOfViewRadians: WorldOperatorCamera.DefaultFieldOfViewRadians);
 
-            link.SubmitComposition(composition: new WorldComposition.SetOperatorCamera(Pose: pose), principal: context.Principal);
-            return new CommandResult(Output: $"[world.debug-view: camera requested for finding={finding.Id}; body unchanged]");
+            return link.SubmitSynchronous(
+                onAccepted: () => new CommandResult(Output: $"[world.debug-view: camera requested for finding={finding.Id}; body unchanged]"),
+                payload: new WorldSubmissionPayload.Composition(Value: new WorldComposition.SetOperatorCamera(Pose: pose)),
+                principal: context.Principal,
+                verb: "world.debug-view"
+            );
         }
         if (args.Count == 0) { return new CommandResult(Output: $"[world.debug-view: {diagnostics.Mode} {diagnostics.Presentation}]"); }
         var name = args[0].ToString();

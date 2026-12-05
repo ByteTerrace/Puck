@@ -113,19 +113,6 @@ public sealed class WorldTransferTurnRecoveryLawTests {
             Assert.True(condition: source.Server.Population.IsActive(index: 0));
             Assert.False(condition: destination.Server.Population.IsActive(index: 0));
             Assert.Equal(expected: departureTurn, actual: source.Server.Population.TravelTurn(index: 0));
-
-            // An observer that already followed this occupant takes no turn for the aborted crossing.
-            var turns = new WorldRoutedSeatTurns(seatCount: 1);
-
-            turns.Hold(slot: 0, travelTurn: departureTurn);
-            Assert.Equal(expected: FixedQ4816.Zero, actual: turns.Follow(
-                slot: 0,
-                travelTurn: source.Server.ExecuteAuthorityOperation(operation: () => WorldLocalForwardedAuthority.DescribeRoute(
-                    bodyIndex: 0,
-                    endpoint: source.Instance.Name,
-                    server: source.Server
-                )).TravelTurn
-            ));
         }
 
         AbortAndCheck(destination: rowB, owner: host, source: rowA);

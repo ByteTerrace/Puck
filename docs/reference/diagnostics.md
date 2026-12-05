@@ -359,9 +359,11 @@ template calls itself, express the repetition with `for` or `map`.
 ### PUCK048
 
 A compile-time value is invalid: an operator is applied to the wrong kind of operands, a division by zero, a shift out
-of range, a result outside the numeric range, a function called wrongly, or a value cyclic.
+of range, a result outside the numeric range, a function called wrongly, or a value cyclic. A `let` of arithmetic
+with no value is refused where it is read rather than where it is declared, in the kind of the place that reads it:
+`slot n: Int = ratio` names the expression and the kind.
 
-Example: `let ratio = 4 / 0`.
+Example: `let ratio = 4 / 0` read by `size: ratio`.
 
 Fix: the message names the operator and the operands. Use values of the kind it names.
 

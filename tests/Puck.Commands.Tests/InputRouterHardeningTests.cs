@@ -799,9 +799,10 @@ public sealed class InputRouterHardeningTests {
         }
     }
     private sealed class ReloadableBindings : IInputBindings, IInputBindingsReloadSource {
+        public event Action<int>? ContextChanged;
         public event Action<int?>? Reloading;
 
-        public bool HasSubscribers => (Reloading is not null);
+        public bool HasSubscribers => ((Reloading is not null) || (ContextChanged is not null));
 
         public IReadOnlyList<CommandBinding>? Resolve(int slot, string source) => null;
     }

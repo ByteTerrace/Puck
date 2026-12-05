@@ -17,16 +17,25 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint lane = ((id.y * 8u) + (id.x % 8u));
     uint entry = ((pushedIndex.index >> 4u) + ((id.x / 8u) * perGroup) + (lane / (64u / perGroup)));
 
-    // Only a quarter bin's last group holds slots past the bin's tiles.
-    if (entry >= sdfShadeTiles[(binsBase + SdfShadeCountWord) + bin]) {
+    // Only a quarter bin's last group holds slots past the bin's tiles; such a lane stands on the bin's last tile. An
+    // empty bin leaves every lane of the group past its tiles, so the group leaves whole.
+    uint binTiles = sdfShadeTiles[(binsBase + SdfShadeCountWord) + bin];
+    if (binTiles == 0u) {
         return;
     }
-
-    uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + entry))];
+    bool laneShades = (entry < binTiles);
+    uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + min(entry, (binTiles - 1u))))];
 #ifdef SDF_SHADE_TILE_MASK
     // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs can own a pixel.
-    if ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & SDF_SHADE_TILE_MASK) == 0u) { return; }
+    laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & SDF_SHADE_TILE_MASK) != 0u));
 #endif
+    // A lane that shades nothing leaves only when its whole group does, which a full-rate group's one tile makes uniform.
+    // A quarter group's lanes stay, shading nothing, since the counters' group reduction below (puckCountWork) holds a
+    // group barrier every lane of the group must reach: a lane gone before it leaves the rest waiting on a device that
+    // does not count it as arrived.
+    if ((perGroup == 1u) && !laneShades) {
+        return;
+    }
     uint across = sdfShadeTilesAcross();
     uint2 tileOrigin = (uint2((tile % across), (tile / across)) * 8u);
     uint rate = 0u;
@@ -57,6 +66,9 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
 #endif
 
     SdfPixel p = sdfPixelAt(worldView(), id.xy, viewIndex);
+#if defined(SDF_VIEWS_BINNED)
+    p.active = (p.active && laneShades);
+#endif
 
 #if defined(SDF_SURFACE_PASS)
     sdfSurfaceStage(p);

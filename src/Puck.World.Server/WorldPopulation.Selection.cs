@@ -37,9 +37,16 @@ public sealed partial class WorldPopulation {
     /// <summary>Installs an owner's admitted mapping on the body's consumers using precompiled kit bindings. The
     /// steering image kept for the body between producer runs crosses the barrier with the body's own images
     /// (<see cref="WorldBody.InstallInputMapping"/>).</summary>
-    public void InstallInputMapping(int bodyIndex, WorldInputMapping previous, WorldInputOwner owner, bool reset, bool recompiled = false) {
+    /// <param name="bodyIndex">The body's population index.</param>
+    /// <param name="previous">The mapping being replaced.</param>
+    /// <param name="owner">The owner whose mapping is installed.</param>
+    /// <param name="scripted">The level the owners routing the body hold through their own presses, addressed under the
+    /// owner's mapping.</param>
+    /// <param name="reset">Whether no channel continues across the barrier.</param>
+    /// <param name="recompiled">Whether the mapping was recompiled.</param>
+    public void InstallInputMapping(int bodyIndex, WorldInputMapping previous, WorldInputOwner owner, in Protocol.PlayerIntent scripted, bool reset, bool recompiled = false) {
         if (m_entries[bodyIndex] is not { Active: true, Body: { } body } entry) { return; }
-        body.InstallInputMapping(InputCatalog, previous, owner.Mapping, m_inputKits[owner.Mapping.Id][ResolveKitIndex(index: bodyIndex)], owner.Image, owner.Epoch, reset, owner.LastSwitch.Decisions.Span, ref entry.AutonomyState.SteeringIntent, recompiled);
+        body.InstallInputMapping(InputCatalog, previous, owner.Mapping, m_inputKits[owner.Mapping.Id][ResolveKitIndex(index: bodyIndex)], owner.Image, scripted, owner.Epoch, reset, owner.LastSwitch.Decisions.Span, ref entry.AutonomyState.SteeringIntent, recompiled);
     }
     // The steering image kept for a body between producer runs, addressed under the body's installed mapping: what a
     // kit step saves before it can install another mapping, and puts back beside the mapping when its sweep is refused

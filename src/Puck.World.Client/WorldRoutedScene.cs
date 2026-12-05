@@ -63,12 +63,10 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// <param name="shadowSettings">The presentation's live slot policy.</param>
     /// <param name="skyLayers">The presentation's session-only layer audition.</param>
     /// <param name="domains">The guard that holds the last valid value of a bound value and reports its transitions.</param>
-    /// <param name="buildsInBackground">Whether the scene's rebuilt programs build on the thread pool
-    /// (<see cref="SdfCompositionFrameSource.BuildsInBackground"/>).</param>
     /// <param name="session">The host's live render levers that reach the destination (its cel-shading override and
     /// exposure pin); absent follows the destination's document.</param>
-    public WorldRoutedScene(WorldAuthorityEndpoint endpoint, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, bool buildsInBackground = false, WorldRenderSettings? session = null)
-        : this(authority: endpoint?.Identity!, buildsInBackground: buildsInBackground, domains: domains, endpoint: endpoint, hostFrame: hostFrame,
+    public WorldRoutedScene(WorldAuthorityEndpoint endpoint, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, WorldRenderSettings? session = null)
+        : this(authority: endpoint?.Identity!, domains: domains, endpoint: endpoint, hostFrame: hostFrame,
             key: endpoint!, mirror: endpoint?.Mirror!, name: endpoint?.Identity!, session: session, shadowSettings: shadowSettings, skyLayers: skyLayers) { }
     /// <summary>Initializes the scene several session screens share: one session's mirror, drawn for every session whose
     /// stream its authority proved is handed the same scene inputs. It holds no endpoint, so no seat is presented in
@@ -82,15 +80,14 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// <param name="domains">The guard that holds the last valid value of a bound value and reports its transitions.</param>
     /// <param name="shadowSettings">The presentation's live slot policy.</param>
     /// <param name="skyLayers">The presentation's session-only layer audition.</param>
-    /// <param name="buildsInBackground">Whether the scene's rebuilt programs build on the thread pool.</param>
     /// <param name="session">The host's live render levers that reach the destination.</param>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
-    public WorldRoutedScene(WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, bool buildsInBackground = false, WorldRenderSettings? session = null)
-        : this(authority: authority, buildsInBackground: buildsInBackground, domains: domains, endpoint: null, hostFrame: hostFrame,
+    public WorldRoutedScene(WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, WorldRenderSettings? session = null)
+        : this(authority: authority, domains: domains, endpoint: null, hostFrame: hostFrame,
             key: mirror, mirror: mirror, name: name, session: session, shadowSettings: shadowSettings, skyLayers: skyLayers) { }
     // The one constructor both scene kinds and the presenter build through: what the scene is keyed by, the endpoint a
     // seat may be presented through (none for a shared scene), and the mirror it draws.
-    internal WorldRoutedScene(object key, WorldAuthorityEndpoint? endpoint, WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings, WorldSkyAudition? skyLayers, bool buildsInBackground, WorldRenderSettings? session, Puck.Hosting.Jobs.JobPool? jobs = null) {
+    internal WorldRoutedScene(object key, WorldAuthorityEndpoint? endpoint, WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings, WorldSkyAudition? skyLayers, WorldRenderSettings? session, Puck.Hosting.Jobs.JobPool? jobs = null) {
         ArgumentNullException.ThrowIfNull(argument: domains);
         ArgumentNullException.ThrowIfNull(argument: key);
         ArgumentNullException.ThrowIfNull(argument: mirror);
@@ -115,7 +112,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             dresser: this,
             emitters: [m_emitter],
             storage: SdfCompositionFrameSource.ProcessStorage
-        ) { BuildsInBackground = buildsInBackground };
+        );
         m_stamper = new WorldFrameStamper(read: () => (mirror.Span, mirror.Tick, mirror.Revision), source: FrameSource);
     }
 

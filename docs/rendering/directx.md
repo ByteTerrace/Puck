@@ -386,7 +386,9 @@ its fences read complete. Every release path drains that way (a surface upload's
 and an exportable image's `Dispose`, the context's own `Dispose`), so a node
 releasing its objects inside `IRenderRoot.OnDeviceLost` never throws. Every frame
 path waits through `SignalAndWait`, which throws, so a loss mid-frame reaches
-recovery.
+recovery. No fence wait gives up because time passed: a slow device, such as
+WARP or one under GPU-based validation, is waited for, and only the device's
+own removal ends a wait early ([device loss](../reference/hosting.md#render-lifecycle-and-publication)).
 
 ### Device removal record
 

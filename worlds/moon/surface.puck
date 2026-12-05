@@ -1,12 +1,5 @@
-// The moon's ground: a sphere of regolith pocked with craters, as eight octant sectors of one description, so each
-// bakes as its own group at an eighth of the whole's cell. A library: it emits no document; moon.puck places one
-// creation and one solid placement per sector and the pad at the pole.
-//
-// Every sector is the same sphere, the same relief and every crater that reaches it, cut to its octant, so two sectors
-// agree wherever they meet. A crater is a lens of raised ground with a bowl carved from its middle: the lens outside
-// the bowl is the rim. Contact reads the same field the bake draws, so a body stands on the rims and in the bowls. A
-// sector collides `moonLap` metres past its octant's faces, where its neighbour holds the same ground: a body whose
-// feet stand exactly on the plane between two sectors would otherwise rest on the cut faces of both and slip between.
+// The moon's ground is one cratered shell. The bake divides its relief into source tiles, and contact reads the
+// whole analytic shell. Each crater is a lens of raised ground with a bowl cut from it, leaving the rim.
 
 import "../standard/terrain"
 import "../standard/styles"
@@ -58,35 +51,13 @@ let moonCraters = [
 // How far past its bowl a crater's rim lens reaches, as a share of the bowl's radius.
 let moonRimReach = 1.4
 
-// The eight octants: the sign of each axis a sector keeps.
-let moonSectors = [
-  { name: "north-a", sign [1, 1, 1] }
-  { name: "north-b", sign [-1, 1, 1] }
-  { name: "north-c", sign [-1, 1, -1] }
-  { name: "north-d", sign [1, 1, -1] }
-  { name: "south-a", sign [1, -1, 1] }
-  { name: "south-b", sign [-1, -1, 1] }
-  { name: "south-c", sign [-1, -1, -1] }
-  { name: "south-d", sign [1, -1, -1] }
-]
-
 // The pad at the north pole: a round slab `padTop` proud of the sphere, where the arrival frame stands and the relief
 // stays out.
 let padTop = 0.6
 let padRadius = 9
 
-// How much rock a sector keeps under its ground: the bake draws a shell this thick, which the deepest bowl stays inside.
+// How much rock lies under the ground. The deepest bowl stays inside the shell.
 let moonShell = 80
-// The half-extent of a sector's octant box, past the highest rim, and how far past the octant's inner faces a sector
-// still collides.
-let moonOctant = ((moonRadius + 40) / 2)
-let moonLap = 6
-
-// Whether a crater's lens reaches what a sector collides: on every axis its centre lies no further on the other side
-// than the lens and the lap reach.
-function moonCraterReaches(crater, sign) = let at = moonDirection(crater.latitude, crater.longitude) * moonRadius in
-let reach = 0 - ((crater.radius * moonRimReach) + moonLap) in
-((sign[0] * at[0]) > reach) and ((sign[1] * at[1]) > reach) and ((sign[2] * at[2]) > reach)
 
 // The regolith: pale warm grey in the sun over lavender shade, darker in the bowls and on steep walls, paler on the
 // rims' crests, and broken by a slow mottling so no bowl is one flat value. Painted without ink, as the valley's rock
@@ -125,14 +96,8 @@ let moonPalette = [
 // A crater's place and tilt on the sphere, in the creation frame (`sectorPoint` and `sectorTurn`, ../standard/terrain.puck).
 function craterAt(crater) = sectorPoint(moonDirection(crater.latitude, crater.longitude) * moonRadius)
 function craterTilt(crater) = sectorTurn(moonTilt(moonDirection(crater.latitude, crater.longitude)))
-// A sector's octant box centre, `inset` metres in from its faces, in the creation frame.
-function octantCentre(sector, inset) = sectorPoint(sector.sign * (moonOctant - inset))
-
-// One sector's creation: the sphere, the craters that reach the octant, the relief, then the cuts that leave the
-// octant's shell. The shell and the lapped octant are what a body stands on; the exact octant is a detail shape, so
-// the bake draws each sector to the plane it shares with its neighbour and no further.
-template moonSector(sector) {
-  name: $"moon-{sector.name}"
+template moonGround() {
+  name: "moon-ground"
   schema: "puck.creation.v2"
   palette: moonPalette
   noise {
@@ -161,7 +126,7 @@ template moonSector(sector) {
     position [0, 0, 0]
     scale [moonRadius, moonRadius, moonRadius]
   }
-  for crater in filter(moonCraters, c => moonCraterReaches(c, sector.sign)) {
+  for crater in moonCraters {
     shape Superellipsoid $"{crater.name}-rim" {
       exponent: 2
       material: moonRegolith
@@ -183,19 +148,6 @@ template moonSector(sector) {
     material: moonRegolith
     position [0, 0, 0]
     scale [(moonRadius - moonShell), (moonRadius - moonShell), (moonRadius - moonShell)]
-  }
-  shape Box "lapped" {
-    blend: Intersection
-    material: moonRegolith
-    position: octantCentre(sector, moonLap / 2)
-    scale [(moonOctant + (moonLap / 2)), (moonOctant + (moonLap / 2)), (moonOctant + (moonLap / 2))]
-  }
-  shape Box "octant" {
-    blend: Intersection
-    detail: true
-    material: moonRegolith
-    position: octantCentre(sector, 0)
-    scale [moonOctant, moonOctant, moonOctant]
   }
 }
 

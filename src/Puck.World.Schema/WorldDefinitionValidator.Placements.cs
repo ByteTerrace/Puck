@@ -741,6 +741,8 @@ public static partial class WorldDefinitionValidator {
         }
         ValidatePrototypeLights(creation: creation, definition: definition, errors: errors, path: path);
         ValidatePrototypeOcclusion(creation: creation, errors: errors, path: path);
+        WorldSocketMount.Validate(errors: errors, path: path, sockets: creation.Sockets);
+        WorldDig.Validate(creation: creation, errors: errors, path: path);
 
         {
             var violations = Puck.World.Authoring.CreationCanonicalizer.Validate(document: creation.Document);
@@ -1748,6 +1750,13 @@ public static partial class WorldDefinitionValidator {
                 row: out var parentRow
             );
 
+            if (
+                (placement.Mount is not null) &&
+                !WorldSocketMount.TryValidate(creations: id => (TryFindRow(key: id, map: creationsById, row: out var creation) ? creation : null), definition: definition, parent: parentRow, reason: out var mountReason, row: placement)
+            ) {
+                errors.Add(item: $"{path}.mount {mountReason}.");
+            }
+
             var isDealtChild = WorldPlacementDeal.IsChild(
                 parent: parentRow,
                 placement: placement
@@ -2189,6 +2198,11 @@ public static partial class WorldDefinitionValidator {
         }
         if (!WorldPlacementFrameCompilation.TryValidate(placements: placements, reason: out var parentReason)) {
             errors.Add(item: $"placements: {parentReason}");
+        } else {
+            // A module's material is read through its resolved frame, so only a document whose parent chains resolve.
+            foreach (var overlap in WorldSocketMount.Overlaps(definition: definition)) {
+                errors.Add(item: $"placements: {overlap}.");
+            }
         }
         return ids;
     }

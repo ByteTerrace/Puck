@@ -57,7 +57,10 @@ namespace Puck.World;
 /// dispatches a frame submits; absent on a host that composes no renderer.</param>
 /// <param name="measurement">The host's settled-state answer stamped on the run and each chapter, or
 /// <see langword="null"/>.</param>
-public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, Func<InputRouter> router, WorldDefinitionSource source, HostFrameTimeline? timeline = null, PresentPacingControl? pacing = null, WorldStateRoot? stateRoot = null, PresentationReadings? readings = null, WorldGpuTiming? gpuTiming = null, WorldServer? server = null, Puck.World.Client.WorldSeatAuthorityRouter? seatRouter = null, Puck.World.Client.WorldSeatSenses? senses = null, WorldDeviceProfileState? deviceProfile = null, WorldHostSettings? host = null, Puck.Abstractions.Gpu.IGpuWorkRegistry? gpuWork = null, WorldMeasurementState? measurement = null) : ICommandModule {
+/// <param name="pointer">Resolves the host's pointer capture, the one producer that turns what a frame shows into a seat's
+/// input, which a route run yields its seats from for its span; <see langword="null"/>, or a resolver answering
+/// <see langword="null"/>, on a host that presents nothing.</param>
+public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, Func<InputRouter> router, WorldDefinitionSource source, HostFrameTimeline? timeline = null, PresentPacingControl? pacing = null, WorldStateRoot? stateRoot = null, PresentationReadings? readings = null, WorldGpuTiming? gpuTiming = null, WorldServer? server = null, Puck.World.Client.WorldSeatAuthorityRouter? seatRouter = null, Puck.World.Client.WorldSeatSenses? senses = null, WorldDeviceProfileState? deviceProfile = null, WorldHostSettings? host = null, Puck.Abstractions.Gpu.IGpuWorkRegistry? gpuWork = null, WorldMeasurementState? measurement = null, Func<WorldPointerRayCapture?>? pointer = null) : ICommandModule {
     /// <summary>The host work, in milliseconds, past which an iteration is over by default: one 60 Hz period.</summary>
     public const double DefaultBudgetMilliseconds = (1000.0 / 60.0);
     /// <summary>The wall time, in seconds, after which a run that has not finished is ended by default.</summary>
@@ -159,6 +162,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         public bool LastOfLoop { get; set; }
         public WorldTickScript.Line? Where { get; set; }
         public WorldTickScript.Line? Hash { get; set; }
+        // Each authoritative component's digest on the tick the hash reads, so two runs whose hashes split name the part.
+        public WorldTickScript.Line? Components { get; set; }
         public int BeginIndex { get; set; } = -1;
         public int EndIndex { get; set; } = -1;
         // The adapter's state across the chapter: the timestamps its span is read between and the summary of the readings in it.
@@ -243,6 +248,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     // chapters on its own seat, through that seat's ingress, beside the route's seat, whose driver the report reads.
     private int m_seatCount = 1;
     private readonly List<Puck.World.Client.WorldSeatDriver> m_companions = [];
+    // The seats a route run yielded from the pointer capture (YieldSeats), returned as it ends.
+    private readonly List<int> m_yieldedSeats = [];
     private int m_rateHz;
     private Chapter? m_goalChapter;
     // A route run waiting for its seat's navigation to bake, off the tick, before it arms; and what that wait took, which
@@ -276,7 +283,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
     // The lines one loop of the programs arms: each program's rows, its marks, the arrival reads, the places at its start
     // and end, the two readings taken at both ends and the pose, place and mark samples between.
-    private static int LinesOf(IReadOnlyList<Program> programs) => programs.Sum(selector: static program => (program.Rows.Count + Held(lines: program.Rows.Select(selector: static row => (row.Command, row.Slot))).Count + 7 + (2 * ChapterReads.Length) + (3 * (program.Duration / SampleTicks))));
+    private static int LinesOf(IReadOnlyList<Program> programs) => programs.Sum(selector: static program => (program.Rows.Count + Held(lines: program.Rows.Select(selector: static row => (row.Command, row.Slot))).Count + 8 + (2 * ChapterReads.Length) + (3 * (program.Duration / SampleTicks))));
 
     private CommandResult Run(CommandContext context, string reference, string prefix, ulong? at, double budget, int timeout, int loops, string? output, int? playSeat = null) {
         if (m_running) {
@@ -560,6 +567,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             m_companions.Clear();
             return CommandResult.Error(output: $"[world.benchmark: {refusal.Message}]");
         }
+        YieldSeats();
         script.Ticked += OnTicked;
 
         // A route's length is known only as it plays; its chapters' authority-tick time limits bound it, with headroom
@@ -567,6 +575,31 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         var bound = ((ulong)(chapters.Sum(selector: chapter => Math.Ceiling(a: (chapter.TimeoutSeconds * m_rateHz)) + GapTicks) * loops) * 6UL);
 
         return Enter(budget: budget, firstTick: firstTick, label: (string.IsNullOrEmpty(value: prefix) ? route.Name : $"{route.Name}#{prefix}"), lastTick: (firstTick + bound), loops: loops, output: output, session: session, timeout: timeout);
+    }
+
+    // Hands the seats a route run plays to its drivers alone, between the ticks the run is armed at, before any of its
+    // lines: until the run ends, nothing a frame shows reaches their input (WorldPointerRayCapture.YieldSeat). A seat's
+    // input at a tick is then a function of the document, the route and the tick, whatever the device, the frame rate,
+    // a stall or the ticks the host shed.
+    private void YieldSeats() {
+        if ((pointer?.Invoke() is not { } capture) || (m_driver is not { } driver)) {
+            return;
+        }
+
+        capture.YieldSeat(slot: driver.Seat);
+        m_yieldedSeats.Add(item: driver.Seat);
+        foreach (var companion in m_companions) {
+            capture.YieldSeat(slot: companion.Seat);
+            m_yieldedSeats.Add(item: companion.Seat);
+        }
+    }
+    private void ReturnSeats() {
+        if (pointer?.Invoke() is { } capture) {
+            foreach (var slot in m_yieldedSeats) {
+                capture.ReturnSeat(slot: slot);
+            }
+        }
+        m_yieldedSeats.Clear();
     }
 
     // Arms a route chapter's start at a tick: its begin mark and opening reads on the tick before, which is also the tick
@@ -658,7 +691,10 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             // The state a client can hash is its own process's. A seat whose authority is another process has none to
             // read here, and the boot world's hash would describe a world the seat is not in: its state is checked
             // against the authority's instead, over what its disclosure tier delivers.
-            chapter.Hash = ((endpoint is { ClockOwnedHere: true }) ? Pin(tick: next, line: "world.state.hash") : null);
+            if (endpoint is { ClockOwnedHere: true }) {
+                chapter.Hash = Pin(tick: next, line: "world.state.hash");
+                chapter.Components = Pin(tick: next, line: "world.state.hash components");
+            }
             chapter.StateCheck = ((endpoint is { ClockOwnedHere: false }) ? DescribeStateCheck(begin: chapter.Endpoint, end: endpoint, workAtBegin: chapter.DeliveryAtBegin) : null);
             foreach (var reading in ChapterReads) {
                 chapter.CloseReads.Add(item: Pin(tick: next, line: reading, raw: true));
@@ -872,6 +908,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 chapter.Where = Pin(tick: end, line: where);
                 chapter.EndPlace = Pin(tick: end, line: place);
                 chapter.Hash = Pin(tick: end, line: "world.state.hash");
+                chapter.Components = Pin(tick: end, line: "world.state.hash components");
                 foreach (var read in ChapterReads) {
                     chapter.CloseReads.Add(item: Pin(tick: end, line: read, raw: true));
                 }
@@ -1103,6 +1140,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         m_running = false;
         m_deadline = 0L;
         script.Ticked -= OnTicked;
+        ReturnSeats();
 
         var dropped = ((reason is null) ? 0 : script.Clear());
         var recording = m_recording;

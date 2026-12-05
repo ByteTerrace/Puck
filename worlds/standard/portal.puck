@@ -77,7 +77,9 @@ let portalBlackRow = { color: "#15171B", roughness: 0.45, specular: 0.2 }
 let portalBoardRow = { color: "#F2EEE4", roughness: 0.6 }
 let portalInkRow = { color: "#3A3F47", roughness: 0.6 }
 
-// What a glass shows past the deepest level of windows inside windows when it leads into its own world.
+// What a glass shows when it has nothing to draw: past the deepest level of windows inside windows, and while its
+// destination refuses it a window session and its own world refuses it the mirror too (`world.screens` and the overlay
+// name why). The entries take it unless they name their own.
 let portalFallbackSelf = "#10141B"
 
 // How far a glass's attention reaches, in metres from it to the nearest player in the world that stands it: within the
@@ -126,7 +128,7 @@ function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, ti
 
 // A library entry: the destination `destination` names, opening the world document `document` (named from the root
 // document's directory) and setting a traveller down out of the face `arrival` there, with what a panel shows of it.
-// `fallback` is the colour its glass shows past the deepest window inside a window. A door starts its world; the
+// `fallback` is the colour its glass shows when it has nothing to draw (`portalFallbackSelf`). A door starts its world; the
 // world's standing reads of it (a followed row, a sky view, a seam) start it too only with `starts` (the destinations
 // row's own `starts`), and otherwise read it while something else runs it.
 function portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = portalFallbackSelf, starts = false) = {
@@ -274,7 +276,7 @@ template portalCreation(label, look, plaque = null, title = null) {
       x0: (0 - (outer + 1.15)),
       x1: (0 - (outer + 0.15)),
       y0: 1.0,
-      y1: 1.4,
+      y1: 1.46,
       z0: -0.025,
       z1: 0,
       slot: slots.board
@@ -289,8 +291,8 @@ template portalCreation(label, look, plaque = null, title = null) {
     }
     shape Box "plaque" {
       material: slots.board
-      position [portalPostX(look), 1.3, 0]
-      scale [0.5, 0.3, 0.015]
+      position [portalPostX(look), 1.34, 0]
+      scale [0.5, 0.34, 0.015]
     }
   }
   // The title board: on the frame's head, as wide as the frame and as deep as its outer ring, its face flush with that
@@ -340,16 +342,21 @@ function portalTitleRuns(look, title) = ((title == null) ? [] : [
 // Where a post plaque stands across the creation, right of the frame.
 function portalPostX(look) = (0 - ((portalOuter(look) + 0.35) + 0.5))
 // A plaque's lettering: its title over its note, embossed on the board in the plaque's ink, or none without a plaque.
+// The two runs meet at a seam: the title anchors on the bottom of its box, so a title that wraps grows upward, and the
+// note on the top of its box, so a long note grows downward; neither can reach the other whatever it wraps to. The
+// boards are tall enough for a title of two lines.
 function portalPlaqueRuns(look, plaque) = ((plaque == null) ? [] : ((look.plaque == "wall") ? [
-  portalRun(plaque.title, [(0 - (portalOuter(look) + 0.65)), 1.31, -0.025], 0.06, 0.004, look, 0.94),
-  (portalRun(plaque.note, [(0 - (portalOuter(look) + 0.65)), 1.22, -0.025], 0.028, 0.003, look, 0.94) with {
+  portalRun(plaque.title, [(0 - (portalOuter(look) + 0.65)), 1.295, -0.025], 0.06, 0.004, look, 0.94, "bottom"),
+  (portalRun(plaque.note, [(0 - (portalOuter(look) + 0.65)), 1.247, -0.025], 0.028, 0.003, look, 0.94, "top") with {
     lineSpacing: 1.15
   })
 ] : [
-  portalRun(plaque.title, [portalPostX(look), 1.47, -0.015], 0.07, 0.004, look, 0.88),
-  (portalRun(plaque.note, [portalPostX(look), 1.36, -0.015], 0.032, 0.003, look, 0.88) with { lineSpacing: 1.15 })
+  portalRun(plaque.title, [portalPostX(look), 1.453, -0.015], 0.07, 0.004, look, 0.88, "bottom"),
+  (portalRun(plaque.note, [portalPostX(look), 1.391, -0.015], 0.032, 0.003, look, 0.88, "top") with {
+    lineSpacing: 1.15
+  })
 ]))
-function portalRun(text, at, em, depth, look, width) = {
+function portalRun(text, at, em, depth, look, width, anchor) = {
   text: text
   position: at
   rotation [0, 1, 0, 0]
@@ -358,6 +365,7 @@ function portalRun(text, at, em, depth, look, width) = {
   mode: "emboss"
   material: portalSlots(look).ink
   align: "center"
+  anchor: anchor
   maxWidth: width
 }
 
@@ -421,7 +429,7 @@ function portalRoutes(portal) = ({ entries: map(portal.library, portalRouteEntry
   key: portal.id
 } : { state: $"portalRoute-{portal.id}" }))
 // One library entry as a route: where its door leads and the face a traveller steps out of there, and the colour its
-// window shows past the deepest window inside a window. The way back names no face: each traveller's own is its own.
+// window shows when it has nothing to draw. The way back names no face: each traveller's own is its own.
 function portalRouteEntry(entry) = (portalReturns(entry) ? { destination: entry.destination, fallback: entry.fallback } :
   { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback })
 // Where the way back in a portal's library sends a traveller with none: its `otherwise`, or null.

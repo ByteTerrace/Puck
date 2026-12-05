@@ -1820,12 +1820,17 @@ public sealed partial class CommandRegistry {
     /// <returns>The forms; empty when the name is unknown, names an authored command, or the command takes no
     /// argument.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
-    public IReadOnlyList<CommandUsage> Usage(string name) {
-        ArgumentNullException.ThrowIfNull(name);
+    public IReadOnlyList<CommandUsage> Usage(string name) => (FormsOf(name: name)?.Usages ?? []);
+    /// <summary>Gets the original wire forms for the catalog emitted by the console.</summary>
+    /// <param name="name">The command name or alias.</param>
+    /// <returns>The declared forms, or an empty list if the command declares none.</returns>
+    public IReadOnlyList<string> WireForms(string name) => (FormsOf(name: name)?.Forms ?? []);
 
+    private CommandForms? FormsOf(string name) {
+        ArgumentNullException.ThrowIfNull(name);
         return ((m_idByName.TryGetValue(key: name, value: out var id) && !m_definitionById[id].BindingOnly)
-            ? (m_definitionById[id].Forms?.Usages ?? [])
-            : []);
+            ? m_definitionById[id].Forms
+            : null);
     }
     /// <summary>Gets the declared facts for a command name or alias — the affordance-vocabulary lookup
     /// <see cref="BindingVocabularyCheck"/> consumers resolve a binding document's <c>Command</c> strings through.

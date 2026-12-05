@@ -59,9 +59,6 @@ public sealed partial class SdfMeshPathBake {
     // The resources a group's GPU field reads that its CPU field cannot see.
     private const SdfFieldResource BoundUnseen = (SdfFieldResource.GlyphAtlas | SdfFieldResource.SampledHandle | SdfFieldResource.SlotLanes);
 
-    // A group's CPU field, or none where it cannot be read, as CpuField built it.
-    internal sealed record CpuFieldHold(SdfFieldEvaluator? Evaluator);
-
     // A grid lattice's blocks and what each takes: NaN for a sampled block, else the value every sample of it takes.
     internal sealed class LatticeBlocks {
         public LatticeBlocks((int X, int Y, int Z) dims) {
@@ -165,11 +162,11 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    /// <summary>Returns whether a group's GPU field is one its CPU field reads, so the bake's interval and affine bounds
-    /// may stand in for its samples: the group's resource closure (<see cref="SdfMeshGeometryBuilder.Resources"/>, each
-    /// instruction asked with its shape and blend, the closure its geometry keys) holds nothing the CPU excerpt cannot see,
-    /// and no glyph is thickened. A group refused here samples every block, so its bounds never clear a block that holds
-    /// its kernel's surface.</summary>
+    /// <summary>Returns whether a group's GPU field is one its CPU projection reads, so the bake's interval and affine
+    /// bounds may stand in for its samples: the group's resource closure (<see cref="SdfMeshGeometryBuilder.Resources"/>,
+    /// each instruction asked with its shape and blend, the closure its geometry keys) holds nothing the CPU projection
+    /// cannot see, and no glyph is thickened. A group refused here samples every block, so its bounds never clear a block
+    /// that holds its kernel's surface.</summary>
     /// <param name="group">The group.</param>
     /// <returns>Whether the bounds may skip the group's samples.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
@@ -192,7 +189,8 @@ public sealed partial class SdfMeshPathBake {
         // A group one of whose lattices priced its walks out samples its later lattices whole: they cover its box no more
         // emptily than the one before (a coarse search narrows toward the surface, and the final lattice spans the box it
         // converged on), so their walks would skip no more a walk, and the trial would be spent again for nothing.
-        if ((lattice.Samples < BoundLeastSamples) || group.BoundsPricedOut || !Boundable(group: group) || (m_program is null)) {
+        var checksTile = !group.BoxSign.HasValue && group.ClosingBox.HasValue;
+        if ((!checksTile && ((lattice.Samples < BoundLeastSamples) || group.BoundsPricedOut)) || !Boundable(group: group) || (m_program is null)) {
             if (final is null) { group.Next = (next with { Bounded = true }); }
             return false;
         }
@@ -202,19 +200,20 @@ public sealed partial class SdfMeshPathBake {
         var request = next;
 
         group.Contouring = true;
-        Enqueue(group: group, urgent: true, work: () => Bound(field: field, final: final, group: group, request: request));
+        EnqueueStage(group: group, urgent: true, work: () => Bound(field: field, final: final, group: group, request: request));
         return true;
     }
 
-    // The group's CPU field for the bake's field version, built once and kept on the group for its later stages; null when
-    // the evaluator refuses it. Only a group Boundable admits reaches here, so the excerpt reads every input the kernel
-    // does. On the pool, holding the group.
-    private static SdfFieldEvaluator? CpuField(Group group, SdfProgram program, long field) {
-        if ((group.BoundField is { } held) && (group.BoundFieldVersion == field)) { return held.Evaluator; }
+    // Compiles the group's admitted-subtree projection (SdfMeshAudit.Field) into an evaluator once for the bake's
+    // current field version and holds it only across the group's active CPU stages (Bound and DecideMaterials),
+    // releasing it once DecideMaterials finishes or the group finishes or retires. Null when the evaluator refuses
+    // the projection. Only a group Boundable admits reaches here, so the projection reads every input the kernel does.
+    // On the pool, holding the group.
+    private static SdfFieldEvaluator? ProjectFieldEvaluator(Group group, SdfProgram program, long field) {
+        if (group.TryGetProjectedEvaluator(field: field, evaluator: out var existing)) { return existing; }
 
-        _ = SdfMeshAudit.TryEvaluator(field: out var evaluator, program: SdfMeshAudit.Field(group: group, program: program), refusal: out _);
-        group.BoundField = new(Evaluator: evaluator);
-        group.BoundFieldVersion = field;
+        _ = SdfMeshAudit.TryEvaluator(field: out var evaluator, projection: SdfMeshAudit.Field(group: group, program: program), refusal: out _);
+        group.SetProjectedEvaluator(evaluator: evaluator, field: field);
         return evaluator;
     }
 
@@ -250,10 +249,12 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
         SdfFieldEvaluator? evaluator = null;
 
-        if ((group.BoundField is { } held) && (group.BoundFieldVersion == field)) {
-            evaluator = held.Evaluator;
-        } else if (ClaimProgram(field: field) is { } program) {
-            try { evaluator = CpuField(field: field, group: group, program: program); } finally { program.Release(); }
+        if (!group.TryGetProjectedEvaluator(field: field, evaluator: out evaluator)) {
+            if (ClaimProgram(field: field) is { } program) {
+                try { evaluator = ProjectFieldEvaluator(field: field, group: group, program: program); } finally { program.Release(); }
+            } else {
+                group.ReleaseProjectedField();
+            }
         }
         var walks = 0L;
         var instructions = 0L;
@@ -261,23 +262,63 @@ public sealed partial class SdfMeshPathBake {
         var affineSettled = 0L;
         var pricedOut = false;
         var lattice = (final?.Lattice ?? request);
+        var tile = group.ClosingBox;
+        var firstBox = !group.BoxSign.HasValue && (tile.HasValue || (!group.Dynamic && !group.IsWorld && SdfMeshBakeReport.ReadsSurfaces));
+        var sign = SdfBakeBoxSign.Unknown;
+        var heightFunction = false;
+        if (firstBox && (evaluator is not null)) {
+            var (low, high) = (tile ?? (group.PlannedLow, group.PlannedHigh));
+            // A tier can sample as coarsely as the fewest cells allowed across the group. The stencil's farthest
+            // offset at that spacing also covers every finer region, including the CPU reader's minimum spacing.
+            var widestCell = VectorFunctions.MaxComponent(group.High - group.Low) / (SdfMeshTier.CoarsestSamples - 1);
+            var tapSpacing = SdfMeshCpuField.TapSpacing(SdfMeshBakeTaps.Spacing(new Vector3(widestCell)));
+            var tapReach = SdfMeshBakeTaps.Offsets[0].Length() * tapSpacing;
+            var numericPad = BoundsPad(lattice, lattice.Cell.Length());
+            var stepScale = (double)evaluator.StepScale;
+            var tapPad = (float)(tapReach / stepScale);
+
+            if ((stepScale > 0f) && float.IsFinite(tapPad)) {
+                var pad = numericPad + new Vector3(float.BitIncrement(tapPad));
+                // Keep the block walk's clearance from zero for the CPU and device readers' arithmetic rounding.
+                sign = BoxSign(evaluator, low - pad, high + pad, BoundBand(lattice));
+                if (tile.HasValue && (sign == SdfBakeBoxSign.MixedOrUndecided) && SdfMeshBakeReport.ReadsSurfaces &&
+                    evaluator.TryBoundsBeforeClosingBox(lower: SdfMeshAudit.Fixed(low - pad), upper: SdfMeshAudit.Fixed(high + pad), distance: out var uncapped) &&
+                    (SignOf(uncapped, numericPad.Length()) == SdfBakeBoxSign.Solid)) {
+                    sign = SdfBakeBoxSign.SolidWithCaps;
+                }
+            }
+            if (tile.HasValue && (sign == SdfBakeBoxSign.MixedOrUndecided) && SdfMeshBakeReport.ReadsSurfaces) {
+                var slope = evaluator.ChartSlopeBounds(low - numericPad, high + numericPad, group.ChartSphereCenter, beforeClosingBox: true);
+                // A strict sign makes each chart column monotone through the box. An occupied column crosses once.
+                heightFunction = !slope.Contains(FixedQ4816.Zero);
+            }
+        }
+        // A boxed instance's closing intersection is positive outside the box. A positive enclosure of the entire
+        // padded box therefore rules out every triangle, including those a different tier could put on its caps.
+        // This is the only terminal certificate. The consumers read the finished group instead of checking the field.
+        var refusedTile = tile.HasValue && (sign == SdfBakeBoxSign.Empty);
         // What one sample of the lattice costs the GPU in the work units a take prices it in (TakeLimit.PerSample); zero
         // for a bake that samples on the CPU, whose bounds are never priced.
-        var sampleWork = (SamplesOnGpu ? (((long)SampleSetupWork + group.FieldInstructions) * lattice.GpuTapsPerSample) : 0L);
-        var blocks = ((evaluator is null) ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, helpersIdle: WorkersIdle, instructions: out instructions, lattice: lattice, pricedOut: out pricedOut, sampleWork: sampleWork, trial: group.AffineTrial, walks: out walks));
-        var empty = (blocks is { Sampled: 0 });
+        var sampleWork = (SamplesOnGpu ? (((long)Math.Ceiling(Volatile.Read(location: ref m_setupWork)) + group.FieldInstructions) * lattice.GpuTapsPerSample) : 0L);
+        var blocks = ((evaluator is null) || refusedTile ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, helpersIdle: BakeWorkers.HelpersIdle, instructions: out instructions, lattice: lattice, pricedOut: out pricedOut, sampleWork: sampleWork, trial: group.AffineTrial, walks: out walks));
+        var empty = refusedTile || (blocks is { Sampled: 0 });
 
         Account(detail: new(Count: ((int)Math.Min(val1: walks, val2: int.MaxValue)), Dims: lattice.Dims, Factor: null, Measured: null), group: group, since: started, stage: BakeStage.Bound);
         // Only the group's one running job reads or writes its trial.
         group.AffineTrial = ((group.AffineTrial.Walks + affineWalks), (group.AffineTrial.Settled + affineSettled));
 
-        if (empty) { StoreEmpty(group); }
+        if (empty && (Volatile.Read(location: ref m_field) == field)) { StoreEmpty(group); }
 
         FinalLattice? emptied = null;
 
         using (EnterGate(site: BakeGate.Slab)) {
             group.Contouring = false;
             if (!GroupList.Holds(group: group) || !ReferenceEquals(objA: group.Final, objB: final)) { return; }
+            var current = (Volatile.Read(location: ref m_field) == field);
+            if (firstBox && current) {
+                group.BoxSign = sign;
+                m_accounts.SurfaceBox(sign, heightFunction);
+            }
             m_accounts.BoundWalks += walks;
             m_accounts.BoundInstructions += instructions;
             m_accounts.BoundAffineWalks += affineWalks;
@@ -287,11 +328,11 @@ public sealed partial class SdfMeshPathBake {
                 group.BoundsPricedOut = true;
             }
             // A field adopted since the bounds' program was read may have moved the surface: the lattice samples whole.
-            var bounded = ((blocks is not null) && (Volatile.Read(location: ref m_field) == field));
+            var bounded = ((refusedTile || (blocks is not null)) && current);
 
             if (bounded) {
                 m_accounts.BoundLattices++;
-                m_accounts.BoundSkipped += blocks!.Skipped;
+                m_accounts.BoundSkipped += (blocks?.Skipped ?? lattice.Samples);
             } else {
                 m_accounts.BoundRefused++;
             }
@@ -303,6 +344,7 @@ public sealed partial class SdfMeshPathBake {
                     group.Next = SlabOf(group: group);
                 }
             } else if (bounded && empty) {
+                group.ReleaseProjectedField();
                 group.FoundNoSurface(how: $" after {group.Refinements} refinements, by its bounds");
                 group.Next = null;
                 group.Done = true;
@@ -310,9 +352,27 @@ public sealed partial class SdfMeshPathBake {
             } else {
                 group.Next = (bounded ? blocks!.Request(end: blocks.Count.Z, first: 0, lattice: in request) : request) with { Bounded = true };
             }
+            if (refusedTile && current) { group.Outcome = "padded closing box is empty"; }
         }
         emptied?.Dispose();
     }
+
+    private static SdfBakeBoxSign BoxSign(SdfFieldEvaluator evaluator, Vector3 low, Vector3 high, float margin = 0f) =>
+        evaluator.TryDistanceBounds(lower: SdfMeshAudit.Fixed(point: low), upper: SdfMeshAudit.Fixed(point: high), distance: out var bounds)
+            ? SignOf(bounds, margin)
+            : SdfBakeBoxSign.Unknown;
+
+    private static SdfBakeBoxSign SignOf(FixedInterval bounds, float margin) {
+        if (bounds.IsUnbounded) { return SdfBakeBoxSign.Unknown; }
+        if ((double)bounds.Lower > margin) { return SdfBakeBoxSign.Empty; }
+        return (double)bounds.Upper < -margin ? SdfBakeBoxSign.Solid : SdfBakeBoxSign.MixedOrUndecided;
+    }
+
+    // Past the float arithmetic of the kernel's positions and the fixed-point conversion of the interval endpoints.
+    private static Vector3 BoundsPad(in SdfMeshBakeRequest lattice, float cellReach) => new(
+        value: ((1.0e-5f * (lattice.Origin.Length() + (cellReach * Math.Max(lattice.Dims.X, Math.Max(lattice.Dims.Y, lattice.Dims.Z))))) + (2f / 65536f)));
+
+    private static float BoundBand(in SdfMeshBakeRequest lattice) => (BoundBandDiagonals * lattice.Cell.Length());
 
     // The lattice's blocks, each sampled or skipped with its fill. A box asks the interval reading first, and the affine
     // reading (SdfBoundsReading.Affine) only where the interval leaves it unsettled and is wider than the box's diagonal:
@@ -340,9 +400,9 @@ public sealed partial class SdfMeshPathBake {
     private static LatticeBlocks Classify(SdfFieldEvaluator evaluator, in SdfMeshBakeRequest lattice, (long Walks, long Settled) trial, long sampleWork, Func<bool>? helpersIdle, out long walks, out long instructions, out long affineWalks, out long affineSettled, out bool pricedOut) {
         var blocks = new LatticeBlocks(dims: lattice.Dims);
         var (origin, cell) = (lattice.Origin, lattice.Cell);
-        var band = (BoundBandDiagonals * cell.Length());
+        var band = BoundBand(lattice);
         // Past every float position the kernel computes for a sample in the box (origin + index · cell, two roundings).
-        var pad = new Vector3(value: ((1.0e-5f * (origin.Length() + (cell.Length() * Math.Max(val1: lattice.Dims.X, val2: Math.Max(val1: lattice.Dims.Y, val2: lattice.Dims.Z))))) + (2f / 65536f)));
+        var pad = BoundsPad(lattice, cell.Length());
         var size = new Vector3(x: blocks.Size.X, y: blocks.Size.Y, z: blocks.Size.Z);
         var count = 0L;
         var affineCount = 0L;
@@ -553,6 +613,7 @@ public sealed partial class SdfMeshPathBake {
     private FinalLattice? EndEmptyFinal(Group group) {
         var emptied = group.Final;
 
+        group.ReleaseProjectedField();
         group.Outcome = "no crossed cell in the final lattice";
         group.Final = null;
         group.Next = null;

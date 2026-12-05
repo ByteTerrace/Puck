@@ -16,7 +16,7 @@ namespace Puck.World;
 /// <c>world.assign looks ...</c>. A SEPARATE module from the mutation surface so neither class crosses its
 /// analyzer ceilings.
 /// </summary>
-public sealed class WorldLookCommandModule(IWorldConsoleAuthority authority) : ICommandModule {
+public sealed class WorldLookCommandModule(IWorldConsoleAuthority authority, WorldDeferredVerbEchoes echoes) : ICommandModule {
     private static readonly CommandForms WorldPopulationSpawnForms = CommandForms.Of(verb: "world.population.spawn", "disc <radius> <sampleCount>", "points <halfExtent> <id> [<id>…]");
     // The world.looks census: one row per look, mirroring world.population's per-kit echo. dyn= names the root
     // dynamics row when the look authors one; partDyn= is the authored part-follower count.
@@ -151,10 +151,14 @@ public sealed class WorldLookCommandModule(IWorldConsoleAuthority authority) : I
                     return error;
                 }
 
-                return link.Submit(mutation: new WorldMutation.SetPopulationDistribution(
-                    Principal: context.Principal,
-                    Distribution: distribution
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.SetPopulationDistribution(
+                        Principal: context.Principal,
+                        Distribution: distribution
+                    ),
+                    verb: "world.population.spawn"
+                );
             },
             routing: CommandRouting.Simulation
         );

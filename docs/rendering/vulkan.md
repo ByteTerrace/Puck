@@ -270,6 +270,10 @@ result.ThrowIfFailed(operation: "vkCreateInstance");  // throws VulkanException 
 swapchain status codes (`SuboptimalKhr`, `ErrorOutOfDateKhr`) and not-ready codes are **not**
 treated as hard failures by the frame presenter—see below.
 
+A blocking fence wait (`VulkanFenceWait.Wait`) never reports a loss because time passed: it waits
+in slices until the fence signals or the driver answers `VK_ERROR_DEVICE_LOST`, so a slow device is
+waited for ([device loss](../reference/hosting.md#render-lifecycle-and-publication)).
+
 ---
 
 ## Quick start—bootstrap order
@@ -424,7 +428,7 @@ Two design points worth knowing:
 
 For the simpler "record, then read the results back" case (offscreen rendering, headless
 work), `VulkanQueueSubmitter.SubmitAndWait` batches command buffers into a single submit plus
-one `vkQueueWaitIdle`. Reading an image back to the CPU is backend-neutral: `GpuSurfaceReadback`
+one fence waited through `VulkanFenceWait`. Reading an image back to the CPU is backend-neutral: `GpuSurfaceReadback`
 copies it into a readback buffer through `GpuReadbackCopy.RecordImage`, which records a
 barrier to the host (`GpuStage.Host`, `GpuAccess.HostRead`) behind the copy, since a
 completed submission alone makes no device write visible to the host;

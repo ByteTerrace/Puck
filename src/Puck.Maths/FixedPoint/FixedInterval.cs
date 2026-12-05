@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 
 namespace Puck.Maths;
 
@@ -24,7 +25,14 @@ namespace Puck.Maths;
 /// extremes of its operands over the interval, which can only move inward, and a bounded operand inside an unbounded
 /// one only moves a result down from <see cref="Entire"/>.</para>
 /// </remarks>
-public readonly record struct FixedInterval {
+public readonly record struct FixedInterval :
+    IAdditionOperators<FixedInterval, FixedInterval, FixedInterval>,
+    ISubtractionOperators<FixedInterval, FixedInterval, FixedInterval>,
+    IMultiplyOperators<FixedInterval, FixedInterval, FixedInterval>,
+    IDivisionOperators<FixedInterval, FixedInterval, FixedInterval>,
+    IUnaryNegationOperators<FixedInterval, FixedInterval>,
+    IAdditiveIdentity<FixedInterval, FixedInterval>,
+    IMultiplicativeIdentity<FixedInterval, FixedInterval> {
     private const int FractionBitCount = FixedQ4816.FractionBitCount;
     private const long RawOne = (1L << FractionBitCount);
     // round(π·2¹⁶) is 205887, an angle just below π; the enclosing raw of the half turn is one above it.
@@ -58,6 +66,10 @@ public readonly record struct FixedInterval {
     /// <summary>Gets the unbounded interval, every real value: the answer to any operation whose exact hull leaves the
     /// carrier, and to any operation given it.</summary>
     public static FixedInterval Entire { get; } = new(unbounded: true);
+    /// <summary>Gets the point interval at zero.</summary>
+    public static FixedInterval AdditiveIdentity => default;
+    /// <summary>Gets the point interval at one.</summary>
+    public static FixedInterval MultiplicativeIdentity => FromPoint(value: FixedQ4816.One);
     /// <summary>Gets the lower endpoint; <see cref="FixedQ4816.MinValue"/> when <see cref="IsUnbounded"/>, where it
     /// bounds nothing.</summary>
     public FixedQ4816 Lower { get; }
@@ -137,6 +149,8 @@ public readonly record struct FixedInterval {
             lower: FixedQ4816.Min(x: first.Lower, y: second.Lower),
             upper: FixedQ4816.Max(x: first.Upper, y: second.Upper)
         ));
+    /// <summary>Returns the smallest interval symmetric about zero that encloses this interval.</summary>
+    public FixedInterval SymmetricHull() => Union(this, -this);
     /// <summary>Returns whether the interval holds <paramref name="value"/>.</summary>
     /// <param name="value">The value tested.</param>
     /// <returns><see langword="true"/> when <c>Lower ≤ value ≤ Upper</c>, and always for <see cref="Entire"/>.</returns>

@@ -28,7 +28,7 @@ Harness settings a tool reads from the project are versioned: `.claude/settings.
 
 `~/.gemini/antigravity-cli/settings.json` gives Antigravity the same rights as the lead's lanes: every command, with the git-safety hook still refusing lane pushes and shared-state Git, and the `puck` MCP tools, which Antigravity names `puck_operator` (the workspace plugin `puck` registers the server `operator`). `<checkout>` is the checkout's absolute path, with forward slashes in `write_file` and as a Windows path in `trustedWorkspaces`.
 
-Lanes build outside the terminal sandbox, which cannot write a worktree's `obj/` or read `NuGet.Config` under `AppData`. On Windows auto mode keeps the sandbox on whatever `enableTerminalSandbox` says, and only `command(*)` lets a matched command run outside it without a prompt ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the allow list carries it and every launch still passes `--settings '{"enableTerminalSandbox":false}'`. Use an operation timeout of 600 seconds; `-1` fails validation.
+Lanes build outside the terminal sandbox, which cannot write a worktree's `obj/` or read `NuGet.Config` under `AppData`. On Windows auto mode keeps the sandbox on whatever `enableTerminalSandbox` says, and only `command(*)` lets a matched command run outside it without a prompt ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the allow list carries it. A launch passes no `enableTerminalSandbox` setting: it changes nothing on Windows, and the auto-mode classifier refuses a launch that turns the sandbox off. Use an operation timeout of 600 seconds; `-1` fails validation.
 
 ```json
 {
@@ -106,11 +106,15 @@ Every directory a run makes under the temporary directory follows `RunDirectory`
 
 A law takes its directory from `TemporaryDirectory` (`tests/Shared`), never `Path.GetTempPath()` or its relatives: a passing law deletes it, a failing one keeps it, and a deletion failure fails the law, which catches a handle the code under test left open.
 
+On Linux the temporary directory is often tmpfs, whose files are held in memory and counted against the machine's available memory. A mesh store (`--cache-dir`), a bake's logs or any large run output never goes there: the bake's memory budget is read from the available memory ([bake memory](../plans/bake-memory.md)), so every byte written to tmpfs comes out of the room the bake and play share.
+
 On Windows a long worktree path runs close to `MAX_PATH` (CS2012 names a file a build could not write), so a verb that builds into a directory of its own keeps it short and inside the checkout, as `puck schema --bootstrap` uses `obj/sb`.
 
 ## Build output and hard links
 
-`Directory.Build.props` makes every copied build output a hard link: package files to the NuGet cache, project references to the referenced project's `bin`, and content items to their source files. Writing such a file in place therefore writes the NuGet cache, other projects' outputs or the repository's sources. Never open a file under `bin`, a publish directory or a shipped content item for writing: write the new bytes with `AtomicFile`, or delete the file first. A build that must outlive later edits passes `--output` and links no content.
+`Directory.Build.props` enables hard links for copy-local assemblies and content. A package file links to the NuGet cache, a project reference links to the referenced project's `bin`, and a content item links to its source. Writing through any of these names changes the same file. Replace an output with `AtomicFile`, or delete it before writing a new file. A build that must outlive later edits passes `--output` and links no content.
+
+Builds of one checkout share each project's `bin` and `obj`. When a Puck tool may be building that checkout, queue a hand build with `puck lease build --holder <name> --wait 7200 -- dotnet build <project> -c Release -nodeReuse:false`. Use separate worktrees to build independently. Puck stages changed reference assemblies beside `obj/.../ref` and publishes them by rename so every successful open sees a complete assembly. Direct builds of one checkout can still collide on open files, compiler intermediates and restore outputs.
 
 ## C# file apps
 
@@ -259,7 +263,7 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
 
 **Shells and sandboxes**
 
-- In Git Bash on Windows, `python` can resolve to the Microsoft Store alias, which waits on stdin until it times out. `kill` and `pkill` don't reach native Windows processes; use `Stop-Process -Id <pid>`. Never search from `/`, which walks every drive.
+- In Git Bash on Windows, `python` can resolve to the Microsoft Store alias, which waits on stdin until it times out. `kill` and `pkill` don't reach native Windows processes, and the permission checks refuse a process kill from a shell ([what passes](../../.claude/skills/delegate/SKILL.md#commands-that-pass-the-permission-checks)). Never search from `/`, which walks every drive.
 - PowerShell can hold a native process's redirected output until it exits; `Puck.World` flushes stderr per line, so late lines come from the harness.
 - The Codex Windows sandbox reads profile folders through an inherited `CodexSandboxUsers` grant. A folder with inheritance disabled (`%LOCALAPPDATA%/Microsoft SDKs`, `%APPDATA%/NuGet`) fails MSBuild with MSB4184 or NuGet with "unauthorized access"; re-enable inheritance or grant read and execute. A folder a sandboxed run created can end up owned by a `CodexSandbox*` account, failing every job with `helper_unknown_error`: recreate it as the user.
 - A sandbox can refuse the .NET SDK's telemetry registry read (`DeviceIdGetter.GetCachedDeviceId`, `SecurityException`); that is an environment block, not a compile failure.
@@ -267,6 +271,8 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
 - A sandboxed build reporting CS0016 for an output in its own worktree needs `-p:UseSharedCompilation=false`.
 
 **GPUs and displays**
+
+- The NVIDIA driver maps its whole DirectX shader cache file (`%LOCALAPPDATA%/NVIDIA/DXCache/*.nvph`) into a D3D12 process, and on a cold bake its pages become resident. On the RTX 4070 machine an 8 GB cache file held 7.98 GB of a debug-world bake's 15 GB working set, took available memory below 4 GB, and got the bake stopped for low memory. `host.memory` names it under `walk-mapped-largest` and the `host.mapped` row. The file's size follows the driver's "Shader Cache Size" setting (NVIDIA Control Panel, Manage 3D settings), so a machine that bakes and measures keeps it small enough to leave the bake its memory.
 
 - DXC's SPIR-V backend compiles `RWByteAddressBuffer`'s 64-bit atomics to 32-bit atomics on the low word without a diagnostic. A 64-bit atomic both backends must agree on uses a `RWStructuredBuffer<uint64_t>` element; check the disassembly (`-Fc`) for `OpAtomic* %ulong`.
 - A frame-time reading needs the compositor composing. With the monitor off after the display timeout, presents retire on a slow fallback: a few frames a second, `host.frames` showing `wait` or `begin` near 100 ms, and the GPU at idle clocks (`nvidia-smi --query-gpu=display_active,pstate,clocks.gr --format=csv` reading `Disabled` and P8). The World's display-required request does not always wake a display that is already off. Check before any timing, and compare builds only in the same display state ([host pacing](../reference/hosting.md#host-pacing)).

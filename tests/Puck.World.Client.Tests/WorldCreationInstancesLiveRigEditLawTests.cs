@@ -64,13 +64,11 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
         Pivot: Vector3.UnitY
     );
 
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
+    [InlineData(false)]
+    [InlineData(true)]
     [Theory]
-    public void ARigEditMovesTheShapeOnTheFramesAfterItsDelivery(bool reparent, bool background) {
-        var scene = new Scene(creation: Creation(arm: Arm()), background: background);
+    public void ARigEditMovesTheShapeOnTheFramesAfterItsDelivery(bool reparent) {
+        var scene = new Scene(creation: Creation(arm: Arm()));
         var torso = scene.Travel(slot: (ArmSlot - 1));
         var still = scene.Travel(slot: ArmSlot);
 
@@ -95,12 +93,12 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
     public void AShapePositionFollowsTheSwingTheFrameDrew() {
         const string Seat = "seat";
 
-        var scene = new Scene(creation: Creation(arm: Arm(parent: "torso")), background: false, placementId: Seat);
+        var scene = new Scene(creation: Creation(arm: Arm(parent: "torso")), placementId: Seat);
         var rest = Arm().Position.Value;
         var travel = 0f;
 
         for (var frame = 0; (frame < 120); frame++) {
-            _ = scene.Frame();
+            _ = scene.Frame(offline: true);
 
             foreach (var (shapeId, slot) in (((int, int)[])[(0, (ArmSlot - 1)), (1, ArmSlot)])) {
                 Assert.True(condition: WorldAnchorPoses.TryPlacement(placementId: Seat, shapeId: shapeId, source: scene.Client, stamps: scene.Pool, pose: out var readPose));
@@ -135,7 +133,7 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
 
         private ulong m_tick;
 
-        public Scene(WorldPrototype creation, bool background, string? placementId = null) {
+        public Scene(WorldPrototype creation, string? placementId = null) {
             m_placementId = placementId;
 
             var definition = CreationDomainParentLawTests.Definition(creation: creation);
@@ -181,7 +179,7 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
             m_frames = new SdfCompositionFrameSource(
                 dresser: m_dresser,
                 emitters: [m_emitter]
-            ) { BuildsInBackground = background };
+            );
         }
 
         public WorldCreationInstances Pool { get; } = new();
@@ -214,7 +212,7 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
         // The position the last frame drew the slot at.
         public Vector3 Drawn(int slot) => Pool.BodyShapePose(0, slot).Position;
         // Takes one frame, returning whether the composition filmed it.
-        public bool Frame() {
+        public bool Frame(bool offline = false) {
             m_client.DeliverSnapshot(snapshot: new WorldSnapshot(
                 Authority: "a",
                 Entries: ((EntitySnapshot[])[new EntitySnapshot(
@@ -236,12 +234,10 @@ public sealed class WorldCreationInstancesLiveRigEditLawTests {
             m_client.UpdateRenderPoses(alpha: 1f);
             m_emitter.Tick(deltaSeconds: FrameSeconds);
             Pool.Tick(deltaSeconds: FrameSeconds);
-            return (m_frames.CaptureFrame(
-                deltaSeconds: FrameSeconds,
-                height: 64,
-                interpolationAlpha: 0f,
-                width: 64
-            ) is not null);
+            var frame = offline
+                ? m_frames.CaptureOfflineFrame(width: 64, height: 64, deltaSeconds: FrameSeconds, interpolationAlpha: 0f)
+                : m_frames.CaptureFrame(width: 64, height: 64, deltaSeconds: FrameSeconds, interpolationAlpha: 0f);
+            return frame is not null;
         }
     }
     // Keeps the transforms each frame hands it.

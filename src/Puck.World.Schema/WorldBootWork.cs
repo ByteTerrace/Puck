@@ -21,6 +21,7 @@ namespace Puck.World;
 /// its counts.
 /// </para>
 /// </summary>
+[Puck.Abstractions.CodeIdentityBoundary]
 public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <summary>The name a counters report heads this source's section with.</summary>
     public const string SourceName = "world.boot";
@@ -269,6 +270,17 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <summary>Gets the kind counting the population rebuilds an install ran because a part the population was built
     /// from changed, or it received a new solid field.</summary>
     public static WorkKind PopulationRebuilds { get; } = Registry.Declare(name: "world.boot.population-rebuilds", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind summing the wall time installs spent fitting the render envelope.</summary>
+    public static WorkKind EnvelopeMicroseconds { get; } = Registry.Declare(name: "world.boot.envelope-microseconds", unit: "microseconds", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind summing the wall time installs spent building the solid field contact reads.</summary>
+    public static WorkKind SolidMicroseconds { get; } = Registry.Declare(name: "world.boot.solid-microseconds", unit: "microseconds", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind summing the wall time installs spent preparing the addon host.</summary>
+    public static WorkKind AddonMicroseconds { get; } = Registry.Declare(name: "world.boot.addon-microseconds", unit: "microseconds", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind summing the wall time installs spent preparing the machine host.</summary>
+    public static WorkKind MachineMicroseconds { get; } = Registry.Declare(name: "world.boot.machine-microseconds", unit: "microseconds", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind summing the wall time installs spent swapping the definition in and rebuilding the rules,
+    /// the population and the other runtime products it rebuilds.</summary>
+    public static WorkKind InstallMicroseconds { get; } = Registry.Declare(name: "world.boot.install-microseconds", unit: "microseconds", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the state-bound document values a rewrite replaced with a resolved, bound or
     /// flattened copy (<see cref="WorldStateDocumentValues"/>), each on a copied path; a value a server already bound
     /// is kept and counts nothing.</summary>

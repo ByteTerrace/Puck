@@ -62,7 +62,9 @@ public sealed partial class SdfMeshPathBake {
                         // a fine cell's projected width. Require that width to be strictly smaller than the gap.
                         var split = checked((int)MathF.Floor(coarse / width) + 1);
 
-                        regions.Add(new SdfLatticeRegion(center - reach, center + reach, split) { Gap = (center, half, rotation) });
+                        var normal = Vector3.Zero;
+                        normal[axis] = 1f;
+                        regions.Add(new SdfLatticeRegion(center - reach, center + reach, split) { Gap = (center, half, rotation, Vector3.Transform(normal, rotation)) });
                     }
                 }
             }

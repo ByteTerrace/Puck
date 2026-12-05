@@ -629,12 +629,46 @@ public readonly record struct SdfMeshDraw {
     /// <param name="other">The draw to compare.</param>
     /// <returns>Whether staging either draw gives the same content.</returns>
     public bool SameStagedContent(in SdfMeshDraw other) => Same(other: in other, groupMesh: false);
-    /// <summary>Returns whether two draws place the same caster: the same staged content, except that a mesh may differ
-    /// where both draws name one bake group's mesh at two tiers (the same non-null <see cref="Trace"/>, the group's floor).
-    /// A held map whose texel is far coarser than a tier's step (the distant shadow map) stands across such a swap.</summary>
+    /// <summary>Returns whether two draws place the same caster in a held drawing of the static scene (the distant shadow
+    /// map): the same mesh, except that it may differ where both draws name one bake group's mesh at two tiers (the same
+    /// non-null <see cref="Trace"/>, the group's floor), since that map's texel is far coarser than a tier's step; the same
+    /// glass and shadow flags, audience, displacement and band; and the same world placement, carry and clip. An opaque
+    /// caster's depth reads its record's placement, mesh and clip alone (<c>sdf-mesh-shadow.vert</c>), so its material is
+    /// left out, and so is what only addresses a draw that is not placed by its slot (<see cref="PlacedBySlot"/>): its frame
+    /// slot, its object and edge keys and its identities. Such a draw keeps its world placement in its matrix, which is the
+    /// pose its frame slot's row holds when it rides one (a rigid copy's root row holds the copy's transform, whose matrix
+    /// the draw carries). A copy that only moved in its roster or took another palette offset is the same caster; one
+    /// whose pose moved is not. A draw placed by its slot compares as <see cref="SameStagedContent"/> does, but for the
+    /// tier.</summary>
     /// <param name="other">The draw to compare.</param>
     /// <returns>Whether either draw places the same caster.</returns>
-    public bool SameCaster(in SdfMeshDraw other) => Same(other: in other, groupMesh: true);
+    public bool SameCaster(in SdfMeshDraw other) {
+        if (PlacedBySlot || other.PlacedBySlot) { return Same(other: in other, groupMesh: true); }
+        if (
+            (!ReferenceEquals(objA: Mesh, objB: other.Mesh) && !((Trace is { } trace) && ReferenceEquals(objA: trace, objB: other.Trace))) ||
+            (Glass != other.Glass) ||
+            (CastsNoShadow != other.CastsNoShadow) ||
+            (IsDynamic != other.IsDynamic) ||
+            (Audience != other.Audience) ||
+            (Displacement != other.Displacement) ||
+            (Band != other.Band) ||
+            (BitConverter.SingleToInt32Bits(value: CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale))
+        ) {
+            return false;
+        }
+
+        var (leftMatrix, rightMatrix) = (Matrix, other.Matrix);
+        var (leftRotation, rightRotation) = (CarryRotation, other.CarryRotation);
+        var (leftShift, rightShift) = (CarryTranslation, other.CarryTranslation);
+        var (leftClip, rightClip) = (ClipPlane, other.ClipPlane);
+
+        return (
+            Bitwise.Equal(left: in leftMatrix, right: in rightMatrix) &&
+            Bitwise.Equal(left: in leftRotation, right: in rightRotation) &&
+            Bitwise.Equal(left: in leftShift, right: in rightShift) &&
+            Bitwise.Equal(left: in leftClip, right: in rightClip)
+        );
+    }
     /// <summary>Returns whether a draw's surface can stand elsewhere than another draw's inside the same box: it draws
     /// another mesh (one bake group's tier swap included, whose two meshes share a box to within a cell however their
     /// surfaces differ) or is cut by another clip plane. Only where neither changed does the displacement of a draw's box

@@ -44,15 +44,37 @@ public static class WorldAdmission {
     /// for a bounded focused run, <see cref="HostStartKind.OfflineBake"/> for an offline bake or audit.</param>
     /// <param name="waitSeconds">The seconds the verb waits for the lease and headroom (its <see cref="HeavyLease.WaitOption"/>);
     /// zero refuses at once.</param>
+    /// <param name="document">The world a whole-world offline bake reads, whose runs are measured apart from every other
+    /// document's and from a selection's (<see cref="HostStartProfile.Class"/>); <see langword="null"/> for a selection.</param>
     /// <param name="cancellationToken">Stops the wait.</param>
-    /// <returns>The hold, which the verb disposes when its work ends.</returns>
+    /// <returns>The hold, which the verb disposes when its work ends. Disposing it records what this process reached as an
+    /// observation of the hold's profile (<see cref="Host.HostStartTracker.Finish(HostStartProfile, ValueTuple{int, long}, Host.HostPeaks)"/>),
+    /// which no other process's tracker can, since it reads every hold but its own.</returns>
     /// <exception cref="HostAdmissionRefusedException">The machine had no headroom within the wait, or the work can never fit
     /// on it.</exception>
     /// <exception cref="TimeoutException">The lease stayed held exclusively or queued past the wait.</exception>
-    public static IDisposable HoldHeavy(string verb, HostStartKind kind, int waitSeconds, CancellationToken cancellationToken = default) {
+    public static IDisposable HoldHeavy(string verb, HostStartKind kind, int waitSeconds, string? document = null, CancellationToken cancellationToken = default) {
         if ((Installed is not { } admit) || (Puck.RepositoryPaths.FindRoot() is not { } checkout) || !CliGit.TryResolveMainCheckout(mainCheckout: out _, repository: checkout)) { return HeavyLease.Unheld; }
 
-        return HeavyLease.Hold(admit: admit, cancellationToken: cancellationToken, clock: TimeProvider.System, kind: kind, repositoryRoot: checkout, verb: verb, wait: TimeSpan.FromSeconds(seconds: waitSeconds));
+        var profile = new HostStartProfile(Kind: kind, Document: HostStartProfile.DocumentOfWorld(world: document));
+        var hold = HeavyLease.Hold(admit: admit, cancellationToken: cancellationToken, clock: TimeProvider.System, profile: profile, repositoryRoot: checkout, verb: verb, wait: TimeSpan.FromSeconds(seconds: waitSeconds));
+
+        return (ReferenceEquals(objA: hold, objB: HeavyLease.Unheld) ? hold : new FinishedHold(hold: hold, profile: profile));
+    }
+    // A heavy hold that records this process's peaks as an observation of its profile when it ends.
+    private sealed class FinishedHold(IDisposable hold, HostStartProfile profile) : IDisposable {
+        private int m_disposed;
+
+        public void Dispose() {
+            if (Interlocked.Exchange(location1: ref m_disposed, value: 1) != 0) { return; }
+            try {
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
+
+                Host.HostStartTracker.Session.Finish(peaks: Host.HostProbe.PeaksOf(process: process), process: (process.Id, Puck.Hosting.ProcessInspection.StartTicks(process: process)), profile: profile);
+            } finally {
+                hold.Dispose();
+            }
+        }
     }
 
     /// <summary>Waits until the host can take a start, at most <paramref name="bound"/>, printing what holds it back on

@@ -177,6 +177,7 @@ public sealed partial class WorldDocument {
     internal static GrantSubject? RowScopedMutateSubjectOf(WorldMutation mutation) => mutation switch {
         WorldMutation.UpsertCreation m => GrantSubject.Creation(id: m.Creation.Id.Value),
         WorldMutation.RemoveCreation m => GrantSubject.Creation(id: m.Id),
+        WorldMutation.Stroke m => GrantSubject.Creation(id: m.Creation),
         WorldMutation.UpsertPlacement m => GrantSubject.Placement(id: m.Placement.Id),
         WorldMutation.RemovePlacement m => GrantSubject.Placement(id: m.Id),
         _ => null,
@@ -650,6 +651,64 @@ public sealed partial class WorldDocument {
                     mutation: m,
                     reason: out reason
                 );
+            case WorldMutation.Attach m:
+                // An attachment adds a module and never replaces a row: a taken id is refused, so two seats choosing
+                // one id cannot overwrite each other's module, and the pose is the mount's whatever the row carried.
+                if (WorldDefinitionRows.FindPlacement(id: m.Placement.Id, placements: current.Placements) is not null) {
+                    candidate = current;
+                    reason = $"placement '{m.Placement.Id}' already exists; an attachment adds a new module";
+
+                    return false;
+                }
+                if ((m.Placement.Mount is null) || (m.Placement.Parent is null)) {
+                    candidate = current;
+                    reason = $"placement '{m.Placement.Id}' names no parent and mount to attach by";
+
+                    return false;
+                }
+                return TryComposeUpsertPlacement(
+                    candidate: out candidate,
+                    current: current,
+                    mutation: new WorldMutation.UpsertPlacement(Placement: m.Placement, Principal: m.Principal),
+                    reason: out reason
+                );
+            case WorldMutation.Stroke m: {
+                    if (WorldDefinitionRows.FindCreation(creations: current.Creations, id: m.Creation) is not { } creation) {
+                        candidate = current;
+                        reason = $"no creation with id '{m.Creation}'";
+
+                        return false;
+                    }
+                    if (
+                        !WorldDig.TryStroke(creation: creation, document: out var stroked, reason: out reason, stroke: m.Edit) ||
+                        !TryCanonicalizeDocument(
+                            document: stroked,
+                            id: creation.Id.Value,
+                            hash: null,
+                            kind: "creation",
+                            canonicalize: static (document, source) => Puck.World.Authoring.CreationCanonicalizer.Canonicalize(
+                                document: document,
+                                source: source
+                            ),
+                            canonicalDocument: out var canonicalStroked,
+                            reason: out reason
+                        )
+                    ) {
+                        candidate = current;
+
+                        return false;
+                    }
+
+                    candidate = (current with {
+                        CreationsRaw = Upsert(
+                            list: current.Creations,
+                            item: (creation with { Document = canonicalStroked, HashRaw = null }),
+                            keys: WorldRowKeys.Creations
+                        ),
+                    });
+
+                    return true;
+                }
             case WorldMutation.RemovePlacement m: {
                     // The no-cascade guard: a placement a speaker anchors to rejects loudly naming the dependents, never
                     // silently unanchoring the speaker (full-document revalidation would also catch the dangling anchor,
@@ -1967,6 +2026,14 @@ public sealed partial class WorldDocument {
 
                 return false;
             }
+        }
+
+        // A mounted row stands where its mount puts it: the pose is derived here, the one place a row enters the
+        // document through a mutation, so no submission can name a pose for it.
+        if ((incoming.Mount is not null) && !WorldSocketMount.TryMount(definition: current, mounted: out incoming, reason: out var mountReason, row: incoming)) {
+            reason = $"placement '{incoming.Id}' mount {mountReason}";
+
+            return false;
         }
 
         candidate = (current with {

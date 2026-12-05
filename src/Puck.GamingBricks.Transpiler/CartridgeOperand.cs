@@ -57,6 +57,22 @@ public static class CartridgeOperand {
 
                     break;
                 case { Payload: InstructionPayload.State { Key: null } state }: {
+                        // A let of arithmetic is the program its expression is (DocumentLowering.CarriedLet): the one
+                        // whole number every kind agrees on, as a literal written in place is, or else the program
+                        // itself, which the cartridge's arithmetic decides as it decides the expression written there.
+                        if (DocumentLowering.CarriedLet(name: state.Name.Spelling, scope: scope) is { } carried) {
+                            var text = ExpressionSpelling.PrintSyntax(atom: static _ => "0", syntax: carried);
+                            var node = ((ExpressionSpelling.TryParse(error: out _, program: out var parsed, text: text) && Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && (kind == Puck.State.CellKind.Int))
+                                ? JsonValue.Create(value: whole)
+                                : JsonValue.Create(value: text));
+
+                            if (Substitute(node: node, reason: out reason, scope: scope) is not { } program) {
+                                return null;
+                            }
+                            result.AddRange(collection: program);
+
+                            break;
+                        }
                         // A name bound by a `for` is not machine state either, and it shadows a constant of the same
                         // name: the loop already lowered its value, so it needs no second pass.
                         if (!scope.TryLowerBinding(

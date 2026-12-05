@@ -1,0 +1,84 @@
+[
+  {
+    "Id": "joint-comparison.vs-qr-oracle",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.SymmetricCholesky", "Name": "TryFactor" },
+      { "Type": "Puck.Maths.SymmetricCholesky", "Name": "SolveLower" },
+      { "Type": "Puck.Maths.SymmetricCholesky", "Name": "SolveUpperTranspose" },
+      { "Type": "Puck.Maths.SymmetricCholesky", "Name": "SolveFactored" },
+      { "Type": "Puck.Maths.SymmetricCholesky", "Name": "TrySolve" },
+      { "Type": "Puck.Maths.SymmetricCholesky", "Name": "LeastPivot" },
+      { "Type": "Puck.Maths.JointComparison", "Name": "ShrinkageCovariance" },
+      { "Type": "Puck.Maths.JointComparison", "Name": "TryHotellingStatistic" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "SymmetricCholesky over 60 seeded SPD matrices of order 1 to 10 with arbitrary strides plus indefinite and singular matrices; and JointComparison.ShrinkageCovariance and TryHotellingStatistic over 140 seeded difference matrices of 1 to 14 figures spanning nine orders of magnitude in scale, 2 to 20 units (covering both n < p Woodbury and p <= n direct paths), and shrinkages 0, 0.002, 0.01, 0.25, 0.5, 0.85 and 1",
+        "Against": "the shared independent Householder QR oracle (DenseLinearOracle.SolveByHouseholderQr) solving A x = b and Sigma_lambda x = mean without Cholesky or Woodbury, checking L L^T = A, entrywise shrinkage covariance to 1e-11, Hotelling T^2 and every per-figure contribution to 1e-9, sum of contributions equal to T^2, and exact scale invariance under positive per-figure rescaling",
+        "Shared": "",
+        "Citation": "J. Schaefer and K. Strimmer, A Shrinkage Approach to Large-Scale Covariance Matrix Estimation and Implications for Functional Genomics, Statistical Applications in Genetics and Molecular Biology 4 (2005); L. S. Chen et al., A Regularized Hotelling's T^2 Test for Pathway Analysis in Proteomic Studies, JASA 106 (2011)",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "joint-comparison.resampling",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.JointComparison", "Name": "ResampleMeanIntervals" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "JointComparison.ResampleMeanIntervals over paired (blockLength 1) and circular-block (blockLength 2, 3, 6) seeded matrices of 1 to 9 units and 2 to 5 figures, repeated decimal constants (0.3 and -0.7), and a positively autocorrelated repeating block series",
+        "Against": "an independent circular block bootstrap reference over the same Pcg32XshRr stream matching bounds to 1e-12, exact preservation of constant intervals [0.3, 0.3] and [-0.7, -0.7], and block length 4 widening intervals over naive i.i.d. resampling on positively correlated runs of six",
+        "Shared": "",
+        "Citation": "D. N. Politis and J. P. Romano, A Circular Block-Resampling Procedure for Stationary Data (1992)",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "joint-comparison.calibration-and-power",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.JointComparison", "Name": "Evaluate" },
+      { "Type": "Puck.Maths.JointComparisonOptions", "Name": ".ctor" },
+      { "Type": "Puck.Maths.JointComparisonOptions", "Name": "Default" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "JointComparison.Evaluate on univariate n = 3 and n = 5 samples, unregularized bivariate n = 6, 100 correlated p = 8, n = 4 null samples (r = 0.7, shrinkage 0.5), a 10-figure 4-unit shifted sample, and a 2-figure correlated opposite-sign shift whose univariate intervals cover zero",
+        "Against": "exact analytical F_{1,2}, F_{1,4} and Hotelling F_{2,4} survival functions within Monte Carlo error, empirical false-positive count around 5 of 100 at alpha = 0.05, recovery of the two shifted figures at the top of CarrierIndices, and detection with non-empty carriers on the correlated opposite-sign shift",
+        "Shared": "",
+        "Citation": "H. Hotelling, The Generalization of Student's Ratio, Annals of Mathematical Statistics 2 (1931)",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "joint-comparison.degeneracy-and-refusals",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.JointComparisonResult", "Name": "Status" },
+      { "Type": "Puck.Maths.JointFigureSummary", "Name": "ExactShift" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "JointComparison.Evaluate on all-zero differences, mixed constant-zero / constant-nonzero / varying differences, fewer units than required (0, 1, 2 units; 5 units with block length 2; n = p = 4 at shrinkage 0), collinear figures at shrinkage 0 vs 0.25, and out-of-range inputs to JointComparison and SymmetricCholesky",
+        "Against": "documented verdicts and refusals: Decided unchanged for all-zero; Decided changed with ExactShift placed first in CarrierIndices for constant nonzero; InsufficientUnits with RequiredUnits for too few units; SingularCovariance at shrinkage 0 vs Decided changed at shrinkage 0.25 for collinear figures; ArgumentOutOfRangeException or ArgumentException for invalid options, shapes and non-finite inputs",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]

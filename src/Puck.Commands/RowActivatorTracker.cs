@@ -215,6 +215,9 @@ public sealed class RowActivatorTracker {
         return true;
     }
 
+    /// <summary>Gets whether this <see cref="BindingActivatorMode.Held"/> tracker's gate is currently open.</summary>
+    public bool IsHeldOpen => m_heldOpen;
+
     /// <summary>Applies one signal. Signals whose source names no sequence member are still fed to a
     /// <see cref="BindingActivatorMode.Tapped"/> tracker (an off-sequence press is WRONG INPUT — it resets
     /// progress), but are no-ops for a <see cref="BindingActivatorMode.Held"/> tracker (an unrelated control's

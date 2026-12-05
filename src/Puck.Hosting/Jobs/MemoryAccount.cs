@@ -30,10 +30,10 @@ public enum MemoryAllowance {
     /// <summary>The play working set: resident meshes, region copies, staging, caches, store reads, the lighting. Held to
     /// the authored host bar less the headroom, and to the machine's room.</summary>
     Play,
-    /// <summary>Authoring work: held to the machine's measured room alone (its free physical memory and commit room, as
-    /// the account reads them, less <see cref="MemoryAccount.AuthoringMargin"/>; within its bounded working set,
-    /// <see cref="MemoryAccount.AuthoringWorkingSet"/>, less only the headroom; and none while the system signals low
-    /// memory), never to the play bar or a share of the installed memory, unless the process is a player's.</summary>
+    /// <summary>Authoring work: reserved against the machine's measured room alone (its free physical memory and commit
+    /// room, as the account reads them, less <see cref="MemoryAccount.AuthoringMargin"/>, and none while the system
+    /// signals low memory), never against the play bar or a share of the installed memory, unless the process is a
+    /// player's. Once reserved, its charges are never refused (<see cref="MemoryAccount.Owner.TryAcquire"/>).</summary>
     Authoring,
 }
 /// <summary>A consistent reading of owned storage and future admission promises, in bytes.</summary>
@@ -48,37 +48,47 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// alone on unified memory). Each pool has a spend limit, the bytes it holds and the bytes it has promised, and one
 /// arithmetic admits against it: an admission is granted when what the pool holds and has promised, with the admission
 /// added, stays under the limit. Three doors ask it, and nothing else adds a promise: a host owner's
-/// <see cref="Owner.TryReserve(long)"/>, a device reservation's <see cref="DeviceReservation.TryReserve"/>, and the device
-/// memory ledger's grant before each native allocation (<see cref="DeviceOwners"/>,
-/// <see cref="IGpuMemoryOwners.Admit"/>), which also holds the allocation to its segment's own limit. Two admissions
-/// pass a limit, and both are counted: the process's one forced job (<see cref="Owner.TryReserveForced"/>), so work
-/// always settles, and storage whose class cannot give way (<see cref="MemoryClasses.GivesWay"/>), since refusing it
-/// would end the presentation.
+/// <see cref="Owner.TryReserve(long, bool)"/>, a device reservation's <see cref="DeviceReservation.TryReserve"/>, and the
+/// device memory ledger's grant before each native allocation (<see cref="DeviceOwners"/>,
+/// <see cref="IGpuMemoryOwners.Admit"/>), which also holds the allocation to its segment's own limit. Three admissions
+/// pass a limit, and each is counted: work admitted because nothing else could make progress (the authoring pool's
+/// progress slot, a play store read with no other promise standing; <see cref="MemoryAdmissionReading.Alone"/>), so work
+/// always settles; an authoring charge past its owner's slot (<see cref="MemoryAdmissionReading.Overrun"/>); and storage
+/// whose class cannot give way (<see cref="MemoryClasses.GivesWay"/>), since refusing it would end the presentation.
 /// </para>
 /// <para>
-/// Invariant: the account refuses only what its holder can do without. An admission that finds no room is refused when
-/// its storage gives way (an elastic, workspace or cached owner past its floor, or an allocation made inside a
-/// <see cref="GpuMemoryAdmissionScope"/>) or when it is work that can wait (the forced job); play
-/// storage that cannot give way (fixed storage, a reservation's floor, a device block no owner classed) is admitted
-/// past its pool's limit and past the authored host bar, counted against its taker, and marks pressure, so a bar is a
-/// budget the process degrades under and never one it fails at. The one place that decides it is
-/// <c>AdmitPastLimit</c>, which the ledger's grant, a host owner's charge and a device reservation's floor all reach.
+/// Authoring work apart from play is admitted by the authoring pool: a budget read from the OS's free memory, less
+/// <see cref="AuthoringMargin"/>, when a slot is asked for while none is held, carved into slots of
+/// <see cref="SlotClasses"/> size classes (<see cref="SlotBytesOf"/>) and one progress slot that only finishing work
+/// takes, and grows past the largest class by free slots. The pool grows when a refused slot finds the OS's free memory
+/// come back past the carving, and shrinks only by retiring slots as they come back free. A reservation takes a slot or
+/// waits; nothing past it is admitted, except a finishing job larger than the whole pool, which runs once every other
+/// job waits on it and is counted (<see cref="MemoryAdmissionReading.PastPool"/>).
+/// </para>
+/// <para>
+/// Invariant: nothing admitted is refused. A reservation is the one place work is refused, and a refused job holds
+/// nothing and waits. Once work is admitted its allocations are granted whatever the room says: an authoring owner's
+/// charge is never refused (<see cref="Owner.TryAcquire"/>, the door every metered allocation reaches), and one past its
+/// reservation is counted as an estimate error. Play storage the account refuses is only storage its holder can do
+/// without (an elastic, workspace or cached owner past its floor, or an allocation made inside a
+/// <see cref="GpuMemoryAdmissionScope"/>); play storage that cannot give way (fixed storage, a reservation's floor, a
+/// device block no owner classed) is admitted past its pool's limit and past the authored host bar, counted against its
+/// taker, and marks pressure, so a bar is a budget the process degrades under and never one it fails at. The one place
+/// that decides play's answer is <c>AdmitPastLimit</c>, which the ledger's grant, a host owner's charge and a device
+/// reservation's floor all reach.
 /// </para>
 /// <para>
 /// The host pool has two allowances (<see cref="MemoryAllowance"/>), fixed for each owner when it is created. Invariant:
 /// play storage that gives way (every such device grant, and every such owner created as
-/// <see cref="MemoryAllowance.Play"/>) fits the authored
-/// host bar on what play holds and has promised, and fits the machine's room, which counts the private bytes beyond
-/// every owner; play's part of those bytes, past the bar with what play holds, marks pressure rather than shrinking the
-/// bar's room, since no admission can shrink them; authoring storage fits the machine's measured room less
-/// <see cref="AuthoringMargin"/> on everything the pool holds and has promised, or, while authoring holds and has
-/// promised less than <see cref="AuthoringWorkingSet"/>, that room less only <see cref="Headroom"/>, and nothing while the
-/// system signals low memory, so a bake keeps a bounded working set whatever other programs take, draws on the machine's
-/// headroom past it and gives that back as the machine fills, and never waits on the part of play's budget play does not
-/// hold. The one place
-/// that enforces it is the account's room arithmetic (<c>Fits</c>, <c>FitsHostBar</c>), which
-/// every door reaches with the owner's allowance, and the allowance's held and promised bytes move only where an owner's
-/// charge or peak moves (<c>Owner.RecordChange</c>, <c>Owner.SetPeak</c>). A player's build counts authoring as play
+/// <see cref="MemoryAllowance.Play"/>) fits the authored host bar on what play holds and has promised, and fits the
+/// machine's room, which counts the private bytes beyond every owner; play's part of those bytes, past the bar with what
+/// play holds, marks pressure rather than shrinking the bar's room, since no admission can shrink them; an authoring
+/// reservation fits the machine's measured room less <see cref="AuthoringMargin"/> on everything the pool holds and has
+/// promised, and nothing while the system signals low memory, so a bake draws on the machine's headroom past the margin
+/// and gives it back as the machine fills, and never waits on the part of play's budget play does not hold. The one
+/// place that enforces it is the account's room arithmetic (<c>Fits</c>, <c>FitsHostBar</c>), which every door reaches
+/// with the owner's allowance, and the allowance's held and promised bytes move only where an owner's charge or peak
+/// moves (<c>Owner.RecordChange</c>, <c>Owner.SetPeak</c>). A player's build counts authoring as play
 /// (<see cref="SetAuthoringOnPlayBar"/>).
 /// </para>
 /// <para>
@@ -110,6 +120,12 @@ public sealed class MemoryAccount {
     private const int Backings = 4;
     private const int Pools = 2;
     private const int Allowances = 2;
+    /// <summary>The name of the host row a page walk leaves once the other rows are taken from its private resident
+    /// bytes: the runtime's code and loader heaps, stacks and the driver's private memory.</summary>
+    public const string RuntimeRow = "runtime-and-driver";
+    /// <summary>The name of the host row holding a page walk's resident mapped views no engine backend mapped: the
+    /// sections and files the runtime, the drivers and other libraries map.</summary>
+    public const string MappedRow = "mapped";
 
     private readonly Lock m_gate = new();
     // The admitted host owners' bytes by category.
@@ -139,7 +155,7 @@ public sealed class MemoryAccount {
     private readonly Func<long?> m_readAvailable;
     private readonly Func<bool> m_readLowMemory;
     private readonly Func<long> m_clock;
-    // Reads the process's private resident bytes beside the account's callers (ReadBeyond), one read at a time: the read
+    // Reads the bytes the process holds as its own beside the account's callers (ReadBeyond), one read at a time: the read
     // walks the process's working set, milliseconds in a large process, and the frame thread is among the callers. One
     // while a read is queued or running, so a refresh never queues a second.
     private readonly BoundedWorkQueue<MemoryAccount> m_beyondReads = new(concurrency: 1, run: static account => account.ReadBeyond());
@@ -154,10 +170,10 @@ public sealed class MemoryAccount {
     private long m_reserved;
     private long? m_budget;
     private long? m_hostBar;
-    // Sampled private bytes beyond the host pool's holdings at the sample. They reduce the machine's room, mark pressure
-    // when play's part stands past the bar with what play holds (NotePressure), and are never added to the physical rows
-    // (which already name parts of the same memory). Play's part is the whole until authoring work
-    // first holds or promises anything in the process, as in every player's process; from then on it is no more than the
+    // Sampled bytes the process holds (HostMemory.HeldBytes) beyond the host pool's holdings at the sample. They reduce
+    // the machine's room, mark pressure when play's part stands past the bar with what play holds (NotePressure), and
+    // are never added to the physical rows (which already name parts of the same memory). Play's part is the whole until
+    // authoring work first holds or promises anything in the process, as in every player's process; from then on it is no more than the
     // last reading taken before (m_preAuthoringBeyond), and the rest is authoring's. The garbage and slack a bake leaves
     // name no owner and outlive the bake (the collector keeps its committed heap, the allocator its slack), so no
     // admission can tell whose they are, and counting them as play's would degrade a developer's play below what a
@@ -183,20 +199,14 @@ public sealed class MemoryAccount {
     private long m_availableAt;
     // Whether the system's low-memory signal stood at that reading: authoring has no room while it does.
     private bool m_lowMemory;
-    // The owner holding the process's one forced admission, the bytes it was forced with, and the forced admissions made.
-    private Owner? m_forced;
-    private long m_forcedBytes;
-    private long m_forcedJobs;
-    // The bytes past the room that owners which handed the forced allowance on still reserve (Owner.PassForced), and the
-    // most it may reach: the largest forced grant among them and the holder's, and for authoring apart from play at least
-    // ProgressAllowance, so the forced allowance and its passed reservations stand past the room by no more than that
-    // allowance or two forced jobs' worth, whichever is more. Zero cap while nothing is passed.
-    private long m_passedBytes;
-    private long m_passedCap;
-    // The bytes past the room that owners which handed the allowance on uncapped still reserve (Owner.PassForced(bool)):
-    // counted with the passed total wherever the pool's standing past its room is read, and outside its cap, so such an
-    // owner never keeps the allowance. Its callers bound it, each holding one such reservation at a time.
-    private long m_finishingBytes;
+    // The reservations admitted because nothing else could make progress (MemoryAdmissionReading.Alone), the authoring
+    // bytes charged past their owners' slots, and the authoring reservations deferred, over the account's life.
+    private long m_aloneAdmissions;
+    // Under m_gate: the bytes authoring owners hold past their reservations now, summed, and the most they have at once.
+    private long m_overrunStanding;
+    private long m_overrun;
+    private long m_overrunCharges;
+    private long m_authoringWaits;
     // Whether an admission was refused or a limit fell under what its pool holds since the last trim, and when that
     // trim ran.
     private int m_pressure;
@@ -234,12 +244,7 @@ public sealed class MemoryAccount {
     /// machine without room (<see cref="Reclaims"/>); <see langword="null"/> starts a background collection of every
     /// generation, which frees the heap's garbage while every other thread runs on, so the frame a player sees never
     /// stops for authoring's sake.</param>
-    /// <param name="authoringWorkingSet">The bytes authoring apart from play may always hold and promise above the
-    /// machine's floor (<see cref="AuthoringWorkingSet"/>); <see langword="null"/> takes half of
-    /// <see cref="AuthoringMargin"/>.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="authoringWorkingSet"/> is negative.</exception>
-    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null, long? authoringWorkingSet = null) {
-        if (authoringWorkingSet is { } set) { ArgumentOutOfRangeException.ThrowIfNegative(set); }
+    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null) {
         var installed = (installedPhysicalBytes ?? (HostMemory.InstalledPhysicalBytes() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes));
 
         m_reclaim = (reclaim ?? (static () => GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Forced, blocking: false, compacting: false)));
@@ -249,7 +254,6 @@ public sealed class MemoryAccount {
         DefaultBudget = DefaultBudgetOf(installedPhysicalBytes: installed);
         Headroom = HeadroomOf(installedPhysicalBytes: installed);
         AuthoringMargin = AuthoringMarginOf(installedPhysicalBytes: installed);
-        AuthoringWorkingSet = (authoringWorkingSet ?? (AuthoringMargin / 2));
     }
 
     /// <summary>Gets how long a reading of the machine's free physical memory stands before an admission reads it
@@ -292,14 +296,10 @@ public sealed class MemoryAccount {
 
     /// <summary>Requests that cache owners detach idle claims. Active consumer claims are unaffected.</summary>
     public event Action? TrimRequested;
-    /// <summary>Raised by a reclaim (<see cref="Reclaims"/>) after the runtime's collection, outside the account's
-    /// lock: the host's native allocator gives its unused pages back here.</summary>
-    public event Action? ReclaimRequested;
-    /// <summary>Raised on the calling thread by <see cref="ReturnThreadMemory"/> and <see cref="WaitIdle"/>: the host's
-    /// native allocator gives back the free pages the calling thread's own heap holds, which no other thread's
-    /// collection reaches. The argument is whether the thread has settled idle, so the allocator gives back the pages
-    /// it keeps for the thread's next allocation as well (<c>IAllocatorStatistics.ReturnThreadPages</c>).</summary>
-    public event Action<bool>? ThreadMemoryReturnRequested;
+    // The process's native allocator (ProcessAllocator.Current) as one that can give pages back, read at each call so a
+    // host that installs its own (the platform's mimalloc, a guard around it) is the one asked; none for the system heap.
+    // The account asks it for every host, so a World and an offline bake give a bake's freed workspace back alike.
+    private static IAllocatorStatistics? ReturningAllocator => (ProcessAllocator.Current as IAllocatorStatistics);
     /// <summary>Gets the shortest time between two returns of one thread's free native memory
     /// (<see cref="ReturnThreadMemory"/>), and how long a worker waits idle before it counts as settled
     /// (<see cref="WaitIdle"/>), in <see cref="Stopwatch"/> ticks.</summary>
@@ -319,7 +319,7 @@ public sealed class MemoryAccount {
 
         if ((ThreadReturnedAt != 0L) && ((now - ThreadReturnedAt) < ThreadReturnInterval)) { return; }
         ThreadReturnedAt = now;
-        ThreadMemoryReturnRequested?.Invoke(obj: false);
+        ReturningAllocator?.ReturnThreadPages(settled: false);
     }
     /// <summary>Waits as an idle worker for its own queue, giving back the native memory the calling thread holds: an
     /// unforced return as it goes idle (<see cref="ReturnThreadMemory"/>, skipped within
@@ -340,7 +340,7 @@ public sealed class MemoryAccount {
         ReturnThreadMemory();
         if (wait(arg1: state, arg2: ThreadSettleTime)) { return true; }
         ThreadReturnedAt = Stopwatch.GetTimestamp();
-        ThreadMemoryReturnRequested?.Invoke(obj: true);
+        ReturningAllocator?.ReturnThreadPages(settled: true);
         return wait(arg1: state, arg2: Timeout.InfiniteTimeSpan);
     }
 
@@ -354,26 +354,29 @@ public sealed class MemoryAccount {
     private long m_reclaimIndex;
     private int m_reclaimCollections;
 
-    /// <summary>Gets how many times authoring work that found the machine without room made the process give back what
-    /// it holds and no longer uses: the collector's dead and uncommitted heap and the native allocator's unused pages
-    /// (<see cref="ReclaimRequested"/>). Play's caches are not asked: what they hold during a bake is the bake's own
+    /// <summary>Gets how many times the authoring pool's carving made the process give back what it holds and no longer
+    /// uses before reading the machine: the collector's dead and uncommitted heap and the native allocator's unused pages
+    /// (<see cref="IAllocatorStatistics.Collect"/>). Play's caches are not asked: what they hold during a bake is the bake's own
     /// output, which the next read would restore.</summary>
     public long Reclaims => Interlocked.Read(location: ref m_reclaims);
 
-    // Makes the process give back what it holds and no longer uses, for authoring work the machine's measured room
-    // refused, then reads the machine again. The room authoring draws on is the machine's free memory, and a bake's own
-    // garbage is not free until the collector has collected and decommitted it. A refused bake allocates little, so
-    // nothing else brings that collection on, and the garbage would otherwise count as memory the machine lacks for as
-    // long as the bake stands refused. Outside the account's lock, on the refused owner's thread, which holds whatever
-    // its caller holds: so it calls the collector and the allocator, which take no lock of ours. It marks no pressure,
-    // so play's caches keep what they hold (Refused). False when the last reclaim is too recent or the process has
-    // allocated too little since for another to free anything.
+    // Makes the process give back what it holds and no longer uses before the authoring pool is carved, so the budget
+    // read from the machine's free memory does not count the process's own garbage as memory the machine lacks: a bake's
+    // garbage is not free until the collector has collected and decommitted it, and its freed native pages until the
+    // allocator returns them. The native allocator returns its pages at every carving; the managed collection is held to
+    // one per ReclaimInterval and ReclaimAllocatedBytes allocated, since a collection with little allocated since frees
+    // nothing. Outside the account's lock, on the carving owner's thread, which holds whatever its caller holds: so it
+    // calls the collector and the allocator, which take no lock of ours. It marks no pressure, so play's caches keep what
+    // they hold. False when only the native pages were returned.
     private bool ReclaimForAuthoring() {
         var now = m_clock();
         var allocated = GC.GetTotalAllocatedBytes(precise: false);
 
         lock (m_gate) {
             if (m_authoringOnPlayBar) { return false; }
+        }
+        ReturningAllocator?.Collect();
+        lock (m_gate) {
             if ((m_reclaimAt != 0L) && (((now - m_reclaimAt) < ReclaimInterval) || ((allocated - m_reclaimAllocated) < ReclaimAllocatedBytes))) { return false; }
             m_reclaimAt = Math.Max(val1: 1L, val2: now);
             m_reclaimAllocated = allocated;
@@ -383,10 +386,7 @@ public sealed class MemoryAccount {
         Volatile.Write(location: ref m_reclaimCollections, value: GC.CollectionCount(generation: GC.MaxGeneration));
         Volatile.Write(location: ref m_reclaimOutstanding, value: 1);
         m_reclaim();
-        ReclaimRequested?.Invoke();
-        // The reading taken before the reclaim says nothing of the room it made.
-        Volatile.Write(location: ref m_availableAt, value: 0L);
-        RefreshAvailable();
+        ReturningAllocator?.Collect();
         SignalRoom();
 
         return true;
@@ -424,7 +424,9 @@ public sealed class MemoryAccount {
     /// <returns>The reserve, in bytes.</returns>
     public static long HeadroomOf(long installedPhysicalBytes) => Math.Clamp(max: (512L << 20), min: (16L << 20), value: (installedPhysicalBytes / 32));
     /// <summary>Returns the free physical memory authoring work leaves the machine (<see cref="AuthoringMargin"/>) on a
-    /// machine of a given size: an eighth of its installed memory, and at least <see cref="HeadroomOf"/>.</summary>
+    /// machine of a given size: an eighth of its installed memory, and at least <see cref="HeadroomOf"/>. It is the one
+    /// margin every admission on the machine leaves: the CLI's start admission holds the same floor
+    /// (<c>HostLoadThresholds.PressureRamGb</c>).</summary>
     /// <param name="installedPhysicalBytes">The machine's installed physical memory, in bytes.</param>
     /// <returns>The margin, in bytes.</returns>
     public static long AuthoringMarginOf(long installedPhysicalBytes) => Math.Max(val1: HeadroomOf(installedPhysicalBytes: installedPhysicalBytes), val2: (installedPhysicalBytes / 8));
@@ -434,24 +436,11 @@ public sealed class MemoryAccount {
     /// what is installed, and at least <see cref="Headroom"/>. It keeps the machine's memory load under the 90% at which
     /// the .NET collector turns to full compacting collections to avoid paging, with room for the quarter-second lag of
     /// the free-memory reading and for the garbage a bake makes that no owner names. Under that load the collector
-    /// leaves a bake's garbage standing, so the account collects it itself when the margin refuses authoring work
-    /// (<see cref="Reclaims"/>).</summary>
+    /// leaves a bake's garbage standing, so the account collects it itself before it carves the authoring pool
+    /// (<see cref="Reclaims"/>). Memory the process cannot refuse (a driver's mapped shader cache, mapped files, images,
+    /// the runtime's and collector's heaps) is already out of the free memory the room is read from, and is never
+    /// credited back to it.</summary>
     public long AuthoringMargin { get; }
-    /// <summary>Gets the bytes authoring work apart from play may stand past the authoring room in the reservations its
-    /// forced steps handed on (<see cref="Owner.PassForced()"/>): a quarter of <see cref="AuthoringMargin"/>, at least the
-    /// largest forced grant they hold. Each forced step is still held to the machine's floor when it is granted, so the
-    /// allowance spends part of the margin, never the floor: a bake on a machine whose free memory has fallen under the
-    /// margin keeps a few groups past their refinements in flight beside the one refining, rather than one at a time, and
-    /// leaves the rest of the margin to the collector and the free-memory reading's lag.</summary>
-    public long ProgressAllowance => (AuthoringMargin / 4);
-    /// <summary>Gets the working set authoring work apart from play may always hold and promise, whatever the machine's
-    /// free memory reads above its floor: half of <see cref="AuthoringMargin"/> unless the account was made with another.
-    /// Authoring draws on the machine's room
-    /// less the margin past it, but within it only the machine's limit less <see cref="Headroom"/>, and the system's
-    /// low-memory signal, refuse it, so a bake whose working set is bounded keeps a bounded reservation however much of the
-    /// machine other programs take, and the other half of the margin stays the collector's and the free-memory reading's
-    /// lag's.</summary>
-    public long AuthoringWorkingSet { get; }
     /// <summary>Gets the default cache allowance, governed by the same authority as job admission.</summary>
     public long CacheBudget => Math.Clamp((DefaultBudget / 12), (16L << 20), (512L << 20));
 
@@ -463,9 +452,9 @@ public sealed class MemoryAccount {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bytes"/> is negative.</exception>
     public void SetBudget(long? bytes) => SetBudget(bytes: bytes, pool: PhysicalMemory.Host);
     /// <summary>Selects the profile's host bar, the play budget: play admissions (<see cref="MemoryAllowance.Play"/>)
-    /// count what play owners hold and are promised against it less the headroom; fixed play storage and the forced job
-    /// may spend the headroom (<see cref="Owner.TryReserveForced"/>). The process's private resident bytes
-    /// beyond every owner are sampled with the bar set, and play's part of them past the bar with what play holds marks
+    /// count what play owners hold and are promised against it less the headroom; fixed play storage may spend the
+    /// headroom. The bytes the process holds as its own
+    /// (<see cref="HostMemory.HeldBytes"/>) beyond every owner are sampled with the bar set, and play's part of them past the bar with what play holds marks
     /// pressure (<see cref="ServicePressure"/>) rather than narrowing the admissions. Authoring owners never count against it unless the process is a player's
     /// (<see cref="SetAuthoringOnPlayBar"/>). Selecting a profile restores its budget after an operator override.</summary>
     /// <param name="bytes">The authored bar in bytes, or null to return to machine-derived admission.</param>
@@ -484,6 +473,8 @@ public sealed class MemoryAccount {
                     m_preAuthoringBeyond = null;
                     m_barPeak = 0L;
                     m_privateResidentPeak = 0L;
+                    m_residentPeakSplit = default;
+                    m_allocatorPeakSplit = default;
                 }
                 lowered = HostBudget < before;
             }
@@ -822,14 +813,18 @@ public sealed class MemoryAccount {
             // commit is a reservation on Linux (MimallocAllocator) and stays apart, beside the commit limit. What the
             // walk's private resident bytes hold beyond the rows that lie in them: the runtime's code and loader heaps,
             // stacks and the driver's private memory. The host's write-combined and uncached views of graphics
-            // allocations are left out: the ledgers count those blocks in the device-blocks rows, and a driver that maps
-            // device memory into the process would otherwise charge the device's blocks to host memory a second time.
+            // allocations, and the private allocations holding a view a backend mapped (a cached readback heap), are left
+            // out: the ledgers count those blocks in the device-blocks rows, and a driver that maps device memory into the
+            // process would otherwise charge the device's blocks to host memory a second time.
             long? runtime = (((sample?.Walk?.PrivateResident is { } resident) && (sample.AllocatorResident is { } allocator))
-                ? ((resident - (sample.Walk.DriverMappedResident ?? 0L)) - ((allocator + direct) + sample.ManagedCommitted))
+                ? (((resident - (sample.Walk.DriverMappedResident ?? 0L)) - sample.Walk.OwnedPrivateResident) - ((allocator + direct) + sample.ManagedCommitted))
                 : null);
 
             if (runtime is < 0) { m_negativeResiduals++; runtime = 0; }
-            hostRows.Add(item: new MemoryRowReading(Backing: null, Bytes: runtime, Measured: true, Name: "runtime-and-driver", Named: 0, Pool: PhysicalMemory.Host));
+            hostRows.Add(item: new MemoryRowReading(Backing: null, Bytes: runtime, Measured: true, Name: RuntimeRow, Named: 0, Pool: PhysicalMemory.Host));
+            // The walk's mapped views no backend mapped: sections and files the runtime, the drivers and other libraries
+            // map, resident in the process though no owner charges them. A view a backend mapped is a device block.
+            hostRows.Add(item: new MemoryRowReading(Backing: null, Bytes: sample?.Walk?.MappedUnownedResident, Measured: true, Name: MappedRow, Named: 0, Pool: PhysicalMemory.Host));
 
             var deviceBlocks = m_deviceBlocks[((int)PhysicalMemory.Device)];
             var host = new MemoryPoolReading(
@@ -917,21 +912,32 @@ public sealed class MemoryAccount {
             if ((m_hostBar is not null) && (Interlocked.Exchange(location1: ref m_beyondReading, value: 1) == 0)) { m_beyondReads.Enqueue(item: this); }
         }
     }
-    // Reads the process's private resident pages (HostMemory.PrivateResidentBytes) on the host's pool and records what
-    // lies beyond the pool's holdings: commit no page backs yet, such as a driver's mirror of device memory or a
-    // collector's committed reserve, occupies no host memory and is left out. The host-placed device blocks lie in it (the
-    // driver's write-combined views of upload and readback heaps are resident private pages, as a walk's driver-mapped
-    // resident figure shows) and the pool already holds them, so they are taken out with the owners rather than counted
-    // twice. The beyond figure is at most one read and one interval behind the walk, as the free memory is.
+    // Reads the bytes the process holds as its own (HostMemory.HeldBytes: its private resident pages and the resident
+    // pages of the sections it maps) on the host's pool and records what lies beyond the pool's holdings: commit no page
+    // backs yet, such as a driver's mirror of device memory or a collector's committed reserve, occupies no host memory and
+    // is left out. The host-placed device blocks lie in it (a driver's views of upload and readback heaps are resident
+    // private pages on one driver and resident section views on another, and the figure counts both) and the pool already
+    // holds them, so they are taken out with the owners rather than counted twice. The beyond figure is at most one read
+    // and one interval behind the walk, as the free memory is.
     private void ReadBeyond() {
         try {
             long hostOwnersBefore;
             lock (m_gate) { hostOwnersBefore = m_bytes.Sum(); }
-            if (HostMemory.PrivateResidentBytes(processId: Environment.ProcessId) is not { } bytes) { return; }
+            if (HostMemory.HeldBytes(processId: Environment.ProcessId) is not { } bytes) { return; }
+            var committed = (ReturningAllocator?.ReadStatistics().Committed ?? 0L);
+            var managed = GC.GetGCMemoryInfo().TotalCommittedBytes;
+
             lock (m_gate) {
                 // A bar lifted while the read ran leaves nothing to record against (SetHostBar cleared it).
                 if (m_hostBar is null) { return; }
                 RecordBeyond(beyond: Math.Max(0L, ((bytes - Math.Min(hostOwnersBefore, m_bytes.Sum())) - m_deviceBlocks[((int)PhysicalMemory.Host)])));
+                // Each peak keeps who held what at its sample, so a peak past the budget names its part.
+                if ((bytes > m_privateResidentPeak) || (committed > m_allocatorPeakSplit.AllocatorCommitted)) {
+                    var split = new MemoryPeakSplit(AllocatorCommitted: committed, AllocatorNamed: Named(backing: MemoryBacking.NativeAllocator, pool: PhysicalMemory.Host), Authoring: AuthoringHeld, AuthoringPromised: AuthoringPromised, Held: bytes, HostDeviceBlocks: m_deviceBlocks[((int)PhysicalMemory.Host)], ManagedCommitted: managed, Play: PlayHeldOf(pool: PhysicalMemory.Host));
+
+                    if (bytes > m_privateResidentPeak) { m_residentPeakSplit = split; }
+                    if (committed > m_allocatorPeakSplit.AllocatorCommitted) { m_allocatorPeakSplit = split; }
+                }
                 m_privateResidentPeak = Math.Max(val1: m_privateResidentPeak, val2: bytes);
                 NotePressure(pool: PhysicalMemory.Host);
             }
@@ -957,13 +963,14 @@ public sealed class MemoryAccount {
     // counts shared images and mapped files, and in a developer's process the bake's authoring storage, none of which the
     // bar bounds.
     private long BarHeld => (PlayHeldOf(pool: PhysicalMemory.Host) + m_playBeyondHeld);
-    // The most BarHeld and the process's private resident bytes have read at a sample of the bytes beyond (ReadBeyond),
+    // The most BarHeld and the bytes the process holds as its own have read at a sample of the bytes beyond (ReadBeyond),
     // since the bar was set; zero without one.
     private long m_barPeak;
     private long m_privateResidentPeak;
+    private MemoryPeakSplit m_residentPeakSplit;
+    private MemoryPeakSplit m_allocatorPeakSplit;
     // Under m_gate.
-    private long Named(PhysicalMemory pool, MemoryBacking backing) => m_named[((((int)pool) * Backings) + ((int)backing))];
-    private static int ClassIndex(PhysicalMemory pool, MemoryClass memoryClass) => ByClass(major: ((int)pool), memoryClass: memoryClass);
+    private long Named(PhysicalMemory pool, MemoryBacking backing) => m_named[((((int)pool) * Backings) + ((int)backing))];    private static int ClassIndex(PhysicalMemory pool, MemoryClass memoryClass) => ByClass(major: ((int)pool), memoryClass: memoryClass);
     // The index of a class within one row of an array kept by row (a pool, an allowance) and class.
     private static int ByClass(int major, MemoryClass memoryClass) => ((major * MemoryClasses.Count) + ((int)memoryClass));
     // Under m_gate: a row and what its owners name in it; a residual skew makes negative is counted.
@@ -1022,21 +1029,362 @@ public sealed class MemoryAccount {
     // where the host reports none.
     private long? MeasuredLimit(long margin) => ((m_available is { } available) ? (available.AddSaturating(right: m_availableHeld) - margin) : null);
     // Under m_gate: the room authoring apart from play has left for a new promise: the machine's limit, leaving the
-    // authoring margin, less what the whole pool holds and has promised; and while authoring holds and has promised less
-    // than its working set (AuthoringWorkingSet), at least the rest of that working set, as far as the machine's limit
-    // leaving only the headroom allows; none while the system's low-memory signal stands. Play's budget is not reserved
-    // out of it: what play holds is already out of the free memory and what it has promised is taken here, and play's
-    // growth past both is bounded by its bar, not by keeping a bake waiting for it. Negative when the pool stands past it.
+    // authoring margin, less what the whole pool holds and has promised; none while the system's low-memory signal stands.
+    // Play's budget is not reserved out of it: what play holds is already out of the free memory and what it has promised
+    // is taken here, and play's growth past both is bounded by its bar, not by keeping a bake waiting for it. Negative
+    // when the pool stands past it.
     private long AuthoringRoomLocked() {
-        var held = (HeldOf(pool: PhysicalMemory.Host) + PromisedOf(pool: PhysicalMemory.Host));
-        var room = (MachineLimit(margin: AuthoringMargin) - held);
+        var room = (MachineLimit(margin: AuthoringMargin) - (HeldOf(pool: PhysicalMemory.Host) + PromisedOf(pool: PhysicalMemory.Host)));
 
-        if (m_lowMemory) { return Math.Min(val1: 0L, val2: room); }
+        return (m_lowMemory ? Math.Min(val1: 0L, val2: room) : room);
+    }
 
-        // The bounded working set: what other programs do with the machine's free memory narrows it only at the floor.
-        var working = Math.Min(val1: (AuthoringWorkingSet - (AuthoringHeld + AuthoringPromised)), val2: (MachineLimit() - held));
+    /// <summary>The size classes of the authoring pool's slots: five, each four times the last
+    /// (<see cref="SlotBytesOf"/>). A carving holds its budget and no more, as whole slots of each class, unless the budget
+    /// is under one slot of each class and the progress slot, when it carves exactly those and says it is short.</summary>
+    public const int SlotClasses = 5;
+    /// <summary>Returns the bytes a slot of the authoring pool holds in a size class: 4 MiB in the smallest, four times
+    /// as many in each class after it, 1 GiB in the largest. The pool's progress slot starts at the largest class's
+    /// (<see cref="ProgressBytes"/>).</summary>
+    /// <param name="sizeClass">The class, from zero to <see cref="SlotClasses"/> less one.</param>
+    /// <returns>The bytes.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeClass"/> is outside the classes.</exception>
+    public static long SlotBytesOf(int sizeClass) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: sizeClass);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: sizeClass, other: SlotClasses);
+        return ((4L << 20) << (2 * sizeClass));
+    }
+    /// <summary>The bytes the authoring pool's progress slot holds before it grows: 1 GiB, the largest class's. Its holder
+    /// grows it by free slots for a finishing job past that (<see cref="Owner.TryReserve(long, bool)"/>).</summary>
+    public static long ProgressBytes => SlotBytesOf(sizeClass: (SlotClasses - 1));
+    // The bytes the least carving holds: one slot of each carved class and the progress slot.
+    private static long LeastCarving => (((4L << 20) * 341L) + ProgressBytes);
+    // The smallest class whose slot holds a peak; the largest for a peak past every class, whose job overruns its slot
+    // unless it is finishing work, which grows the progress slot instead (TakeProgressLocked).
+    private static int ClassOf(long peak) {
+        var sizeClass = 0;
 
-        return Math.Max(val1: room, val2: working);
+        while ((sizeClass < (SlotClasses - 1)) && (SlotBytesOf(sizeClass: sizeClass) < peak)) { sizeClass++; }
+        return sizeClass;
+    }
+
+    // The authoring pool, under m_gate: whether it is carved, the budget it was carved from (moved by each resize), each
+    // class's slots and the free ones among them, whether the progress slot is free, the slots each class lent the
+    // progress slot's holder to grow it by, and the holders: every owner holding a slot, the progress slot's included,
+    // those of them waiting at the finishing door (DoorWaiting), and those holding for jobs rather than running one
+    // (Standing).
+    // Invariant: the pool is carved afresh only while no slot is held (CarveIfIdle), and resized while slots are held
+    // only by adding slots or retiring free ones (ResizeLocked), so a slot held is never taken back; every slot an owner
+    // holds is given back exactly once (ReturnSlotLocked, from ReleaseReservation, the one door an owner's reservation
+    // ends by), the progress slot with what it grew by.
+    private bool m_poolCarved;
+    private long m_poolBudget;
+    private long m_poolBudgetPeak;
+    private readonly int[] m_slots = new int[SlotClasses];
+    private readonly int[] m_slotsFree = new int[SlotClasses];
+    private readonly int[] m_progressGrowth = new int[SlotClasses];
+    private bool m_progressFree;
+    private int m_slotsHeld;
+    private int m_doorWaiting;
+    private int m_standing;
+    private long m_carvings;
+    private long m_poolResizes;
+    private long m_pastPool;
+    private long m_pastPoolLargest;
+
+    // Carves the authoring pool when no slot is held and it is not carved: gives back the process's own garbage, reads
+    // the OS's free memory afresh, and splits the room the margin leaves into the progress slot and, evenly in bytes, the
+    // five classes' slots. Outside the account's lock, which the reclaim and the reading take themselves.
+    internal void CarveIfIdle() {
+        lock (m_gate) {
+            if (m_poolCarved || (m_slotsHeld != 0)) { return; }
+        }
+        _ = ReclaimForAuthoring();
+        Volatile.Write(location: ref m_availableAt, value: 0L);
+        RefreshAvailable();
+
+        string line;
+
+        lock (m_gate) {
+            if (m_poolCarved || (m_slotsHeld != 0)) { return; }
+
+            var budget = Math.Max(val1: 0L, val2: AuthoringRoomLocked());
+            var share = (Math.Max(val1: 0L, val2: (budget - ProgressBytes)) / SlotClasses);
+            var isShort = (budget < LeastCarving);
+
+            // The slots hold the budget and no more: each class its share in whole slots, and what the shares leave over
+            // in slots of the largest classes it holds. A job of a class with no slot splits a larger free one or merges
+            // smaller ones (TakeClassLocked), and a budget at least the least carving holds the largest class's bytes
+            // past the progress slot, so a job of any size that is not finishing work (a sampling job, a bake's readback
+            // window) can always come to run, as finishing work has the progress slot. Under the least carving, every
+            // class keeps one slot whatever the budget, past it: the carving is short, and says so.
+            var left = (budget - ProgressBytes);
+
+            for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) {
+                m_slots[sizeClass] = (isShort ? 1 : (int)(share / SlotBytesOf(sizeClass: sizeClass)));
+                left -= (m_slots[sizeClass] * SlotBytesOf(sizeClass: sizeClass));
+            }
+            for (var sizeClass = (SlotClasses - 1); ((sizeClass >= 0) && !isShort); sizeClass--) {
+                var more = (int)(left / SlotBytesOf(sizeClass: sizeClass));
+
+                m_slots[sizeClass] += more;
+                left -= (more * SlotBytesOf(sizeClass: sizeClass));
+            }
+            for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { m_slotsFree[sizeClass] = m_slots[sizeClass]; }
+            m_progressFree = true;
+            m_poolBudget = budget;
+            m_poolBudgetPeak = Math.Max(val1: m_poolBudgetPeak, val2: budget);
+            m_poolCarved = true;
+            m_carvings++;
+            line = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[memory.pool] budget={budget} margin={AuthoringMargin} available={m_available?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} low-memory={(m_lowMemory ? "yes" : "no")} slots=[{DescribeSlotsLocked()}]{(isShort ?" short: the budget is under the least carving, a slot of each class and the progress slot, so the bake runs a job of each size at a time and may page" : string.Empty)}");
+        }
+        EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: line);
+    }
+    // Under m_gate: each class's free and carved slots, then the progress slot's state.
+    private string DescribeSlotsLocked() {
+        var text = new System.Text.StringBuilder();
+
+        for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) {
+            _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{(SlotBytesOf(sizeClass: sizeClass) >> 20)}MiB:{m_slotsFree[sizeClass]}/{m_slots[sizeClass]},");
+        }
+        _ = text.Append(value: (m_progressFree ? "progress:free" : "progress:held"));
+        if (ProgressGrowthLocked is > 0L and var grown) { _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"+{(grown >> 20)}MiB"); }
+        return text.ToString();
+    }
+    // Under m_gate: the bytes of the slots lent the progress slot's holder.
+    private long ProgressGrowthLocked {
+        get {
+            var bytes = 0L;
+
+            for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { bytes += (m_progressGrowth[sizeClass] * SlotBytesOf(sizeClass: sizeClass)); }
+            return bytes;
+        }
+    }
+    // Under m_gate: the bytes of the pool's free slots, the progress slot's when free included.
+    private long FreeSlotBytesLocked {
+        get {
+            var bytes = (m_progressFree ? ProgressBytes : 0L);
+
+            for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { bytes += (m_slotsFree[sizeClass] * SlotBytesOf(sizeClass: sizeClass)); }
+            return bytes;
+        }
+    }
+    // Under m_gate: counts an owner as holding a slot, or no longer.
+    private void CountHolderLocked(Owner owner, int change) {
+        m_slotsHeld += change;
+        if (owner.Standing) { m_standing += change; }
+    }
+    // Under m_gate: marks whether an owner holding a slot waits at the finishing door: its finishing ask refused, so it
+    // gives nothing back until the pool gives it room.
+    internal void SetDoorWaitingLocked(Owner owner, bool waiting) {
+        waiting &= (owner.Slot >= 0);
+        if (owner.DoorWaiting == waiting) { return; }
+        owner.DoorWaiting = waiting;
+        m_doorWaiting += (waiting ? 1 : -1);
+    }
+    // Under m_gate: whether every slot holder but this one waits at the finishing door or holds for jobs rather than
+    // running one (a bake's readback window), so no slot will come back until this one's job runs.
+    private bool NothingElseRunsLocked(Owner owner) {
+        var others = (m_slotsHeld - 1);
+        var waiting = (m_doorWaiting - (owner.DoorWaiting ? 1 : 0));
+        var standing = (m_standing - (owner.Standing ? 1 : 0));
+
+        return ((others - waiting - standing) <= 0);
+    }
+    // Under m_gate: gives back the slots the progress slot's holder grew it by.
+    private void ReturnProgressGrowthLocked() {
+        for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) {
+            m_slotsFree[sizeClass] += m_progressGrowth[sizeClass];
+            m_progressGrowth[sizeClass] = 0;
+        }
+    }
+    // Under m_gate: gives finishing work past the progress slot's own bytes the progress slot, grown by free slots,
+    // largest first, until it holds the job's peak. The growth is kept while the job waits for the rest, since the
+    // finishing door holds back every new admission and the room coming back goes to it. A job the pool cannot grow the
+    // slot for runs once every other slot holder waits on it (NothingElseRunsLocked): it is larger than the pool, and
+    // waiting would hold every job at the door for good, so it runs alone past the pool and is counted (m_pastPool) with
+    // what it ran past by. False when the progress slot is another's, or the growth is short and other jobs still run.
+    private bool TakeProgressLocked(Owner owner, long peak) {
+        var held = owner.Slot;
+
+        if (held != SlotClasses) {
+            if (!m_progressFree) { return false; }
+            if (held >= 0) { m_slotsFree[held]++; } else { CountHolderLocked(owner: owner, change: 1); }
+            m_progressFree = false;
+            m_aloneAdmissions++;
+            owner.Slot = SlotClasses;
+        }
+        ReturnProgressGrowthLocked();
+
+        var remaining = (peak - ProgressBytes);
+
+        for (var sizeClass = (SlotClasses - 1); ((sizeClass >= 0) && (remaining > 0L)); sizeClass--) {
+            var bytes = SlotBytesOf(sizeClass: sizeClass);
+
+            while (((remaining >= bytes) || ((sizeClass == 0) && (remaining > 0L))) && TakeClassLocked(sizeClass: sizeClass)) {
+                m_progressGrowth[sizeClass]++;
+                remaining -= bytes;
+            }
+        }
+        owner.HoldSlot(slot: SlotClasses);
+        if (remaining <= 0L) { return true; }
+        if (!NothingElseRunsLocked(owner: owner)) { return false; }
+        m_pastPool++;
+        m_pastPoolLargest = Math.Max(val1: m_pastPoolLargest, val2: remaining);
+        return true;
+    }
+    // Under m_gate: grows the carved pool by the room the machine has come back with past the slots it holds free, or
+    // retires free slots while the room has fallen under them, largest first. Only free slots are retired,
+    // so a pool shrinks by waiting for slots to come back and nothing admitted is taken back. It grows only by a 256 MiB
+    // slot or more and shrinks only past a 64 MiB one, so it does not chase the reading's noise. Whether the pool grew.
+    private bool ResizeLocked() {
+        if (!m_poolCarved) { return false; }
+
+        var spare = (AuthoringRoomLocked() - FreeSlotBytesLocked);
+
+        if (spare >= SlotBytesOf(sizeClass: 3)) {
+            for (var sizeClass = (SlotClasses - 1); (sizeClass >= 0); sizeClass--) {
+                var count = (int)(spare / SlotBytesOf(sizeClass: sizeClass));
+                var bytes = (count * SlotBytesOf(sizeClass: sizeClass));
+
+                m_slots[sizeClass] += count;
+                m_slotsFree[sizeClass] += count;
+                m_poolBudget += bytes;
+                spare -= bytes;
+            }
+            m_poolBudgetPeak = Math.Max(val1: m_poolBudgetPeak, val2: m_poolBudget);
+            m_poolResizes++;
+            SignalRoom();
+            return true;
+        }
+        if (spare > -SlotBytesOf(sizeClass: 2)) { return false; }
+
+        var retired = false;
+        var carved = 0L;
+
+        for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { carved += (m_slots[sizeClass] * SlotBytesOf(sizeClass: sizeClass)); }
+        for (var sizeClass = (SlotClasses - 1); ((sizeClass >= 0) && (spare < 0L)); sizeClass--) {
+            var bytes = SlotBytesOf(sizeClass: sizeClass);
+
+            // The classes keep the largest class's bytes between them, so a job of any class can still come to run.
+            while ((spare < 0L) && (m_slotsFree[sizeClass] > 0) && ((carved - bytes) >= ProgressBytes)) {
+                m_slots[sizeClass]--;
+                m_slotsFree[sizeClass]--;
+                m_poolBudget -= bytes;
+                carved -= bytes;
+                spare += bytes;
+                retired = true;
+            }
+        }
+        if (retired) { m_poolResizes++; }
+        return false;
+    }
+    // Under m_gate: gives an owner a slot of the smallest class that holds its peak, in place of the slot it holds;
+    // finishing work takes the progress slot when no ordinary slot can be had, and finishing work past the largest class
+    // grows it (TakeProgressLocked). An owner moving down always gets its class, since the slot it gives back can be split
+    // into it; one moving up keeps its slot when no larger one can be had. False, changing nothing, when the owner holds no
+    // slot and none can be had.
+    internal bool TakeSlotLocked(Owner owner, long peak, bool finishing) {
+        var need = Math.Max(val1: peak, val2: owner.HeldLocked);
+        var held = owner.Slot;
+
+        if ((need > ProgressBytes) && (finishing || (held == SlotClasses))) { return TakeProgressLocked(owner: owner, peak: need); }
+
+        var wanted = ClassOf(peak: need);
+
+        if (held == wanted) {
+            owner.HoldSlot(slot: held);
+            return true;
+        }
+        if (held == SlotClasses) {
+            // The progress slot holds it: give back what it grew by, and move to an ordinary slot when one can be had,
+            // giving the progress slot back.
+            ReturnProgressGrowthLocked();
+            if (TakeClassLocked(sizeClass: wanted)) {
+                m_progressFree = true;
+                owner.HoldSlot(slot: wanted);
+            } else {
+                owner.HoldSlot(slot: held);
+            }
+            SignalRoom();
+            return true;
+        }
+        // The slot held is given back first, so a job moving down splits it and one moving up may merge it.
+        if (held >= 0) { m_slotsFree[held]++; }
+        if (TakeClassLocked(sizeClass: wanted)) {
+            if (held < 0) { CountHolderLocked(owner: owner, change: 1); }
+            owner.HoldSlot(slot: wanted);
+            if (held > wanted) { SignalRoom(); }
+            return true;
+        }
+        if (finishing && m_progressFree) {
+            m_progressFree = false;
+            m_aloneAdmissions++;
+            if (held < 0) { CountHolderLocked(owner: owner, change: 1); }
+            owner.HoldSlot(slot: SlotClasses);
+            return true;
+        }
+        if (held >= 0) { m_slotsFree[held]--; }
+        return false;
+    }
+    // Under m_gate: takes a free slot of a class, splitting the smallest larger free slot into four of each class below
+    // it down to this one, or else merging free slots of smaller classes, largest first, whose bytes make exactly one of
+    // this class. So the classes' shares follow the work the bake asks for, while the bytes carved stay the budget's: a
+    // split or a merge moves free bytes between classes and never adds any. False, changing nothing, when the free bytes
+    // that can be had are too few.
+    private bool TakeClassLocked(int sizeClass) {
+        if (m_slotsFree[sizeClass] > 0) {
+            m_slotsFree[sizeClass]--;
+            return true;
+        }
+        for (var larger = (sizeClass + 1); (larger < SlotClasses); larger++) {
+            if (m_slotsFree[larger] == 0) { continue; }
+            for (var split = larger; (split > sizeClass); split--) {
+                m_slots[split]--;
+                m_slotsFree[split]--;
+                m_slots[split - 1] += 4;
+                m_slotsFree[split - 1] += 4;
+            }
+            m_slotsFree[sizeClass]--;
+            return true;
+        }
+
+        // The sizes divide each other, so taking the largest first makes the bytes exactly whenever enough are free.
+        Span<int> merged = stackalloc int[SlotClasses];
+        var remaining = SlotBytesOf(sizeClass: sizeClass);
+
+        for (var smaller = (sizeClass - 1); (smaller >= 0); smaller--) {
+            merged[smaller] = ((int)Math.Min(val1: m_slotsFree[smaller], val2: (remaining / SlotBytesOf(sizeClass: smaller))));
+            remaining -= (merged[smaller] * SlotBytesOf(sizeClass: smaller));
+        }
+        if (remaining != 0L) { return false; }
+        for (var smaller = 0; (smaller < sizeClass); smaller++) {
+            m_slots[smaller] -= merged[smaller];
+            m_slotsFree[smaller] -= merged[smaller];
+        }
+        m_slots[sizeClass]++;
+        return true;
+    }
+    // Under m_gate: gives back the slot an owner holds (ReleaseReservation), the progress slot with what it grew by, and
+    // retires free slots while the machine's room has fallen under them (ResizeLocked); uncarves the pool once none is
+    // held, so the next slot asked for reads the machine again.
+    internal void ReturnSlotLocked(Owner owner) {
+        var held = owner.Slot;
+
+        if (held < 0) { return; }
+        SetDoorWaitingLocked(owner: owner, waiting: false);
+        if (held == SlotClasses) {
+            ReturnProgressGrowthLocked();
+            m_progressFree = true;
+        } else {
+            m_slotsFree[held]++;
+        }
+        CountHolderLocked(owner: owner, change: -1);
+        // The reservation ends with the slot, before the resize reads the room, which would otherwise count the slot's
+        // bytes as both promised and free.
+        owner.HoldSlot(slot: -1);
+        if (m_slotsHeld == 0) { m_poolCarved = false; } else { _ = ResizeLocked(); }
+        SignalRoom();
     }
     // Under m_gate: a pool's spend limit, or null where nothing bounds it (a device pool no reading names). The host
     // pool's is play's: its budget (the authored bar, or the operator's or machine-derived budget) less the headroom, and
@@ -1104,7 +1452,7 @@ public sealed class MemoryAccount {
     // Authoring storage apart from play that is refused here asks play for nothing (Refused, `trimsPlay`).
     private bool AdmitPastLimit(PhysicalMemory pool, string taker, long bytes, bool givesWay, bool promise = false, bool trimsPlay = true) {
         if (givesWay) {
-            Refused(owner: taker, pool: pool, trimsPlay: trimsPlay);
+            Refused(door: "past-bar", owner: taker, pool: pool, trimsPlay: trimsPlay);
 
             return false;
         }
@@ -1118,29 +1466,14 @@ public sealed class MemoryAccount {
 
         return true;
     }
-    // Under m_gate: whether extra bytes of promise fit the authored host bar. Play's storage that gives way, and work
-    // that can wait, fit the bar on what play holds and has promised, headroom spent: ordinary admission (Fits) leaves
-    // the headroom, and what work needs to progress at all (the forced job) may spend it, so work still settles, one job
-    // at a time, under the bar. Storage that cannot give way is not held to it (AdmitPastLimit). Authoring storage apart
-    // from play reserves only within the authoring margin (Fits), and what it needs to progress (the forced job, a
-    // charge past its reservation such as a bake stage's scratch
-    // its peak does not cover) may spend that margin, never the machine's floor (FitsMachine), so a short machine
-    // defers a bake's next group or starts a stage again (a bake's Readmit) rather than exhausting the machine.
+    // Under m_gate: whether extra bytes of play's promise fit the authored host bar, on what play holds and has promised,
+    // headroom spent: ordinary admission (Fits) leaves the headroom. Storage that cannot give way is not held to it
+    // (AdmitPastLimit), and neither is authoring apart from play, which reserves against the machine's room alone.
     private bool FitsHostBar(PhysicalMemory pool, long extra, MemoryAllowance allowance = MemoryAllowance.Play) {
-        if ((pool != PhysicalMemory.Host) || (extra <= 0L)) { return true; }
-        if (Apart(allowance: allowance)) { return (!m_lowMemory && (extra <= ((MachineLimit() - HeldOf(pool: pool)) - PromisedOf(pool: pool)))); }
+        if ((pool != PhysicalMemory.Host) || (extra <= 0L) || Apart(allowance: allowance)) { return true; }
 
         return ((m_hostBar is not { } bar) || (extra <= ((Math.Min(val1: bar, val2: DefaultBudget) - PlayHeldOf(pool: pool)) - PlayPromisedOf(pool: pool))));
     }
-    // Under m_gate: whether extra bytes of host promise leave the machine its floor: no admission while the system
-    // signals low memory, and none past the machine's free physical memory as last read, with what the pool held then,
-    // less the headroom (MeasuredLimit), which counts every program's use and the process's own beyond its owners. The
-    // one bound that work admitted past a pool's ordinary room (the forced job) is held to on every
-    // machine and in every build, a player's included: such work waits, and a bake degrades rather than exhausting the
-    // machine (AGENTS.md, the bars). An operator's cap (SetBudget) is not part of it, so a bake under a cap smaller than
-    // its next job still settles one job at a time while the machine has the memory.
-    private bool FitsMachine(long extra) => ((extra <= 0L) || (!m_lowMemory &&
-        ((MeasuredLimit(margin: Headroom) is not { } limit) || (extra <= ((limit - HeldOf(pool: PhysicalMemory.Host)) - PromisedOf(pool: PhysicalMemory.Host))))));
     // Under m_gate.
     private MemorySegmentLimit? RecordedLimit(GpuMemorySegment segment) {
         foreach (var recorded in m_segmentLimits) {
@@ -1179,13 +1512,9 @@ public sealed class MemoryAccount {
     }
     private long m_roomEpoch;
 
-    // Wakes the owners waiting for room, hands the forced allowance on for a holder waiting for room to do so, and moves
-    // the room epoch; called with the account's lock held or not, never the reverse.
+    // Wakes the owners waiting for room and moves the room epoch; called with the account's lock held or not.
     private void SignalRoom() {
         _ = Interlocked.Increment(location: ref m_roomEpoch);
-        if (Volatile.Read(location: ref m_forced) is { PassWanted: true }) {
-            lock (m_gate) { TryPassForced(); }
-        }
         if (Volatile.Read(location: ref m_roomWaiters) == 0) { return; }
         lock (m_room) { Monitor.PulseAll(obj: m_room); }
     }
@@ -1266,8 +1595,8 @@ public sealed class MemoryAccount {
             ClassPromised: promised,
             DeviceRefusals: state.DeviceRefusals,
             Floor: state.Floor,
-            Forced: (((pool == PhysicalMemory.Host) && (m_forced is not null)) ? m_forcedBytes : 0L),
-            ForcedJobs: ((pool == PhysicalMemory.Host) ? m_forcedJobs : 0L),
+            Alone: ((pool == PhysicalMemory.Host) ? m_aloneAdmissions : 0L),
+            Overrun: ((pool == PhysicalMemory.Host) ? m_overrun : 0L),
             Held: PlayHeldOf(pool: pool),
             Limit: LimitOf(pool: pool),
             OverLimitBytes: state.OverLimitBytes,
@@ -1283,8 +1612,17 @@ public sealed class MemoryAccount {
             AuthoringOnPlayBar = (host && m_authoringOnPlayBar),
             AuthoringPromised = (host ? AuthoringPromised : 0L),
             LastRefusedOwner = state.LastRefusedOwner,
+            RefusedBy = [.. state.RefusedBy
+                .OrderByDescending(keySelector: static refused => refused.Value)
+                .ThenBy(keySelector: static refused => refused.Key, comparer: StringComparer.Ordinal)
+                .Select(selector: static refused => (refused.Key, refused.Value))],
             PressureMarks = string.Join(separator: ',', values: PressureCauses.Select(selector: (cause, index) => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{cause}:{m_pressureMarks[index]}"))),
-            Passed = (host ? (m_passedBytes + m_finishingBytes) : 0L),
+            AuthoringWaits = (host ? m_authoringWaits : 0L),
+            OverrunCharges = (host ? m_overrunCharges : 0L),
+            AuthoringBudget = ((host && m_poolCarved) ? m_poolBudget : null),
+            AuthoringBudgetPeak = (host ? m_poolBudgetPeak : 0L),
+            AuthoringSlots = ((host && m_poolCarved) ? DescribeSlotsLocked() : string.Empty),
+            Carvings = (host ? m_carvings : 0L),
             AuthoringRoom = (host ? (m_authoringOnPlayBar ? 0L : Math.Max(val1: 0L, val2: AuthoringRoomLocked())) : null),
             OverLimitTakers = [.. state.OverLimitBy
                 .Select(selector: static taker => new MemoryOverLimitTaker(Bytes: taker.Value.Bytes, Grants: taker.Value.Grants, Taker: taker.Key))
@@ -1298,6 +1636,11 @@ public sealed class MemoryAccount {
             BarHeld = ((host && (m_hostBar is not null)) ? BarHeld : 0L),
             BarPeak = (host ? m_barPeak : 0L),
             PrivateResidentPeak = (host ? m_privateResidentPeak : 0L),
+            PrivateResidentPeakSplit = (host ? m_residentPeakSplit : default),
+            AllocatorPeakSplit = (host ? m_allocatorPeakSplit : default),
+            PoolResizes = (host ? m_poolResizes : 0L),
+            PastPool = (host ? m_pastPool : 0L),
+            PastPoolLargest = (host ? m_pastPoolLargest : 0L),
             StepDowns = state.StepDowns,
         };
     }
@@ -1307,27 +1650,32 @@ public sealed class MemoryAccount {
     // refused for the machine's room never does: play's caches during a bake hold the bake's own output (the meshes it
     // just published, the irradiance scene's retained geometry), whose release the next read restores at once, so a
     // trim for authoring's sake undoes the bake's work in progress rather than giving it room.
-    private void Refused(PhysicalMemory pool, string owner, bool trimsPlay) {
+    // Under m_gate: counts a refusal against its pool and against the owner and the door that refused it: a reservation
+    // past the room (reserve), a cache's charge past it (cache), or storage that gives way past the authored bar
+    // (past-bar).
+    private void Refused(PhysicalMemory pool, string owner, string door, bool trimsPlay) {
         var state = m_pools[(int)pool];
+        var key = string.Concat(str0: owner, str1: "/", str2: door);
+
         state.Refusals++;
         state.LastRefusedOwner = owner;
+        state.RefusedBy[key] = (state.RefusedBy.GetValueOrDefault(key: key) + 1L);
         if (trimsPlay && pool == PhysicalMemory.Host && m_hostBar is not null && (m_ownerHeld[OwnerIndexOf(allowance: MemoryAllowance.Play, memoryClass: MemoryClass.Cached)] > 0L)) {
             Press(cause: PlayRefused);
         }
     }
-    // Under m_gate: marks pressure when what a pool holds and has promised past its limit, beyond the forced job and the
-    // reservations it passed on, has grown since it was last read. A pool that stands over a limit it cannot get back
-    // under asks for one trim, not one at every reading; one that falls back and passes it again asks again.
+    // Under m_gate: marks pressure when what a pool holds and has promised past its limit has grown since it was last
+    // read. A pool that stands over a limit it cannot get back under asks for one trim, not one at every reading; one
+    // that falls back and passes it again asks again.
     private void NotePressure(PhysicalMemory pool) {
         var state = m_pools[((int)pool)];
-        var forced = ForcedPastRoom(pool: pool);
         var over = ((LimitOf(pool: pool) is { } limit)
-            ? Math.Max(val1: 0L, val2: (((PlayHeldOf(pool: pool) + PlayPromisedOf(pool: pool)) - forced) - limit))
+            ? Math.Max(val1: 0L, val2: ((PlayHeldOf(pool: pool) + PlayPromisedOf(pool: pool)) - limit))
             : 0L);
 
         if (pool == PhysicalMemory.Host) {
             // Authoring apart from play passes only the machine's limit, on everything the pool holds.
-            over = Math.Max(val1: over, val2: (((HeldOf(pool: pool) + PromisedOf(pool: pool)) - forced) - MachineLimit()));
+            over = Math.Max(val1: over, val2: ((HeldOf(pool: pool) + PromisedOf(pool: pool)) - MachineLimit()));
             // Play's process past its bar with the private bytes beyond the owners counted: the caches give back what
             // they keep (TrimCaches), the one reply the account has to bytes it cannot refuse.
             if (m_hostBar is { } bar) { over = Math.Max(val1: over, val2: (BarHeld - Math.Min(val1: bar, val2: (m_budget ?? DefaultBudget)))); }
@@ -1336,47 +1684,6 @@ public sealed class MemoryAccount {
         if (over > state.PressureOver) { Press(cause: OverLimit); }
         state.PressureOver = over;
     }
-    // Under m_gate: hands the forced allowance on for a holder that asked to (Owner.PassForced) once its reservation past
-    // the room fits under the passed total's cap, the largest forced grant among the passed owners and the holder's; a
-    // finishing reservation hands it on at once, its part counted apart from the cap. The part past the room is what the
-    // pool stands past its room beyond the passed and finishing totals already, at most the holder's reservation. The one
-    // place an owner joins either total.
-    private void TryPassForced() {
-        if (m_forced is not { PassWanted: true } holder) { return; }
-
-        var room = (Apart(allowance: holder.Allowance) ? AuthoringRoomLocked() : RoomOf(pool: PhysicalMemory.Host));
-        var past = ((room is { } left) ? Math.Clamp(value: (((-left) - m_passedBytes) - m_finishingBytes), min: 0L, max: holder.ReservationPeakLocked) : 0L);
-
-        if (holder.Finishes) {
-            m_finishingBytes += past;
-        } else {
-            // Authoring apart from play may stand its progress allowance past its room in passed steps, so a bake under a
-            // machine short of its margin keeps several groups past their refinements rather than one.
-            var cap = Math.Max(val1: Math.Max(val1: m_passedCap, val2: m_forcedBytes), val2: (Apart(allowance: holder.Allowance) ? ProgressAllowance : 0L));
-
-            if ((m_passedBytes + past) > cap) { return; }
-            if (past > 0L) {
-                m_passedBytes += past;
-                m_passedCap = cap;
-            }
-        }
-        holder.MovePassed(bytes: past, pass: true);
-    }
-    // Under m_gate: lets go of bytes of the passed or finishing total an owner stood for, as its reservation narrows or
-    // ends, and hands the allowance on for a holder waiting for that room.
-    private void Unpass(Owner owner, long bytes) {
-        owner.MovePassed(bytes: -bytes, pass: false);
-        if (owner.Finishes) {
-            m_finishingBytes -= bytes;
-        } else {
-            m_passedBytes -= bytes;
-            if (m_passedBytes == 0L) { m_passedCap = 0L; }
-        }
-        TryPassForced();
-    }
-    // Under m_gate: what a pool stands past its room by the forced allowance's leave: the holder's forced peak and the
-    // reservations passed on, finishing ones included; host memory only.
-    private long ForcedPastRoom(PhysicalMemory pool) => ((pool == PhysicalMemory.Host) ? ((((m_forced is not null) ? m_forcedBytes : 0L) + m_passedBytes) + m_finishingBytes) : 0L);
     // Under m_gate: keeps the most a pool has held at once.
     private void RaisePeak(PhysicalMemory pool) {
         var state = m_pools[((int)pool)];
@@ -1489,6 +1796,8 @@ public sealed class MemoryAccount {
         public long StepDowns;
         // The over-limit grants and bytes by the family or owner that took them.
         public Dictionary<string, (long Grants, long Bytes)> OverLimitBy { get; } = new(comparer: StringComparer.Ordinal);
+        // The refusals by owner name and door (Refused), as owner/door.
+        public Dictionary<string, long> RefusedBy { get; } = new(comparer: StringComparer.Ordinal);
 
         // Counts an over-limit grant of bytes to the family or owner that took it.
         public void GrantOverLimit(string taker, long bytes) {
@@ -1564,13 +1873,6 @@ public sealed class MemoryAccount {
         private long m_ownedPeak;
         private bool m_closed;
         private bool m_tracked;
-        // The part of the account's passed total this owner's reservation stands for, and whether the owner, holding the
-        // forced allowance, asked to hand it on and waits for the passed total to leave it room (PassForced).
-        private long m_passed;
-        private bool m_passWanted;
-        // Whether the owner hands the allowance on as a finishing reservation (PassForced(bool)), its part in the
-        // finishing total rather than the passed one.
-        private bool m_finishes;
 
         /// <summary>Gets the owner for diagnostics.</summary>
         public string Name { get; }
@@ -1614,16 +1916,28 @@ public sealed class MemoryAccount {
         // Under the account's lock: sets the reserved peak, moving the account's and the class's promises with it.
         private void SetPeak(long peak) {
             var before = Promise;
+            var excess = Excess;
 
             m_reservationPeak = peak;
 
             var change = (Promise - before);
 
             MovePromise(change: change);
+            MoveExcess(before: excess);
             Track();
-            // A passed reservation that narrows stands for less of the passed total, which may let the holder pass on.
-            if (m_passed > peak) { m_account.Unpass(owner: this, bytes: (m_passed - peak)); }
             if (change < 0L) { m_account.SignalRoom(); }
+        }
+        // The bytes an authoring owner holds past its reservation; zero for every other owner.
+        private long Excess => ((m_allowance == MemoryAllowance.Authoring) ? Math.Max(val1: 0L, val2: (m_bytes - m_reservationPeak)) : 0L);
+        // Under the account's lock: the one place an authoring owner's bytes past its reservation move the account's
+        // standing overrun and its peak, and the owner's own high-water (TakeSpanPeaks).
+        private void MoveExcess(long before) {
+            var excess = Excess;
+
+            if (excess == before) { return; }
+            m_account.m_overrunStanding += (excess - before);
+            m_account.m_overrun = Math.Max(val1: m_account.m_overrun, val2: m_account.m_overrunStanding);
+            m_excessPeak = Math.Max(val1: m_excessPeak, val2: excess);
         }
         // Under the account's lock: the one place an admitted owner's promise moves the account's, its class's and its
         // allowance's promises.
@@ -1634,160 +1948,156 @@ public sealed class MemoryAccount {
 
         internal MemoryOwnerReading Read() {
             lock (m_account.m_gate) {
-                return new(Name, m_category, m_bytes, Promise, m_ownedPeak, m_reservationPeak, m_closed, m_pool, (m_kind != OwnerKind.Admitted), (m_kind == OwnerKind.Segment), new MemoryRowBytes(DeviceBlocks: m_rows[((int)MemoryBacking.DeviceBlocks)], Managed: m_rows[((int)MemoryBacking.Managed)], NativeAllocator: m_rows[((int)MemoryBacking.NativeAllocator)], NativeDirect: m_rows[((int)MemoryBacking.NativeDirect)]), EffectiveClass, ReferenceEquals(objA: m_account.m_forced, objB: this)) { Allowance = m_allowance };
+                return new(Name, m_category, m_bytes, Promise, m_ownedPeak, m_reservationPeak, m_closed, m_pool, (m_kind != OwnerKind.Admitted), (m_kind == OwnerKind.Segment), new MemoryRowBytes(DeviceBlocks: m_rows[((int)MemoryBacking.DeviceBlocks)], Managed: m_rows[((int)MemoryBacking.Managed)], NativeAllocator: m_rows[((int)MemoryBacking.NativeAllocator)], NativeDirect: m_rows[((int)MemoryBacking.NativeDirect)]), EffectiveClass) { Allowance = m_allowance };
             }
         }
 
         /// <summary>Reserves the owner's simultaneous peak before its work starts, or lowers a reservation already held;
-        /// false means defer without holding partial resources. The promise is taken under the account's lock, so two
-        /// owners cannot be promised the same room.</summary>
+        /// false means the work waits, holding nothing it was not holding. An authoring owner's reservation is a slot of
+        /// the authoring pool (<see cref="SlotBytesOf"/>): the smallest free slot that holds the peak, the owner's own slot
+        /// moving down when a smaller one is free; a play owner's is a promise within play's room. The reservation is
+        /// taken under the account's lock, so two owners cannot be promised the same room.</summary>
         /// <param name="peak">The most bytes the owner's storage holds at once while the work runs.</param>
         /// <returns><see langword="true"/> when the reservation is held.</returns>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> is negative.</exception>
         /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
         /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
-        public bool TryReserve(long peak) => Reserve(peak: peak, forced: false);
-        /// <summary>Reserves the owner's simultaneous peak only while the pool's room, after the rise, still holds
-        /// <paramref name="spare"/> bytes more, for work that must follow this owner's to finish what the account already
-        /// admitted; lowering a reservation always succeeds, as <see cref="TryReserve(long)"/>.</summary>
+        public bool TryReserve(long peak) => Reserve(alone: false, finishing: false, peak: peak);
+        /// <summary>Reserves the owner's simultaneous peak as <see cref="TryReserve(long)"/> does, for work that finishes
+        /// a job the pool already admitted (a bake group's refinement and everything after it): when no ordinary slot is
+        /// free, it may take the pool's progress slot, which nothing else takes, so finishing work always has a slot to
+        /// come back to and no admission is ever forced. A take of the progress slot is counted
+        /// (<see cref="MemoryAdmissionReading.Alone"/>). The slot the owner held is given back in the same step.</summary>
         /// <param name="peak">The most bytes the owner's storage holds at once while the work runs.</param>
-        /// <param name="spare">The bytes the room must still hold after the rise.</param>
+        /// <param name="finishing">Whether the work finishes a job the pool already admitted.</param>
         /// <returns><see langword="true"/> when the reservation is held.</returns>
-        /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> or <paramref name="spare"/> is
-        /// negative.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> is negative.</exception>
         /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
         /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
-        public bool TryReserve(long peak, long spare) => Reserve(peak: peak, forced: false, spare: spare);
-        // The one door of TryReserve and TryReserveForced: a reservation within the pool's room; for the forced job,
-        // within the host bar whatever the room, one owner at a time, and still held to the machine's floor
-        // (FitsMachine). No other reservation passes the room. An authoring owner the machine's room refuses makes the
-        // process give back what it no longer uses and asks once more (ReclaimForAuthoring).
-        private bool Reserve(long peak, bool forced, long spare = 0L) => (ReserveOnce(forced: forced, peak: peak, spare: spare) ||
-            ((m_allowance == MemoryAllowance.Authoring) && m_account.ReclaimForAuthoring() && ReserveOnce(forced: forced, peak: peak, spare: spare)));
-        private bool ReserveOnce(long peak, bool forced, long spare) {
+        public bool TryReserve(long peak, bool finishing) => Reserve(alone: false, finishing: finishing, peak: peak);
+        // Whether the owner's reservations are the authoring pool's slots: authoring apart from play.
+        private bool Pooled => ((m_allowance == MemoryAllowance.Authoring) && !m_account.m_authoringOnPlayBar);
+        // The one door of TryReserve: a slot of the authoring pool for an authoring owner, carving the pool first when no
+        // slot is held; a promise within play's room for a play owner, and past it only alone (TryReserveWithin).
+        private bool Reserve(long peak, bool finishing, bool alone) {
             ArgumentOutOfRangeException.ThrowIfNegative(peak);
-            ArgumentOutOfRangeException.ThrowIfNegative(spare);
+            if (Pooled) {
+                m_account.CarveIfIdle();
+                m_account.RefreshAvailable();
+                lock (m_account.m_gate) {
+                    ObjectDisposedException.ThrowIf(condition: m_closed, instance: this);
+                    // A refused slot asks the pool to grow by the room the machine has come back with since it was carved.
+                    if (m_account.TakeSlotLocked(finishing: finishing, owner: this, peak: peak) || (m_account.ResizeLocked() && m_account.TakeSlotLocked(finishing: finishing, owner: this, peak: peak))) {
+                        m_account.SetDoorWaitingLocked(owner: this, waiting: false);
+                        return true;
+                    }
+                    if (finishing) { m_account.SetDoorWaitingLocked(owner: this, waiting: true); }
+                    return RefusePeak(peak);
+                }
+            }
+            return (ReserveOnce(alone: false, peak: peak) || (alone && ReserveOnce(alone: true, peak: peak)));
+        }
+        private bool ReserveOnce(long peak, bool alone) {
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(condition: m_closed, instance: this);
                 ThrowIfNotAdmitted();
-                if (forced && (m_account.m_forced is { } holder) && !ReferenceEquals(objA: holder, objB: this)) { return false; }
 
                 var extra = (Math.Max(val1: 0L, val2: (peak - m_bytes)) - Promise);
-                var floor = ((extra > 0L) ? (extra + spare) : extra);
-                var pastRoom = (forced || !m_account.Fits(allowance: m_allowance, extra: floor, pool: PhysicalMemory.Host));
 
-                if (pastRoom && (!forced || !m_account.FitsMachine(extra: floor) || !m_account.FitsHostBar(allowance: m_allowance, extra: floor, pool: PhysicalMemory.Host))) { return RefusePeak(peak); }
-                if (forced) {
-                    if (m_account.m_forced is null) { m_account.m_forcedJobs++; }
-                    // A forced step asked again is a new step: a pass the owner asked for before is not what it holds, and
-                    // the part an earlier step handed on is this step's forced peak now, never counted twice.
-                    m_passWanted = false;
-                    if (m_passed > 0L) { m_account.Unpass(bytes: m_passed, owner: this); }
-                    m_account.m_forced = this;
-                    m_account.m_forcedBytes = peak;
+                if (alone) {
+                    if (extra > 0L) { m_account.m_aloneAdmissions++; }
+                } else if (!m_account.Fits(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host)) {
+                    return RefusePeak(peak);
                 }
                 m_refusedPeak = -1L;
                 SetPeak(peak: peak);
                 return true;
             }
         }
-        // Under the account lock. Repeat requests for the same refused peak are a single wait.
+        // The class of the authoring pool's slot the owner holds (SlotClasses for the progress slot), or -1 for none; whether
+        // its last finishing ask was refused while it held one (MemoryAccount.SetDoorWaitingLocked); and whether it holds
+        // its slot for jobs rather than running one (TryReserveStanding). Under the account's lock.
+        internal int Slot = -1;
+        internal bool DoorWaiting;
+        internal bool Standing;
+        /// <summary>Reserves a slot of the authoring pool as <see cref="TryReserve(long)"/> does, for storage held for as
+        /// long as the jobs it serves run rather than for a job of its own (a bake's readback window). The pool counts it
+        /// as waiting on those jobs, so a finishing job larger than the pool starts when every other holder waits on it
+        /// (<see cref="MemoryAdmissionReading.PastPool"/>).</summary>
+        /// <param name="peak">The most bytes the owner's storage holds at once.</param>
+        /// <returns><see langword="true"/> when the reservation is held.</returns>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> is negative.</exception>
+        /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
+        /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
+        public bool TryReserveStanding(long peak) {
+            lock (m_account.m_gate) {
+                if (!Standing && (Slot >= 0)) { m_account.m_standing++; }
+                Standing = true;
+            }
+            return Reserve(alone: false, finishing: false, peak: peak);
+        }
+        // Under the account's lock: the most bytes the owner held, and held past its reservation, since TakeSpanPeaks last
+        // read them.
+        private long m_spanPeak;
+        private long m_excessPeak;
+
+        /// <summary>Returns the most bytes this owner's storage has held at once since the last call, and the most it held
+        /// past its reservation at once (an authoring owner's estimate error, which the account grants and counts:
+        /// <see cref="MemoryAdmissionReading.Overrun"/>), and starts the next span from what it holds now. A caller that
+        /// takes them as each step of a job begins and ends measures the step's own peak and names the step an error
+        /// belongs to.</summary>
+        /// <returns>The bytes held, and the bytes held past the reservation (zero for an owner that is not authoring's).</returns>
+        public (long Held, long PastReservation) TakeSpanPeaks() {
+            lock (m_account.m_gate) {
+                var peaks = (m_spanPeak, m_excessPeak);
+
+                (m_spanPeak, m_excessPeak) = (m_bytes, Excess);
+                return peaks;
+            }
+        }
+        // Under the account's lock: sets the owner's reservation to the slot it now holds, or none.
+        internal void HoldSlot(int slot) {
+            Slot = slot;
+            m_refusedPeak = -1L;
+            SetPeak(peak: ((slot < 0) ? 0L : ((slot == SlotClasses) ? (ProgressBytes + m_account.ProgressGrowthLocked) : SlotBytesOf(sizeClass: slot))));
+        }
+        // Under the account lock. Repeat requests for the same refused peak are a single wait. An authoring reservation
+        // refused is work that waits, nothing done without, so it counts as a wait (MemoryAdmissionReading.AuthoringWaits)
+        // and never as a refusal.
         private bool RefusePeak(long peak) {
             if (m_refusedPeak != peak) {
-                m_account.Refused(owner: Name, pool: PhysicalMemory.Host, trimsPlay: !m_account.Apart(allowance: m_allowance));
+                if (m_allowance == MemoryAllowance.Authoring) {
+                    m_account.m_authoringWaits++;
+                    m_account.m_pools[((int)PhysicalMemory.Host)].LastRefusedOwner = Name;
+                } else {
+                    m_account.Refused(door: "reserve", owner: Name, pool: PhysicalMemory.Host, trimsPlay: true);
+                }
                 m_refusedPeak = peak;
             }
             return false;
         }
-        /// <summary>Reserves the owner's peak as the process's one forced job when the authored host bar permits it,
-        /// counting what the host pool's play owners hold and are promised, headroom spent, so the forced job settles
-        /// while every other admission waits for room. The machine's floor still holds: no forced job is admitted while
-        /// the system signals low memory or past the machine's free physical memory less the headroom, and an authoring
-        /// owner refused there makes the process give back what it no longer uses and asks once more, as
-        /// <see cref="TryReserve(long)"/> does. One owner in the
-        /// process holds the allowance at a time, from this call until it hands the allowance on (<see cref="PassForced()"/>),
-        /// its reservation is released (<see cref="ReleaseReservation"/>) or it is disposed; the bytes forced are counted
-        /// (<see cref="MemoryAdmissionReading.Forced"/>). An owner that holds the allowance and asks again takes a new
-        /// forced step: a pass it waited on is withdrawn, and the part an earlier step of its passed on is its forced
-        /// peak's again.</summary>
-        /// <param name="peak">The most bytes the owner's storage holds at once while the work runs.</param>
-        /// <returns><see langword="true"/> when the reservation is held; <see langword="false"/> when another owner holds
-        /// the forced allowance, or the requested peak, with what the owners hold and are promised, exceeds the host bar
-        /// or the machine's floor.</returns>
-        /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> is negative.</exception>
-        /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
-        public bool TryReserveForced(long peak) => Reserve(peak: peak, forced: true);
-        /// <summary>Releases the future promise after work ends, and the forced allowance if the owner holds it; any
-        /// still-owned storage remains accounted.</summary>
+        /// <summary>Releases the future promise after work ends; any still-owned storage remains accounted.</summary>
         public void ReleaseReservation() {
+            // A slot coming back may be retired, which reads the machine's room (ReturnSlotLocked).
+            if (Pooled) { m_account.RefreshAvailable(); }
             lock (m_account.m_gate) {
+                if (Slot >= 0) { m_account.ReturnSlotLocked(owner: this); }
                 if (m_kind == OwnerKind.Admitted) { SetPeak(peak: 0); }
-                m_passWanted = false;
-                EndForcedLocked();
             }
         }
-        /// <summary>Hands the process's forced allowance on, keeping the owner's reservation, once the step it was
-        /// granted for holds what it needs: the next forced job may start while this owner's work runs on asking the
-        /// account for no more, so the allowance paces the steps that need room past the pool's, one at a time, never
-        /// the whole of the work behind them. The part of the reservation that stands past the room joins the account's
-        /// passed total (<see cref="MemoryAdmissionReading.Passed"/>), which never passes the largest forced grant among
-        /// the passed owners and the holder's, or for authoring apart from play its <see cref="ProgressAllowance"/> where
-        /// that is more: while it would, the owner keeps the allowance and hands it on as soon as
-        /// passed reservations narrow or end enough to leave it room. Nothing when the owner does not hold the allowance,
-        /// or is disposed.</summary>
-        public void PassForced() => PassForced(finishes: false);
-        /// <summary>Hands the process's forced allowance on, keeping the owner's reservation, as <see cref="PassForced()"/>
-        /// does; a finishing reservation hands it on at once whatever the passed total holds.</summary>
-        /// <param name="finishes">Whether the reservation's part past the room is counted apart from the passed total's
-        /// cap, so the owner never keeps the allowance waiting on passed reservations whose work may need it: for a
-        /// reservation its caller holds a bounded few of at once (a bake's readback window, which its admitted work's answers
-        /// need, and the few groups a bake admits past the room, bounded by their count), which only the forced reservation's
-        /// own bounds (the host bar, the machine's floor) hold. The owner's part leaves the total it joined as its
-        /// reservation narrows or ends, or as it is forced again.</param>
-        public void PassForced(bool finishes) {
-            m_account.RefreshAvailable();
-            lock (m_account.m_gate) {
-                if (!ReferenceEquals(objA: m_account.m_forced, objB: this)) { return; }
-                m_finishes = finishes;
-                m_passWanted = true;
-                m_account.TryPassForced();
-            }
-        }
-        /// <summary>Gets whether the owner holds the process's forced allowance now (<see cref="TryReserveForced"/>).</summary>
-        public bool HoldsForced {
-            get {
-                lock (m_account.m_gate) { return ReferenceEquals(objA: m_account.m_forced, objB: this); }
-            }
-        }
-        // Under the account's lock: the one place the forced allowance leaves its holder.
-        private void EndForcedLocked() {
-            if (!ReferenceEquals(objA: m_account.m_forced, objB: this)) { return; }
-            m_account.m_forced = null;
-            m_account.m_forcedBytes = 0;
-            m_account.SignalRoom();
-        }
-        // Under the account's lock: moves the part of the passed total the owner stands for by `bytes`, and with `pass`
-        // hands the allowance on (TryPassForced, the one door that sets it).
-        internal void MovePassed(long bytes, bool pass) {
-            m_passed += bytes;
-            if (!pass) { return; }
-            m_passWanted = false;
-            EndForcedLocked();
-        }
-        // Under the account's lock.
-        internal bool PassWanted => m_passWanted;
-        internal bool Finishes => m_finishes;
-        internal long ReservationPeakLocked => m_reservationPeak;
+        // Under the account's lock: whether no other owner holds a promise in the host pool, so nothing admitted is still
+        // to allocate and no wait would bring room an admission elsewhere is about to take: the alone rule a waiting
+        // reservation reads for itself (TryReserveWithin).
+        private bool AloneLocked => ((m_account.m_reserved - Promise) <= 0L);
         /// <summary>Reserves the owner's simultaneous peak for transient work that holds nothing else, waiting for room
-        /// when the pool has none: it is admitted when the reservation fits (<see cref="TryReserve(long)"/>) or, with no other
-        /// forced job in the process, as the forced job (<see cref="TryReserveForced"/>), and otherwise sleeps on the
-        /// host until a pool gains room or <paramref name="patience"/> runs out, asking again at least every
+        /// when the pool has none: it is admitted when the reservation fits (<see cref="TryReserve(long)"/>) or, for a play
+        /// owner while no other owner holds a promise in the host pool, alone, and otherwise sleeps
+        /// on the host until a pool gains room or <paramref name="patience"/> runs out, asking again at least every
         /// <see cref="RoomSlice"/>. A caller that is refused does without: its work is a cache's, and a miss is derived
         /// again by work that is admitted on its own terms. The wait is bounded because a waiter can hold a worker the
-        /// forced job needs, and a thread marked never to wait (<see cref="NeverWaitOnThisThread"/>) does not wait at
-        /// all.</summary>
+        /// work that gives room back needs, and a thread marked never to wait (<see cref="NeverWaitOnThisThread"/>) does
+        /// not wait at all.</summary>
         /// <param name="peak">The most bytes the owner's storage holds at once while the work runs.</param>
         /// <param name="patience">How long the owner waits for room before it does without.</param>
         /// <param name="reason">Why the calling thread waits, for the host's wait records.</param>
@@ -1797,7 +2107,7 @@ public sealed class MemoryAccount {
         /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
         /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
         public bool TryReserveWithin(long peak, TimeSpan patience, in WaitReason reason) {
-            if (TryReserve(peak: peak) || TryReserveForced(peak: peak)) { return true; }
+            if (TryReserveAloneIfIdle(peak: peak)) { return true; }
             if (NeverWaits) { return false; }
 
             var deadline = WaitDeadline.Synchronous(budget: patience);
@@ -1807,7 +2117,7 @@ public sealed class MemoryAccount {
             _ = Interlocked.Increment(location: ref m_account.m_roomWaiters);
             try {
                 while (true) {
-                    if (TryReserve(peak: peak) || TryReserveForced(peak: peak)) { return true; }
+                    if (TryReserveAloneIfIdle(peak: peak)) { return true; }
                     if (deadline.HasPassed) { return false; }
 
                     var slice = WaitDeadline.Synchronous(budget: RoomSlice);
@@ -1818,29 +2128,54 @@ public sealed class MemoryAccount {
                     }
                     // A pulse and a slice that ran out both ask again; only the patience running out ends the wait,
                     // after one last ask.
-                    if ((outcome == WaitOutcome.DeadlinePassed) && deadline.HasPassed) { return (TryReserve(peak: peak) || TryReserveForced(peak: peak)); }
+                    if ((outcome == WaitOutcome.DeadlinePassed) && deadline.HasPassed) { return TryReserveAloneIfIdle(peak: peak); }
                 }
             } finally {
                 _ = Interlocked.Decrement(location: ref m_account.m_roomWaiters);
             }
         }
+        // A reservation within the room, or, for a play owner, alone while no other owner holds a promise in the host pool
+        // (AloneLocked); an authoring owner takes a slot or waits.
+        private bool TryReserveAloneIfIdle(long peak) {
+            if (TryReserve(peak: peak)) { return true; }
+            if (Pooled) { return false; }
+
+            bool alone;
+
+            lock (m_account.m_gate) { alone = AloneLocked; }
+            return (alone && Reserve(alone: true, finishing: false, peak: peak));
+        }
         /// <inheritdoc/>
+        /// <remarks>An owner of the authoring allowance is never refused: its work was admitted by its reservation, and
+        /// what it charges past that reservation is an estimate error, granted and counted
+        /// (<see cref="MemoryAdmissionReading.Overrun"/>), so an allocation an admitted bake makes (an
+        /// <see cref="OwnedBuffer{T}"/>'s growth, a decode) can never fail for room. A play owner is refused only where its
+        /// storage gives way: a cache past its pool's room, or storage that gives way past the authored host bar.</remarks>
         public bool TryAcquire(long bytes, MemoryBacking backing) {
             ArgumentOutOfRangeException.ThrowIfNegative(bytes);
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ThrowIfNotAdmitted();
                 var extra = bytes - Promise;
-                var givesWay = MemoryClasses.GivesWay(memoryClass: EffectiveClass);
 
+                if (m_allowance == MemoryAllowance.Authoring) {
+                    if (extra > 0L) {
+                        m_account.m_overrunCharges++;
+                        // A player's build holds authoring to the play bar: past it, the charge marks pressure as storage
+                        // that cannot give way does, and is still granted.
+                        if (!m_account.Apart(allowance: m_allowance) && !m_account.FitsHostBar(extra: extra, pool: PhysicalMemory.Host)) { m_account.Press(cause: PastLimit); }
+                    }
+                    RecordChange(bytes, backing);
+                    return true;
+                }
                 if ((EffectiveClass == MemoryClass.Cached) && !m_account.Fits(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host)) {
-                    m_account.Refused(owner: Name, pool: PhysicalMemory.Host, trimsPlay: false);
+                    m_account.Refused(door: "cache", owner: Name, pool: PhysicalMemory.Host, trimsPlay: false);
                     return false;
                 }
-                // Past the bar a charge that gives way is refused, as authoring storage apart from play is past the
-                // machine's budget; play storage that cannot give way is admitted and counted (AdmitPastLimit).
+                // Past the bar a charge that gives way is refused; play storage that cannot give way is admitted and
+                // counted (AdmitPastLimit).
                 if (!m_account.FitsHostBar(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host) &&
-                    !m_account.AdmitPastLimit(bytes: extra, givesWay: (givesWay || m_account.Apart(allowance: m_allowance)), pool: PhysicalMemory.Host, taker: Name, trimsPlay: !m_account.Apart(allowance: m_allowance))) {
+                    !m_account.AdmitPastLimit(bytes: extra, givesWay: MemoryClasses.GivesWay(memoryClass: EffectiveClass), pool: PhysicalMemory.Host, taker: Name)) {
                     return false;
                 }
                 RecordChange(bytes, backing);
@@ -1889,10 +2224,13 @@ public sealed class MemoryAccount {
                 if ((next < 0) || (row < 0)) { throw new InvalidOperationException(message: $"Memory owner {Name} released more {backing} bytes than it owns."); }
 
                 var promise = Promise;
+                var excess = Excess;
 
                 m_bytes = next;
+                MoveExcess(before: excess);
                 m_rows[((int)backing)] = row;
                 m_ownedPeak = Math.Max(val1: m_ownedPeak, val2: next);
+                m_spanPeak = Math.Max(val1: m_spanPeak, val2: next);
                 if (bytes < 0L) { m_account.SignalRoom(); }
                 switch (m_kind) {
                     case OwnerKind.Segment:

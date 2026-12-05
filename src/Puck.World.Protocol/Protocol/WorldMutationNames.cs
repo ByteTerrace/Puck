@@ -26,6 +26,7 @@ public static class WorldMutationNames {
         new(typeof(WorldMutation.RemoveMachine), nameof(WorldMutation.RemoveMachine.Name), WorldNameKind.Machine, WorldNameRole.Names),
         new(typeof(WorldMutation.RemovePlacement), nameof(WorldMutation.RemovePlacement.Id), WorldNameKind.Placement, WorldNameRole.Names),
         new(typeof(WorldMutation.RemoveCreation), nameof(WorldMutation.RemoveCreation.Id), WorldNameKind.Prototype, WorldNameRole.Names),
+        new(typeof(WorldMutation.Stroke), nameof(WorldMutation.Stroke.Creation), WorldNameKind.Prototype, WorldNameRole.Names),
         new(typeof(WorldMutation.RemoveWorldRule), nameof(WorldMutation.RemoveWorldRule.Name), WorldNameKind.Rule, WorldNameRole.Names),
         new(typeof(WorldMutation.RemoveDynamics), nameof(WorldMutation.RemoveDynamics.Name), WorldNameKind.Dynamics, WorldNameRole.Names),
         new(typeof(WorldMutation.Batch), nameof(WorldMutation.Batch.ExpectedStateRows), WorldNameKind.State, WorldNameRole.Names),

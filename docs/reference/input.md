@@ -385,6 +385,20 @@ Clearing the lock frees a relative device's cursor
 where the drag began; losing focus or the capture ends it without moving the
 cursor.
 
+The Wayland window locks with the compositor's pointer-constraints protocol
+(`zwp_pointer_constraints_v1.lock_pointer`, a lock that ends for good when the
+compositor ends it) and reads the drag from the relative-pointer protocol
+(`zwp_relative_pointer_v1`), whose unaccelerated motion is its relative motion
+whether or not a lock holds the pointer. The compositor holds the cursor where
+the lock began, so the position freezes and clearing the lock frees the cursor
+there. A lock begins only while the pointer is over the window and the
+compositor offers both protocols; otherwise the lock stays off and the pointer
+keeps reporting its position, as an X11 window, which has no lock, does. The
+window hides the cursor while locked or while the options hide it, and shows the
+arrow again through the cursor-shape protocol (`wp_cursor_shape_manager_v1`)
+where the compositor has it. Wayland lets no client move the cursor, so
+`WarpPointer` there moves nothing.
+
 A source's window is an `ISourcePassthroughWindow`. On Windows a window
 capture's feed supplies it (`INativeImageCaptureFeed.Window`,
 `Win32PassthroughWindow`), and it sends window messages to the captured window

@@ -441,7 +441,8 @@ internal static class ProgramClosures {
                         ? new FunctionNode(carrier: carrier, operands: operands, operation: token.Operation)
                         : new FaultNode(children: operands));
                 case ExpressionStep.Unary:
-                    return new UnaryNode(carrier: carrier, operation: token.Operation, value: Arity(count: 1, operands: operands)[0]);
+                    return new UnaryNode(carrier: carrier, operation: token.Operation,
+                        preservesAbsence: token.PreservesAbsence, value: Arity(count: 1, operands: operands)[0]);
             }
 
             Arity(count: 2, operands: operands);
@@ -1057,14 +1058,14 @@ internal sealed class ChainNode : ProgramNode {
         return accumulated;
     }
 }
-internal sealed class UnaryNode(ExpressionOp operation, CellKind carrier, ProgramNode value) : ProgramNode {
+internal sealed class UnaryNode(ExpressionOp operation, CellKind carrier, bool preservesAbsence, ProgramNode value) : ProgramNode {
     internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) {
         var answered = value.Run(frame: ref frame, context: ref context);
 
         switch (context.Halt) {
             case Halt.None:
                 break;
-            case Halt.Marked:
+            case Halt.Marked when !preservesAbsence:
                 return Stop(context: ref context, halt: Halt.Absent);
             default:
                 return 0L;

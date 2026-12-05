@@ -5,6 +5,7 @@
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Abstractions/Puck.Abstractions.csproj" />
+        <ProjectReference Include="../Puck.Input/Puck.Input.csproj" />
         <ProjectReference Include="../Puck.Platform/Puck.Platform.csproj" />
     </ItemGroup>
     <ItemGroup>

@@ -142,6 +142,222 @@
         "type": "boolean",
         "default": false
       },
+      "sockets": {
+        "description": "The named frames other creations mount on and by (WorldSocket), or null for none: what makes the creation a building module or a grid.",
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "description": "One named mounting frame on a creation (Sockets): a point and a heading in the creation\u0027s own frame where another creation\u0027s socket mates with it. A socket plugs in as its Kind, takes the kinds it Accepts, and with Cells is a lattice of mounting points, which is what a building grid is. A mounted placement (WorldPlacementMount) names one socket of its parent\u0027s creation and one of its own, and its pose is derived from the two (WorldSocketMount).",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "description": "The socket\u0027s name, unique within its creation.",
+              "type": "string"
+            },
+            "position": {
+              "description": "The socket\u0027s point in the creation\u0027s frame, in creation units.",
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "yawDegrees": {
+              "description": "The socket\u0027s heading about the creation\u0027s \u002BY, in degrees.",
+              "type": "number",
+              "default": 0
+            },
+            "kind": {
+              "description": "What the socket plugs in as, an author\u0027s label matched against another socket\u0027s Accepts; null for a socket that mounts on nothing.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "accepts": {
+              "description": "The kinds of plug the socket takes; null or empty takes none.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "default": null
+            },
+            "turns": {
+              "description": "How many evenly spaced headings a module may take in the socket about \u002BY (4 is quarter turns); null is one, no turning.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "default": null
+            },
+            "cells": {
+              "description": "The socket\u0027s lattice of mounting points, or null for the one point.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "count": {
+                  "description": "The points along each axis, three counts of at least one.",
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "step": {
+                  "description": "The distance between neighbouring points along each axis, in creation units.",
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "count",
+                "step"
+              ],
+              "additionalProperties": false,
+              "default": null,
+              "title": "WorldSocketCells"
+            },
+            "clear": {
+              "description": "Whether the authority refuses a module mounted here that would meet a body or another mounted module other than its parent and its own children.",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "name",
+            "position"
+          ],
+          "additionalProperties": false,
+          "title": "WorldSocket"
+        },
+        "default": null
+      },
+      "dig": {
+        "description": "Whether and how the creation is cut into and filled in play (WorldPrototypeDig), or null, the default, for a creation that takes no stroke.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "quantum": {
+            "description": "The lattice a stroke\u0027s centre stands on, in creation units.",
+            "type": "number"
+          },
+          "bounds": {
+            "description": "The box every stroke stays inside, brush and all, in the creation\u0027s frame.",
+            "type": "object",
+            "properties": {
+              "min": {
+                "description": "The box\u0027s least corner, in creation units.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "max": {
+                "description": "The box\u0027s greatest corner, in creation units.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false,
+            "title": "WorldDigBounds"
+          },
+          "brushes": {
+            "description": "The brushes a stroke may take, by index.",
+            "type": "array",
+            "items": {
+              "description": "One brush a stroke may take (Brushes): a sphere or a box of the creation vocabulary\u0027s own primitives.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "name": {
+                  "description": "The brush\u0027s name, which a seat\u0027s tool selects it by.",
+                  "type": "string"
+                },
+                "type": {
+                  "$ref": "./common.schema.json#/$defs/SdfSolidPrimitive",
+                  "description": "The primitive: Sphere (its radius every component of Scale) or Box (half extents)."
+                },
+                "scale": {
+                  "description": "The primitive\u0027s scale, in creation units.",
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "depth": {
+                  "description": "How far past the aimed surface, along the aim, a seat\u0027s tool centres the brush, in creation units; negative stands it out of the surface. The authority reads only the cell a stroke names.",
+                  "type": "number",
+                  "default": 0
+                }
+              },
+              "required": [
+                "name",
+                "type",
+                "scale"
+              ],
+              "additionalProperties": false,
+              "title": "WorldDigBrush"
+            }
+          },
+          "material": {
+            "description": "The palette slot a cut\u0027s faces and a fill show.",
+            "type": "integer"
+          },
+          "strokes": {
+            "description": "The most strokes the creation holds; a stroke past it is refused.",
+            "type": "integer"
+          },
+          "clear": {
+            "description": "Whether the authority refuses material a stroke would close onto a body (a fill, or the undo of a cut).",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "quantum",
+          "bounds",
+          "brushes",
+          "material",
+          "strokes"
+        ],
+        "additionalProperties": false,
+        "default": null,
+        "title": "WorldPrototypeDig"
+      },
       "document": {
         "description": "Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author\u0027s own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.",
         "title": "CreationDocument",

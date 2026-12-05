@@ -79,6 +79,7 @@ against the engine, and from the engine's own decisions.
 - **An edit is checked before it commits.** An edit that must meet a bound
   (a grade, a reach, a support) is solved against its cut and fill limits
   first, and an infeasible one is refused with the world unchanged.
+- **A tile is refused only on its own field.** Each source tile (`WorldPlacementStamper.SourceTilesOf`) is emitted closed by a box, so refusal reads the padded final field, closing box included, and certifies tiles wholly empty or wholly solid apart from their caps. No certificate depends on another group's geometry, so no cache key carries a neighbour. A closing face shared with a sibling tile of the same creation is contoured at the tile's coarsest level with no relief refinement. It shows only when the sibling is not drawn, and the closing box stays so no crack opens at a tier boundary. Removing caps altogether waits for same-level seams on the per-axis lattice. Cuts an author makes between separate creations (the moon's octant sectors) cannot be proven buried, so such a partition is written as one creation the engine tiles.
 - **Levelling is one exact primitive.** Fitting a chain or a ring of heights
   inside per-point cut and fill intervals, with a slope limit on every step,
   is a bounded-difference problem. Relaxing the bounds twice in each direction
@@ -148,25 +149,20 @@ A research pass in three model families (Claude, Codex and Gemini), each
 reading this plan and the code, agreed on the following. Their sources are in
 the commit that recorded this section.
 
-- **Most of the moon's triangles may not be ground anyone sees.** A source tile
-  is emitted when a shape's box reaches it (`WorldPlacementStamper.SourceTilesOf`),
-  never refused because its field is wholly solid or wholly empty. Each moon
-  sector subtracts a hollow sphere inside an 80 m shell and is cut to its octant,
-  so the bake contours the buried hollow and the octant and tile cut faces with
-  full relief refinement. Refusing tiles the field's interval bound proves solid
-  or empty, and not refining buried faces, is the first and cheapest leap; it
-  helps every world, and it is measured before a height grid takes credit for
-  the moon's bake time.
+- **Measure the shell and its closures before changing the producer.** The
+  hollow is a surface of the shell. The bake also contours the box that
+  closes each source tile. Use the bake's surface attribution to see how much
+  time and geometry each consumes before judging the height-grid producer.
 - **A tile chooses its producer.** Where an interval bound on the field's
   derivative along the chart's up direction (the plane's, or the sphere's
-  radius) proves one crossing per column, the tile is sampled column by column
+  radius) excludes zero, the zero set has at most one crossing per column. The tile
+  can then be sampled column by column
   into a grid of heights drawn by displacing one shared grid on the GPU, with
   exact morphs between levels. Elsewhere it keeps the contoured lattice. Tiles
   keep their identity, residency and keys; contact stays on the analytic field.
-  The proof needs interval derivatives (`FixedDual` over `FixedInterval`), which
-  field programs' safe-step certification needs too: one primitive in
-  `Puck.Maths`. Whether the proof stays tight through several octaves of noise
-  is the open risk.
+  `SdfFieldEvaluator.ChartSlopeBounds` certifies the authored surface inside the
+  tile's closing box. The bake report counts the certified tiles. The open risk
+  is how often the enclosure stays tight through multiple octaves of noise.
 - **One height-lattice mechanism.** `WorldFields`' height rows (networked fixed
   point, delivered as cell deltas), the water's `SdfHeightField` and ground grids
   each answer what height a surface has over a column, so they become one
@@ -175,8 +171,7 @@ the commit that recorded this section.
 - **One record of what an edit reaches; each consumer narrows its own set.** A
   placement or shape change today installs whole (`WorldInstallKind.Full`),
   rebuilding the population and input; the indirect lighting relights the whole
-  box of a changed draw; the distant shadow map redraws whole on any static
-  change; and navigation rebakes its whole domain because a field collider
+  box of a changed draw; and navigation rebakes its whole domain because a field collider
   cannot answer `IRegionalContactField.TryDifference`. One door installs a
   surface edit and publishes its padded box, dirty pages and certificate change,
   computed by one pure function on each trust side.
@@ -200,20 +195,87 @@ the commit that recorded this section.
 
 ## Order
 
-1. Attribute the moon's triangles and crossing and contouring time by surface
-   (outer ground, the hollow, cut faces, wholly solid or empty tiles), and count
-   the tiles a derivative certificate would pass. CPU only.
-2. Refuse tiles the interval bound proves solid or empty, and stop refining
-   buried faces. Measure the cold bake on every machine.
-3. Interval derivatives in `Puck.Maths`, shared with field programs.
-4. The lab with the stock path: placing modules, digging and filling through
+1. Contour sibling closing faces at the tile's coarsest tier while retaining
+   fine exterior cells in the same mesh. Keep the closing box and certify
+   burial from the tile's own field. Measure the cold bake on every machine.
+2. The lab with the stock path: placing modules, digging and filling through
    the authority, contact and undo, local and remote. Measure edit to contact
-   and edit to first correct frame, split by consumer.
-5. The surface-edit door and its one reach record, replacing the whole
-   install for edits, with each consumer narrowed by it.
-6. The height-grid producer on certified tiles, merged with `WorldFields` and
+   and edit to first correct frame, split by consumer. Its design follows.
+
+   - **Sockets.** A creation row declares `sockets`: each a named frame in the
+     creation (a point and a heading), a `kind` it plugs in as, the kinds it
+     `accepts`, how many `turns` a module may take in it, and optional `cells`,
+     a lattice of mounting points (a grid is one socket with cells). A socket
+     cell holds one module. A socket's `clear` asks the authority to refuse a
+     module that would meet a body or another mounted module (its parent and
+     its own children apart: their mating is the author's). Every default
+     refuses nothing and accepts nothing, so a creation without sockets is what
+     it was.
+   - **Placing is an attachment.** A placed module is an ordinary placement with
+     its parent, its stock solid, and a `mount`: the parent's socket and cell,
+     its own plug socket, and a turn. The seat sends `WorldMutation.Attach`
+     with that row and no pose. The authority derives the pose in fixed point
+     from the two sockets (`WorldSocketMount`) and writes it into the row; the
+     validator refuses a mounted row whose pose is not its mount's, whose plug
+     the socket does not accept, whose cell is outside the lattice or already
+     held, or whose id is taken. An authored mounted row is posed the same way
+     before admission (`WorldSocketMount.PoseMounted`), so a document names an
+     attachment and never its pose. `Attach` is its own mutation kind so an
+     admission row can grant building (`kindMask: "Attach"`) without granting
+     authoring.
+   - **The tool.** `build.place`, `build.cut` and `build.fill` choose a socket
+     cell or a quantum cell from the seat's aim (the editor's aim and surface
+     probes, or a point a script names with `at`) and submit the edit;
+     `build.module`, `build.turn` and `build.brush` move what the seat holds,
+     and `build.aim` echoes what the next edit would name. The standard's
+     construction context binds them on two pages over the resting one. While a
+     seat's page binds an editing verb, its view draws the target's lattice as
+     the object grid about the mounting point or the stroke's centre. The
+     projection carries a creation's sockets and dig, so a presentation-tier
+     seat targets as the authority's own seats do.
+   - **Digging is a stroke.** A creation row's `dig` makes it diggable: a
+     quantum, a box the strokes stay inside, a list of brushes, the material cut
+     faces and fills show, how many strokes it holds, and `clear`. The seat
+     sends `WorldMutation.Stroke` (cut or fill, a cell of the quantum, a brush);
+     the authority appends the brush as a generated shape after the authored
+     ones (a subtraction for a cut, a union for a fill), so the authored ground
+     is untouched and undo drops exactly the stroke. The creation reinstalls
+     whole and rebakes; contact reads the new shapes analytically.
+   - **One path.** Both kinds compose, validate, journal, undo, redo and reach a
+     remote seat as every mutation does. A refused edit never reaches the
+     journal, so it leaves no undo depth. Clearance takes the material an edit
+     adds (a module's additive shapes, a fill's brush) as fixed-point oriented
+     boxes and refuses the install when one meets an active body's collider
+     volumes, where the socket or dig asks; it runs for a fresh edit and for an
+     undo or redo that toggles one. The box bounds the shape, so clearance is
+     conservative near a rounded module. The validator judges modules against
+     each other with the same boxes (`WorldSocketMount.Overlaps`, through the
+     placement spatial index): a module on a clear socket that sinks more than
+     a millimetre into another is refused, and touching modules stand. A
+     dig's bounds are met on the decimals the author wrote
+     (`Puck.Maths.DecimalSpelling`), so a brush that meets a bound exactly
+     stays inside it.
+   - **Open.** A held module shows as its target's lattice, not as its own
+     silhouette: the engine has no seat-local placement a view draws and the
+     authority never sees, which a true ghost needs. The tool's targeting skips
+     a held cell but not a cell whose module would meet another, so the
+     authority's refusal is the first a seat hears of that. A cross-seat undo
+     of the same creation is refused by the journal's row-conflict rule.
+   - **Reused, not built.** The aim and surface probes of the editor, the seat
+     contexts and binding pages of the standard, the grant kind masks, the
+     generated names of `GeneratedName`, the creation canonicalizer and the one
+     install door. Not built here: the surface-edit door, a reach record, height
+     grids and a dirty-page cache (steps 3 to 5).
+3. The surface-edit door and its one reach record, replacing the whole
+   install for edits, with each consumer narrowed by it. Its design is
+   [the change record](change-record.md): an edit is recorded once at the
+   authority's install door and, on a client, as staged draw changes through
+   the tables' one staging door, which the distant shadow map already reads by
+   rectangles. The light, the edit's reach function and the authority's
+   narrowed install are that plan's remaining steps.
+4. The height-grid producer on certified tiles, merged with `WorldFields` and
    the water's height field, judged against the contoured bake at matched
    error.
-7. The dirty-page cache in the bake's lattice, only if the matched runs earn
+5. The dirty-page cache in the bake's lattice, only if the matched runs earn
    it; then the stroke-pile measurement, which decides the contact question.
-8. Integration into the gallery waits for the owner to say how.
+6. Integration into the gallery waits for the owner to say how.

@@ -247,13 +247,17 @@ public sealed class WorldSculptCommandModule(IWorldConsoleAuthority authority, W
                 var output = new StringBuilder(value: plan.Close());
 
                 foreach (var (identity, mutation) in composed) {
-                    _ = link.Submit(
+                    var submitted = link.Submit(
                         echoes: echoes,
                         expectedActivation: server.DocumentVersion.Activation,
                         mutation: mutation,
                         observe: null,
                         verb: "creation.sculpt"
                     );
+
+                    if (submitted.IsError) {
+                        return submitted;
+                    }
                     stepGuard.Claim(rowIdentity: identity, window: window);
                     _ = output.Append(value: '\n').Append(value: $"[creation.sculpt: {name}: {identity} {(IsRemove(mutation: mutation)
                         ? "remove"

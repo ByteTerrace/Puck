@@ -183,8 +183,8 @@ public sealed class SurfaceEncoder : IDisposable {
 
         recorder.BeginCommandBuffer(commandBufferHandle: command);
         // Every write the image may have had becomes visible to the draw's sampling, and an image published in another
-        // layout moves into the one a sampled image is read in. An image's accesses take an image barrier, a
-        // same-layout one when it is already ShaderReadOnly: a global barrier cannot carry an attachment write.
+        // layout moves into the one a sampled image is read in. The barrier names the image even when its layout stays
+        // ShaderReadOnly: an image's accesses never travel in a global barrier, which carries no layout.
         recorder.TransitionImageLayout(
             commandBufferHandle: command,
             destinationAccessMask: GpuAccess.ShaderRead,

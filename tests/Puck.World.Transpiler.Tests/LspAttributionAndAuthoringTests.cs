@@ -135,7 +135,8 @@ public sealed class LspAttributionAndAuthoringTests {
         Assert.NotNull(@object: errA.Related);
         Assert.Equal(expected: 2, actual: errA.Related!.Span.Line);
 
-        // F2(d): root argument evaluated inside library template attributes back to the root, NOT lib.puck.
+        // F2(d): a root argument with no value is refused where the library template reads it, once, and the refusal
+        // names the root's step that has no value.
         var rootD = directory.WriteText(
             name: "root-d.puck",
             text: """
@@ -146,8 +147,12 @@ public sealed class LspAttributionAndAuthoringTests {
         var compD = WorldCompileSession.Shared.CompileFile(path: rootD, cancellationToken: TestContext.Current.CancellationToken);
         var errD = Assert.Single(collection: compD.Diagnostics, predicate: static d => (d.Severity == DiagnosticSeverity.Error));
 
-        Assert.Null(@object: errD.SourcePath);
-        Assert.Equal(expected: 2, actual: errD.Span.Line);
+        Assert.Equal(expected: PuckDiagnosticCodes.InvalidValue, actual: errD.Code);
+        Assert.Equal(expected: Path.GetFullPath(path: libPath), actual: Path.GetFullPath(path: errD.SourcePath!), ignoreCase: true);
+        Assert.Equal(expected: 5, actual: errD.Span.Line);
+        Assert.NotNull(@object: errD.Related);
+        Assert.Null(@object: errD.Related!.SourcePath);
+        Assert.Equal(expected: 2, actual: errD.Related.Span.Line);
 
         // F2(b): nested import missing reports against the importing library's path and span.
         var nestedLibPath = directory.WriteText(

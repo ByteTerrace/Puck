@@ -31,12 +31,12 @@ public static class LeaseFiles {
     public static string? OfWorkingDirectory => Working.Value;
 
     /// <summary>Resolves the shared lease directory of the repository a checkout belongs to: <c>.claude/leases</c> under its
-    /// main checkout, the same directory from every worktree.</summary>
+    /// main checkout, the same directory from every worktree and from frozen measurement trees inside the checkout.</summary>
     /// <param name="checkout">The checkout, or a directory inside one.</param>
     /// <returns>The lease directory's path, or <see langword="null"/> outside a checkout or when git cannot name the main
     /// checkout.</returns>
     public static string? RootOf(string checkout) =>
-        ((SourceTreeStamp.CheckoutAbove(start: checkout) is { } root) && SourceTreeStamp.TryResolveMainCheckout(checkout: root, main: out var main))
+        ((SourceTreeStamp.EnclosingCheckout(start: checkout) is { } root) && SourceTreeStamp.TryResolveMainCheckout(checkout: root, main: out var main))
             ? Path.Combine(path1: main, path2: DirectoryUnderCheckout)
             : null;
 

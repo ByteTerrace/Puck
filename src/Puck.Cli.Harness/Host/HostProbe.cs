@@ -70,15 +70,20 @@ public sealed partial class HostProbe(string checkoutRoot) {
             if ((hold.ProcessId == self) || !tree.TryGetValue(key: hold.ProcessId, value: out var entry) || (entry.Started.ToUniversalTime().Ticks != hold.StartTicks) || ProcessInspection.IsAncestor(pid: hold.ProcessId, ticks: hold.StartTicks)) { continue; }
 
             int[] members = [hold.ProcessId, .. HostProcesses.Descendants(processes: tree, root: hold.ProcessId)];
-            double privateGb = 0, residentGb = 0, cpuSeconds = 0;
+            double privateGb = 0, residentGb = 0, workingSetGb = 0, cpuSeconds = 0;
             var timed = false;
+            var sized = false;
 
             foreach (var member in members) {
                 var (memberPrivateGb, memberWorkingSetGb) = running.GetValueOrDefault(key: member);
-                var resident = ((Puck.Hosting.HostMemory.PrivateResidentBytes(processId: member) is { } bytes) ? (bytes / 1073741824.0) : HostRunningStart.ResidentOf(privateGb: memberPrivateGb, privateResidentGb: double.NaN, workingSetGb: memberWorkingSetGb));
+                var resident = ((Puck.Hosting.HostMemory.HeldBytes(processId: member) is { } bytes) ? (bytes / 1073741824.0) : HostRunningStart.ResidentOf(privateGb: memberPrivateGb, privateResidentGb: double.NaN, workingSetGb: memberWorkingSetGb));
 
                 privateGb += memberPrivateGb;
                 residentGb += (double.IsFinite(d: resident) ? resident : 0);
+                if (double.IsFinite(d: memberWorkingSetGb)) {
+                    workingSetGb += memberWorkingSetGb;
+                    sized = true;
+                }
                 try {
                     using var process = Process.GetProcessById(processId: member);
 
@@ -88,7 +93,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
                     }
                 } catch (ArgumentException) { }
             }
-            holds.Add(item: new HostLeaseHold(CpuSeconds: (timed ? cpuSeconds : double.NaN), Device: hold.Device, Holder: hold.Holder, Id: hold.ProcessId, IdleSince: (idle.TryGetValue(key: (hold.ProcessId, hold.StartTicks), value: out var idleStart) ? idleStart.Since : null), Kind: hold.Kind, Lease: hold.Lease, Marked: hold.Profile, Members: members, PrivateGb: privateGb, ResidentGb: residentGb, StartTicks: hold.StartTicks));
+            holds.Add(item: new HostLeaseHold(CpuSeconds: (timed ? cpuSeconds : double.NaN), Device: hold.Device, Holder: hold.Holder, Id: hold.ProcessId, IdleSince: (idle.TryGetValue(key: (hold.ProcessId, hold.StartTicks), value: out var idleStart) ? idleStart.Since : null), Kind: hold.Kind, Lease: hold.Lease, Marked: hold.Profile, Members: members, PrivateGb: privateGb, ResidentGb: residentGb, StartTicks: hold.StartTicks, WorkingSetGb: (sized ? workingSetGb : double.NaN)));
         }
 
         return [.. holds.Where(predicate: hold => !holds.Any(predicate: other => (other.Id != hold.Id) && other.Members.Contains(value: hold.Id)))];
@@ -112,7 +117,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
         process.Refresh();
 
         var (privateGb, workingSetGb) = Footprint(process: process);
-        var resident = ((Puck.Hosting.HostMemory.PrivateResidentBytes(processId: process.Id) is { } bytes) ? (bytes / 1073741824.0) : double.NaN);
+        var resident = ((Puck.Hosting.HostMemory.HeldBytes(processId: process.Id) is { } bytes) ? (bytes / 1073741824.0) : double.NaN);
 
         try {
             if (OperatingSystem.IsWindows()) { privateGb = Math.Max(val1: privateGb, val2: (process.PeakPagedMemorySize64 / 1073741824.0)); }
@@ -212,7 +217,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
 
             // Only a tracked start pays the handle its private working set is read through.
             if (tracked is { } kind) {
-                var privateResidentGb = ((Puck.Hosting.HostMemory.PrivateResidentBytes(processId: id) is { } bytes) ? (bytes / 1073741824.0) : double.NaN);
+                var privateResidentGb = ((Puck.Hosting.HostMemory.HeldBytes(processId: id) is { } bytes) ? (bytes / 1073741824.0) : double.NaN);
 
                 starts.Add(item: new HostRunningStart(Id: id, Kind: kind, Marked: (profiles.TryGetValue(key: (id, startTicks), value: out var marked) ? marked : null), PrivateGb: privateGb, PrivateResidentGb: privateResidentGb, Ready: ready.Contains(item: (id, startTicks)), StartTicks: startTicks, WorkingSetGb: workingSetGb, CpuSeconds: cpuSeconds, IdleSince: idleSince, PromisedGb: (promised.GetValueOrDefault(key: (id, startTicks)) / 1073741824.0)));
             }

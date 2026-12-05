@@ -378,7 +378,7 @@ public static partial class WorldDefinitionValidator {
         ) {
             errors.Add(item: $"portals.portalDefaults.holdSeconds {defaults.HoldSeconds} must be finite and positive.");
         } else if (!FixedTickConversion.TryDurationEngineTicksExact(
-            seconds: ((decimal)defaults.HoldSeconds),
+            seconds: DecimalSpelling.Of(value: defaults.HoldSeconds),
             ticks: out _
         )) {
             errors.Add(item: $"portals.portalDefaults.holdSeconds {defaults.HoldSeconds} does not convert to an exact whole tick across the {FixedTickConversion.TicksPerSecond} engine-tick bridge.");

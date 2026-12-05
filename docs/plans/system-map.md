@@ -35,33 +35,23 @@ and [what this map did not verify](#what-this-map-did-not-verify) lists those.
 
 ## Summary
 
-Six actions come out of the overlaps below. The rest are already answered in
-one place, or only look alike. The actions, in the recommended order:
+Four open actions remain from the overlaps below (the field projection / lazy
+GPU packing item and screen-binder bake readiness are already unified). The
+remaining actions, in recommended order:
 
-1. **Price the bake's GPU work by what each instruction costs, and read the
-   estimate error as a distribution.** The bake's price counts a group's
-   instructions as equal, while one noise instruction loops over octaves and
-   27 or 125 cells. The 5,600× figure is one worst job, and the code rules out
-   the static count as its cause
-   ([details](#the-bakes-price-and-what-the-gpu-measures)). This goes into the
-   cold-bake leap's admission step.
-2. **Read the field through projections, and stop packing CPU-only programs
-   for the GPU.** Each bounded bake group keeps its own compiled copy of the
-   field for as long as the bake keeps the group. Every compiled program,
-   including those only the CPU reads, packs GPU words and builds a GPU-only
-   rigid plan ([details](#which-copy-of-the-field-a-reader-walks)). It is a
-   candidate owner of the cold bake's 4.8 GB of `SdfInstruction[]` and 3.2 GB
-   of `RigidLeafPlan[]`; a memory reading decides it first.
-3. **One viewer set for the lighting and scatter.** The lighting windows and
+1. **Price a bake job by a fixed cost a dispatch plus the work its samples
+   really walk.** The per-job log errs both ways: jobs of a few samples are
+   priced near zero against a dispatch's floor, and large simple lattices are
+   priced at the whole group's instructions while the walk skips most of them
+   by bounds ([details](#the-bakes-price-and-what-the-gpu-measures)). This goes
+   into the cold-bake leap's admission step.
+2. **One viewer set for the lighting and scatter.** The lighting windows and
    scatter each find their own viewers, and both miss viewers the mesh demand
    counts:
    - The lighting's half is already favoured in streaming's decision 9.
    - A world drawn by a session's scene streams no scatter at all
      ([details](#what-is-near-the-viewer-and-at-what-detail)).
-4. **Bake readiness is spelled once.** The screen binder walks the same
-   conditions three times, and the walks can disagree while a bake moves
-   ([details](#bake-readiness-in-the-screen-binder)).
-5. **Scatter's thinning agrees with the systems around it.** Today it
+3. **Scatter's thinning agrees with the systems around it.** Today it
    disagrees with four ([details](#scatters-thinning)):
    - it reads the same rank as the placement's density, so distance erases
      the authored density pattern;
@@ -69,7 +59,7 @@ one place, or only look alike. The actions, in the recommended order:
    - a solid placement would collide with copies it hides;
    - the lighting and the shadows take its per-view cut as a change to the
      world.
-6. **One labelled step derives every random value from its key.** Scatter,
+4. **One labelled step derives every random value from its key.** Scatter,
    the standard's `scatterRandom` and the sampling types in `Puck.Maths` each
    spell it their own way ([details](#which-random-values-a-copy-draws)).
 
@@ -87,15 +77,17 @@ list what looked like a duplicate and is not worth merging.
 - **Derives:** an `SdfProgram`. `SdfFieldGraph.Admit` builds a canonical
   schedule. `SdfProgram.Of` keeps a held program whose inputs match
   (`FieldInputsMatch`: the same canonical root `FieldKey`, appearance outline
-  and bindings), and otherwise builds a new one. The constructor computes the
-  bounds and skip spheres, then packs the GPU's words (`FieldWords`), compiles
-  the rigid plan that `mapCore` walks (`CompileRigidPlan`) and the part
-  programs. `SdfProgram.Excerpt` copies chosen instructions into a program of
-  their own.
+  and bindings), and otherwise builds a new one. The constructor validates and
+  analyzes the stream (Lipschitz clamps, instance bounds and capacity);
+  `FieldWords` (bounds, skip spheres, `CompileRigidPlan`, part programs and
+  side tables) and `ShadingWords` pack lazily on first GPU read.
+  `SdfProgram.Project` builds an admitted-subtree `SdfFieldProjection` with
+  explicit root modes and bindings without constructing another program.
 - **Keeps it in:** the composition's program; the GPU tables' copy of its words
-  (`SdfWorldTables`); one excerpt per bounded bake group; and programs of their
-  own on the authority (contact, placement ground) and in presentation (the
-  query field).
+  (`SdfWorldTables`); a stage-scoped projected evaluator while a bake group
+  runs `Bound` and `DecideMaterials` (released right after); and CPU-only
+  programs on the authority (contact, placement ground) and in presentation
+  (the query field) that never pack GPU words.
 - **Answers:** the distance and material at a point, an enclosure of the field
   over a box, and whether two programs hold the same field.
 
@@ -106,12 +98,20 @@ list what looked like a duplicate and is not worth merging.
 - **Derives:**
   - **Plan.** Bake groups (`SdfMeshBakeGroup.Plan`).
   - **Bounds.** Blocks of a lattice that an enclosure proves far from the
-    surface, walked by a CPU field per group (`SdfMeshPathBake.Classify` over
-    `CpuField`).
+    surface, walked by a group's admitted-subtree projection
+    (`SdfMeshPathBake.Classify` over `ProjectFieldEvaluator`, reused through
+    `DecideMaterials` and released right after).
   - **Price.** Each lattice's price in GPU work (`TakeLimit.PerSample`).
-  - **The memory door.** Admission of a group's final lattice against the host
-    memory account (`MemoryAccount.Owner.TryReserve`, with `HeavierWantsRoom` and `WantsRoom`
-    deciding which residency gets the room).
+  - **The memory door.** A group's sampling job takes a slot of the host
+    memory account's authoring pool for its final lattice
+    (`MemoryAccount.Owner.TryReserve`, with `HeavierWantsRoom` and `WantsRoom`
+    deciding which residency gets the slot), and its finishing job takes one
+    at the refinement queue's door (`TryReserve` with `finishing: true`). The
+    pool is the one answer to how much room authoring has: the readback
+    window, the store's sample reads and every bake share it, and the CLI's
+    start admission leaves the same margin
+    (`MemoryAccount.AuthoringMarginOf`) and reads the same held bytes
+    (`HostMemory.HeldBytes`).
   - **After the GPU.** The contour and landing.
 - **Keeps it in:** each group (`SdfMeshPathBake`'s group list), and the mesh
   store.
@@ -233,7 +233,8 @@ list what looked like a duplicate and is not worth merging.
 - **Derives:** a frame allowance the background jobs must fit
   (`SdfGpuWorkBudget`). Turns are weighed by each residency's share of the
   display's pixels (`SdfGpuWorkBudget.WeightOf`). A learned time per unit comes
-  from each kind's timestamps (`SdfGpuWorkRate`).
+  from each kind's timestamps (`SdfGpuWorkRate`); the bake's rate is a fit over
+  several features (`RobustDecayedRegression`), the other kinds' a line.
 - **Answers:** what a job will cost, and whether it fits before the next frame.
 
 ### Disclosure and windows
@@ -261,30 +262,35 @@ list what looked like a duplicate and is not worth merging.
 
 ### What changed
 
+[The change record](change-record.md) is the design: one record at two
+granularities, rows and boxes, each written at one door, with what each system
+below became.
+
 | Who answers | How |
 |---|---|
-| The scene emitters | Revisions, a change list for copies and a row journal for draws (`MeshInstanceChanges`, `MeshDrawChanges`) |
-| `SdfMovedTransforms` | The transform slots each frame rewrote, kept so a reader that skipped frames reads every change since its own endpoint |
-| `SdfWorldTables.NoteMotion` | Each staged change with its box before and after, handed to the shadows |
-| `SdfWorldTables.StaticDrawRevision` | One counter for the static casters |
+| The scene emitters | A change list for copies and a row journal for draws (`MeshInstanceChanges`, `MeshDrawChanges`), both on the row record (`GpuChangedRows`); their revisions say a program must be composed again |
+| `SdfMovedTransforms` | The transform slots each frame rewrote, on the row record |
+| `SdfWorldTables.NoteMotion` | The box record's selection view: each staged change with its box before and after, read by the motion scopes and the near, far and secondary cascades |
+| `SdfWorldShadows.CasterChanged` | The box record's caster view: each static caster change, named once at the same staging with its boxes, read by the distant map, which redraws its rectangles |
 | `SdfMeshIrradiance.ChangedBoxes` | The trace scene's static draws compared before and after, as multisets of mesh, transform and material |
 | `SdfProgram.Of`, `SharesField` | Whether a new program holds the same field |
 | `WorldDocumentInputs` | Which parts of a document a product read, and which an edit changed |
 | `IRegionalContactField.TryDifference` | The box where two contact fields differ, on the authority |
 
-**Static draws: looks alike.** `NoteMotion`, `StaticDrawRevision` and
-`ChangedBoxes` report different sets, each on purpose:
+**Static draws: one door, two views; the light apart.** The staging names
+each change once and each reader takes the view it shows:
 
-- **`NoteMotion`** reports every staged row, so the shadows see a tier swap.
-- **`StaticDrawRevision`** moves only when a caster changes
-  (`SdfMeshDraw.SameCaster`). Its documentation excludes "a tier swap the view
-  or the memory budget makes and an eviction", because the distant shadow map
-  draws casters coarser than a tier's step.
+- **The selection view** (`NoteMotion`) reports every staged row, so the
+  cascades see a tier swap.
+- **The caster view** (`CasterChanged`) reports only a caster change
+  (`SdfMeshDraw.SameCaster`), leaving out a tier swap the view or the memory
+  budget makes and an eviction, because the distant shadow map draws casters
+  coarser than a tier's step. It replaced a counter that redrew the whole map.
 - **`ChangedBoxes`** compares what the light traced (`TraceDraws`), which holds
-  a group's floor where the floor stands. That keeps a view's retier from
-  reaching the light, which streaming's decision 9 requires.
-
-One record would make the light see retiers, or the shadows miss them.
+  a group's floor where the floor stands and leaves out meshes whose words do
+  not stand. That set is not the staged casters, so the light stays apart until
+  its trace scene is built incrementally
+  ([change record](change-record.md#steps), step 1).
 
 **The same field: agree, already one door.** `SdfProgram.Of` is where a
 program is kept or replaced. After it, `SharesField` (the same storage) is what
@@ -448,13 +454,12 @@ reaches two readers:
 
 - The lighting relights the box of each static draw added or dropped
   (`SdfMeshIrradiance.ChangedBoxes`).
-- The static casters' revision moves (`SdfWorldTables.StaticDrawRevision`).
-  The distant shadow map holds only while that revision stands
-  (`SdfWorldShadows`), so it draws again.
+- Each is a static caster change (`SdfWorldShadows.CasterChanged`), so the
+  distant shadow map draws its rectangle again.
 
-So walking through a placement with a band relights probes and redraws the
-distant shadows for copies whose world did not change. The cost is not
-measured.
+So walking through a placement with a band relights probes and redraws
+rectangles of the distant shadows for copies whose world did not change. The
+cost is not measured.
 
 - **Home:** the lighting and the shadows read what the world holds, the
   streamed copies. Thinning cuts only what a view draws. Whether that cut is
@@ -517,25 +522,39 @@ not:
   walks the world segments and only the lattice's visible instances, skips
   whole unions by their bounding spheres, and collapses rigid chains into
   leaves, so the count can only overprice a sample.
-- **What can underprice a job is unequal instructions.** Every instruction is
-  one unit, while a noise instruction loops over its octaves and over 27 or 125
-  cells (`sdf-noise.hlsli`), and the relief rows loop too. Ground is mostly
-  such instructions. The bounds' count (`Classify`, `BoundInstructions`) counts
-  CPU interval-walk instructions over blocks, a different unit that weighs them
-  equally as well, so pricing by it would not fix this.
+- **The per-job log shows the error runs both ways.** On the Steam Machine's
+  cold bake of the official world, the ratio of measured to estimated GPU time
+  over 1,282 jobs reads p50 0.73, p90 1.89, p99 10.3 and max 2,938. The worst
+  underestimates are jobs of five or six samples priced at about zero against a
+  measured floor near 0.06 ms: the price carries no fixed cost a dispatch. The
+  worst overestimates are lattices of tens of thousands of samples over simple
+  shapes (a limited repeat of boxes, transformed spheres), priced 1,000 to
+  5,000 times their measured time: every sample is priced at the group's whole
+  instruction count while the walk's bounding-sphere skips and visible-instance
+  masks run a small part of it. Noise instructions are not among the worst
+  five, so unequal instruction costs are not the leading cause.
 - **The cause is generic, not the bake's.** The probe estimates (235×) and the
   upload estimates (154×) have no instruction count and show the same kind of
   error.
 
-- **Home:** each instruction kind carries a cost weight beside its opcode, the
-  one table the price, the bounds' `pricedOut` judgement and any other pricing
-  read, learned from the kernels' timestamps as `BakePrice` already learns
-  kernel ratios. `DescribeEstimateError` reports the error's percentiles and
-  excludes or labels jobs estimated from the prior, so a figure describes the
-  rate and not its first job.
-- **Measurement:** a per-job log of estimate, measured seconds, whether the rate
-  had been measured, and the job's lattices' opcode mix, over one cold bake;
-  it names the worst jobs' cause before the weights are built.
+- **Home:** the one multivariate cost estimator. `RobustDecayedRegression` in
+  `Puck.Maths` is a decayed, Huber-weighted, nonnegative least-squares fit with
+  a prior; `SdfGpuWorkRate` fits the bake on it with three features: one a
+  dispatch, the lattices' taps, and their taps times the instructions each
+  lattice's instance mask leaves (`SdfMeshBakeGroup.FieldInstructions`, now the
+  mask's selection rather than the group's whole count). The fitted cost a tap
+  becomes the price's setup (`BakePrice.Setup`), and the samples persist in the
+  mesh store as a warm prior for the next run, keyed by the bake kernel.
+  Replayed offline over the Steam Machine's run above (whose log has no masked
+  count, so the whole count stands in for it), the miss factor (the larger of
+  measured over estimate and its inverse) falls from p50 1.86, p90 9.3, p99 52
+  and max 5,234 to 1.44, 4.6, 40 and 476, and the fixed cost it learns, about
+  0.076 ms a dispatch, is the measured floor of the jobs priced at about zero
+  (0.062 to 0.067 ms). The bake report ranks the worst jobs by that factor,
+  marks each over or under, and counts jobs estimated under a microsecond apart
+  with their measured floor. Per-opcode weights come after, only if the
+  remaining error needs them; probes, uploads and host admission move onto the
+  fit next.
 
 **The memory door and the GPU budget: looks alike.** One admits a lattice into
 host memory, and the other admits a job into the frame's GPU time. The owner's
@@ -545,22 +564,12 @@ rule keeps them apart.
 
 #### Bake readiness in the screen binder
 
-**Verdict: agree, merge.** `IsSettledSince`, `PendingReasonSince` and
-`PendingBakeSummary` in `WorldScreenBinder.Device.Bakes.cs` walk the same
-conditions separately. The last says it checks "the same conditions as
-IsSettledSince(0) less engine readiness". Traced condition by condition, they
-agree when nothing moves between them.
-
-They can disagree while a bake moves, because each walk reads the bakes'
-published flags (`StillPending`, `Filling`, `Driven`) at its own moment. If
-`IsSettledSince` sees a view's bake owing and `PendingReasonSince`'s own walk
-then finds none, the reason reads `still baking: ` with an empty list. This is
-the hazard of [two copies of one computation](../development/hazards.md#two-copies-of-one-computation).
-
-- **Home:** one walk in `WorldScreenBinder` that returns the first condition
-  holding, without allocating. The test, the long reason and the short reason
-  are its spellings.
-- **Deleted:** two of the three walks.
+**Verdict: agree, already one walk.** `WorldScreenBinder.FirstPending` in
+`WorldScreenBinder.Device.Bakes.cs` walks the bake-readiness conditions once
+without allocating (iterating `m_infinityRoots` directly without allocating an
+entries list) and returns the first holding `PendingBake` condition.
+`IsSettledSince`, `PendingReasonSince` and `PendingBakeSummary` are its three
+spellings, so the test and both reasons cannot disagree while a bake moves.
 
 **Measurement and the binder: agree, already composed.**
 `WorldMeasurementState.Reasons` reads the binder's `PendingBakeSummary` and
@@ -587,39 +596,38 @@ leaves out the refusals no frame brings, as its documentation says.
 
 ### Which copy of the field a reader walks
 
-**Verdict: looks alike as readers, with a defect in the copy.** The GPU bake
-walks the one packed program through a selection per lattice. The bake's CPU
-stages instead read a copy per group:
+**Verdict: looks alike as readers; bake CPU stages read a projection.** The GPU
+bake walks the one packed program through a selection per lattice. The bake's
+CPU stages read an admitted-subtree projection (`SdfFieldProjection`, with
+`SdfFieldRootMode.IncludeDetail | SdfFieldRootMode.Unculled`):
 
-- `CpuField` builds an excerpt of the program for the group
-  (`SdfMeshAudit.Field`, through `SdfProgram.Excerpt`).
-- It keeps the excerpt on the group "for its later stages" (`BoundField`, read
-  again by `DecideMaterials`).
-- Nothing releases it while the group is kept, even once it is done. It is
-  replaced only when the field's version moves or the groups are cleared.
-- Each excerpt is a full `SdfProgram`, whose constructor packs GPU words,
-  compiles the rigid plan and builds part programs.
+- `SdfProgram.Project` projects a group's instructions, slot poses, sampled
+  snapshots, decoded relief masks and immutable side-table references in one
+  pass without constructing another `SdfProgram` or retaining the parent program
+  ([the graph](field-programs/research-graph.md)).
+- `SdfFieldEvaluator` compiles both `SdfProgram` and `SdfFieldProjection`
+  through one `ISdfFieldSource` path, using `PartitionPoint.Of` for side-table
+  lookups.
+- `SdfMeshPathBake` holds a group's compiled projected evaluator only across
+  `Bound` and `DecideMaterials`, releasing it immediately after
+  `DecideMaterials` in `Split` (and on empty bounds, `EndEmptyFinal` and
+  `Group.TryRelease`).
 
-`SdfFieldEvaluator` reads none of the packed words, the rigid plan or the part
-programs. That is the hazard of [unbounded retention](../development/hazards.md#unbounded-retention),
-paid for each of a bake's groups.
-
-The field programs' graph research already asks for "admitted subtree and
-binding projections" in place of excerpts
-([the graph](field-programs/research-graph.md)).
-
-- **Home:** that projection, read by the bounds and `DecideMaterials`.
-- **Deleted:** `CpuFieldHold`, the group's `BoundField`, and the bake's
-  excerpts.
-
-**Every program packs itself for the GPU.** This is a compiler defect. The
-constructor packs and plans for the GPU unconditionally, so the authority's
-contact field, the placement ground, the query field, relief colliders,
-scatter contact and the bake's excerpts each carry GPU words and a rigid plan
-that no reader of theirs uses. The home is the program itself: pack on the
-first read of `FieldWords`. That needs one check first: the packing patches
-instruction rows (convex polygon and path offsets) before it writes them, and
-no CPU reader may depend on those patches.
+**Lazy GPU packing.** Code inspection confirmed that no production CPU reader
+depends on the side-table `Data0.X` offsets packing writes for
+`SdfShapeType.ConvexPolygon`, `SdfShapeType.Sweep` or `SdfShapeType.Path`
+(`SdfFieldEvaluator` reads host side-table arrays by instruction index;
+`SdfMeshGeometry` and `CompilePartPrograms` clear `Data0.X`; only
+`AnalyzeLipschitz`'s `SdfOp.PopField` `Data1.Y` scale is read on the CPU and
+stays eager). `FieldStorage.EnsurePacked` and `SdfProgram.AppearanceSection`
+pack `FieldWords` (including `AnalyzeBounds`, `CompileRigidPlan`,
+`CompilePartPrograms` and side tables) and `ShadingWords` at most once on first
+GPU read via `Volatile.Read` + `LazyInitializer.EnsureInitialized`, writing
+side-table offsets directly into the local word buffer so `InstructionRows`
+stays immutable for concurrent CPU readers. `WorldSolidField.BakeHash` folds
+`program.FieldKey` instead of reading `FieldWords`, so authority contact
+fields, placement ground, presentation query fields, relief colliders and
+scatter contact never pack GPU words.
 
 ### Which random values a copy draws
 
@@ -673,27 +681,26 @@ this map.
 
 ## The order
 
-- **Construction** runs its research with today's change channels. From this
-  map it takes the edit's padded box as one function both sides call, and
-  ground as a height function remains its own open question.
-- **The cold-bake leap** takes items 1 and 2 of the summary first, as its
-  admission and estimates step. Item 2 starts with its memory reading. Both go
-  before the per-axis splits and the sparse slot index
-  ([field programs](field-programs.md)), whose stages then read the
-  projection.
+- **Construction** reads edits through [the change record](change-record.md)'s
+  doors. From this map it takes the edit's padded box as one function both
+  sides call, built with that function's second reader, and ground as a height
+  function remains its own open question.
+- **The cold-bake leap** takes action 1 of the summary first, as its admission
+  and estimates step, with field projections and lazy GPU packing already in
+  place before the per-axis splits and the sparse slot index
+  ([field programs](field-programs.md)).
 - **The GPU frame leap** is outside this map. Nothing here blocks it.
-- **The sharing reshape** comes after item 3. Sharing compiled programs by
-  digest pairs with item 2: a reader that never uploads should not hold a
+- **The sharing reshape** comes after action 2. Sharing compiled programs by
+  digest builds on lazy GPU packing: a reader that never uploads holds no
   packed copy. A lighting volume shared by content key must follow every
   residency's viewers, which only the demand holds.
-- **Item 4** fits any lane that touches the binder.
-- **Item 5** goes into the design section the open item on detail that
+- **Action 3** goes into the design section the open item on detail that
   conserves what it replaces asks for, before that item lands with
   visibility's V2a. Once thinning is gated by projected pixels, where the
   copies end depends on the view, so the stream reach has to be derived from
-  the band rather than written beside it. The scatter half of item 3 touches
+  the band rather than written beside it. The scatter half of action 2 touches
   the same file and can land with it.
-- **Item 6** needs nothing first. It moves every scatter copy and changes its
+- **Action 4** needs nothing first. It moves every scatter copy and changes its
   variant, scale, tilt and yaw, and it changes the noise that baked fields and
   field lattices read. The replay hashes of the worlds that read these are
   recorded again. State kept by a copy's id, such as a harvest, then marks
@@ -701,8 +708,9 @@ this map.
 
 ## Rejected merges
 
-- **One change journal for the static scene.** The three channels differ on
-  purpose ([what changed](#what-changed)).
+- **The light's trace on the staged casters.** The trace scene holds floors and
+  leaves out meshes whose words do not stand, so its changes are not the staged
+  casters' ([what changed](#what-changed)).
 - **One contact program.** Each subset serves its reader, and the authority's
   programs are fixed-point state that presentation never feeds.
 - **Line of sight on the analytic colliders.** A world that needs line of sight
@@ -727,15 +735,15 @@ this map.
 
 Each item is a request to the lead.
 
-- **Which jobs make the 5,600× bake error.** Log each job's estimate, measured
-  seconds, whether its rate had been measured, and its lattices' opcode mix over
-  a cold bake of the debug world (the code rules out the static count; see
-  [the bake's price](#the-bakes-price-and-what-the-gpu-measures)).
-- **Which owners hold the cold bake's `SdfInstruction[]` and `RigidLeafPlan[]`.**
-  Read `host.memory owners` at the peak of a cold bake on the Steam Machine.
-  It decides item 2.
-- **Whether packing can be made lazy.** This means reading whether any CPU
-  reader depends on the instruction rows the constructor patches.
+- **The fitted bake price on a cold bake.** Run 1's replay above lacks the
+  masked count; a cold bake with it judges the fit by the bench's estimate
+  percentiles, admission wait and refusals
+  ([the bake's price](#the-bakes-price-and-what-the-gpu-measures)).
+- **Peak cold-bake memory after lazy packing and field projections.** Run a
+  cold bake of the fresh debug world (`bench startup --bake`) with `host.memory
+  names` at peak to measure what remains of the `SdfInstruction[]` and
+  `RigidLeafPlan[]` churn (the bake-census reading found them to be
+  program-build churn rather than held group copies).
 - **Whether a world drawn by a session's scene shows no scatter, and whether
   that was meant.** Look through a window onto a world with scatter, from the
   integration tip.
@@ -756,4 +764,4 @@ Each item is a request to the lead.
 
 ---
 
-[Plans](README.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md) · [Frame provenance](disclosure/frame-provenance.md)
+[Plans](README.md) · [Change record](change-record.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md) · [Frame provenance](disclosure/frame-provenance.md)

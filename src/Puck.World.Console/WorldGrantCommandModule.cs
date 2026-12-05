@@ -55,7 +55,7 @@ namespace Puck.World;
 /// separates the per-cell writes from the whole-row re-authoring) or <c>all</c> (console/seat); <c>observe</c>
 /// additionally accepts <c>body:&lt;n&gt;</c> naming a body that exists for any principal (an addon/peer must carry
 /// <c>budget:&lt;n&gt;</c>) or <c>all</c> (console/seat).</remarks>
-public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : ICommandModule {
+public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority, WorldDeferredVerbEchoes? echoes = null) : ICommandModule {
     /// <summary>The form <c>world.grant</c> and <c>world.grant.set</c> take: the whole token grammar, masks included.</summary>
     public const string GrantForm = "<grantee> <capability> <subject> [exclusive] [budget:<n>] [events:<n>] [channels:<name,...>] [registers:<name,...>] [ceiling:<f>] [hold:<seconds>] [verbs:<name,...>] [writes:<name,...>]";
     /// <summary>The form <c>world.revoke</c> and <c>world.grant.remove</c> take: the row's key and nothing else.</summary>
@@ -138,20 +138,25 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
         // WorldGrants.HoldsForAdministration unconditionally; a Seat actor passes only when the grant's OWN subject is
         // its own body (see that method's own doc for the narrowing). Note the GRANT's own principal (parsed
         // from the tokens) is the grant's TARGET and is a different thing entirely from the acting Seat/Console here.
+        var label = $"{grant.Grantee.Describe()} {grant.Capability.ToString().ToLowerInvariant()} {grant.Subject.Describe()}";
+
         if (revoke) {
-            link.SubmitRevoke(
-                actor: actor,
-                grant: grant
-            );
-        } else {
-            link.SubmitGrant(
-                actor: actor,
-                grant: grant
+            return link.SubmitSynchronous(
+                echoes: echoes,
+                onAccepted: () => new CommandResult(Output: $"[world.revoke: {label}]"),
+                payload: new WorldSubmissionPayload.Revoke(Value: grant),
+                principal: actor,
+                verb: "world.revoke"
             );
         }
 
-        // The server prints the loud [world.grant: …] / [world.revoke: …] line at submit; the verb stays quiet.
-        return CommandResult.None;
+        return link.SubmitSynchronous(
+            echoes: echoes,
+            onAccepted: () => new CommandResult(Output: $"[world.grant: {label}{(grant.Exclusive ? " exclusive" : string.Empty)}{(grant.Budget is { } budget ? $" budget:{budget}" : string.Empty)}]"),
+            payload: new WorldSubmissionPayload.Grant(Value: grant),
+            principal: actor,
+            verb: "world.grant"
+        );
     }
     private static bool TryParseCapability(ReadOnlySpan<char> token, out WorldCapability capability) {
         if (token.Equals("operate", StringComparison.OrdinalIgnoreCase)) { capability = WorldCapability.Operate; return true; }

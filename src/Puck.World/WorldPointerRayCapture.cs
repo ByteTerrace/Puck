@@ -38,6 +38,11 @@ namespace Puck.World;
 /// contact's ray is cast in fixed point (<see cref="SourceRay.Through"/>) and rides the submission as cast.
 /// Single-threaded: the host loop services every <see cref="ISnapshotInputCapture"/> on the window-pump thread, where
 /// the frame source also publishes the seat views.</para>
+/// <para>What a seat's ray and pointer context are therefore depends on which frames the host presented: a frame's
+/// camera sits at that frame's interpolation between two ticks, and a frame whose reticle crosses a pointer surface
+/// switches the seat's binding group, releasing any held action the new context no longer binds. That is a player's
+/// input, recorded by the snapshot it enters. A seat a program plays (a route, <see cref="YieldSeat"/>) takes no such
+/// input: its input at a tick is the program's alone, the same on every device and at every frame rate.</para>
 /// </remarks>
 public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
     private readonly WorldContacts? m_contacts;
@@ -57,6 +62,8 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
     private bool m_declaresPointerTarget;
     // The seat the ray is sustained on, or -1 while none is.
     private int m_sustainedSlot = -1;
+    // The seats a program plays (YieldSeat), which this capture casts nothing for.
+    private readonly bool[] m_yielded = new bool[PlayerRoster.MaxSlots];
 
     /// <summary>Initializes a new instance of the <see cref="WorldPointerRayCapture"/> class.</summary>
     /// <param name="pointer">The live pointer store, read non-destructively.</param>
@@ -85,6 +92,44 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
         m_router = router;
         m_viewports = viewports;
     }
+
+    /// <summary>Hands a seat's pointer to the program that plays the seat (a route's seat driver), where its caller stands
+    /// between two ticks: ends the ray sustained on the seat's lane, drops the contacts it holds for its next submission
+    /// and forgets the ones it sent, and sets its pointer context to <c>none</c>, all before the next tick's snapshot;
+    /// then casts nothing for the seat, whatever its frames show, until <see cref="ReturnSeat"/>. A seat already yielded
+    /// is left as it is.</summary>
+    /// <param name="slot">The 0-based seat slot.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="slot"/> names no seat.</exception>
+    public void YieldSeat(int slot) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: (uint)slot, other: (uint)m_yielded.Length, paramName: nameof(slot));
+        if (m_yielded[slot]) {
+            return;
+        }
+
+        m_yielded[slot] = true;
+        if (m_sustainedSlot == slot) {
+            End();
+        }
+        ForgetContacts(slot: slot);
+        _ = m_roster.Seat(slot: slot)?.TakeContacts();
+        m_seatBindings?.SetContextState(family: WorldContextFamilies.Pointer, slot: slot, state: WorldContextFamilies.PointerNone);
+    }
+    /// <summary>Returns a seat <see cref="YieldSeat"/> handed to a program: from the next frame its pointer is cast again.</summary>
+    /// <param name="slot">The 0-based seat slot.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="slot"/> names no seat.</exception>
+    public void ReturnSeat(int slot) {
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: (uint)slot, other: (uint)m_yielded.Length, paramName: nameof(slot));
+        m_yielded[slot] = false;
+    }
+    private void ForgetContacts(int slot) {
+        foreach (var key in m_sentContacts.Keys) {
+            if (key.Slot == slot) {
+                _ = m_sentContacts.Remove(key: key);
+            }
+        }
+    }
+    // Whether the capture casts for a seat: one a program plays is the program's alone.
+    private bool Casts(int slot) => ((((uint)slot) >= ((uint)m_yielded.Length)) || !m_yielded[slot]);
 
     // The document's pointer surfaces, enumerated again only when the delivered document changes.
     private IReadOnlyList<WorldPointerTarget> Surfaces(WorldDefinition definition) {
@@ -120,7 +165,7 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
         }
 
         for (var slot = 0; (slot < PlayerRoster.MaxSlots); slot++) {
-            if (m_pointer.IsAnyButtonDown(slot: slot)) {
+            if (m_pointer.IsAnyButtonDown(slot: slot) || !Casts(slot: slot)) {
                 continue;
             }
 
@@ -167,7 +212,7 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
         );
         var aimed = AimsByView(slot: slot);
 
-        if (!declares || (!mouse && !aimed)) {
+        if (!declares || (!mouse && !aimed) || !Casts(slot: slot)) {
             End();
             PublishPointer(lands: false, pointing: -1);
 
@@ -222,8 +267,9 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
             var touching = (transition.Phase == ContactPhase.Down);
             var sent = m_sentContacts.TryGetValue(key: key, value: out var lastRay);
 
-            // A second touch of a contact already sent, or a move or lift of one never sent, carries nothing new.
-            if (touching == sent) {
+            // A second touch of a contact already sent, or a move or lift of one never sent, carries nothing new, and a
+            // seat a program plays takes none.
+            if ((touching == sent) || !Casts(slot: transition.Slot)) {
                 continue;
             }
             if (m_roster.Seat(slot: transition.Slot) is not { } seat) {

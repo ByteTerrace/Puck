@@ -4463,6 +4463,11 @@
             "$ref": "#/$defs/WorldPlacementScatter",
             "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
             "default": null
+          },
+          "mount": {
+            "$ref": "#/$defs/WorldPlacementMount",
+            "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
+            "default": null
           }
         },
         "required": [
@@ -5046,6 +5051,19 @@
               "$ref": "#/$defs/BindableScalar",
               "description": "A literal or state.\u003Crow\u003E[.\u003Ckey\u003E] binding (a $body key reads the seat\u0027s body) that, while it reads nonzero, resolves the seat\u0027s movement in its body\u0027s heading and lets no travel turn that heading, as a held face under Body does: a body the rules keep facing a locked target then strafes round it whichever way the camera looks. null never does.",
               "default": null
+            },
+            "jump": {
+              "description": "What a third-person look does when its body jumps: a pose or teleport, or an arrival under a new authority (a door, a seam or a spawn in another world). Default Keep.",
+              "enum": [
+                "Keep",
+                "Recenter"
+              ],
+              "default": "Keep",
+              "title": "WorldSeatJump",
+              "x-enumDescriptions": {
+                "Keep": "The camera keeps its place around the body: the look and the eased boom turn by the turn the body was seen to take, so a body carried through a turned door is seen as the door\u0027s window showed it.",
+                "Recenter": "The camera cuts to behind the body\u0027s new heading, keeping its pitch and distance."
+              }
             }
           },
           "required": [
@@ -14174,7 +14192,7 @@
           "title": "WorldScreenResolution"
         },
         "fallback": {
-          "description": "The colour the face shows, as #RRGGBB, when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it; or null for black. Omitted from the wire when null.",
+          "description": "The colour the face shows, as #RRGGBB, whenever it has no view of its destination to draw: when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it, and while the destination refuses the session (world.screens names why); or null for black. Omitted from the wire when null.",
           "type": [
             "string",
             "null"
@@ -20113,6 +20131,45 @@
       "additionalProperties": false,
       "title": "WorldPlacementScatter"
     },
+    "WorldPlacementMount": {
+      "description": "A placement\u0027s mount facet: the row is a module attached to a socket of its parent\u0027s creation by a socket of its own (its plug), at one of the parent socket\u0027s cells and one of its turns. The row\u0027s pose is the mount\u0027s, derived in fixed point by TryDerive: a submission names the attachment and never a pose, and the validator refuses a mounted row whose stored pose is not its mount\u0027s.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "socket": {
+          "description": "The parent creation\u0027s socket the row mounts on.",
+          "type": "string"
+        },
+        "plug": {
+          "description": "The row\u0027s own creation\u0027s socket that mates with it.",
+          "type": "string"
+        },
+        "cell": {
+          "description": "The socket\u0027s mounting point, three indices; null for the origin.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "default": null
+        },
+        "turn": {
+          "description": "Which of the socket\u0027s evenly spaced headings the row takes, from zero.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "socket",
+        "plug"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementMount"
+    },
     "WorldSpeakerSourceNone": {
       "description": "No signal is bound \u2014 honest silence (the emitter holds its place; audio.emitters reads the state).",
       "properties": {
@@ -22968,6 +23025,11 @@
         "scatter": {
           "$ref": "#/$defs/WorldPlacementScatter",
           "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+          "default": null
+        },
+        "mount": {
+          "$ref": "#/$defs/WorldPlacementMount",
+          "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
           "default": null
         }
       },

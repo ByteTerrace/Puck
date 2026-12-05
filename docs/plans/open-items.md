@@ -764,10 +764,11 @@ item below, and fixing one closes that item too.
     It belongs to the bake lane that owns the walkthrough tour's mesh audits,
     read against a stored device audit;
   - a windowed Vulkan World outlived the stop's 30 s grace where Direct3D 12
-    quits cleanly. Candidates: four unbounded `vkDeviceWaitIdle` waits in
-    `WindowHostPresentation`'s `RunTeardown` and `RetiredBuilds.Drain`
-    waiting out a pipeline creation inside the driver. Read the hung process's
-    stacks before changing the teardown.
+    quits cleanly. Candidates: the drains in `WindowHostPresentation`'s
+    `RunTeardown` and `RetiredBuilds.Drain` waiting out a pipeline creation
+    inside the driver (a Vulkan drain is now a sliced fence wait that writes a
+    stall line every 30 s). Read the hung process's stacks before changing the
+    teardown.
 - **Reflection streaks in motion** off the arcade cabinet's stripes onto the
   floor; they settle when the camera stops and vanish with
   `world.reflections off`. Item 22's streaks; the history half is item 24's.
@@ -949,7 +950,8 @@ engine piece is proven in the lab first.
     ([lighting](#lighting-and-gi)), on the RTX 4070, RTX 2060 and Steam
     Machine:
     - floor admission never fires: under a device budget below the fixed
-      owners' total, `forced-jobs` stays `0` and refusals climb
+      owners' total, the device pool's `over-limit-grants` stay `0` and
+      refusals climb
       (`sdf.gpu-work/probe` on the 4070; `world shadows` on the 2060 and Steam
       Machine);
     - the irradiance floor law passed while the live path failed: make the
@@ -2465,6 +2467,22 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
+- [medium] **Load the D3D12 Agility SDK.** Puck creates its D3D12 device on
+  the operating system's runtime, which refuses a redistributed WARP: NuGet
+  `Microsoft.Direct3D.WARP` 1.0.23 and 1.65535.23-preview, placed beside the
+  executable, both fail `D3D12CreateDevice` with `0x887A0004`
+  (`DXGI_ERROR_UNSUPPORTED`). A redistributed WARP loads only under an Agility
+  SDK `D3D12Core`. Create the device through
+  `D3D12GetInterface(CLSID_D3D12SDKConfiguration)` and
+  `ID3D12SDKConfiguration1::CreateDeviceFactory(version, path)` in
+  `DirectXDeviceContext`; that needs no executable exports, which a .NET
+  apphost cannot carry. Ship the binaries as a vendor package under
+  [vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries). It
+  buys a current WARP for software and CI runs, and newer D3D12 features on
+  every machine. The system's WARP never finishes compiling the mesh bake's
+  value kernel (its JIT's dead-code pass is quadratic in loop-nested size);
+  if that still holds once the field walk is one loop, this is how WARP is
+  unblocked.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.
@@ -2932,9 +2950,12 @@ lead's presented striped-neck check is listed under
 - [medium] The binding-bar overlay sits over the Moth's legs in third person.
 - [medium] The Humble Gaming Brick's orange shell reads deep red: it is a solid
   prism crossing 13 mm of tint; a `depth` sized to 4 mm walls.
-- [medium] Sunlight leaks along the top of Wonderland's west wall
-  (`wonderland-room`, `view.override camera look 8.8 1.6 33.5 1.4 0.9 28`);
-  gone with `world.shadows off`, so the cascades' test at the junction.
+- [medium · unverified] Sunlight along the top of Wonderland's west wall
+  (`wonderland-room`, `view.override camera look 8.8 1.6 33.5 1.4 0.9 28`),
+  gone with `world.shadows off`: the same cause as the session cut lab's
+  streaks, a receiver's plane and clearance carried through the ceiling over
+  it, which `sdfMeshShadowBuildReceiver` withholds from a receiver under a
+  separate surface. Confirm both views settled on D3D12 and Vulkan.
 - [high] The lawn's trees read as inflatable toys (smooth lobes, tube trunks,
   one green, one species): a research round on tree structure through the SDF
   bake, then trees authored in `worlds/standard/foliage.puck`.

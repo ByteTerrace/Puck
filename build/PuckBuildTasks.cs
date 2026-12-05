@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -12,6 +16,7 @@ using Puck;
 using Puck.Cli.Architecture;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+using Microsoft.Win32.SafeHandles;
 
 /// <summary>
 /// The repository's one MSBuild task (<c>build/PuckBuildTasks.targets</c>): every build operation the tree runs in
@@ -477,17 +482,11 @@ public sealed class PuckArchitectureDeniedApiGate : Task {
     private static HashSet<string> ReadAssemblyReferenceNames(string assemblyPath) {
         var names = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
 
-        using var stream = File.OpenRead(path: assemblyPath);
-        using var peReader = new System.Reflection.PortableExecutable.PEReader(peStream: stream);
+        using var provider = BuildAssembly.OpenMetadata(path: assemblyPath);
 
-        if (!peReader.HasMetadata) {
-            return names;
-        }
+        if (provider is null) { return names; }
 
-        // The build-time host's copy of this library predates PEReader.GetMetadataReader(): its metadata block
-        // is read back through the byte-array overload of MetadataReaderProvider.FromMetadataImage instead.
-        using var provider = System.Reflection.Metadata.MetadataReaderProvider.FromMetadataImage(image: peReader.GetMetadata().GetContent());
-        var metadata = provider.GetMetadataReader(options: System.Reflection.Metadata.MetadataReaderOptions.Default, utf8Decoder: null);
+        var metadata = provider.GetMetadataReader(options: MetadataReaderOptions.Default, utf8Decoder: null);
 
         foreach (var handle in metadata.AssemblyReferences) {
             var reference = metadata.GetAssemblyReference(handle: handle);
@@ -496,6 +495,136 @@ public sealed class PuckArchitectureDeniedApiGate : Task {
         }
 
         return names;
+    }
+}
+
+internal static class BuildAssembly {
+    internal static MetadataReaderProvider OpenMetadata(string path) {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var peReader = new PEReader(peStream: stream, options: PEStreamOptions.PrefetchMetadata);
+
+        return peReader.HasMetadata ? MetadataReaderProvider.FromMetadataImage(image: peReader.GetMetadata().GetContent()) : null;
+    }
+}
+
+internal static class BuildFile {
+    internal static void Publish(string staged, string destination) {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
+            PublishWindows(staged: staged, destination: Path.GetFullPath(destination));
+            return;
+        }
+
+        if (!File.Exists(destination)) {
+            try { File.Move(staged, destination); return; }
+            catch (IOException) when (File.Exists(destination)) { }
+        }
+        File.Replace(staged, destination, destinationBackupFileName: null);
+    }
+
+    private static void PublishWindows(string staged, string destination) {
+        const uint deleteAccess = 0x00010000;
+        const uint shareAll = 7;
+        const uint openExisting = 3;
+        const int fileRenameInfoEx = 22;
+        const int replaceIfExists = 1;
+        const int posixSemantics = 2;
+
+        using var file = CreateFileW(staged, deleteAccess, shareAll, IntPtr.Zero, openExisting, 0, IntPtr.Zero);
+
+        if (file.IsInvalid) { throw RenameError(code: Marshal.GetLastWin32Error()); }
+
+        // FILE_RENAME_INFO stores the UTF-16 name immediately after its byte count, with pointer alignment for RootDirectory.
+        var rootOffset = IntPtr.Size;
+        var lengthOffset = rootOffset + IntPtr.Size;
+        var nameOffset = lengthOffset + sizeof(int);
+        var nameLength = destination.Length * sizeof(char);
+        var information = new byte[nameOffset + nameLength + sizeof(char)];
+
+        // FileRenameInfoEx keeps existing reader handles on the old file without a gap in the destination name.
+        information[0] = replaceIfExists | posixSemantics;
+        Buffer.BlockCopy(BitConverter.GetBytes(nameLength), 0, information, lengthOffset, sizeof(int));
+        Encoding.Unicode.GetBytes(destination, 0, destination.Length, information, nameOffset);
+
+        // Roslyn prefetches metadata through a handle that denies deletion until the read finishes.
+        const int sharingViolation = 32;
+        var wait = Stopwatch.StartNew();
+
+        while (!SetFileInformationByHandle(file, fileRenameInfoEx, information, (uint)information.Length)) {
+            var code = Marshal.GetLastWin32Error();
+
+            if (code != sharingViolation || wait.ElapsedMilliseconds >= 5000) { throw RenameError(code: code); }
+            Thread.Sleep(millisecondsTimeout: 10);
+        }
+    }
+
+    private static IOException RenameError(int code) => new IOException(new Win32Exception(code).Message);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr attributes, uint creation, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, byte[] information, uint size);
+}
+
+/// <summary>
+/// Publishes the SDK's reference assembly by renaming a complete, validated file over the destination.
+/// An unchanged module version keeps its destination timestamp so downstream compiles stay incremental.
+/// </summary>
+public sealed class CopyRefAssembly : Task {
+    /// <summary>The compiler's intermediate reference assembly.</summary>
+    [Required]
+    public string SourcePath { get; set; } = "";
+
+    /// <summary>The published reference assembly, also returned to MSBuild for its output and clean lists.</summary>
+    [Required]
+    [Output]
+    public string DestinationPath { get; set; } = "";
+
+    public override bool Execute() {
+        try {
+            var version = ReadVersion(path: SourcePath);
+
+            if (version == Guid.Empty) {
+                throw new BadImageFormatException("The intermediate reference assembly has no module version.", SourcePath);
+            }
+            if (version == DestinationVersion()) { return true; }
+
+            var staged = DestinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
+            try {
+                File.Copy(SourcePath, staged);
+                if (ReadVersion(path: staged) != version) {
+                    throw new IOException($"'{SourcePath}' changed while its reference assembly was being published.");
+                }
+
+                BuildFile.Publish(staged: staged, destination: DestinationPath);
+
+                return true;
+            } finally {
+                File.Delete(staged);
+            }
+        } catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is BadImageFormatException) {
+            Log.LogError($"Could not publish reference assembly '{DestinationPath}' from '{SourcePath}': {exception.Message}");
+
+            return false;
+        }
+    }
+
+    private Guid DestinationVersion() {
+        try { return ReadVersion(path: DestinationPath); }
+        catch (FileNotFoundException) { return Guid.Empty; }
+        catch (BadImageFormatException) { return Guid.Empty; }
+    }
+
+    private static Guid ReadVersion(string path) {
+        using var provider = BuildAssembly.OpenMetadata(path: path);
+
+        if (provider is null) { return Guid.Empty; }
+
+        var metadata = provider.GetMetadataReader(options: MetadataReaderOptions.Default, utf8Decoder: null);
+
+        return metadata.GetGuid(metadata.GetModuleDefinition().Mvid);
     }
 }
 

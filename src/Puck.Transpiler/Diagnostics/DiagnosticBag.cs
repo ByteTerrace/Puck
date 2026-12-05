@@ -8,10 +8,15 @@ namespace Puck.Transpiler.Diagnostics;
 /// <summary>Accumulates diagnostics across compilation stages and formats high-fidelity compiler output.</summary>
 /// <remarks>The bag holds each diagnostic once: one fault reported again, because lowering evaluated the source that
 /// authored it again (a <c>let</c> read under several fields, a template expanded twice), is the one report already
-/// held, under its code, message, severity, span and source alike.</remarks>
+/// held, under its code, message, severity, span and source alike. A source whose value is a refused read's placeholder
+/// (<see cref="MarkRefused"/>) is the cause of every later error or warning whose span encloses it in the same source:
+/// whatever judges that placeholder judges a value the author never wrote, after the refusal was reported, so the bag
+/// drops the report rather than each vocabulary remembering to skip the placeholder.</remarks>
 public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     private readonly List<Diagnostic> m_diagnostics = [];
     private readonly HashSet<Diagnostic> m_held = [];
+    // The sources whose value is a refused read's placeholder, with the diagnostic count when each was marked.
+    private readonly List<(string? SourcePath, SourceSpan Span, int At)> m_refused = [];
 
     private string? m_activeSourcePath;
     private DiagnosticRelated? m_activeRelated;
@@ -93,6 +98,9 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     /// <param name="sourcePath">The source, or <see langword="null"/> for the compiled source itself.</param>
     public void AttributeFrom(int startIndex, string? sourcePath) {
         if (sourcePath is null) { return; }
+        for (var mark = 0; (mark < m_refused.Count); mark++) {
+            if ((m_refused[mark].At >= startIndex) && (m_refused[mark].SourcePath is null)) { m_refused[mark] = m_refused[mark] with { SourcePath = sourcePath }; }
+        }
         for (var index = startIndex; (index < m_diagnostics.Count); index++) {
             var diagnostic = m_diagnostics[index];
 
@@ -195,6 +203,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
         for (var index = count; (index < m_diagnostics.Count); index++) {
             m_held.Remove(item: m_diagnostics[index]);
         }
+        m_refused.RemoveAll(match: mark => (mark.At >= count));
         m_diagnostics.RemoveRange(
             count: (m_diagnostics.Count - count),
             index: count
@@ -209,7 +218,16 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
 
         return m_diagnostics.RemoveAll(match: diagnostic => (match(obj: diagnostic) && m_held.Remove(item: diagnostic)));
     }
-    /// <summary>Reports an existing diagnostic instance, unless the bag already holds an equal one.</summary>
+    /// <summary>Marks a source whose value is a refused read's placeholder: the refusal is already reported, and a later
+    /// error or warning whose span encloses <paramref name="span"/> in the same source judges the placeholder, so the
+    /// bag drops it.</summary>
+    /// <param name="span">The source the placeholder stands for.</param>
+    public void MarkRefused(SourceSpan span) {
+        if (span.Line <= 0) { return; }
+        m_refused.Add(item: (m_activeSourcePath, span, m_diagnostics.Count));
+    }
+    /// <summary>Reports an existing diagnostic instance, unless the bag already holds an equal one or it judges a
+    /// refused read's placeholder (<see cref="MarkRefused"/>).</summary>
     /// <param name="diagnostic">The diagnostic.</param>
     /// <exception cref="ArgumentNullException"><paramref name="diagnostic"/> is <see langword="null"/>.</exception>
     public void Report(Diagnostic diagnostic) {
@@ -225,9 +243,23 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
                 Related = ((diagnostic.Related is null) ? m_activeRelated : LinkRelated(head: diagnostic.Related, tail: m_activeRelated)),
             });
         }
-        if (m_held.Add(item: diagnostic)) {
+        if (!JudgesRefused(diagnostic: diagnostic) && m_held.Add(item: diagnostic)) {
             m_diagnostics.Add(item: diagnostic);
         }
+    }
+    // Whether a marked placeholder's source lies inside the diagnostic's span in the same source.
+    private bool JudgesRefused(Diagnostic diagnostic) {
+        if ((diagnostic.Severity is not (DiagnosticSeverity.Error or DiagnosticSeverity.Warning)) || (m_refused.Count == 0) || (diagnostic.Span.Line <= 0)) { return false; }
+        var start = diagnostic.Span.Offset;
+        var end = (start + diagnostic.Span.Length);
+
+        foreach (var cause in m_refused) {
+            if (string.Equals(a: cause.SourcePath, b: diagnostic.SourcePath, comparisonType: StringComparison.Ordinal) &&
+                (cause.Span.Offset >= start) && ((cause.Span.Offset + cause.Span.Length) <= end)) {
+                return true;
+            }
+        }
+        return false;
     }
     /// <summary>Reports an error diagnostic.</summary>
     public void ReportError(string code, string message, SourceSpan span) =>

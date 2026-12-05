@@ -272,7 +272,6 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) => Calls!.Add(item: "destroy device");
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) => throw new NotSupportedException();
     }
     // One fence, signaled until the device is lost.
     private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {

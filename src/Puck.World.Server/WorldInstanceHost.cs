@@ -113,7 +113,6 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     // The local seats this host embodies — the ONE seam into a desktop's client/roster/seat-router/input-router.
     // WorldEmbodiedSeats.None for a host with no local seats.
     private readonly IWorldEmbodiedSeats m_seats;
-    private readonly WorldRoutedSeatTurns m_routedTurns;
     private readonly WorldStateRoot m_stateRoot;
     // Fixed at composition and null in every production composition: told of each traveler route wrapper this host
     // newly creates, after the wrapper and its published endpoint exist and before the seat's claim is held and
@@ -554,8 +553,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         m_lookStepTicks = stepTicks;
         m_seats.AdvanceSeatViews(
             carried: (m_carriesLookStep ??= CarriesLookStep),
-            deltaSeconds: ((float)FixedTickConversion.ToSeconds(ticks: stepTicks)),
-            remoteInPlaceTurn: m_routedTurns.Advance
+            deltaSeconds: ((float)FixedTickConversion.ToSeconds(ticks: stepTicks))
         );
 
         if (!stepsBoot) {
@@ -1543,7 +1541,6 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         ArgumentNullException.ThrowIfNull(argument: machineHostFactory);
 
         m_seats = seats;
-        m_routedTurns = new WorldRoutedSeatTurns(seatCount: seats.SeatCount);
         m_resolver = resolver;
         m_machineId = machineId;
         m_stateRoot = stateRoot;

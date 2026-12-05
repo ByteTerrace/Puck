@@ -1191,7 +1191,9 @@ public static class WorldBootComposition {
             deviceProfile: sp.GetRequiredService<WorldDeviceProfileState>(),
             host: sp.GetRequiredService<WorldHostSettings>(),
             gpuWork: sp.GetService<IGpuWorkRegistry>(),
-            measurement: sp.GetService<WorldMeasurementState>()
+            measurement: sp.GetService<WorldMeasurementState>(),
+            // Resolved when a route arms, as the router is: the capture holds the router.
+            pointer: () => sp.GetService<WorldPointerRayCapture>()
         ));
         services.AddSingleton<WorldDiagnostics>();
         services.AddSingleton<WorldDiagnosticOverlay>();
@@ -1289,6 +1291,7 @@ public static class WorldBootComposition {
         services.AddSingleton(implementationInstance: hostSettings);
         // Read by either backend's registration when it creates the device; a headless boot creates none.
         services.AddSingleton(implementationInstance: new GpuDeviceOptions {
+            Breadcrumbs = ((inputs.Validation != GpuValidation.Off) || inputs.Software),
             NameObjects = ((inputs.Validation != GpuValidation.Off) || (inputs.CaptureTool is not null)),
             Software = inputs.Software,
             Validation = inputs.Validation,
@@ -1796,25 +1799,33 @@ public static class WorldBootComposition {
             )
         ));
         services.AddSingleton<ICommandModule, WorldRecordingCommandModule>();
-        // Controllers, first-class beside the keyboard: the hardware manager (HID + the Xbox XInput/GameInput poll
-        // thread), the focus-gated snapshot capture binding the sticks to the player's Axis2D channels, and the
-        // hosted service that governs device lifetime (hotplug rescans every ~1.5 s). Presentation-only — a headless
-        // host has no window to give input focus to, so nothing here would ever fire.
+        // Controllers, first-class beside the keyboard: the hardware manager (HID, plus the Xbox XInput/GameInput
+        // poll thread on Windows), the focus-gated snapshot capture binding the sticks to the player's Axis2D
+        // channels, and the hosted service that governs device lifetime (hotplug rescans every ~1.5 s).
+        // Presentation-only — a headless host has no window to give input focus to, so nothing here would ever fire.
         if (
             physicalDevices &&
-            OperatingSystem.IsWindowsVersionAtLeast(
+            (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        ) {
+            if (OperatingSystem.IsWindowsVersionAtLeast(
                 major: 10,
                 minor: 0,
                 build: 10240
-            )
-        ) {
-            services.AddSingleton(implementationFactory: static _ => new Puck.Input.Lighting.LampLegendDriver(
-                open: static () => new Puck.Platform.Windows.Lighting.Win32LampArrayDeviceSource()
-            ));
-            services.AddSingleton(implementationFactory: static sp => WindowsInputTransports.CreateGamepadManager(
-                clock: sp.GetRequiredService<IInputClock>(),
-                diagnostics: static message => Console.Error.WriteLine(value: message)
-            ));
+            )) {
+                services.AddSingleton(implementationFactory: static _ => new Puck.Input.Lighting.LampLegendDriver(
+                    open: static () => new Puck.Platform.Windows.Lighting.Win32LampArrayDeviceSource()
+                ));
+                services.AddSingleton(implementationFactory: static sp => WindowsInputTransports.CreateGamepadManager(
+                    clock: sp.GetRequiredService<IInputClock>(),
+                    diagnostics: static message => Console.Error.WriteLine(value: message)
+                ));
+            } else {
+                services.AddSingleton(implementationFactory: static sp => Puck.Platform.Linux.LinuxInputTransports.CreateGamepadManager(
+                    clock: sp.GetRequiredService<IInputClock>(),
+                    diagnostics: static message => Console.Error.WriteLine(value: message)
+                ));
+            }
+
             services.AddSingleton<IInputArbiter>(implementationFactory: static sp => new InputArbiter(manager: sp.GetRequiredService<GamepadManager>()));
             services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => {
                 var roster = sp.GetRequiredService<PlayerRoster>();
@@ -1896,8 +1907,9 @@ public static class WorldBootComposition {
         services.AddSingleton<IHistoryRowSource>(implementationFactory: static sp => sp.GetRequiredService<WorldHistoryRow>());
         // The one pointer consumer that does ride a CommandSnapshot: the ray a Simulation screen reads, cast each host
         // frame through the pointer seat's published camera and sustained on that seat's lane ahead of the frame's
-        // snapshots, so the seat verbs quantize it into the seat's intent on every tick.
-        services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => new WorldPointerRayCapture(
+        // snapshots, so the seat verbs quantize it into the seat's intent on every tick. A route run yields the seats it
+        // plays from it (WorldPointerRayCapture.YieldSeat), so a played seat's input is the route's alone.
+        services.AddSingleton(implementationFactory: static sp => new WorldPointerRayCapture(
             contacts: sp.GetRequiredService<WorldContacts>(),
             definition: () => sp.GetRequiredService<WorldClient>().Definition,
             pointer: sp.GetRequiredService<WorldPointer>(),
@@ -1906,6 +1918,7 @@ public static class WorldBootComposition {
             seatBindings: sp.GetRequiredService<WorldSeatBindings>(),
             viewports: sp.GetRequiredService<WorldSeatViewports>()
         ));
+        services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => sp.GetRequiredService<WorldPointerRayCapture>());
 
         services.AddSingleton<IWorldPointerConsumer>(implementationFactory: static sp => sp.GetRequiredService<WorldWheelFeed>());
 

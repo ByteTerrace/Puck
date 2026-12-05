@@ -44,6 +44,8 @@ Every reading carries a `Puck.Hosting.ReadingProvenance` stamp: the commit and w
 - A binary built from another tree is refused (`binaries built at X, tree at Y`, exit 86). Rebuild and rerun; never work around it.
 - Two instruments that observe one quantity and disagree are an instrument error, never a reading.
 
+Readings are planned as one batch, not one run per question (AGENTS.md, systems that answer the same question become one). One build of a commit serves every reading taken at it. One cold bake gives every bake figure (seconds, admission, refusals, memory at peak, estimate errors, owners). The benchmark legs give frame statistics, determinism hashes, arrival ticks and pass timings together, from a warm cache. Readings owed by several lanes wait for one quiet window and run back to back. A reading is folded into another run only where that run's instrument reports it; no second timer is added to make a fold. Write the run list before the first run.
+
 A comparison holds the document, camera, resolution, [quality settings](../../../src/Puck.World/README.md#graphics-options), backend and build configuration fixed, and reports them.
 
 Judge a performance change by code, disassembly and load-independent counts; wall-clock and GPU timing are read beside counts, never alone, on a quiet machine ([the counting tools](../../../docs/development/contributing.md#performance-changes)). A change that puts work on a per-tick or per-frame path (delivery, disclosure, snapshot, rule evaluation, a recorder) names that path in its hand-back, and the lead reads its allocated bytes and per-tick work counts from a headless boot; one allocation reading per tick catches a whole definition re-serialized every tick. A lane's timing question is filed by the lead and run in its quiet window ([timing-requests.md](references/timing-requests.md)).
@@ -65,6 +67,8 @@ A look is verified against [the visual bar](../../../docs/game/art/README.md#the
 4. The view's treatment: `world.styled`, `world.exposure`, `world.lighting`.
 5. Then judge the capture (`puck_capture_frame`, settled, sun held for comparisons) against the reference, heading by heading, citing the picks.
 
+A change to anything temporal (the resolve, its history, jitter, reprojection, a rate or reuse decision) is also judged by a presented burst held still after settle (`puck_capture_frame` `mode: presented`, `frames` 30), compared per backend by changed pixels and the per-pixel luma range. A settled still converges its history and so hides a resolve that drops it.
+
 The lead judges; the builder shows geometry with `puck mesh preview` and requests the captures it wants. A second judge (the `look-critic` agent or a fresh `reviewer`, given captures, picks and reference, never the builder's account) is for a milestone or a real doubt. A look change that misses the bar does not land on relative improvement alone, except under the probe rule, and then its verdict stays a fail.
 
 ## Run verbs from your own CLI copy
@@ -81,7 +85,7 @@ Build `src/Puck.Cli` in Release in your worktree, copy `src/Puck.Cli/bin/Release
 
 A World an agent boots passes `--devices none`, or it reads the owner's pads, keyboard and mouse. Start Worlds through the `puck` server's `puck_world_start` (`checkout`: the worktree's absolute path), which builds the current sources, passes `--devices none` and `--control`, holds the GPU lease for a windowed World, and returns the `processId` for every call; `host.log` reads its stderr and `puck_world_stop` ends it ([details](../puck-world/references/running.md#an-agents-world-opens-no-physical-device)). Drive it with scripted input only; a `[gamepad]` or `[gameinput]` line in stderr means the flag was missed.
 
-`puck_world_start` builds through the checkout's `bin` and `obj`; don't overlap another build of shared projects until it reports `started` or `refused` (CS2012). A stdin-driven windowed World names `--backend directx` or `--backend vulkan`, waits with `world.wait bakes <1-600>`, and is stopped by its PID once readings are in.
+`puck_world_start` builds through the checkout's `bin` and `obj`; don't overlap another build of shared projects until it reports `started` or `refused` (CS2012). A stdin-driven windowed World names `--backend directx` or `--backend vulkan`, waits with `world.wait bakes <1-600>`, and is stopped once readings are in as [the delegate table](../delegate/SKILL.md#commands-that-pass-the-permission-checks) says.
 
 ## Build before you test
 

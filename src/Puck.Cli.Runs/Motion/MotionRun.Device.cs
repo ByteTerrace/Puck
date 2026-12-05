@@ -92,7 +92,7 @@ public static class MotionRun {
         var start = (request.StartTick ?? StartFor(bootTick: bootTick));
 
         if (start < (bootTick + ((ulong)ArmingMargin))) {
-            _ = process.Send(line: "quit");
+            _ = process.Quit();
             _ = process.WaitForExit(timeout: TimeSpan.FromSeconds(value: 60), cancellation: cancellationToken);
 
             return world with { BootTick = bootTick, Error = $"the World had reached tick {bootTick.ToString(provider: CultureInfo.InvariantCulture)} when it was ready, past the start tick {start.ToString(provider: CultureInfo.InvariantCulture)} the run was asked to pin to", TooLateStart = StartFor(bootTick: bootTick), Seconds = clock.Elapsed.TotalSeconds };
@@ -121,7 +121,7 @@ public static class MotionRun {
             if ((answer is null) || !answer.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.at: armed")) {
                 var late = ((answer?.Text.Contains(comparisonType: StringComparison.Ordinal, value: "already completed")) == true);
 
-                _ = process.Send(line: "quit");
+                _ = process.Quit();
                 _ = process.WaitForExit(timeout: TimeSpan.FromSeconds(value: 60), cancellation: cancellationToken);
 
                 return world with { BootTick = bootTick, Error = $"the World refused to arm the run: {(answer?.Text ?? "no answer")}", Seconds = clock.Elapsed.TotalSeconds, StartTick = start, TooLateStart = (late ? (start + 600UL) : null) };
@@ -137,7 +137,7 @@ public static class MotionRun {
             return Abort(clock: clock, error: $"the run did not reach tick {plan.LastTick.ToString(provider: CultureInfo.InvariantCulture)}: {exception.Message}{Tail(process: process)}", notes: notes, process: process, request: request);
         }
 
-        _ = process.Send(line: "quit");
+        _ = process.Quit();
 
         var exit = process.WaitForExit(timeout: TimeSpan.FromSeconds(value: 60), cancellation: cancellationToken);
 
