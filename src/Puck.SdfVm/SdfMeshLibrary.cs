@@ -252,12 +252,14 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// waited is handed back to take the leader's mesh from the library or start the geometry again.</summary>
     /// <param name="share">The share.</param>
     /// <param name="samples">The samples the leader dispatched for the geometry.</param>
+    /// <param name="outcome">The attempt's CPU outcome.</param>
     /// <returns>The groups that waited, each exactly once; empty for a share resolved before.</returns>
-    internal SdfMeshBakeShare.Waiter[] Resolve(SdfMeshBakeShare share, long samples) {
+    internal SdfMeshBakeShare.Waiter[] Resolve(SdfMeshBakeShare share, long samples, SdfProductOutcome outcome) {
         lock (m_gate) {
             if (share.Resolved) { return []; }
             share.Resolved = true;
             share.Samples = samples;
+            share.Outcome = outcome;
             Unlist(share: share);
 
             var waiters = share.Waiters.ToArray();
@@ -267,16 +269,13 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             return waiters;
         }
     }
-    /// <summary>Takes a waiting group off a share: a group retired while it waited, or one deserting a leader no frame
-    /// drives, which also closes the share to later groups so the next to start leads a bake of its own.</summary>
+    /// <summary>Removes a retired waiting group from the running attempt.</summary>
     /// <param name="share">The share.</param>
     /// <param name="waiter">The group's place among its waiters.</param>
-    /// <param name="desert">Whether later groups stop joining the share.</param>
-    internal void Leave(SdfMeshBakeShare share, SdfMeshBakeShare.Waiter waiter, bool desert) {
+    internal void Leave(SdfMeshBakeShare share, SdfMeshBakeShare.Waiter waiter) {
         lock (m_gate) {
             _ = share.Waiters.Remove(item: waiter);
             share.Recount();
-            if (desert) { Unlist(share: share); }
         }
     }
     /// <summary>Returns the highest priority a share's waiters were last measured at, which its leader ranks by when that

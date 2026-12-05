@@ -57,6 +57,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     public bool HasDisplayDemand => !Elsewhere && Region.Height > 0f && DisplayHeight is not <= 0f;
     /// <summary>Whether this view can read the world's shadow cascades at its selected quality.</summary>
     public bool ReadsShadows => HasDisplayDemand && !Quality.DisableSoftShadows;
+    /// <summary>The view's far distance. Zero uses the scene's distance.</summary>
+    public float FarDistance { get; init; }
+    public float FarDistanceOf(float sceneDistance) => FarDistance > 0f ? FarDistance : sceneDistance;
 
     /// <summary>Returns the height at which an image can show detail, bounded by its render resolution and its readers.</summary>
     public float DetailHeight(uint height) {

@@ -86,7 +86,7 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
             var isHost = ReferenceEquals(objA: node, objB: host);
             // The world's own residency owes nothing while it stands aside (WorldScreenBinder.HostStandsAside): parked, with
             // no seat presented in it.
-            if (isHost ? binder.HostStandsAside : !node.MeshPathBake.Driven) { continue; }
+            if (isHost ? binder.HostStandsAside : node.StandsParked || node.DisplayDemand.Observers.IsEmpty) { continue; }
 
             var prefix = (isHost ? string.Empty : $"{node.Name} ");
 

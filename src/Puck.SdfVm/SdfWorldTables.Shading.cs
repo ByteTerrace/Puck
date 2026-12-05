@@ -213,7 +213,7 @@ public sealed partial class SdfWorldTables {
             // A draw whose mesh has not landed yet has no box: count it visible, so its programs are not starved.
             if (draw.Mesh is not null
                 && SdfMeshBox.TryOf(draw: in draw, transforms: m_motionTransforms, box: out var box)
-                && !frame.Views.Any(view => box.MaySee(view.Camera, frame.FarDistance, SdfMeshBox.ViewMargin))) { continue; }
+                && !frame.Views.Any(view => box.MaySee(view.Camera, view.FarDistanceOf(frame.FarDistance), SdfMeshBox.ViewMargin))) { continue; }
             if (draw.MaterialIndices is { } indices) {
                 foreach (var material in indices) { Add(material); }
             } else { Add(draw.Material); }

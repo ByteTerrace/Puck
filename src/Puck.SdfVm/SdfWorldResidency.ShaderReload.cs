@@ -38,9 +38,28 @@ public sealed partial class SdfWorldResidency {
     private SdfKernelTreeLoad? m_reloadLoad;
     private SdfShaderReloadStatus? m_reloadRequest;
     private int m_reloadChanged;
+    private sealed record KernelBatch(long Version, SdfKernelSet Kernels, SdfMeshBakeIdentity Identity);
+    private KernelBatch? m_publishedKernels;
+    private KernelBatch? m_followingKernels;
+    private SdfWorldResidency? m_kernelPublisher;
+
+    /// <summary>Reads installed kernel batches from the presentation's reload owner.</summary>
+    public void FollowShaderReload(SdfWorldResidency publisher) => m_kernelPublisher = publisher;
+
+    private bool KernelReloadOwed => m_kernelPublisher is { } publisher
+        ? Volatile.Read(ref publisher.m_publishedKernels) is { } batch && batch.Version != ShaderBatchesInstalled
+        : ShaderReloadStatus.State == "pending";
 
     /// <summary>Gets the latest request outcome, safe to read from the console while rendering continues.</summary>
-    public SdfShaderReloadStatus ShaderReloadStatus => Volatile.Read(location: ref m_shaderReloadStatus);
+    public SdfShaderReloadStatus ShaderReloadStatus {
+        get {
+            if (m_kernelPublisher is not { } publisher) { return Volatile.Read(location: ref m_shaderReloadStatus); }
+            var status = publisher.ShaderReloadStatus;
+            return KernelReloadOwed
+                ? status with { State = "pending", Generation = Volatile.Read(ref m_shaderReloadStatus).Generation }
+                : status;
+        }
+    }
     /// <summary>Gets how many reload batches have installed a changed pipeline over the residency's life, so the frame
     /// after the count moves is the first to render with a reloaded kernel. Read on the frame thread.</summary>
     public long ShaderBatchesInstalled { get; private set; }
@@ -61,6 +80,7 @@ public sealed partial class SdfWorldResidency {
     /// <exception cref="ArgumentNullException"><paramref name="compiler"/> is <see langword="null"/>.</exception>
     public bool RequestShaderReload(ShaderCompiler compiler, string? tree = null) {
         ArgumentNullException.ThrowIfNull(argument: compiler);
+        if (m_kernelPublisher is not null) { return false; }
 
         var resolved = Path.GetFullPath(path: SdfKernelSet.PassesDirectory(tree: (tree ?? SdfKernelSet.DeployedTree)));
 
@@ -101,6 +121,7 @@ public sealed partial class SdfWorldResidency {
     // built), so a kernel that compiles quickly renders while a heavy one still compiles. The request stays pending
     // until the load has completed and its last batch is installed.
     private void ApplyPendingShaderReload() {
+        if (m_kernelPublisher is not null) { ApplyFollowedShaderReload(); return; }
         if (m_reloadBuild.TryTake(
             error: out var error,
             result: out var reload
@@ -180,6 +201,7 @@ public sealed partial class SdfWorldResidency {
     // stop on their own (SdfKernelTreeLoad.Dispose).
     private void CancelShaderReload(string reason) {
         m_reloadBuild.Retire(discard: static reload => reload.Dispose(), retired: m_pipelines.Catalog.RetiredBuilds);
+        m_followingKernels = null;
         m_reloadLoad?.Dispose();
         m_reloadLoad = null;
 
@@ -204,9 +226,10 @@ public sealed partial class SdfWorldResidency {
 
                 if (changed > 0) {
                     ShaderBatchesInstalled++;
+                    Volatile.Write(ref m_publishedKernels, new KernelBatch(ShaderBatchesInstalled, m_kernels, MeshPathBake.Identity));
                     var kernels = string.Join(separator: ",", values: SdfKernelSet.Kernels.Where(predicate: kernel => !previous[kernel].Span.SequenceEqual(other: m_kernels[kernel].Span)).Select(selector: SdfKernelSet.StemOf));
 
-                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[shaders.reload: request={m_reloadRequest!.RequestId} installed pipelines={changed} kernels={kernels}{((m_reloadLoad is { IsCompleted: false }) ? " more=compiling" : "")}]");
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[shaders.reload: request={m_reloadRequest!.RequestId} installed pipelines={changed} kernel-generation={ShaderBatchesInstalled} kernels={kernels}{((m_reloadLoad is { IsCompleted: false }) ? " more=compiling" : "")}]");
                 }
             }
         } catch (Exception exception) {
@@ -227,6 +250,36 @@ public sealed partial class SdfWorldResidency {
         static bool FailsTheRequest(Exception exception) =>
             ((exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException) ||
             ((exception is AggregateException aggregate) && aggregate.InnerExceptions.All(predicate: FailsTheRequest)));
+    }
+
+    // The owner compiles and validates each batch once. A follower replaces its own pipeline leases,
+    // or adopts the latest set before creating any tables when it wakes.
+    private void ApplyFollowedShaderReload() {
+        var publisher = m_kernelPublisher!;
+        var latest = Volatile.Read(ref publisher.m_publishedKernels);
+        if (m_tables is not { } tables) {
+            if (m_followingKernels is not null) { CancelShaderReload(reason: "tables replaced"); }
+            if (latest is not null && latest.Version != ShaderBatchesInstalled) { AdoptKernelBatch(latest); }
+            return;
+        }
+        if (m_reloadBuild.TryTake(error: out var error, result: out var reload) && m_followingKernels is { } built) {
+            m_followingKernels = null;
+            using (reload) {
+                if (error is not null) { ExceptionDispatchInfo.Throw(error); }
+                _ = tables.InstallReload(reload: reload!);
+                AdoptKernelBatch(built);
+            }
+        }
+        if (latest is null || latest.Version == ShaderBatchesInstalled || m_reloadBuild.IsPending) { return; }
+        m_followingKernels = latest;
+        StartShaderReload(pipelines: m_pipelines.Current!, device: m_deviceContext!, kernels: latest.Kernels);
+    }
+
+    private void AdoptKernelBatch(KernelBatch batch) {
+        m_kernels = batch.Kernels;
+        MeshPathBake.Identity = batch.Identity;
+        ShaderBatchesInstalled = batch.Version;
+        Volatile.Write(ref m_shaderReloadStatus, m_kernelPublisher!.ShaderReloadStatus);
     }
     private void FinishShaderReload(string? failure) {
         var request = m_reloadRequest!;

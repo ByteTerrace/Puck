@@ -18,6 +18,11 @@ namespace Puck.SdfVm;
 public sealed class SdfWorldPipelineCatalog(GpuRegionCopyPass regionCopy, SdfMeshRasterPass meshRaster, ShaderCompiler? compiler = null) {
     private readonly Dictionary<ShaderTarget, SdfKernelSet> m_deployed = [];
     private readonly Lock m_deployedGate = new();
+    private readonly SemaphoreSlim m_specializations = new(ShaderCompileTurns.Compiles, ShaderCompileTurns.Compiles);
+
+    internal bool HasSpecializationRoom => m_specializations.CurrentCount != 0;
+    internal bool TryReserveSpecialization() => m_specializations.Wait(0);
+    internal void ReleaseSpecialization() => m_specializations.Release();
 
     /// <summary>Gets the composition's region copy, one pipeline a device in the pass pipelines, which a residency's table
     /// upload and mesh region record with.</summary>

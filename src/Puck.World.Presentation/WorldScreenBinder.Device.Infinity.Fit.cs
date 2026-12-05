@@ -40,6 +40,15 @@ public sealed partial class WorldScreenBinder {
             FitNestedCameraSkies(feed.Nested, nested, null, m_homeFilms, views, sky);
         }
         EndInfinityConsumers(target: m_homeFilms);
+        foreach (var entry in InfinityEntries()) {
+            if (!ReferenceEquals(entry.Endpoint, endpoint)) { continue; }
+            entry.HostIndices.Clear();
+            foreach (var index in entry.Indices.Values) {
+                entry.HostIndices[index] = views.Count;
+                views.Add(entry.Views[index]);
+            }
+            FilmSharedInfinity(entry, views, sky);
+        }
     }
     private void FitSessionSky(SessionFeed feed, List<SdfViewSnapshot> views, SdfSky sky, uint width, uint height) {
         BeginInfinityConsumers(target: feed);
@@ -75,6 +84,11 @@ public sealed partial class WorldScreenBinder {
             FitNestedCameraSkies(feed.Nested, nested, null, scene, views, sky);
         }
         FitNestedCameraSkies(m_routedScreens.GetValueOrDefault(key: scene), root, null, scene, views, sky);
+        foreach (var entry in InfinityEntries()) {
+            if (entry.Endpoint is not null && ReferenceEquals(entry.Endpoint, scene.Endpoint) && entry.Windows.Count != 0) {
+                FilmSharedInfinity(entry, views, sky);
+            }
+        }
         EndInfinityConsumers(target: scene);
     }
     private void FilmInfinity(InfinityEntry entry, List<SdfViewSnapshot> views, SdfSky sky, uint width, uint height) {
@@ -157,12 +171,26 @@ public sealed partial class WorldScreenBinder {
             }
             var extent = view.OutputExtent!.Value;
 
-            entry.Views[index] = new SdfViewSnapshot(Camera: (frame.Visible ? frame.Camera : consumer.Viewer.Camera), Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)) {
-                Quality = WorldInfinityViewScene.QualityOf(levers: planned.Spec.Levers),
+            var snapshot = new SdfViewSnapshot(Camera: (frame.Visible ? frame.Camera : consumer.Viewer.Camera), Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)) {
+                Quality = WorldInfinityViewScene.QualityOf(levers: planned.Spec.Levers) with { GeometryOnly = planned.Spec.Covers },
+                FarDistance = planned.Spec.FarDistance,
+                DemandHeight = extent.Height,
+                DisplayHeight = frame.Visible ? extent.Height : 0f,
+                Source = consumer,
                 // The sky shows another world's luminance at infinity, which the consumer's own view exposes.
                 Unexposed = true,
                 SkyViews = fit.BindingsOf(planned.Name, frame.Camera, ((uint)extent.Width), ((uint)extent.Height), entry.Tier),
             };
+            entry.Views[index] = snapshot;
+            if (entry.Endpoint is { } endpoint && !ReferenceEquals(endpoint, Observations.BootEndpoint) && Presenter is { } presenter) {
+                if (!entry.Windows.TryGetValue(index, out var window)) {
+                    entry.Windows.Add(index, window = presenter.AttachWindow(endpoint));
+                }
+                window.View = snapshot;
+                window.DisplayShare = frame.Visible
+                    ? MathF.Min(1f, ((float)extent.Width * extent.Height) / Math.Max(1f, (float)m_viewDisplayWidth * m_viewDisplayHeight))
+                    : 0f;
+            }
             SetInfinityOutput(name: view.Name, output: new InfinityOutput(Entry: entry, Index: index));
         }
     }
@@ -241,8 +269,11 @@ public sealed partial class WorldScreenBinder {
     // Drops the views of the consumers no root holding the entry still has.
     private static void PruneInfinityIndices(InfinityEntry entry) {
         // A dictionary's enumeration survives a removal of the entry it stands on.
-        foreach (var consumer in entry.Indices.Keys) {
-            if (!HoldsConsumer(entry: entry, consumer: consumer)) { _ = entry.Indices.Remove(key: consumer); }
+        foreach (var (consumer, index) in entry.Indices) {
+            if (HoldsConsumer(entry: entry, consumer: consumer)) { continue; }
+            _ = entry.Indices.Remove(key: consumer);
+            if (entry.Windows.Remove(index, out var window)) { window.Dispose(); }
+            _ = entry.HostIndices.Remove(index);
         }
         while ((entry.Views.Count != 0) && !entry.Indices.ContainsValue(value: (entry.Views.Count - 1))) { entry.Views.RemoveAt(index: (entry.Views.Count - 1)); }
 
@@ -252,6 +283,26 @@ public sealed partial class WorldScreenBinder {
             }
             return false;
         }
+    }
+
+    private void FilmSharedInfinity(InfinityEntry entry, List<SdfViewSnapshot> views, SdfSky sky) {
+        if (entry.Screens is not { } level) { return; }
+        BeginInfinityConsumers(target: entry);
+        m_nestedFilms.Begin(target: entry);
+        FilmLevel(level: level, mirror: entry.Mirror, target: entry, views: views);
+        FitNestedCameraSkies(level, entry.Root, entry.Planned.Name, entry, views, sky);
+        m_nestedFilms.End(target: entry);
+        EndInfinityConsumers(target: entry, publish: false);
+    }
+
+    private WorldNestedScreens<SessionFeed>? SharedInfinityScreensOf(WorldRoutedScene? scene, int view) {
+        foreach (var entry in InfinityEntries()) {
+            if (entry.Endpoint is null || entry.Screens is not { } level) { continue; }
+            if (!ReferenceEquals(entry.Endpoint, scene is null ? Observations.BootEndpoint : scene.Endpoint)) { continue; }
+            var reads = scene is null ? entry.HostIndices.ContainsValue(view) : entry.Windows.Values.Any(window => window.Index == view);
+            if (reads || m_nestedFilms.LevelAt(index: view, target: entry) is not null) { return level; }
+        }
+        return null;
     }
     private void SetInfinityViews() {
         foreach (var root in m_infinityRoots.Values) {

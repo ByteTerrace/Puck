@@ -60,25 +60,4 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.DoesNotContain(expectedSubstring: "dispatches=0 ", actualString: waiterRun.Bake.Describe());
         Assert.NotEmpty(collection: waiterRun.Dresser.Dress(frame: waiterFrame).DressedDraws());
     }
-    // A leader whose residency no frame renders is never asked for a lattice, while the waiter's bake is: the waiter deserts
-    // it and bakes the geometry itself rather than wait on a bake that never lands.
-    [Fact]
-    public void AWaiterDesertsALeaderNoFrameDrivesAndBakesItsGeometryItself() {
-        using var library = new SdfMeshLibrary();
-        using var leaderRun = new MeshBakeTestRun(new SdfMeshPathBake { Library = library, Residency = "hidden" }, ownsLibrary: false);
-        using var waiterRun = new MeshBakeTestRun(new SdfMeshPathBake { Library = library, Residency = "shown" }, ownsLibrary: false);
-        var (leaderProgram, materials) = Program(shapes: Shapes);
-        var (waiterProgram, _) = Program(shapes: Shapes);
-        var waiterFrame = new SdfFrame(Program: waiterProgram, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
-
-        _ = leaderRun.Dresser.Dress(frame: new SdfFrame(Program: leaderProgram, ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f });
-        _ = waiterRun.Dresser.Dress(frame: waiterFrame);
-        Assert.True(condition: (library.Shares.Read(kind: SdfMeshBakeShare.Joined) > 0));
-
-        Drive(bake: waiterRun.Bake, dresser: waiterRun.Dresser, frame: waiterFrame, materials: materials, shapes: Shapes);
-
-        Assert.Equal(expected: library.Shares.Read(kind: SdfMeshBakeShare.Joined), actual: library.Shares.Read(kind: SdfMeshBakeShare.Stalled));
-        Assert.True(condition: leaderRun.Bake.Pending);
-        Assert.NotEmpty(collection: waiterRun.Dresser.Dress(frame: waiterFrame).DressedDraws());
-    }
 }

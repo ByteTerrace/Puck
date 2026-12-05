@@ -23,9 +23,7 @@ namespace Puck.SdfVm;
 // composition hands the bake the forms its held program was emitted with (SdfCompositionFrameSource keeps them while a
 // successor builds), so a form is never judged by another form's groups at the same slots. Where it stops: an owner whose drawn form leaves the frame (its producer
 // dropped it, or a recomposed program no longer holds it) draws its named form as it stands, since nothing is left to
-// hold; a named form with no group in the program yet is never handed the draws; and a piece the region refused beside
-// the meshes the draws read (SdfWorldTables.RefusesAhead) counts as standing, as a refused product takes its draws, so
-// under that pressure the piece lands out of the frame as a first mesh does. A form its producer marks lingering
+// hold. A named form needs at least one planned group. A form its producer marks lingering
 // (SdfMeshFormRange.Lingers, a form playing its transition out) is neither dormant nor held: it draws beside its owner's
 // drawn form until the producer publishes it without the mark, which re-places the forms (SameForms compares the mark).
 public sealed partial class SdfMeshPathBake {
@@ -149,7 +147,7 @@ public sealed partial class SdfMeshPathBake {
         }
     }
     // Whether every group riding a form's slots shows what a settled bake of it shows and every piece of what it shows
-    // stands in the mesh region (or was refused there, see the invariant; an offline bake has no region), and the program
+    // stands in the mesh region (an offline bake has no region), and the program
     // holds at least one such group.
     private bool FormStands(SdfMeshFormRange range, SdfWorldTables? tables) {
         var groups = 0;
@@ -164,7 +162,7 @@ public sealed partial class SdfMeshPathBake {
                     for (var piece = 0; (piece < shown.PieceCount); piece++) {
                         var part = shown.Piece(index: piece);
 
-                        if (!tables.MeshStands(mesh: part) && !tables.RefusesAhead(mesh: part)) { return false; }
+                        if (!tables.MeshStands(mesh: part)) { return false; }
                     }
                 }
                 groups++;

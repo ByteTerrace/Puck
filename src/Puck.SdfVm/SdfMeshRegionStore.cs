@@ -81,7 +81,6 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private bool m_fitOwed;
     // The copies an upload recorded that its residency has not submitted yet, and those submitted and not yet complete.
     private int m_unsubmitted;
-    private int m_inFlight;
     // The residencies that uploaded since the latest moves were recorded: a second upload by any of them releases the
     // words the moves left.
     private readonly HashSet<SdfWorldTables> m_moveWitnesses = new(comparer: ReferenceEqualityComparer.Instance);
@@ -698,20 +697,6 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     }
     /// <summary>Gets how many meshes draws name that the arena refuses under its limit.</summary>
     internal int RefusedCount { get { lock (m_gate) { return m_arena.Refused.Count; } } }
-    /// <summary>Gets whether every copy the region owed has been recorded, submitted and completed: no move or carry
-    /// waits for an upload, and none an upload recorded is still in flight. An upload slot whose submission the queue's
-    /// timeline shows completed comes back first, so the answer follows the queue rather than the last service; reading
-    /// the timeline never waits.</summary>
-    internal bool CopiesComplete {
-        get {
-            lock (m_gate) {
-                if (!m_disposed && (m_inFlight > 0) && (m_retired.Count > 0)) {
-                    m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static replaced => replaced.Dispose());
-                }
-                return (!m_region.OwesMoves && !m_region.OwesCarry && (m_unsubmitted == 0) && (m_inFlight == 0));
-            }
-        }
-    }
 
     // Called only during a background admission on the frame thread. An owed geometry is never bound. `unplaced` tells a
     // refusal for the scene's own meshes (one the region does not place or whose words do not stand, which only a scene
@@ -777,7 +762,6 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             GpuRegionCopyRecording.RecordFlushed(commandBuffer: commandBuffer, readers: readers, recorder: recorder, region: m_region, slot: slot);
             m_unsubmitted++;
             m_retired.Hold(item: new UploadSlot(store: this, slot: slot), pendingUse: () => (m_unsubmitted > 0));
-            m_inFlight++;
             return true;
         }
     }
@@ -791,7 +775,6 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (store.m_disposed) { return; }
             store.m_region.Retire(slot: slot);
             store.m_freeUploadSlots.Push(item: slot);
-            store.m_inFlight--;
         }
     }
 

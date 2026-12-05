@@ -119,7 +119,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
             if (!ReferenceEquals(objA: world.MeshPathBake.Program, objB: presenter.Composed.Program)) {
                 return new(Kind: PendingBakeKind.HostBehindProgram, Residency: world);
             }
-            if (world.MeshPathBake.StillPending) {
+            if (world.BakeUnsettled) {
                 return new(Kind: PendingBakeKind.HostBaking, Residency: world);
             }
         }

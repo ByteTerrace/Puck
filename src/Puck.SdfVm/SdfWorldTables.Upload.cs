@@ -188,6 +188,10 @@ public sealed partial class SdfWorldTables {
         // The buffer this upload posed now holds the vertices of what its posing read.
         m_posedRing.Commit(slot: slot);
         m_uploads = checked((m_uploads + 1UL));
+        if (m_meshPublicationOwed) {
+            m_meshPublicationUpload = m_uploads;
+            m_meshPublicationOwed = false;
+        }
         if (m_meshStoreCopies) { m_meshStoreCopies = false; m_meshStore.SubmittedOwed(); }
         if (m_probeSceneCopies) { m_probeSceneCopies = false; m_meshStore.ProbeScenesIfCreated?.SubmittedOwed(); }
         m_uploadedBindingRevision = m_bindingRevision;

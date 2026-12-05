@@ -264,7 +264,7 @@ public sealed partial class WorldScreenBinder {
     private WorldDefinition? BootDefinition() => m_client.Definition;
     // The frame's shared scenes: each feed whose authority proved its stream is handed the same scene inputs as
     // another feed's of the same world, by the first such feed in feed order (its lead, whose mirror the scene
-    // draws), and each group's first feed by its world and scene identity. A feed alone in its group shares nothing.
+    // draws), and each group's first feed by its world and scene identity. A singleton uses the same route as its group.
     private readonly Dictionary<SessionFeed, SessionFeed> m_sharedLeads = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(string Instance, Puck.Assets.ContentPin Scene), (SessionFeed Lead, int Count)> m_sharedGroups = [];
 
@@ -281,8 +281,7 @@ public sealed partial class WorldScreenBinder {
         foreach (var feed in m_feeds) {
             if (
                 (SharedProofOf(feed: feed) is { } proof) &&
-                m_sharedGroups.TryGetValue(key: (feed.InstanceName, proof.Scene), value: out var group) &&
-                (group.Count > 1)
+                m_sharedGroups.TryGetValue(key: (feed.InstanceName, proof.Scene), value: out var group)
             ) {
                 m_sharedLeads[feed] = group.Lead;
             }
@@ -293,7 +292,7 @@ public sealed partial class WorldScreenBinder {
     private static WorldSceneShare? SharedProofOf(SessionFeed feed) => (!feed.InstanceGone ? feed.Observation?.Proof : null);
     // The scene a feed shares this frame: its group's, drawn from its lead's mirror, while the lead's proof was issued in
     // the span its mirror holds. Which frames of the scene the feed may draw is the frame door's (FrameShared): this binds
-    // the route only. None while the feed is alone in its group.
+    // the route only.
     private WorldSharedScene? SharedSceneOf(SessionFeed feed) {
         if (!m_sharedLeads.TryGetValue(key: feed, value: out var lead) || (SharedProofOf(feed: lead) is not { } led)) { return null; }
         if (!lead.Mirror.Span.Holds(generation: led.Generation, stream: led.Stream)) { return null; }

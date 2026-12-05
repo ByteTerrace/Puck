@@ -67,6 +67,7 @@ public sealed partial class SdfWorldResidency {
     private long m_shadeUnitWalk;
     // Whether the residency planned its boot unit since its kernels last changed.
     private bool m_shadeBooted;
+    private bool m_shadeQueuedWork;
     private readonly ContentAddressedLruCache<string, SdfShadePipelines> m_shadeParked;
     private readonly List<SdfShadePipelines> m_shadeRetired = [];
     private string? m_shadeInterpreter;
@@ -225,32 +226,32 @@ public sealed partial class SdfWorldResidency {
                     if (entry.Request.Ready != entry.Need) { entry.Request = new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: entry.Need); }
                     continue;
                 }
-                if (entry.Build.IsPending || (entry.Error is not null) || ((entry.Request.Ready & entry.Need) == entry.Need)) { continue; }
-                entry.Request = new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: (entry.Request.Ready | entry.Need));
-                StartShadeBuild(device, entry);
-                changed = true;
             }
         }
 
-        // Every active program starts at once, visible ones first: the compile turnstile (ShaderCompileTurns) already bounds
-        // how many tools run together, so holding the rest back for the slowest compile of an earlier wave only leaves
-        // cores idle while the interpreter shades. Unused declarations, which only warm the cache, start once no active
-        // program's build is queued or pending; demand is reconsidered meanwhile, so a declaration the camera turns to
-        // joins the active set.
-        // The queueing's closures live in their own method: the compiler may allocate a method's closure environment at its
-        // entry, which would charge every frame, changed or not.
-        if (changed && ShadeUnits().Any(e => !e.Started)) { StartQueuedShadeBuilds(device: device, frame: frame); }
+        // Only launches consume slots. A delayed program stays on the interpreter and can gain priority on a later frame.
+        if (changed || (m_shadeQueuedWork && m_pipelines.Catalog.HasSpecializationRoom)) {
+            changed |= StartQueuedShadeBuilds(device: device, frame: frame);
+        }
         return changed;
     }
-    private void StartQueuedShadeBuilds(IGpuDeviceContext device, SdfFrame frame) {
+    private bool StartQueuedShadeBuilds(IGpuDeviceContext device, SdfFrame frame) {
+        var queued = ShadeUnits().Where(static e => !e.Started ||
+            (!e.Build.IsPending && e.Error is null && (e.Request.Ready & e.Need) != e.Need)).ToArray();
+        m_shadeQueuedWork = queued.Length != 0;
+        if (!m_shadeQueuedWork || !m_pipelines.Catalog.HasSpecializationRoom) { return false; }
+
         var visible = m_tables!.VisibleShadePrograms(frame);
         int Priority(ShadeBuild entry) => entry.Request.Programs.Any(p => visible.Contains(p.Identity)) ? 0 : entry.Request.Programs.Any(p => m_shadeActiveIdentities.Contains(p.Identity)) ? 1 : 2;
-        var queued = ShadeUnits().Where(e => !e.Started).OrderBy(Priority).ToArray();
         var activeWaits = queued.Any(e => Priority(e) < 2) || ShadeUnits().Any(e => e.Build.IsPending && Priority(e) < 2);
-        foreach (var entry in queued.Where(e => (Priority(e) < 2) || !activeWaits)) {
-            entry.Started = true;
-            StartShadeBuild(device, entry);
+        var started = false;
+        m_shadeQueuedWork = false;
+        foreach (var entry in queued.OrderBy(Priority)) {
+            if (activeWaits && Priority(entry) == 2) { break; }
+            if (!StartShadeBuild(device, entry)) { m_shadeQueuedWork = true; break; }
+            started = true;
         }
+        return started;
     }
 
     // The kernels each program's uses record it with, as readiness bits: the views kernel of the binning the residency
@@ -312,14 +313,28 @@ public sealed partial class SdfWorldResidency {
         return new ShadeBuild(parked.Request) { Ready = parked, Started = true, Need = request.Ready };
     }
 
-    private void StartShadeBuild(IGpuDeviceContext device, ShadeBuild entry) {
+    private bool StartShadeBuild(IGpuDeviceContext device, ShadeBuild entry) {
         var catalog = m_pipelines.Catalog;
-        var target = LoadedTarget();
-        var request = entry.Request;
-        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={entry.Boot} automatic-fallback=interpreted]");
-        entry.Build.Start(token => entry.Boot
-            ? SdfShadePipelines.BuildBootAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token)
-            : SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token));
+        if (!catalog.TryReserveSpecialization()) { return false; }
+        try {
+            var target = LoadedTarget();
+            var request = entry.Started ? new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: entry.Request.Ready | entry.Need) : entry.Request;
+            var boot = entry.Boot;
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={boot} automatic-fallback=interpreted]");
+            entry.Build.Start(async token => {
+                try {
+                    return await (boot
+                        ? SdfShadePipelines.BuildBootAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token)
+                        : SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token)).ConfigureAwait(false);
+                } finally { catalog.ReleaseSpecialization(); }
+            });
+            entry.Request = request;
+            entry.Started = true;
+            return true;
+        } catch {
+            catalog.ReleaseSpecialization();
+            throw;
+        }
     }
 
     private void RetireShadeBuild(ShadeBuild entry, bool park) {

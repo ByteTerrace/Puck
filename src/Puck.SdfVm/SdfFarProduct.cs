@@ -34,9 +34,9 @@ namespace Puck.SdfVm;
 /// <see cref="Read"/>), with no bake, no far tier and no residency of the world it shows.</para>
 /// <para>The contract with the bake, on a miss: the residency the product is derived from holds
 /// <see cref="SdfMeshPathBake.FarDemand"/>, which demands every group the product reads at its far tier at least
-/// (<see cref="SdfMeshTier.Far"/>), and the product is taken once <see cref="SdfMeshPathBake.FarTierLanded"/> holds;
+/// (<see cref="SdfMeshTier.Far"/>), and the product is taken at CPU readiness (<see cref="SdfMeshPathBake.FarReadiness"/>);
 /// nothing finer is owed for it. <see cref="Take"/> with the bake hands the derivation each group's drawn mesh by the
-/// group's selector (<see cref="SdfMeshPathBake.DescribeShown"/>), and the derivation places that mesh's coarsest level
+/// group's selector (<see cref="SdfMeshPathBake.DescribeFarMeshes"/>), and the derivation places that mesh's coarsest level
 /// at the plan's placements. A product derived at the far tier serves a residency standing at any finer one, since the
 /// tiers differ by less than the product's cell.</para>
 /// <para>Invariant: a product's name is a function of its world's document and the options alone, never of a viewer.
@@ -142,7 +142,7 @@ public sealed class SdfFarProduct : IDisposable {
     /// <summary>Takes what a product is named and built from out of a frame, on the thread that owns the frame: a claim on
     /// its program, its dynamic transforms and sampled set, its static templates, its static copies that every viewer is
     /// shown, its static authored draws with a claim on each mesh, its program's materials, and with a bake, each drawn
-    /// mesh of a group the product reads (<see cref="SdfMeshPathBake.DescribeShown"/>), claimed.</summary>
+    /// mesh of a group the product reads (<see cref="SdfMeshPathBake.DescribeFarMeshes"/>), claimed.</summary>
     /// <param name="frame">The frame: a residency's dressed frame (<see cref="SdfWorldResidency.Frame"/>), or any frame
     /// composed of the world, which names the product as well.</param>
     /// <param name="options">What the product keeps, and the far distance its world is planned at.</param>
@@ -184,7 +184,7 @@ public sealed class SdfFarProduct : IDisposable {
 
         if (bake is not null) {
             shown = [];
-            bake.DescribeShown(into: shown);
+            bake.DescribeFarMeshes(into: shown);
         }
         return new Inputs(authored: authored, copies: copies, frame: frame, options: options, shown: shown);
     }

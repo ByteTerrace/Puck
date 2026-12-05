@@ -208,7 +208,7 @@ public sealed partial class WorldScreenBinder {
         if (spans.Count == 0) {
             return WorldViewAccess.Open;
         }
-        available &= FramesShared(feed: feed);
+        available &= FramesShared(feed: feed, infinity: infinity);
 
         return new WorldViewAccess(
             Available: available,
@@ -220,7 +220,7 @@ public sealed partial class WorldScreenBinder {
         var latch = DeliveryLatch.Capture();
 
         WalkRoute(available: ref available, feed: feed, infinity: infinity, latch: in latch, spans: null);
-        return (available && FramesShared(feed: feed));
+        return (available && FramesShared(feed: feed, infinity: infinity));
     }
     // The frame door: a view drawn from a residency another stream feeds (the World's own for a home view, a routed
     // scene's for a window) is available only while every frame that residency may draw this frame is covered by the
@@ -235,11 +235,26 @@ public sealed partial class WorldScreenBinder {
     // admitted: the graph host pauses a view it refuses, and every resolution of a session view reads availability first
     // (TryResolveView, ResolveInstanceView, SessionResidencyOf). The verdict is taken once a frame, after capturing the
     // residency's frame for it.
-    private bool FramesShared(SessionFeed? feed) {
+    private bool FramesShared(SessionFeed? feed, InfinityEntry? infinity) {
         for (var current = feed; current is not null; current = current.ParentFeed) {
             if ((current.Home || (current.Route.Window is not null)) && !FrameShared(feed: current)) { return false; }
+            if (!InfinityFramesShared(current.ParentInfinity)) { return false; }
         }
-        return true;
+        return InfinityFramesShared(infinity);
+    }
+
+    private bool InfinityFramesShared(InfinityEntry? entry) {
+        if (entry?.Endpoint is not { } endpoint) { return true; }
+        if (entry.Hosted?.Observation?.Proof is not { SharesAuthority: true } proof ||
+            !ReferenceEquals(endpoint, WholeEndpointOf(entry.Hosted)) ||
+            InfinityResidencyOf(entry) is not { } residency) { return false; }
+        if (!Covers(residency.Frame)) { return false; }
+        if (Covers(residency.PackedFrame)) { return true; }
+        residency.RefusePackedFrame();
+        return false;
+
+        bool Covers(SdfFrame? frame) => frame is null ||
+            (frame.Settings.Delivery is WorldFrameDelivery delivery && proof.Names(frame: delivery) && proof.CoversWhole(frame: delivery));
     }
     private bool m_bindingFrame;
 

@@ -108,6 +108,7 @@ public sealed partial class SdfWorldTables : IDisposable {
     internal IGpuComputePipeline RegionCopyPipeline => m_regionCopyPipeline;
     private readonly IGpuBindings m_bindings;
     private readonly IGpuDeviceContext m_deviceContext;
+    internal long PendingRetiredBytes => m_deviceContext.Services.Retirement.PendingDeviceBytes;
     // What a pass binds at a member whose storage it does not touch: a tiny buffer, a 1x1 storage image resting General,
     // and a 1x1 sampled image resting shader-readable, which also stands for an unset glyph atlas.
     private readonly IGpuBuffer m_dummyBuffer;

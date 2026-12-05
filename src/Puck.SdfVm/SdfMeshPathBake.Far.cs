@@ -10,10 +10,7 @@ namespace Puck.SdfVm;
 // viewer's never asks more than the far tier. A product the store holds is read before any demand is set (its name is
 // the world's plan, SdfFarProduct.Take), so a bake carries far demand only while a product is derived from it.
 //
-// Invariant: a product is taken only once every group it reads draws a mesh at its far tier or finer, or the detail has
-// settled against the far demand (FarTierLanded), so a group a view left at a coarser rung (one out of every view's
-// frustum) enters a product at that rung only where the budget held its far tier back. Enforced at the one door that
-// hands a product a bake's meshes, the presentation's PublishFarProduct, which asks FarTierLanded first.
+// Far geometry consumes completed CPU products. The device need not place them in the mesh region.
 public sealed partial class SdfMeshPathBake {
     // The far product the bake's residency owes, or null; whether it moved since the tier decisions last attended to it.
     private SdfFarProductOptions? m_farDemand;
@@ -53,44 +50,54 @@ public sealed partial class SdfMeshPathBake {
     // against it. A group never measured is planned against it (Tiers). Under the gate, on the frame's thread.
     private void AttendFarDemand() {
         if (Interlocked.Exchange(location1: ref m_farDemandMoved, value: 0) == 0) { return; }
-        // The detail settled against the demand before it moved is not settled against this one (FarTierLanded).
+        // The tier decisions must read the new demand before reporting settled detail.
         Volatile.Write(location: ref m_detailQuiet, value: 0);
         foreach (var group in m_groups) {
             if (!group.Retired && group.Listed && group.HasDemandBox) { Attend(group: group); }
         }
     }
 
-    /// <summary>Returns whether every group a far product reads draws a mesh at its far tier or finer, or finished with
-    /// no surface, or the detail has settled against the far demand with some held back (by the budget, or a tier that
-    /// meshed nothing): what a product taken from the bake's latest frame may be derived from (<see cref="FarDemand"/>).
-    /// True when no product is owed; false until the tier decisions have read a demand that moved. Takes the gate; on the
-    /// frame's thread.</summary>
-    /// <returns>Whether the far tier has landed.</returns>
-    public bool FarTierLanded() {
-        if (FarDemand is null) { return true; }
-        if (Volatile.Read(location: ref m_farDemandMoved) != 0) { return false; }
-        if (DetailSettled) { return true; }
+    /// <summary>Reads CPU readiness for the groups the current far product consumes.</summary>
+    public SdfProductOutcome FarReadiness() {
+        if (FarDemand is null || KernelIdentityPending || Volatile.Read(location: ref m_farDemandMoved) != 0) {
+            return SdfProductOutcome.Pending;
+        }
         using (EnterGate(site: SdfMeshBakeReport.Gate.Observe)) {
+            var outcome = SdfProductOutcome.Empty;
             foreach (var group in m_groups) {
                 if (group.Retired || !group.Listed || group.RefusedBox || (FarTierOf(group: group) is not { } far)) { continue; }
-
-                var drawing = (group.Replaces ?? group);
-
-                if (!drawing.Done || (drawing.Tier > far)) { return false; }
+                var ready = FarCpuProduct(group: group, far: far);
+                if (ready is null) {
+                    if (group.CpuOutcome is SdfProductOutcome.Failed or SdfProductOutcome.Refused) { return group.CpuOutcome; }
+                    outcome = SdfProductOutcome.Pending;
+                } else if (outcome == SdfProductOutcome.Empty && ready.Mesh is not null) {
+                    outcome = SdfProductOutcome.Ready;
+                }
             }
+            return outcome;
         }
-        return true;
     }
 
-    // Names the mesh each listed group a far product places draws (SdfFarProduct.Places), by the group's selector, with
-    // the offset its draws add to its triangles' ids (FrameAccess.MaterialOf): what a far product's derivation places at
-    // the plan's placements of that group, whatever tier it was baked at (SdfFarProduct.Take). A group drawing nothing, or
-    // a mesh no offset carries onto its own ids, is left out. Takes the gate; on the frame's thread.
-    internal void DescribeShown(Dictionary<int, SdfFarShown> into) {
+    private Group? FarCpuProduct(Group group, int far) {
+        var identity = Identity.Value;
+        if (group.CpuOutcome is SdfProductOutcome.Ready or SdfProductOutcome.Empty && group.Identity == identity && group.Tier <= far) { return group; }
+        return group.Replaces is { CpuOutcome: SdfProductOutcome.Ready or SdfProductOutcome.Empty } previous &&
+            previous.Shape == group.Shape && previous.Identity == identity && previous.Tier <= far ? previous : null;
+    }
+
+    // Collects each CPU product with the material offset from its numbering into the current plan.
+    internal void DescribeFarMeshes(Dictionary<int, SdfFarShown> into) {
         using (EnterGate(site: SdfMeshBakeReport.Gate.Observe)) {
             foreach (var group in m_groups) {
-                if (group.Retired || !group.Listed || !SdfFarProduct.Places(group: group) || (group.Shown is not { } shown)) { continue; }
-                if (group.ShownNumbering.ShiftTo(to: group.MaterialOrder) is { } shift) { into[group.Selector] = new SdfFarShown(Mesh: shown, Shift: shift); }
+                if (group.Retired || !group.Listed || !SdfFarProduct.Places(group: group)) { continue; }
+                if (FarTierOf(group: group) is { } far) {
+                    if (FarCpuProduct(group: group, far: far) is { Mesh: { } result } product &&
+                        product.ProductNumbering.ShiftTo(to: group.MaterialOrder) is { } shift) {
+                        into[group.Selector] = new SdfFarShown(Mesh: result, Shift: shift);
+                    }
+                } else if (group.Shown is { } shown && group.ShownNumbering.ShiftTo(to: group.MaterialOrder) is { } shift) {
+                    into[group.Selector] = new SdfFarShown(Mesh: shown, Shift: shift);
+                }
             }
         }
     }

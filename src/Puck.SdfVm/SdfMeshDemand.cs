@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using Puck.Abstractions.Cameras;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance;
@@ -47,32 +48,13 @@ public sealed class SdfMeshDemand {
     private long[] m_cuts = new long[4];
     // The points the observation before held, which the next one matches its views against.
     private Viewpoint[] m_held = new Viewpoint[4];
-    private object?[] m_heldSources = new object?[4];
-    private long[] m_heldCuts = new long[4];
+    private int[] m_nextHeld = new int[4];
+    private readonly Dictionary<ReferenceRevision, int> m_unmatched = new();
     private int m_heldCount;
-    // The points bounded to their views, each in a frustum lane of its own in the points' order: each point's lane (-1
-    // for a point bounded by distance alone), how many lanes there are, and each lane's odometers since the lanes were
-    // last laid out (Layout): the metres its eye and near plane moved and the radians its widened frustum turned
-    // (CameraSnapshot.FrustumTurn). A box's distance to one of a lane's planes moves by no more than the lane's shift
-    // and its turn times the box's reach from the eye, the shift added to the reach.
     private int[] m_laneOf = new int[4];
     private int m_frustumLanes;
-    private float[] m_laneShift = new float[8];
-    private float[] m_laneTurn = new float[8];
-    // Each point the latest observation read: the held point it continues in a lane (-1 for one that came or jumped)
-    // and the lane's moves since the observation before.
-    private int[] m_continues = new int[4];
-    private float[] m_movedShift = new float[4];
-    private float[] m_movedTurn = new float[4];
-    // The held points' lanes, and from the latest layout's change: each lane before it, the lane it continues in (-1 for
-    // none), and the odometers it stood at when the lanes were laid out again.
-    private int[] m_heldLane = new int[4];
-    private int[] m_layoutMap = new int[8];
-    private float[] m_layoutShift = new float[8];
-    private float[] m_layoutTurn = new float[8];
-    private int m_layoutLanes;
-    private float[] m_spareShift = new float[8];
-    private float[] m_spareTurn = new float[8];
+    internal double FrustumShift { get; private set; }
+    internal double FrustumTurn { get; private set; }
     // The changes no odometer bounds since the bake last took them (TakeChanges), and whether they ran past what the list
     // holds, which leaves every answer open.
     private readonly List<Change> m_changes = [];
@@ -141,22 +123,7 @@ public sealed class SdfMeshDemand {
     /// logarithm of a matched point's pixels a metre over what they were. A point's pixel at a fixed distance is
     /// multiplied by at most <c>e</c> to the scale between two observations, either way.</summary>
     public double Scale { get; private set; }
-    /// <summary>Returns a point's frustum lane (<see cref="FrustumLanes"/>).</summary>
-    /// <param name="point">The point, below <see cref="Count"/>.</param>
-    /// <returns>The lane; -1 for a point bounded by distance alone.</returns>
-    public int LaneOf(int point) => m_laneOf[point];
-    /// <summary>Gets how many of the points are bounded to their views, each in a frustum lane of its own
-    /// (<see cref="BoundsOf"/>, <see cref="Watch"/>).</summary>
-    public int FrustumLanes => m_frustumLanes;
-    /// <summary>Gets the length of one field of a frustum watch: the frustum lanes, padded to whole vectors. A watch
-    /// holds five fields (<see cref="Watch"/>).</summary>
-    public int FrustumStride => m_frustumLanes.AlignUp(alignment: Vector256<float>.Count);
-    /// <summary>Gets the length of a frustum watch at this layout: five fields of <see cref="FrustumStride"/>.</summary>
-    public int WatchLength => (WatchFields * FrustumStride);
-    /// <summary>Gets the layout of the frustum lanes: one more each time a lane's point came, went, jumped or took another
-    /// lane, or the lanes' odometers were started again. A watch taken at the layout before is carried into this one
-    /// (<see cref="Carry"/>).</summary>
-    public long Layout { get; private set; }
+    private int FrustumStride => m_frustumLanes.AlignUp(alignment: Vector256<float>.Count);
     /// <summary>Gets the changes no odometer bounds since the bake last took them (<see cref="TakeChanges"/>).</summary>
     public IReadOnlyList<Change> Changes => m_changes;
 
@@ -253,13 +220,10 @@ public sealed class SdfMeshDemand {
         var count = 0;
         var travel = 0f;
         var scale = 0f;
-        var unsourced = 0;
-
+        var shift = 0f;
+        var turn = 0f;
         Hold();
         EnsureCapacity(m_stagedCount);
-        Span<bool> matched = stackalloc bool[m_heldCount];
-
-        matched.Clear();
         for (var index = 0; (index < m_stagedCount); index++) {
             var point = m_staged[index];
             var source = m_stagedSources[index];
@@ -267,9 +231,7 @@ public sealed class SdfMeshDemand {
             var within = point.Within;
             var held = point.Camera;
             var focal = point.Focal;
-            var before = Match(source: source, cut: cut, unsourced: ((source is null) ? unsourced++ : -1), matched: matched);
-
-            m_continues[count] = -1;
+            var before = Match(source: source, cut: cut);
 
             // A point that jumped (a teleport, a cut) is read as one that went and one that came: the boxes either side
             // reaches are measured again, rather than every box a jump's travel would make due.
@@ -282,9 +244,8 @@ public sealed class SdfMeshDemand {
                 travel = MathF.Max(x: travel, y: (Vector3.Distance(value1: was.Eye, value2: point.Eye) / focal));
                 scale = MathF.Max(x: scale, y: MathF.Abs(x: MathF.Log(x: (focal / was.Focal))));
                 if (within) {
-                    m_continues[count] = before;
-                    m_movedShift[count] = (Vector3.Distance(value1: was.Eye, value2: point.Eye) + MathF.Abs(x: (held.Near - was.Camera.Near)));
-                    m_movedTurn[count] = held.FrustumTurn(other: was.Camera, margin: WithinViewMargin);
+                    shift = MathF.Max(shift, Vector3.Distance(was.Eye, point.Eye) + MathF.Abs(held.Near - was.Camera.Near));
+                    turn = MathF.Max(turn, held.FrustumTurn(other: was.Camera, margin: WithinViewMargin));
                 }
             }
             m_points[count] = point.Eye;
@@ -297,107 +258,53 @@ public sealed class SdfMeshDemand {
             count++;
         }
         for (var before = 0; (before < m_heldCount); before++) {
-            if (!matched[before]) { Changed(before: m_held[before], hadBefore: true, after: default, hasAfter: false, point: -1); }
+            if (m_nextHeld[before] != Matched) { Changed(before: m_held[before], hadBefore: true, after: default, hasAfter: false, point: -1); }
         }
+        m_unmatched.Clear();
+        Array.Clear(m_sources, count, Math.Max(0, m_heldCount - count));
         Travel += travel;
         Scale += scale;
+        FrustumShift += shift;
+        FrustumTurn += turn;
         Count = count;
         LayFrustums();
         Lanes();
     }
-    // Gives each point bounded to its view its frustum lane, in the points' order, and moves each lane's odometers by its
-    // point's moves. Where every lane continues the held point of the same lane, the odometers carry on; otherwise the
-    // lanes are laid out again: each starts from its point's moves, and the lanes before are kept with the lane each
-    // continues in and the odometers it stood at, for a watch to be carried over (Carry). An odometer grown past what a
-    // float keeps to a fine fraction of a metre starts the lanes again too.
     private void LayFrustums() {
-        const float Restart = 4096f;
         var lanes = 0;
-        var same = true;
-
-        for (var index = 0; (index < Count); index++) {
-            if (!m_within[index]) {
-                m_laneOf[index] = -1;
-                continue;
-            }
-
-            var lane = lanes++;
-            var from = m_continues[index];
-
-            m_laneOf[index] = lane;
-            same &= ((from >= 0) && (m_heldLane[from] == lane) && (m_laneShift[lane] < Restart) && (m_laneTurn[lane] < Restart));
+        for (var index = 0; index < Count; index++) {
+            m_laneOf[index] = m_within[index] ? lanes++ : -1;
         }
-        if (same && (lanes == m_frustumLanes)) {
-            for (var index = 0; (index < Count); index++) {
-                if (m_laneOf[index] is >= 0 and var lane) {
-                    m_laneShift[lane] += m_movedShift[index];
-                    m_laneTurn[lane] += m_movedTurn[index];
-                }
-            }
-            return;
-        }
-
-        var stride = lanes.AlignUp(alignment: Vector256<float>.Count);
-
-        if (m_layoutMap.Length < m_frustumLanes) {
-            m_layoutMap = new int[m_laneShift.Length];
-            m_layoutShift = new float[m_laneShift.Length];
-            m_layoutTurn = new float[m_laneShift.Length];
-        }
-        m_laneShift.AsSpan(start: 0, length: m_frustumLanes).CopyTo(destination: m_layoutShift);
-        m_laneTurn.AsSpan(start: 0, length: m_frustumLanes).CopyTo(destination: m_layoutTurn);
-        m_layoutMap.AsSpan(start: 0, length: m_frustumLanes).Fill(value: -1);
-        m_layoutLanes = m_frustumLanes;
-        if (m_spareShift.Length < stride) {
-            m_spareShift = new float[ArrayCapacity.Grown(m_spareShift.Length, stride)];
-            m_spareTurn = new float[m_spareShift.Length];
-        }
-        m_spareShift.AsSpan().Clear();
-        m_spareTurn.AsSpan().Clear();
-        for (var index = 0; (index < Count); index++) {
-            if (m_laneOf[index] is not (>= 0 and var lane)) { continue; }
-            if (m_continues[index] is >= 0 and var from) {
-                m_layoutMap[m_heldLane[from]] = lane;
-                m_spareShift[lane] = m_movedShift[index];
-                m_spareTurn[lane] = m_movedTurn[index];
-            }
-        }
-        (m_laneShift, m_spareShift) = (m_spareShift, m_laneShift);
-        (m_laneTurn, m_spareTurn) = (m_spareTurn, m_laneTurn);
         m_frustumLanes = lanes;
-        Layout++;
     }
+
     // Keeps the points the latest observation held, for the next one to match its views against.
     private void Hold() {
         if (m_held.Length < Count) {
             Array.Resize(array: ref m_held, newSize: m_points.Length);
-            Array.Resize(array: ref m_heldSources, newSize: m_points.Length);
-            Array.Resize(array: ref m_heldCuts, newSize: m_points.Length);
-            Array.Resize(array: ref m_heldLane, newSize: m_points.Length);
+            Array.Resize(array: ref m_nextHeld, newSize: m_points.Length);
         }
-        for (var index = 0; (index < Count); index++) {
+        m_unmatched.Clear();
+        for (var index = Count - 1; index >= 0; index--) {
             m_held[index] = PointAt(index: index);
-            m_heldSources[index] = m_sources[index];
-            m_heldCuts[index] = m_cuts[index];
-            m_heldLane[index] = m_laneOf[index];
+            var key = ViewIdentity(source: m_sources[index], cut: m_cuts[index]);
+            m_nextHeld[index] = m_unmatched.GetValueOrDefault(key, -1);
+            m_unmatched[key] = index;
         }
         m_heldCount = Count;
     }
-    // The held point a view continues: the one with its source and cut, or for a view with none the held point at the
-    // same place among those with none; -1 for none.
-    private int Match(object? source, long cut, int unsourced, Span<bool> matched) {
-        var place = 0;
 
-        for (var before = 0; (before < m_heldCount); before++) {
-            var heldSource = m_heldSources[before];
-            var match = ((source is null) ? ((heldSource is null) && (place++ == unsourced)) : (ReferenceEquals(objA: heldSource, objB: source) && (m_heldCuts[before] == cut)));
+    private const int Matched = -2;
 
-            if (!match || matched[before]) { continue; }
-            matched[before] = true;
-            return before;
-        }
+    private static ReferenceRevision ViewIdentity(object? source, long cut) => new(source, source is null ? 0L : cut);
 
-        return -1;
+    private int Match(object? source, long cut) {
+        var key = ViewIdentity(source: source, cut: cut);
+        if (!m_unmatched.TryGetValue(key, out var index)) { return -1; }
+        var next = m_nextHeld[index];
+        if (next < 0) { _ = m_unmatched.Remove(key); } else { m_unmatched[key] = next; }
+        m_nextHeld[index] = Matched;
+        return index;
     }
     // Lists a change no odometer bounds, or notes that the list overflowed.
     private void Changed(Viewpoint before, bool hadBefore, Viewpoint after, bool hasAfter, int point) {
@@ -422,15 +329,6 @@ public sealed class SdfMeshDemand {
         Array.Resize(ref m_sources, capacity);
         Array.Resize(ref m_cuts, capacity);
         Array.Resize(ref m_laneOf, capacity);
-        Array.Resize(ref m_continues, capacity);
-        Array.Resize(ref m_movedShift, capacity);
-        Array.Resize(ref m_movedTurn, capacity);
-        if (m_laneShift.Length < capacity) {
-            var lanes = capacity.AlignUp(alignment: Vector256<float>.Count);
-
-            Array.Resize(ref m_laneShift, lanes);
-            Array.Resize(ref m_laneTurn, lanes);
-        }
     }
     /// <summary>Adds a demand point after those the latest frame named: an eye with its
     /// pixels a metre one metre in front of it, for a plan made with no frame (an offline audit at a chosen eye).</summary>
@@ -472,38 +370,6 @@ public sealed class SdfMeshDemand {
         point = -1;
         return ((Count == 0) ? float.PositiveInfinity : FinestOf(point: out point, read: Read(center: center, half: half)));
     }
-    /// <summary>Reads boxes against every point, once each, and holds the reads on this thread for
-    /// <see cref="HeldPixelAt"/> and <see cref="HeldBoundsOf"/> until the next call: a shared geometry's copies, whose
-    /// pixel is the finest over them all and whose bounds then take that pixel's band.</summary>
-    /// <param name="centers">The boxes' centers, in world space.</param>
-    /// <param name="halves">The boxes' half extents along the world axes, as many as the centers, none negative.</param>
-    /// <exception cref="ArgumentException"><paramref name="halves"/> and <paramref name="centers"/> differ in
-    /// length.</exception>
-    public void ReadBoxes(ReadOnlySpan<Vector3> centers, ReadOnlySpan<Vector3> halves) {
-        if (halves.Length != centers.Length) { throw new ArgumentException(message: "Each box needs its center and its half extents.", paramName: nameof(halves)); }
-
-        var held = (ThreadHeld ??= []);
-
-        while (held.Count < centers.Length) { held.Add(item: new BoxRead()); }
-        for (var box = 0; (box < centers.Length); box++) { ReadInto(center: centers[box], half: halves[box], read: held[box]); }
-    }
-    /// <summary>Returns <see cref="PixelAt(Vector3, Vector3, out int)"/> of a box this thread's latest
-    /// <see cref="ReadBoxes"/> read.</summary>
-    /// <param name="box">The box, below the count that call read.</param>
-    /// <param name="point">The demand point that sees the box finest; -1 with none.</param>
-    /// <returns>The pixel's size in metres; infinity with no demand point.</returns>
-    public float HeldPixelAt(int box, out int point) {
-        point = -1;
-        return ((Count == 0) ? float.PositiveInfinity : FinestOf(point: out point, read: ThreadHeld![box]));
-    }
-    /// <summary>Returns <see cref="BoundsOf"/> of a box this thread's latest <see cref="ReadBoxes"/> read.</summary>
-    /// <param name="box">The box, below the count that call read.</param>
-    /// <param name="units">The units the box's pixels are read in; positive.</param>
-    /// <param name="top">The pixel, in those units, a point must reach to count.</param>
-    /// <param name="watch">The frustum watch the box's group keeps (<see cref="BoundsOf"/>).</param>
-    /// <returns>The bounds.</returns>
-    public Bounds HeldBoundsOf(int box, float units, float top, Span<float> watch) => BoundsOfRead(read: ThreadHeld![box], top: top, units: units, watch: watch);
-    [ThreadStatic] private static List<BoxRead>? ThreadHeld;
     // The finest pixel a read box is demanded at, and the point demanding it so.
     private static float FinestOf(BoxRead read, out int point) {
         var finest = PixelOf(read: read);
@@ -544,26 +410,12 @@ public sealed class SdfMeshDemand {
     /// <param name="half">The box's half extents along the world axes, none negative.</param>
     /// <returns>The priority: past one for a demanded box, below one for another.</returns>
     public float Priority(Vector3 center, Vector3 half) {
-        if (Count == 0) { return 0f; }
-
-        var read = Read(center: center, half: half);
-        var lanes = read.Lanes!;
-        var diagonal = Vector256.Create(value: (2f * half.Length()));
-        var one = Vector256.Create(value: 1f);
-        var best = Vector256<float>.Zero;
-        ref var demanded = ref MemoryMarshal.GetArrayDataReference(array: read.Demanded);
-
-        for (var at = 0; (at < lanes.Stride); at += Vector256<float>.Count) {
-            var density = (one / Vector256.LoadUnsafe(elementOffset: ((nuint)at), source: ref demanded));
-            var size = (diagonal * density);
-
-            best = Vector256.Max(left: best, right: Vector256.ConditionalSelect(condition: Vector256.GreaterThanOrEqual(left: size, right: one), left: (one + density), right: size));
-        }
-
-        var most = 0f;
-
-        for (var lane = 0; (lane < Vector256<float>.Count); lane++) { most = MathF.Max(x: most, y: best.GetElement(index: lane)); }
-        return most;
+        return PriorityOf(pixel: PixelAt(center: center, half: half), half: half);
+    }
+    internal static float PriorityOf(float pixel, Vector3 half) {
+        var density = 1f / pixel;
+        var size = (2f * half.Length()) * density;
+        return size >= 1f ? 1f + density : size;
     }
     /// <summary>Returns whether a box is in view: some demand point's view may see it, its frustum widened by
     /// <see cref="WithinViewMargin"/> so the viewer's next steps and turns find it, or a point placed with no frame
@@ -664,42 +516,27 @@ public sealed class SdfMeshDemand {
     /// <param name="Clearance">The least distance, in metres, the box may move before a point not counted could put its
     /// pixel under the top; infinity with none uncounted.</param>
     /// <param name="Beyond">The least pixel an uncounted point's distance puts the box at; infinity with none.</param>
-    /// <param name="Framed">Whether a counted point is bounded to its view, so the box's tier moves with that frustum's
-    /// answer, which a frustum watch follows (<see cref="Watch"/>).</param>
-    public readonly record struct Bounds(float Focal, float Clearance, float Beyond, bool Framed) {
-        /// <summary>Gets the bounds of no box: nothing counted and nothing uncounted.</summary>
-        public static Bounds None { get; } = new(Beyond: float.PositiveInfinity, Clearance: float.PositiveInfinity, Focal: float.PositiveInfinity, Framed: false);
+    /// <param name="PlaneSlack">The minimum distance before a counted frustum can change its intersection.</param>
+    /// <param name="PlaneReach">The largest distance from a counted frustum to the box.</param>
+    public readonly record struct Bounds(float Focal, float Clearance, float Beyond, float PlaneSlack, float PlaneReach) {
+        public static Bounds None { get; } = new(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity,
+            float.PositiveInfinity, 0f);
 
-        /// <summary>Returns the bounds of two boxes read as one: the tighter of each.</summary>
-        /// <param name="other">The other box's bounds.</param>
-        /// <returns>The joined bounds.</returns>
         public Bounds Join(Bounds other) => new(
             Beyond: MathF.Min(x: Beyond, y: other.Beyond),
             Clearance: MathF.Min(x: Clearance, y: other.Clearance),
             Focal: MathF.Min(x: Focal, y: other.Focal),
-            Framed: (Framed || other.Framed)
+            PlaneSlack: MathF.Min(x: PlaneSlack, y: other.PlaneSlack),
+            PlaneReach: MathF.Max(x: PlaneReach, y: other.PlaneReach)
         );
     }
-    /// <summary>Returns how a world-axis box stands toward the demand points that could move its tier past a pixel
-    /// (<see cref="Bounds"/>), and writes into a frustum watch, for each counted point bounded to its view, how far the
-    /// box may move before that frustum answers otherwise whether it may hold the box
-    /// (<see cref="CameraSnapshot.FrustumSlack"/>) and how far the box reaches from that point's eye (the distance to its
-    /// center plus its half extents' sum), the tighter of each where the watch holds one already (a shared geometry's
-    /// copies read into one watch).</summary>
-    /// <param name="center">The box's center, in world space.</param>
-    /// <param name="half">The box's half extents along the world axes, none negative.</param>
-    /// <param name="units">The units the box's pixels are read in; positive.</param>
-    /// <param name="top">The pixel, in those units, a point must reach to count.</param>
-    /// <param name="watch">The frustum watch the box's group keeps: <see cref="FrustumStride"/> times five values, begun
-    /// with <see cref="Unwatched"/>.</param>
-    /// <returns>The bounds.</returns>
-    /// <exception cref="ArgumentException"><paramref name="watch"/> is not five fields long.</exception>
-    public Bounds BoundsOf(Vector3 center, Vector3 half, float units, float top, Span<float> watch) =>
-        ((Count == 0) ? Bounds.None : BoundsOfRead(read: Read(center: center, half: half), top: top, units: units, watch: watch));
-    private Bounds BoundsOfRead(BoxRead read, float units, float top, Span<float> watch) {
-        var stride = FrustumStride;
 
-        if (watch.Length != (WatchFields * stride)) { throw new ArgumentException(message: "A frustum watch holds five fields of the frustum stride.", paramName: nameof(watch)); }
+    /// <summary>Returns conservative distance and frustum bounds for a box at its current tier.</summary>
+    public Bounds BoundsOf(Vector3 center, Vector3 half, float units, float top) =>
+        Count == 0 ? Bounds.None : BoundsOfRead(read: Read(center: center, half: half), top: top, units: units);
+
+    private Bounds BoundsOfRead(BoxRead read, float units, float top) {
+        var stride = FrustumStride;
 
         var (center, half) = (read.Center, read.Half);
         var lanes = read.Lanes!;
@@ -710,7 +547,8 @@ public sealed class SdfMeshDemand {
         var (cx, cy, cz) = (Vector256.Create(value: center.X), Vector256.Create(value: center.Y), Vector256.Create(value: center.Z));
         var extent = Vector256.Create(value: ((half.X + half.Y) + half.Z));
         var (beyond, clearance, focal) = (infinity, infinity, infinity);
-        var framed = Vector256<float>.Zero;
+        var planeSlack = infinity;
+        var planeReach = Vector256<float>.Zero;
         ref var pixels = ref MemoryMarshal.GetArrayDataReference(array: read.Pixel);
         ref var slackOf = ref MemoryMarshal.GetArrayDataReference(array: read.Slack);
         ref var real = ref MemoryMarshal.GetArrayDataReference(array: lanes.Real);
@@ -718,12 +556,6 @@ public sealed class SdfMeshDemand {
         ref var xs = ref MemoryMarshal.GetArrayDataReference(array: lanes.X);
         ref var ys = ref MemoryMarshal.GetArrayDataReference(array: lanes.Y);
         ref var zs = ref MemoryMarshal.GetArrayDataReference(array: lanes.Z);
-        ref var slacks = ref MemoryMarshal.GetReference(span: watch.Slice(start: (2 * stride), length: stride));
-        ref var reaches = ref MemoryMarshal.GetReference(span: watch.Slice(start: (3 * stride), length: stride));
-        ref var answers = ref MemoryMarshal.GetReference(span: watch.Slice(start: (4 * stride), length: stride));
-        ref var refusals = ref MemoryMarshal.GetArrayDataReference(array: read.Refused);
-        var (one, zero, mixed) = (Vector256.Create(value: 1f), Vector256<float>.Zero, Vector256.Create(value: AnswerMixed));
-
         for (var at = 0; (at < lanes.Stride); at += Vector256<float>.Count) {
             var offset = ((nuint)at);
             var pixel = (Vector256.LoadUnsafe(elementOffset: offset, source: ref pixels) * inverse);
@@ -743,22 +575,13 @@ public sealed class SdfMeshDemand {
             var dy = (Vector256.LoadUnsafe(elementOffset: offset, source: ref ys) - cy);
             var dz = (Vector256.LoadUnsafe(elementOffset: offset, source: ref zs) - cz);
             var reach = (Vector256.Sqrt(vector: (((dx * dx) + (dy * dy)) + (dz * dz))) + extent);
-            var slack = Vector256.LoadUnsafe(elementOffset: offset, source: ref slacks);
-            var held = Vector256.LoadUnsafe(elementOffset: offset, source: ref reaches);
-
-            framed |= counted;
-            Vector256.ConditionalSelect(condition: counted, left: Vector256.Min(left: slack, right: Vector256.LoadUnsafe(elementOffset: offset, source: ref slackOf)), right: slack).StoreUnsafe(destination: ref slacks, elementOffset: offset);
-            Vector256.ConditionalSelect(condition: counted, left: Vector256.Max(left: held, right: reach), right: held).StoreUnsafe(destination: ref reaches, elementOffset: offset);
-
-            // The answer read now, joined into the one the watch holds (JoinAnswer).
-            var answer = Vector256.ConditionalSelect(condition: Vector256.LoadUnsafe(elementOffset: offset, source: ref refusals).AsSingle(), left: one, right: zero);
-            var before = Vector256.LoadUnsafe(elementOffset: offset, source: ref answers);
-            var joined = Vector256.ConditionalSelect(condition: Vector256.LessThan(left: before, right: zero), left: answer, right: Vector256.ConditionalSelect(condition: Vector256.Equals(left: before, right: answer), left: before, right: mixed));
-
-            Vector256.ConditionalSelect(condition: counted, left: joined, right: before).StoreUnsafe(destination: ref answers, elementOffset: offset);
+            var slack = Vector256.LoadUnsafe(elementOffset: offset, source: ref slackOf);
+            planeSlack = Vector256.Min(planeSlack, Vector256.ConditionalSelect(counted, slack, infinity));
+            planeReach = Vector256.Max(planeReach, Vector256.ConditionalSelect(counted, reach, Vector256<float>.Zero));
         }
 
-        return new Bounds(Beyond: Least(values: beyond), Clearance: Least(values: clearance), Focal: Least(values: focal), Framed: (framed != Vector256<float>.Zero));
+        return new Bounds(Beyond: Least(values: beyond), Clearance: Least(values: clearance), Focal: Least(values: focal),
+            PlaneSlack: Least(values: planeSlack), PlaneReach: -Least(values: -planeReach));
     }
     // The least of a vector's lanes.
     private static float Least(Vector256<float> values) {
@@ -768,147 +591,8 @@ public sealed class SdfMeshDemand {
         return least;
     }
 
-    // A frustum watch's fields, each FrustumStride long: each lane's shift and turn odometers when the watch was taken,
-    // the box's slack toward that lane's frustum and reach from its eye (BoundsOf), and the frustum's answer then: one
-    // where it refused the box, zero where it may hold it, two where a shared geometry's copies stood either side, and
-    // below zero before any. A lane whose frustum cannot move the box's tier holds an infinite slack.
-    private const int WatchFields = 5;
-    private const float AnswerMixed = 2f;
-
-    /// <summary>Begins a frustum watch: no lane's frustum can move the box's tier, so none is watched.</summary>
-    /// <param name="watch">The watch, <see cref="FrustumStride"/> times five values.</param>
-    public static void Unwatched(Span<float> watch) {
-        var stride = (watch.Length / WatchFields);
-
-        watch[..(2 * stride)].Clear();
-        watch.Slice(start: (2 * stride), length: stride).Fill(value: float.PositiveInfinity);
-        watch.Slice(start: (3 * stride), length: stride).Clear();
-        watch.Slice(start: (4 * stride), length: stride).Fill(value: -1f);
-    }
-    // Joins a frustum's answer for one more box into the answer a watch holds for its lane.
-    private static float JoinAnswer(float held, float answer) => ((held < 0f) ? answer : ((held == answer) ? held : AnswerMixed));
-    /// <summary>Takes a frustum watch whose slacks and reaches <see cref="BoundsOf"/> wrote: each lane's odometers as
-    /// they stand, from which <see cref="Moves"/> reads how far each frustum moved since.</summary>
-    /// <param name="watch">The watch, <see cref="FrustumStride"/> times five values.</param>
-    /// <exception cref="ArgumentException"><paramref name="watch"/> is not five fields of the frustum stride.</exception>
-    public void Watch(Span<float> watch) {
-        var stride = FrustumStride;
-
-        if (watch.Length != (WatchFields * stride)) { throw new ArgumentException(message: "A frustum watch holds five fields of the frustum stride.", paramName: nameof(watch)); }
-        m_laneShift.AsSpan(start: 0, length: stride).CopyTo(destination: watch);
-        m_laneTurn.AsSpan(start: 0, length: stride).CopyTo(destination: watch[stride..]);
-    }
-    /// <summary>Watches one lane's frustum in a frustum watch from now on: the box's slack toward it and reach from its eye,
-    /// the tighter of each where the watch holds the lane already, with the lane's odometers as they stand.</summary>
-    /// <param name="watch">The watch, <see cref="WatchLength"/> values.</param>
-    /// <param name="lane">The lane, below <see cref="FrustumLanes"/>.</param>
-    /// <param name="slack">The distance, in metres, the box may move before the frustum answers otherwise for it.</param>
-    /// <param name="reach">The most the box reaches from the lane's eye, in metres.</param>
-    public void WatchLane(Span<float> watch, int lane, float slack, float reach) {
-        var stride = FrustumStride;
-
-        watch[lane] = m_laneShift[lane];
-        watch[(stride + lane)] = m_laneTurn[lane];
-        watch[((2 * stride) + lane)] = MathF.Min(x: watch[((2 * stride) + lane)], y: slack);
-        watch[((3 * stride) + lane)] = MathF.Max(x: watch[((3 * stride) + lane)], y: reach);
-        watch[((4 * stride) + lane)] = JoinAnswer(answer: 1f, held: watch[((4 * stride) + lane)]);
-    }
-    /// <summary>Renews each lane of a frustum watch whose frustum may have moved far enough to answer otherwise for its box
-    /// (<see cref="Moves"/>) where the frustum still answers as it did: its slack, reach and odometers are taken again from
-    /// where the box and the frustum stand now. While every frustum answers as when the box was measured, the box's pixel
-    /// stands on the same points, so only a lane whose answer changed asks for the box to be measured again.</summary>
-    /// <param name="watch">The watch, taken at this layout for one box, <see cref="WatchLength"/> values.</param>
-    /// <param name="center">The box's center, in world space.</param>
-    /// <param name="half">The box's half extents along the world axes, none negative.</param>
-    /// <returns><see langword="false"/> when a moved frustum answers otherwise, or the watch was taken over several
-    /// boxes, so the box must be measured again.</returns>
-    public bool Renew(Span<float> watch, Vector3 center, Vector3 half) {
-        var stride = FrustumStride;
-
-        if (watch.Length != (WatchFields * stride)) { return false; }
-
-        var read = Read(center: center, half: half);
-        var extent = ((half.X + half.Y) + half.Z);
-
-        for (var lane = 0; (lane < m_frustumLanes); lane++) {
-            var slack = watch[((2 * stride) + lane)];
-
-            if (!float.IsFinite(f: slack)) { continue; }
-
-            var shifted = (m_laneShift[lane] - watch[lane]);
-            var turned = (m_laneTurn[lane] - watch[(stride + lane)]);
-
-            if ((shifted + (turned * (watch[((3 * stride) + lane)] + shifted))) <= (slack * 0.999f)) { continue; }
-            if (watch[((4 * stride) + lane)] != ((read.Refused[lane] != 0) ? 1f : 0f)) { return false; }
-            watch[lane] = m_laneShift[lane];
-            watch[(stride + lane)] = m_laneTurn[lane];
-            watch[((2 * stride) + lane)] = read.Slack[lane];
-            watch[((3 * stride) + lane)] = (Vector3.Distance(value1: center, value2: m_points[read.Lanes!.Points[lane]]) + extent);
-        }
-
-        return true;
-    }
-    /// <summary>Carries a frustum watch taken at the layout before this one (<see cref="Layout"/>) into it: each lane that
-    /// continues keeps its slack and reach in its new lane, its odometers read from where the lane stood when the layout
-    /// changed; a lane whose point went or jumped is watched no more, since the change of points the bake reads then
-    /// measures what that point could reach. A watch taken earlier than the layout before cannot be carried.</summary>
-    /// <param name="before">The watch at the layout before: five fields of that layout's stride.</param>
-    /// <param name="after">Receives the watch at this layout, <see cref="WatchLength"/> values.</param>
-    /// <returns><see langword="true"/> when a lane is still watched.</returns>
-    public bool Carry(ReadOnlySpan<float> before, Span<float> after) {
-        var from = (before.Length / WatchFields);
-        var stride = FrustumStride;
-        var watched = false;
-
-        Unwatched(watch: after);
-        for (var lane = 0; (lane < Math.Min(val1: from, val2: m_layoutLanes)); lane++) {
-            var slack = before[((2 * from) + lane)];
-
-            if (!float.IsFinite(f: slack) || (m_layoutMap[lane] is not (>= 0 and var into))) { continue; }
-            after[into] = (before[lane] - m_layoutShift[lane]);
-            after[(stride + into)] = (before[(from + lane)] - m_layoutTurn[lane]);
-            after[((2 * stride) + into)] = slack;
-            after[((3 * stride) + into)] = before[((3 * from) + lane)];
-            after[((4 * stride) + into)] = before[((4 * from) + lane)];
-            watched = true;
-        }
-
-        return watched;
-    }
-    /// <summary>Returns whether some watched frustum may have moved far enough since a watch was taken to answer otherwise
-    /// for its box: for each lane, the box moved by a distance, the lane's shift and its turn times the box's reach (with
-    /// the shift and the distance added to it) reach the box's slack toward that frustum. Read each frame, so no answer
-    /// changes on a frame this answers no.</summary>
-    /// <param name="watch">The watch, taken at this layout, <see cref="FrustumStride"/> times five values.</param>
-    /// <param name="metres">The distance, in metres, the box has moved since the watch was taken; zero for none.</param>
-    /// <returns><see langword="true"/> when the box must be measured again.</returns>
-    /// <exception cref="ArgumentException"><paramref name="watch"/> is not five fields of the frustum stride.</exception>
-    public bool Moves(ReadOnlySpan<float> watch, float metres) {
-        var stride = FrustumStride;
-
-        if (watch.Length != (WatchFields * stride)) { throw new ArgumentException(message: "A frustum watch holds five fields of the frustum stride.", paramName: nameof(watch)); }
-
-        var moved = Vector256.Create(value: metres);
-        var margin = Vector256.Create(value: 0.999f);
-        ref var shift = ref MemoryMarshal.GetArrayDataReference(array: m_laneShift);
-        ref var turn = ref MemoryMarshal.GetArrayDataReference(array: m_laneTurn);
-        ref var fields = ref MemoryMarshal.GetReference(span: watch);
-
-        for (var at = 0; (at < stride); at += Vector256<float>.Count) {
-            var offset = ((nuint)at);
-            var shifted = (Vector256.LoadUnsafe(elementOffset: offset, source: ref shift) - Vector256.LoadUnsafe(elementOffset: offset, source: ref fields));
-            var turned = (Vector256.LoadUnsafe(elementOffset: offset, source: ref turn) - Vector256.LoadUnsafe(elementOffset: (offset + ((nuint)stride)), source: ref fields));
-            var reach = Vector256.LoadUnsafe(elementOffset: (offset + ((nuint)(3 * stride))), source: ref fields);
-            var spent = ((moved + shifted) + (turned * ((reach + shifted) + moved)));
-
-            if (Vector256.GreaterThanAny(left: spent, right: (Vector256.LoadUnsafe(elementOffset: (offset + ((nuint)(2 * stride))), source: ref fields) * margin))) { return true; }
-        }
-
-        return false;
-    }
-
     // The points in lanes, a vector's worth at a time: first the points bounded to their views, in their order, each at
-    // its frustum lane (LaneOf), padded to whole vectors (FrustumStride), then the rest, padded too. Each lane holds its
+    // its frustum lane, padded to whole vectors, then the rest, padded too. Each lane holds its
     // point (-1 for a pad), whether a point stands there, its eye and pixels a metre, and its frustum's near plane and
     // four sides widened by WithinViewMargin (CameraSnapshot.BoundingPlanes), PlaneLanes lanes a plane in their order
     // (the unit normal's three, its offset, and the normal's three magnitudes). An unframed point's planes hold every
