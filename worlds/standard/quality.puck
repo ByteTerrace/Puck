@@ -294,15 +294,15 @@ render {
       frameBar { width: 1920, height: 1080, hertz: 60 }
       // Measured by `puck bench rules`.
       rules {
-        setup: 25309
-        binding: 92236
-        check: 14983
-        firing: 245219
-        door: 596352
-        effect: 30477
-        host: 14983
-        growth: 2381
-        build: "rtx2060; 0.1.0-alpha+a36da503509b8c0c87e6697884a052facf961f46; 2026-11-28; 15x60 ticks; host=check"
+        setup: 33085
+        binding: 100021
+        check: 11337
+        firing: 304974
+        door: 580970
+        effect: 24702
+        host: 11337
+        growth: 171
+        build: "rtx2060; 0.1.0-alpha+47d2e0bf6739fa43eecec69bffb9bc9abd190e07; 2026-12-05; 9x60 ticks; host=check"
       }
       table: qualityTiers.high with {
         surface: qualityTiers.medium.surface
