@@ -276,6 +276,12 @@ public readonly ref struct SdfGpuWorkRecording {
     /// <exception cref="InvalidOperationException">The job already stamped <see cref="SdfGpuWork.MostMarks"/>
     /// marks.</exception>
     public void Mark() => m_owner.Mark(commandBuffer: CommandBuffer, slot: m_slot);
+    /// <summary>Opens a scope inside the job's own (<see cref="GpuRecorderSteps.DebugScope"/>) naming one step of it, such
+    /// as a dispatch by its kernel, until the returned value is disposed: on a device that keeps queue breadcrumbs a
+    /// stalled wait then names the step the job stands at, not only the job, and a capture tool shows the step.</summary>
+    /// <param name="label">The step's label, a constant.</param>
+    /// <returns>The open scope.</returns>
+    public GpuDebugScope Step(string label) => Recorder.DebugScope(commandBufferHandle: CommandBuffer, label: label);
     /// <summary>Reserves the slot's readback for a copy of <paramref name="bytes"/> that the job records later
     /// (<see cref="CopyToReadback"/>), so a job whose readback the device has no room for is handed back before it
     /// records anything that consumes state (<see cref="CopyRegion"/>).</summary>
@@ -462,6 +468,8 @@ public sealed class SdfGpuWork : IDisposable {
 
     private static readonly WaitReason ServiceReason = new(Subsystem: "sdf.gpu-work", WaitsFor: "a background job's completion or its next job");
     private const string ReadbackPart = "readback";
+    // The step a job's copy into its readback records under (SdfGpuWorkRecording.Step).
+    private const string ReadbackStep = "gpu-work readback copy";
 
     private readonly GpuDeviceServices m_gpu;
     private readonly SdfGpuWorkBudget m_budget;
@@ -1535,6 +1543,8 @@ public sealed class SdfGpuWork : IDisposable {
         // A job with nothing to copy back (a batch whose lattices owe no output words) still completes through its
         // readback, empty: the device refuses a zero-length copy, so none is recorded.
         if (bytes != 0) {
+            using var step = m_gpu.Recorder.DebugScope(commandBufferHandle: commandBuffer, label: ReadbackStep);
+
             GpuReadbackCopy.Record(
                 commandBuffer: commandBuffer,
                 destination: readback,

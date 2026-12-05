@@ -53,6 +53,8 @@ internal sealed partial class SdfMeshBakeGpuWork {
             MemoryMarshal.Cast<float, uint>(span: snapshot.Values).CopyTo(destination: sampled.AsSpan(start: (int)directory[handle]));
         }
         try {
+            using var step = recording.Step(label: "sdf-mesh-bake capture copies");
+
             foreach (var (source, section) in ((ReadOnlySpan<(IGpuBuffer, string)>)[(words, SdfMeshBakeCapture.ProgramWords), (transforms, SdfMeshBakeCapture.DynamicTransforms), (masks, SdfMeshBakeCapture.InstanceMasks)])) {
                 var readback = m_gpu.BufferFactory.CreateReadback(sizeBytes: source.SizeBytes, name: Name(part: $"capture {section}"));
 
