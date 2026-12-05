@@ -506,18 +506,14 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
         // next WaitForFrameSlot on this slot then proves the GPU is done with the allocator and list just executed, and
         // a slot is never reset under work no fence covers. A refused signal pends no value (SignalNext), and the queue
         // is drained instead, so the slot's older value still proves its list retired.
-        try {
-            m_frameFenceValues[frameIndex] = DirectXCommandCalls.SignalNext(
-                calls: calls,
-                fence: ((ID3D12Fence*)m_frameFence),
-                next: ref m_nextFrameFenceValue,
-                queue: commandQueue
-            );
-        } catch (DirectXException) {
-            deviceContext.WaitIdle();
-
-            throw;
-        }
+        m_frameFenceValues[frameIndex] = DirectXCommandCalls.SignalNextOrDrain(
+            calls: calls,
+            drainQueue: static context => context.WaitIdle(),
+            fence: ((ID3D12Fence*)m_frameFence),
+            next: ref m_nextFrameFenceValue,
+            queue: commandQueue,
+            state: deviceContext
+        );
 
         presented.ThrowIfFailed(operation: "IDXGISwapChain3::Present");
         m_frameAccepted = false;

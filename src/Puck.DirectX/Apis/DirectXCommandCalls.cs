@@ -357,8 +357,9 @@ public static unsafe partial class DirectXCommandCalls {
     /// out and advances the count. The one door through which a fence's value becomes one a wait may name: a value is
     /// waited for only after the call that queues its signal succeeded, so no wait sleeps on a value a refused signal
     /// never set, and a refused signal leaves the count where it was. Every counted fence on the device's queues signals
-    /// through it (the submission fence, the compositor's frame fence, a reserved buffer's release fence, an exportable
-    /// image's fence, and <see cref="SignalAndWait"/> and <see cref="Drain"/>); <see cref="Signal"/> remains for a
+    /// through it (the submission fence, an exportable image's fence, <see cref="SignalAndWait"/> and <see cref="Drain"/>,
+    /// and through <see cref="SignalNextOrDrain"/> the compositor's frame fence and a reserved buffer's release fence,
+    /// whose refused signal drains the queue); <see cref="Signal"/> remains for a
     /// value another counter hands out (<see cref="GpuQueueTimeline"/>, which returns a value only from a signal that
     /// succeeded).</summary>
     /// <typeparam name="TCalls">The calls' answerer.</typeparam>
@@ -381,6 +382,40 @@ public static unsafe partial class DirectXCommandCalls {
         next = (value + 1UL);
 
         return value;
+    }
+    /// <summary>Queues the signal of a counted fence's next value behind work already on the queue
+    /// (<see cref="SignalNext"/>), for a caller whose objects that work uses are reused or freed once the value passes.
+    /// When the queue refuses the signal for a reason other than a removal, no value will ever prove that work done, so
+    /// <paramref name="drainQueue"/> blocks until the queue has finished everything put on it, after which the caller may
+    /// reuse or free those objects, and the signal's failure then propagates. The one door for that refusal on Direct3D
+    /// 12, as <see cref="GpuBatchedSubmissionFence"/>'s arming is for a submission fence. A removal is not drained: a
+    /// removed device runs nothing further, and its teardown releases what the work used.</summary>
+    /// <typeparam name="TCalls">The calls' answerer.</typeparam>
+    /// <typeparam name="TState">The state <paramref name="drainQueue"/> reads.</typeparam>
+    /// <param name="calls">The calls.</param>
+    /// <param name="queue">The queue that signals.</param>
+    /// <param name="fence">The fence signalled.</param>
+    /// <param name="next">The next value to signal; advanced by one once the signal is queued.</param>
+    /// <param name="state">The state handed to <paramref name="drainQueue"/>.</param>
+    /// <param name="drainQueue">Blocks until <paramref name="queue"/> has finished everything put on it (the device
+    /// context's <see cref="IGpuDeviceContext.WaitIdle"/>), then frees what the refused value was to cover; called only
+    /// on a refusal. A failure it throws propagates in place of the signal's, and nothing after its throw is freed.</param>
+    /// <returns>The value queued, which the fence reaches once the queue passes the signal.</returns>
+    /// <exception cref="DeviceLostException">The device was removed.</exception>
+    /// <exception cref="DirectXException">The signal failed for another reason, and the queue was drained.</exception>
+    public static ulong SignalNextOrDrain<TCalls, TState>(TCalls calls, ID3D12CommandQueue* queue, ID3D12Fence* fence, ref ulong next, TState state, Action<TState> drainQueue) where TCalls : IDirectXCommandCalls {
+        try {
+            return SignalNext(
+                calls: calls,
+                fence: fence,
+                next: ref next,
+                queue: queue
+            );
+        } catch (DirectXException) {
+            drainQueue(state);
+
+            throw;
+        }
     }
     /// <summary>Queues a fence signal, counted in <see cref="GpuQueueWork"/> under the calling thread's category. A counted
     /// fence signals through <see cref="SignalNext"/> instead, so a refused signal never leaves a value pending.</summary>
