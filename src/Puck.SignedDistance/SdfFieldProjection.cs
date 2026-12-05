@@ -28,6 +28,7 @@ internal interface ISdfFieldSource {
     IReadOnlyList<SdfInstanceRange> Instances { get; }
     ReadOnlyMemory<SdfProgram.RootFrame> RootFrames { get; }
     bool Primeable { get; }
+    bool ScopesIntact { get; }
 
     float ShapeStepScaleAt(int instructionIndex);
     IReadOnlyList<SdfReliefMask> ReliefMasksAt(int instructionIndex);
@@ -52,6 +53,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
     private readonly ReadOnlyCollection<SdfInstruction> m_instructionsView;
     private readonly SdfInstanceRange[] m_instances;
     private readonly bool m_primeable;
+    private readonly bool m_scopesIntact;
     private readonly (int InstructionIndex, Vector2[] Vertices)[] m_convexPolygonProfiles;
     private readonly SdfSweepCurve[] m_sweepCurves;
     private readonly SdfCompiledPath[] m_paths;
@@ -67,6 +69,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         float stepScale,
         SdfInstanceRange[] instances,
         bool primeable,
+        bool scopesIntact,
         (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles,
         SdfSweepCurve[] sweepCurves,
         SdfCompiledPath[] paths,
@@ -82,6 +85,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         StepScale = stepScale;
         m_instances = instances;
         m_primeable = primeable;
+        m_scopesIntact = scopesIntact;
         m_convexPolygonProfiles = convexPolygonProfiles;
         m_sweepCurves = sweepCurves;
         m_paths = paths;
@@ -100,13 +104,14 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
     public ulong GlyphAtlas { get; }
     /// <summary>Gets the thinnest glyph stroke width named by the admitted source (<see cref="SdfProgram.GlyphStroke"/>).</summary>
     public float GlyphStroke { get; }
-    /// <summary>Gets the admitted source's conservative residual Lipschitz multiplier (<see cref="SdfProgram.StepScale"/>).</summary>
+    /// <summary>Gets the conservative residual Lipschitz multiplier for the projected stream (<see cref="SdfProgram.StepScale"/>).</summary>
     public float StepScale { get; }
 
     ReadOnlySpan<SdfInstruction> ISdfFieldSource.InstructionsSpan => m_instructions;
     IReadOnlyList<SdfInstanceRange> ISdfFieldSource.Instances => m_instances;
     ReadOnlyMemory<SdfProgram.RootFrame> ISdfFieldSource.RootFrames => SdfProgram.FindRootFrames(instructions: m_instructions);
     bool ISdfFieldSource.Primeable => m_primeable;
+    bool ISdfFieldSource.ScopesIntact => m_scopesIntact;
 
     /// <summary>Returns the admitted candidate-local step scale of a projected instruction, or 1 when unscaled.</summary>
     /// <param name="instructionIndex">The instruction's index in <see cref="Instructions"/>.</param>
@@ -239,12 +244,26 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         Span<int> shapeCountAtOpen = stackalloc int[SdfProgramBuilder.MaxFieldScopeDepth];
         var scopeDepth = 0;
         var shapeCount = 0;
+        // Every intact PushField..PopField scope carries source's baked PopField.Data1.Y clamp (≤ 1-Lipschitz), so a
+        // projection composed at the root solely from intact scopes (or locally clamped shapes) with maximum-Lipschitz
+        // blends and no root reliefs is certified 1-Lipschitz even when another part of source lowered source.StepScale.
+        var scopesIntact = (source.ScopesIntact && (poses is null));
+        var rootStepScaleUnit = scopesIntact;
+        var expectedSourceIndex = -1;
 
         for (var at = 0; (at < count); at++) {
             var sourceIndex = ((indices is not null) ? indices[at] : at);
 
             ArgumentOutOfRangeException.ThrowIfNegative(value: sourceIndex, paramName: nameof(indices));
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: sourceIndex, other: sourceInstructions.Length, paramName: nameof(indices));
+
+            if (scopeDepth > 0) {
+                if (sourceIndex != expectedSourceIndex) {
+                    scopesIntact = false;
+                    rootStepScaleUnit = false;
+                }
+                expectedSourceIndex = (sourceIndex + 1);
+            }
 
             var instruction = sourceInstructions[sourceIndex];
             var stream = SdfFieldOps.StreamOf(value: instruction.Op);
@@ -266,6 +285,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
             }
 
             if (instruction.Op == SdfOp.PushField) {
+                if (scopeDepth == 0) { expectedSourceIndex = (sourceIndex + 1); }
                 scopeDepth++;
                 if (scopeDepth > SdfProgramBuilder.MaxFieldScopeDepth) {
                     throw new ArgumentException(message: $"Projected instruction {projected.Count} opens field-scope depth {scopeDepth}, above the supported maximum {SdfProgramBuilder.MaxFieldScopeDepth}.", paramName: nameof(indices));
@@ -283,6 +303,12 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
                     throw new ArgumentException(message: $"Projected instruction {projected.Count} closes a field scope that emitted no shape.", paramName: nameof(indices));
                 }
                 scopeDepth--;
+                if (scopeDepth == 0) {
+                    expectedSourceIndex = -1;
+                    if (SdfFieldBlends.LipschitzOf(value: ((SdfBlendOp)instruction.Blend)) != SdfBlendLipschitzAction.Maximum) {
+                        rootStepScaleUnit = false;
+                    }
+                }
                 projected.Add(item: instruction);
                 continue;
             }
@@ -304,6 +330,9 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
 
                 if (stepScale < 1f) {
                     (shapeScales ??= []).Add(item: (projectedIndex, stepScale));
+                }
+                if ((scopeDepth == 0) && ((stepScale >= 1f) || (SdfFieldBlends.LipschitzOf(value: ((SdfBlendOp)instruction.Blend)) != SdfBlendLipschitzAction.Maximum))) {
+                    rootStepScaleUnit = false;
                 }
 
                 switch ((SdfShapeType)instruction.Shape) {
@@ -342,6 +371,10 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
                 continue;
             }
 
+            if ((scopeDepth == 0) && (SdfFieldOps.CompositionLipschitzOf(value: instruction.Op) is SdfCompositionLipschitzAction.Displace or SdfCompositionLipschitzAction.NoiseDisplace or SdfCompositionLipschitzAction.CellDisplace)) {
+                rootStepScaleUnit = false;
+            }
+
             if (stream == SdfReliefStreamRole.ReliefOwner) {
                 var projectedIndex = projected.Count;
                 var masks = source.ReliefMasksAt(instructionIndex: sourceIndex);
@@ -363,6 +396,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         var rows = projected.ToArray();
         var instances = (preserveInstances ? [.. source.Instances] : Array.Empty<SdfInstanceRange>());
         var primeable = ((instances.Length > 0) && SdfProgram.ComposesByHardUnion(instructions: rows, parts: false));
+        var projectedStepScale = (((source.StepScale >= 1f) || rootStepScaleUnit) ? 1f : source.StepScale);
 
         return new SdfFieldProjection(
             convexPolygonProfiles: ((polygons is null) ? [] : [.. polygons]),
@@ -375,8 +409,9 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
             reliefMasks: ((reliefMasks is null) ? [] : [.. reliefMasks]),
             rootMode: rootMode,
             sampled: sampledMap,
+            scopesIntact: scopesIntact,
             shapeStepScales: ((shapeScales is null) ? [] : [.. shapeScales]),
-            stepScale: source.StepScale,
+            stepScale: projectedStepScale,
             sweepCurves: ((sweeps is null) ? [] : [.. sweeps])
         );
     }

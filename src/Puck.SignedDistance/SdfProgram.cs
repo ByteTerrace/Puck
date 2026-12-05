@@ -530,6 +530,7 @@ public sealed partial class SdfProgram : ISdfFieldSource {
     ReadOnlySpan<SdfInstruction> ISdfFieldSource.InstructionsSpan => InstructionRows;
     ReadOnlyMemory<RootFrame> ISdfFieldSource.RootFrames => m_rootFrames;
     bool ISdfFieldSource.Primeable => ComposesByHardUnion(parts: false);
+    bool ISdfFieldSource.ScopesIntact => true;
     bool ISdfFieldSource.TryConvexPolygonVertices(int instructionIndex, out Vector2[] vertices) =>
         TryFindConvexPolygonVertices(convexPolygonProfiles: m_convexPolygonProfiles, instructionIndex: instructionIndex, vertices: out vertices);
     bool ISdfFieldSource.TrySweepCurve(int instructionIndex, out SdfSweepCurve curve) =>
