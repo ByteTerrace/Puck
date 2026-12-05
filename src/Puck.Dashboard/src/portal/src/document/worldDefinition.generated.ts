@@ -1748,6 +1748,10 @@ export type CreationDriverDocument = {
    * The largest magnitude an instantaneous signal reads, in the signal's own units, before its cadence and Dynamics (null = unlimited): a hip that trails an ordinary turn but must not wind itself round a pivot reads its turn rate through a limit, as a body's own reach bounds how far it leans. Finite and positive; refused on an integrating signal and on a SignalDriverPrefix signal.
    */
   limit?: number | null;
+  /**
+   * The signal's values [from, to] that read as zero and one, before its cadence (null = the signal as it is): the reading is (signal − from) / (to − from), after Limit, held at zero and one beyond them. A move's countdown, state.bodyState.<timer> read over [its seconds, 0], reads the share of the move gone, so a progress layer plays from the move's start to its end at whatever moment a frame presents. Two finite, different numbers, literal; refused on an integrating signal and on a SignalDriverPrefix signal.
+   */
+  range?: DocumentVector2;
 };
 
 export type CreationEffectorDocument = {

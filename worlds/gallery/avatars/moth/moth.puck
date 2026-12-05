@@ -254,8 +254,9 @@ curves [
 ]
 
 // Her mantle, keyed over the move: each curve is one joint's share of its pose against the move's progress, eased in
-// and out of every key (the standard rig's `easedCurve`), and her rigs play them on the `mantle` driver, which reads
-// `mantlePose` (the progress) as one turn and takes her joints from every other layer while it runs. The move rises
+// and out of every key (the standard rig's `easedCurve`), and her rigs play them on the `mantle` move layer, which reads
+// the share of her `mantling` timer gone as one turn and takes her joints from every other layer while it runs. A
+// climb's own mantle, longer than hers, holds the pose at its start until the last of it. The move rises
 // straight up beside the face before it carries her in over the top (WorldBody's MantleMove), with her feet on that
 // path, so her hips drop toward her tucked feet (`mantle-fold` on the pelvis's slide) and keep her shoulders low over
 // the lip. Her arms snap up for the catch (0.08) as her chest arches back and her head looks up at the lip; her hands
@@ -354,25 +355,6 @@ dynamics [
   }
 ]
 
-// The mantle's progress, 0 to 1 over the move and 0 between mantles: the phase her rigs' mantle curves play at; and the
-// turn-around's, the phase her turn curves play at.
-state {
-  world {
-    row {
-      name: "mantlePose"
-      kind: "Fixed"
-      capacity: 1
-      cells [{ key: "0", value: "0" }]
-    }
-    row {
-      name: "turnPose"
-      kind: "Fixed"
-      capacity: 1
-      cells [{ key: "0", value: "0" }]
-    }
-  }
-}
-
 // The suits that carry a jetpack: the forms whose actions grant one (contract.puck), the mech suit's two pods and the
 // bell suit's bell.
 function wearsJetpack(body) = any(formsGranting(mothAvatar, "jetpack"), v => (bodyState(body, suit) == v))
@@ -443,38 +425,6 @@ rule "blink-open" {
   blink[$each] = 0
   generate(row: blinkRest)
   blinkAt[$each] = $tick + blinkRest
-}
-
-// The mantle's timer counts down the seconds the move has left; her pose plays at the share of it gone. A climb's own
-// mantle, longer than hers, holds the pose at its start until the last of it.
-rule "mantle-pose-on" {
-  when bodyState(each, mantling) > 0
-  mode: Level
-  forEach: mantlePose
-  mantlePose[$each] = maximum(0, 1 - bodyState(each, mantling) / mothMantleSeconds)
-}
-
-rule "mantle-pose-off" {
-  when bodyState(each, mantling) == 0
-  mode: Edge
-  forEach: mantlePose
-  mantlePose[$each] = 0
-}
-
-// The turn-around's timer counts down the seconds the move has left, from `mothTurnSeconds`; her pose plays at the
-// share of it gone.
-rule "turn-pose-on" {
-  when bodyState(each, turning) > 0
-  mode: Level
-  forEach: turnPose
-  turnPose[$each] = maximum(0, 1 - bodyState(each, turning) / mothTurnSeconds)
-}
-
-rule "turn-pose-off" {
-  when bodyState(each, turning) == 0
-  mode: Edge
-  forEach: turnPose
-  turnPose[$each] = 0
 }
 
 state {

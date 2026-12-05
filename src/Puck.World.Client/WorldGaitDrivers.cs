@@ -207,12 +207,12 @@ public static class WorldGaitDrivers {
                 var guessLevel = 0f;
                 var guessed = ((compiled.Lead is { } lead) && (reads is not null) && reads.TryLead(level: out guessLevel, read: lead, seconds: compiled.LeadSeconds));
                 var stateTarget = (guessed
-                    ? (cadence * driver.Limited(signal: guessLevel))
+                    ? (cadence * driver.Reading(signal: guessLevel))
                     : (((reads is not null) && reads.TryNumber(
                         read: signal,
                         value: out var stateValue
                     ))
-                        ? (cadence * driver.Limited(signal: stateValue))
+                        ? (cadence * driver.Reading(signal: stateValue))
                         : 0f
                     ));
 
@@ -237,7 +237,7 @@ public static class WorldGaitDrivers {
                     continue;
                 }
 
-                var target = (cadence * driver.Limited(signal: driver.Signal switch {
+                var target = (cadence * driver.Reading(signal: driver.Signal switch {
                     CreationDriverDocument.SignalSpeed => MathF.Min(
                         x: (groundTravel * perSecond),
                         y: MaxRate

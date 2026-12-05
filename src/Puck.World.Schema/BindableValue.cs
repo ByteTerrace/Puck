@@ -53,7 +53,9 @@ public readonly record struct StateBinding(string Row, string? Key, bool Target)
     }
     /// <summary>Parses the state arm of the binding grammar: <c>state.&lt;row&gt;</c> (the row's slot cell) or
     /// <c>state.&lt;row&gt;.&lt;key&gt;</c>, either with an optional trailing <c>.$target</c>. Any other token —
-    /// including a literal — is not a state binding.</summary>
+    /// including a literal — is not a state binding. <c>state.bodyState.&lt;slot&gt;</c> reads the reading body's own
+    /// action-state slot, as <c>bodyState($body, slot)</c> does in an expression: the slot's
+    /// <see cref="WorldBodyStateReads.RowPrefix"/> row keyed <see cref="BodyKey"/>.</summary>
     /// <param name="token">The candidate token.</param>
     /// <param name="binding">The parsed binding, or <see langword="default"/> when the token is not one.</param>
     /// <returns><see langword="true"/> when <paramref name="token"/> is a well-formed state binding.</returns>
@@ -71,11 +73,17 @@ public readonly record struct StateBinding(string Row, string? Key, bool Target)
             return false;
         }
 
-        binding = new StateBinding(
-            Key: parsed.StateCellKey,
-            Row: parsed.StateName!,
-            Target: parsed.Target
-        );
+        binding = ((string.Equals(a: parsed.StateName, b: WorldBodyStateReads.ChannelName, comparisonType: StringComparison.Ordinal) && (parsed.StateCellKey is { } slot))
+            ? new StateBinding(
+                Key: BodyKey,
+                Row: WorldBodyStateReads.BindingRow(slot: slot),
+                Target: parsed.Target
+            )
+            : new StateBinding(
+                Key: parsed.StateCellKey,
+                Row: parsed.StateName!,
+                Target: parsed.Target
+            ));
 
         return true;
     }

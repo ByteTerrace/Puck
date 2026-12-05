@@ -716,8 +716,8 @@ let suitDrivers = concat(
       blendOutSeconds: 0.08
       when ["Grounded"]
     }
-    progressLayer(name: "mantle", row: "mantlePose")
-    progressLayer(name: "turn", row: "turnPose", mode: "add")
+    moveLayer(name: "mantle", timer: "mantling", seconds: mothMantleSeconds)
+    moveLayer(name: "turn", timer: "turning", seconds: mothTurnSeconds, mode: "add")
   ]
 )
 
@@ -811,7 +811,7 @@ let suitEffectors = concat(
       name: $"mantle-hand-{side}",
       chain: [$"upperArm-{side}", $"forearm-{side}"],
       tip: $"palm-{side}",
-      row: "mantlePose",
+      timer: "mantling",
       driver: "mantle",
       weight: "mantle-plant",
       window: [0.5, 5.03]
