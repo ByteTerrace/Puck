@@ -38,13 +38,12 @@ and [what this map did not verify](#what-this-map-did-not-verify) lists those.
 Six actions come out of the overlaps below. The rest are already answered in
 one place, or only look alike. The actions, in the recommended order:
 
-1. **Price the bake's GPU work by what each instruction costs, and read the
-   estimate error as a distribution.** The bake's price counts a group's
-   instructions as equal, while one noise instruction loops over octaves and
-   27 or 125 cells. The 5,600× figure is one worst job, and the code rules out
-   the static count as its cause
-   ([details](#the-bakes-price-and-what-the-gpu-measures)). This goes into the
-   cold-bake leap's admission step.
+1. **Price a bake job by a fixed cost a dispatch plus the work its samples
+   really walk.** The per-job log errs both ways: jobs of a few samples are
+   priced near zero against a dispatch's floor, and large simple lattices are
+   priced at the whole group's instructions while the walk skips most of them
+   by bounds ([details](#the-bakes-price-and-what-the-gpu-measures)). This goes
+   into the cold-bake leap's admission step.
 2. **Read the field through projections, and stop packing CPU-only programs
    for the GPU.** Each bounded bake group keeps its own compiled copy of the
    field for as long as the bake keeps the group. Every compiled program,
@@ -517,25 +516,27 @@ not:
   walks the world segments and only the lattice's visible instances, skips
   whole unions by their bounding spheres, and collapses rigid chains into
   leaves, so the count can only overprice a sample.
-- **What can underprice a job is unequal instructions.** Every instruction is
-  one unit, while a noise instruction loops over its octaves and over 27 or 125
-  cells (`sdf-noise.hlsli`), and the relief rows loop too. Ground is mostly
-  such instructions. The bounds' count (`Classify`, `BoundInstructions`) counts
-  CPU interval-walk instructions over blocks, a different unit that weighs them
-  equally as well, so pricing by it would not fix this.
+- **The per-job log shows the error runs both ways.** On the Steam Machine's
+  cold bake of the official world, the ratio of measured to estimated GPU time
+  over 1,282 jobs reads p50 0.73, p90 1.89, p99 10.3 and max 2,938. The worst
+  underestimates are jobs of five or six samples priced at about zero against a
+  measured floor near 0.06 ms: the price carries no fixed cost a dispatch. The
+  worst overestimates are lattices of tens of thousands of samples over simple
+  shapes (a limited repeat of boxes, transformed spheres), priced 1,000 to
+  5,000 times their measured time: every sample is priced at the group's whole
+  instruction count while the walk's bounding-sphere skips and visible-instance
+  masks run a small part of it. Noise instructions are not among the worst
+  five, so unequal instruction costs are not the leading cause.
 - **The cause is generic, not the bake's.** The probe estimates (235×) and the
   upload estimates (154×) have no instruction count and show the same kind of
   error.
 
-- **Home:** each instruction kind carries a cost weight beside its opcode, the
-  one table the price, the bounds' `pricedOut` judgement and any other pricing
-  read, learned from the kernels' timestamps as `BakePrice` already learns
-  kernel ratios. `DescribeEstimateError` reports the error's percentiles and
-  excludes or labels jobs estimated from the prior, so a figure describes the
-  rate and not its first job.
-- **Measurement:** a per-job log of estimate, measured seconds, whether the rate
-  had been measured, and the job's lattices' opcode mix, over one cold bake;
-  it names the worst jobs' cause before the weights are built.
+- **Home:** the price is a fixed cost a dispatch plus each lattice's work as
+  the walk runs it: the instructions the lattice's visible instances and world
+  segments hold, not the group's whole count, which the bake can count when it
+  builds the lattice's instance mask. Per-opcode weights come after, only if the
+  remaining error needs them. The per-job log and its percentiles, now in
+  `bench startup --bake`'s report, judge each step.
 
 **The memory door and the GPU budget: looks alike.** One admits a lattice into
 host memory, and the other admits a job into the frame's GPU time. The owner's
