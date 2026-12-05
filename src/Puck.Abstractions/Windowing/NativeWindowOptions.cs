@@ -22,7 +22,7 @@ public sealed class NativeWindowOptions {
     public uint Width { get; set; } = 800;
 
     /// <summary>Whether to hide the mouse cursor while it is over the window, except where the host asks for the system
-    /// arrow (<see cref="INativeWindowCursor.ShowsSystemCursor"/>). Best-effort: only the Win32 backend honors it today.
+    /// arrow (<see cref="INativeWindowCursor.ShowsSystemCursor"/>). Best-effort: the Win32 and Wayland backends honor it.
     /// Defaults to <see langword="false"/>.</summary>
     public bool HideMouseCursor { get; set; }
     /// <summary>The icon file the window and its taskbar button wear — absolute, or relative to the application base

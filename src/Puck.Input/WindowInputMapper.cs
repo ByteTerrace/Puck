@@ -14,11 +14,12 @@ namespace Puck.Input;
 /// bindable sources while the raw event independently reaches <see cref="IWindowInputObserver"/>.</remarks>
 public static class WindowInputMapper {
     /// <summary>Returns whether an event projects into a bindable source: every kind but an absolute position, the
-    /// pointer leaving the window, focus loss and a contact's motion, which reach only the window input observer.</summary>
+    /// pointer leaving the window, focus loss or gain and a contact's motion, which reach only the window input
+    /// observer.</summary>
     /// <param name="inputEvent">The neutral window event.</param>
     /// <returns><see langword="true"/> when <see cref="ToInputSignal"/> maps it.</returns>
     public static bool HasSignal(in WindowInputEvent inputEvent) => inputEvent.Kind switch {
-        WindowInputKind.PointerPosition or WindowInputKind.PointerLeft or WindowInputKind.FocusLost => false,
+        WindowInputKind.PointerPosition or WindowInputKind.PointerLeft or WindowInputKind.FocusLost or WindowInputKind.FocusGained => false,
         WindowInputKind.Contact => (inputEvent.Phase != CommandPhase.Active),
         _ => true,
     };
