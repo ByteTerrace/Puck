@@ -102,11 +102,16 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
     private readonly WorldStateMirror?[] m_states;
     private readonly ulong[] m_stateTicks;
 
+    event Action<int>? IInputBindingsReloadSource.ContextChanged {
+        add => ContextChanged += value;
+        remove => ContextChanged -= value;
+    }
     event Action<int?> IInputBindingsReloadSource.Reloading {
         add => Reloading += value;
         remove => Reloading -= value;
     }
 
+    private event Action<int>? ContextChanged;
     private event Action<int?>? Reloading;
 
     // An overlay's own When (WorldPlacementResponseCondition.StateCondition) gates whether it composes this call —
@@ -196,33 +201,19 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         return document;
     }
     private bool OverlayActive(int slot, WorldBindingOverlay overlay) => (overlay.When?.Holds(definition: m_definitions[slot], tick: m_stateTicks[slot], engineTick: m_stateEngineTicks[slot]) ?? true);
-    // The derivation, applied: first matching context row's group (document order) ?? null (the profile default). The
-    // apply is the existing pointer-level group switch; a winner row's group is declared by construction
-    // (BindingProfile.Compile refuses a contexts row naming an undeclared group).
-    private void DeriveActiveGroup(int slot, bool releasePriorGroup = true) {
+    // The derivation, applied: first matching context row's group (document order) ?? null (the profile default).
+    // PagedInputBindings.SetActiveGroup is the single door for an active-group change: it re-resolves the active page,
+    // prunes unbound latches and armed rows, and raises ContextChanged so InputRouter keeps every held action the new
+    // group still binds and cancels only those it no longer binds.
+    private void DeriveActiveGroup(int slot) {
         var (_, _, winnerGroup) = FirstMatch(slot: slot);
-        var previousGroup = m_seats[slot].ActiveGroupOf(slot: slot);
 
         _ = m_seats[slot].SetActiveGroup(
             group: winnerGroup,
             slot: slot
         );
-
-        if (
-            releasePriorGroup &&
-            !string.Equals(
-            a: previousGroup,
-            b: m_seats[slot].ActiveGroupOf(slot: slot),
-            comparisonType: StringComparison.Ordinal
-        )
-        ) {
-            // A control-mode switch is a complete input boundary: cancel routed holds/toggles and clear chord/page
-            // latches from the old group. A still-held physical source may reassert only continuous input through
-            // the new group on a later capture; edge commands never leak across the transition.
-            Reloading?.Invoke(obj: slot);
-            m_seats[slot].Reset(slot: slot);
-        }
     }
+    private void OnSeatContextChanged(int slot) => ContextChanged?.Invoke(obj: slot);
     // A channel reference's declared name for a skip narration, quoted — the local twin of ChannelRef.Describe()
     // (internal to Puck.Commands, unreachable from this assembly).
     private static string DescribeChannel(ChannelRef reference) => ((reference is ChannelRef.Name name)
@@ -540,10 +531,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         m_composed[slot] = document;
         RegisterSeatReads(slot: slot);
         PublishStateContexts(slot: slot);
-        DeriveActiveGroup(
-            releasePriorGroup: false,
-            slot: slot
-        );
+        DeriveActiveGroup(slot: slot);
     }
     // The STRUCTURAL half of the recompose gate, run on whatever survives the skip above: print every finding and
     // keep the prior mapping when the composed document references a command the registry does not carry or sends one
@@ -1125,6 +1113,15 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
     public int RoutedEntityIndex(int slot) => ((((uint)slot) < SeatCount)
         ? m_stateEntityIndices[slot]
         : 0
+    );
+    /// <inheritdoc/>
+    public bool Binds(int slot, string source, string command) => (
+        (((uint)slot) < SeatCount) &&
+        m_seats[slot].Binds(
+            slot: slot,
+            source: source,
+            command: command
+        )
     );
     /// <inheritdoc/>
     public object? ContextToken(int slot) => ((((uint)slot) < SeatCount) ? m_seats[slot].ContextToken(slot: slot) : null);
@@ -1806,6 +1803,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
 
         for (var slot = 0; (slot < SeatCount); slot++) {
             m_seats[slot] = new PagedInputBindings(profile: seedBase);
+            ((IInputBindingsReloadSource)m_seats[slot]).ContextChanged += OnSeatContextChanged;
             m_contextStates[slot] = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
                 [WorldContextFamilies.Roster] = WorldContextFamilies.RosterUnjoined,
                 [WorldContextFamilies.Engagement] = WorldContextFamilies.EngagementNone,
@@ -1824,10 +1822,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
             m_modeSource[slot] = definition.SeatModes;
             m_contextReads[slot] = new WorldStateLease();
             PublishStateContexts(slot: slot);
-            DeriveActiveGroup(
-                releasePriorGroup: false,
-                slot: slot
-            );
+            DeriveActiveGroup(slot: slot);
         }
     }
 }

@@ -99,14 +99,21 @@ internal sealed class WorldTestBatch {
                 "--schedule-dir", Path.Combine(path1: first.Directory, path2: "out"),
             ], null);
                 batch.ReleaseHost();
-                if ((exit != 0) || batch.m_aborted || (batch.m_index == startingIndex)) { break; }
+                if (exit != 0) { batch.m_failed = true; }
+                if (batch.m_aborted) { break; }
+                // A host that stopped before its leg's verdict (a refused definition, a boot failure, the leg's
+                // deadline) fails that leg alone: each leg boots its own host, so the batch goes on with the next.
+                if (batch.m_index == startingIndex) {
+                    batch.RecordFailure(leg: first, reason: ((exit != 0)
+                        ? $"the leg's host exited {exit.ToString(provider: CultureInfo.InvariantCulture)} before its verdict; its stderr.log names why"
+                        : $"the leg reached no verdict within {first.ExitAfterSeconds.ToString(provider: CultureInfo.InvariantCulture)} s"));
+                    batch.m_failed = true;
+                    batch.m_index++;
+                }
             }
             foreach (var failure in batch.m_failures) { previousError.WriteLine(value: $"[test.batch: {failure}]"); }
-            if ((exit != 0) && (batch.m_index < legs.Length)) {
-                previousError.WriteLine(value: $"[test.batch: the host of leg {legs[batch.m_index].Directory} exited {exit}]");
-            }
 
-            return (((exit == 0) && !batch.m_failed && (batch.m_index == legs.Length)) ? 0 : 1);
+            return ((!batch.m_failed && (batch.m_index == legs.Length)) ? 0 : 1);
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             try { previousError.WriteLine(value: $"[test.batch: {exception}]"); } catch (Exception) { }
             return 1;

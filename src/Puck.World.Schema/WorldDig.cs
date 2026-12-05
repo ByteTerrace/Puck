@@ -94,7 +94,7 @@ public static class WorldDig {
         return (new Vector3(x: cell.X, y: cell.Y, z: cell.Z) * dig.Quantum);
     }
     /// <summary>Returns whether a brush centred at a quantum step along one axis stays inside the dig's bounds on that
-    /// axis: the one test the authority holds a stroke to, axis by axis, and a seat's targeting steps inward by.</summary>
+    /// axis: the one test the authority holds a stroke to, axis by axis (<see cref="Steps"/>).</summary>
     /// <param name="dig">The dig facet.</param>
     /// <param name="brush">The brush.</param>
     /// <param name="axis">The axis: 0 for x, 1 for y, 2 for z.</param>
@@ -102,13 +102,43 @@ public static class WorldDig {
     /// <returns><see langword="true"/> when the brush stays inside.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="dig"/> or <paramref name="brush"/> is
     /// <see langword="null"/>.</exception>
-    public static bool Holds(WorldPrototypeDig dig, WorldDigBrush brush, int axis, int step) {
+    public static bool Holds(WorldPrototypeDig dig, WorldDigBrush brush, int axis, int step) =>
+        (Steps(axis: axis, brush: brush, dig: dig) is { } steps) && (steps.Low <= step) && (step <= steps.High);
+    /// <summary>Returns the quantum steps along one axis at which a brush stays inside the dig's bounds, brush and all, a
+    /// brush that meets a bound exactly included; a seat's targeting clamps to them and the authority refuses a step
+    /// outside them (<see cref="Holds"/>).</summary>
+    /// <remarks>The test reads the decimals the author wrote, not their binary floats (<see cref="DecimalSpelling"/>),
+    /// and finds the steps exactly in decimal arithmetic. A binary test would refuse a brush that meets a bound: a box
+    /// 1.1 high centred at 1.0 reaches −0.1000000238 against a bound of −0.1000000015, since 1.1 and 0.1 round apart
+    /// in binary.</remarks>
+    /// <param name="dig">The dig facet.</param>
+    /// <param name="brush">The brush.</param>
+    /// <param name="axis">The axis: 0 for x, 1 for y, 2 for z.</param>
+    /// <returns>The least and greatest step, or <see langword="null"/> when no step holds the brush, or a value is not a
+    /// finite decimal.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="dig"/> or <paramref name="brush"/> is
+    /// <see langword="null"/>.</exception>
+    public static (int Low, int High)? Steps(WorldPrototypeDig dig, WorldDigBrush brush, int axis) {
         ArgumentNullException.ThrowIfNull(argument: dig);
         ArgumentNullException.ThrowIfNull(argument: brush);
 
-        var centre = (step * dig.Quantum);
+        if (
+            !DecimalSpelling.TryOf(exact: out var quantum, value: dig.Quantum) || (quantum <= 0m) ||
+            !DecimalSpelling.TryOf(exact: out var half, value: brush.HalfExtent[axis]) ||
+            !DecimalSpelling.TryOf(exact: out var min, value: dig.Bounds.Min[axis]) ||
+            !DecimalSpelling.TryOf(exact: out var max, value: dig.Bounds.Max[axis])
+        ) {
+            return null;
+        }
 
-        return (float.IsFinite(f: centre) && ((centre - brush.HalfExtent[axis]) >= dig.Bounds.Min[axis]) && ((centre + brush.HalfExtent[axis]) <= dig.Bounds.Max[axis]));
+        try {
+            var low = decimal.Ceiling(d: ((min + half) / quantum));
+            var high = decimal.Floor(d: ((max - half) / quantum));
+
+            return ((low <= high) && (low >= int.MinValue) && (high <= int.MaxValue)) ? ((int)low, (int)high) : null;
+        } catch (OverflowException) {
+            return null;
+        }
     }
     /// <summary>Returns the creation document with a stroke appended after every shape it holds, the stroke a brush
     /// shape named <c>stroke$&lt;n&gt;</c>: a subtraction for a cut, a union for a fill, in the dig facet's material.

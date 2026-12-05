@@ -592,6 +592,14 @@ public sealed partial class SdfProgram : ISdfFieldSource {
         packed.Words.Span.CopyTo(destination: destination);
         AppearanceSection().CopyTo(destination: destination[packed.WordCount..]);
     }
+    /// <summary>Packs the stream, <see cref="FieldWords"/> then <see cref="ShadingWords"/>, on the calling thread unless it
+    /// is packed already, so the reader that uploads it later finds it packed. A stream is packed at most once; a
+    /// concurrent reader waits for the one packing it.</summary>
+    /// <exception cref="ObjectDisposedException">The program owns native storage and its last claim was released.</exception>
+    public void Pack() {
+        _ = m_storage.EnsurePacked(owner: this);
+        _ = (Volatile.Read(location: ref m_packedAppearance) ?? EnsureAppearancePacked());
+    }
     // The appearance section, packed lazily at most once per program on first GPU read.
     private ReadOnlySpan<uint> AppearanceSection() =>
         (Volatile.Read(location: ref m_packedAppearance) ?? EnsureAppearancePacked()).Words.Span;

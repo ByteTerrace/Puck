@@ -126,11 +126,16 @@ nothing is refused where it is built. Inside brackets nothing is reserved, so
 refers to.
 
 A read of a cell the row doesn't declare is refused at compile time with
-`RuleRefusal.StateCellUndeclared`, because an undeclared cell would read zero
-forever. A row declares its authored cells, every cell of its topology, and
+`RuleRefusal.StateCellUndeclared`, because an undeclared cell reads zero until
+a write mints it, silently, and a misspelled key would read zero forever. A
+read that states what an unheld cell means is exempt: the left side of `??` and
+the operand of `isAbsent` ([Answer an absent read](#answer-an-absent-read)). So
+`(open[0] ?? 0) == 1` compiles over a row keyed by body that declares no cell.
+A row declares its authored cells, every cell of its topology, and
 every key its token domain row declares, so a pile that starts empty still
 answers `hand["c"]` when the pile's domain row declares `c`. A declared cell
-that the row doesn't currently hold reads zero at run time. How each dynamic key resolves during an evaluation is described in
+that the row doesn't currently hold reads zero at run time, or absent where
+`??` or `isAbsent` reads it. How each dynamic key resolves during an evaluation is described in
 [Resolve a cell key](rules.md#resolve-a-cell-key).
 
 ### Channel objects in world JSON
@@ -386,7 +391,11 @@ the document carries its expansion at each use.
 A read is **absent** when a dynamic key names no cell, such as the last card of
 an empty pile or a table key the table doesn't carry. (`$previous` on a
 pattern's first token is not absent: it reads the cell no row holds, which is
-0.) Two operations accept
+0.) A cell read written directly as the left side of `??` or as the operand of
+`isAbsent` is also absent when its row doesn't hold the cell, so
+`level[$each] ?? 1` reads 1 until a rule writes that body's cell, which is how a
+row keyed by players states its resting value. Every other read takes an
+unheld cell as 0. Two operations accept
 an absent value:
 
 - `isAbsent(operand)` produces 1 when the read is absent and 0 otherwise.
@@ -423,13 +432,16 @@ arm. This warning covers that common trap, not every possible domain or overflow
 fault. Use an `if`/`else` effect or `and`/`or` short-circuiting to guard an operation.
 Work budgets price the program after folding.
 
-This folder is the only one whose answer depends on a destination's kind: an Int
-destination rounds each literal to even before the arithmetic, so `0.5 + 0.5` is
-0 there and 1 in a Fixed one, and `5 / 2` is 2 and 2.5. The `.puck` compiler
-substitutes a value before lowering only where every kind agrees on it
-(`RuleCompiler.FoldKindFree` folds a program of whole literals in an Int and a
-Fixed carrier and keeps the value only when both readings match), so a source
-and a JSON document spelling the same expression compile to the same rule.
+This folder is the only one whose answer depends on a destination's kind: `5 / 2`
+is 2 in an Int destination and 2.5 in a Fixed one, and an Int destination refuses
+a Fixed value such as `0.5 + 0.5`. The `.puck` compiler substitutes a constant
+before lowering only where no destination could read it otherwise
+(`RuleCompiler.TryFoldContextFree`): a whole number its Int and Fixed readings
+agree on, or the Fixed fold of arithmetic that is Fixed wherever it is read
+(`4.5 * 1 + 0.05` is `4.55`, written as the shortest literal of its Q48.16 bits,
+and a whole Fixed result as `toFixed(n)`). A source and a JSON document spelling
+the same expression therefore compile to the same rule, and a constant costs what
+its literal costs however it is spelled.
 
 A value source that is a program (`CompiledValueSource.FromExpression`) is
 canonical: a program the folder reduced to one constant is that literal, a lone

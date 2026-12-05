@@ -31,6 +31,20 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
             use: AddressUse.Index
         );
     }
+    private StateCellOperand(StateCellOperand read) : base(valueKind: read.ValueKind) {
+        Key = read.Key;
+        KeyFrom = read.KeyFrom;
+        RowFrom = read.RowFrom;
+        RowOrdinal = read.RowOrdinal;
+        ReadsByPosition = read.ReadsByPosition;
+        m_addresses = read.m_addresses;
+        UnheldAbsent = true;
+    }
+
+    /// <summary>Returns this read with a cell the row does not hold reading as the absent fact rather than zero, for a
+    /// read whose consumer answers absence (the left side of <c>??</c>, or <c>isAbsent</c>).</summary>
+    /// <returns>The read.</returns>
+    public StateCellOperand AnsweringAbsence() => (UnheldAbsent ? this : new StateCellOperand(read: this));
 
     // An address whose key is an integer it computes or a pointer cell carries: resolved as that integer, it names
     // nothing exactly when resolved as a key it does, so reading the integer's position answers what reading the key
@@ -51,6 +65,9 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     public LiveRow? RowFrom { get; }
     /// <inheritdoc/>
     public int RowOrdinal { get; }
+    /// <summary>Gets a value indicating whether a cell the row does not hold reads as the absent fact rather than zero
+    /// (<see cref="AnsweringAbsence"/>).</summary>
+    public bool UnheldAbsent { get; }
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
@@ -90,24 +107,16 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
                 frame: ref frame,
                 kind: ValueKind,
                 position: in keys[next],
-                rowOrdinal: ordinal
+                rowOrdinal: ordinal,
+                unheldAbsent: UnheldAbsent
             );
         }
         if ((RowFrom is null) && (KeyFrom is null) && Key.IsValid && (ordinal >= 0)) {
             var time = frame.Time;
 
-            return Fact.Finite(
-                kind: ValueKind,
-                value: (frame.Arena.TryReadPlannedNumber(
-                    key: Key,
-                    plan: ref m_plan,
-                    rowOrdinal: ordinal,
-                    time: in time,
-                    value: out var value
-                )
-                    ? value
-                    : 0L)
-            );
+            return (frame.Arena.TryReadPlannedNumber(key: Key, plan: ref m_plan, rowOrdinal: ordinal, time: in time, value: out var value)
+                ? Fact.Finite(kind: ValueKind, value: value)
+                : RuleReads.Unheld(absent: UnheldAbsent, kind: ValueKind));
         }
 
         return RuleReads.ReadCell(
@@ -116,7 +125,8 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
             resolved: ((KeyFrom is null)
                 ? RuleReads.Literal(literal: Key)
                 : RuleReads.Named(key: in keys[next])),
-            rowOrdinal: ordinal
+            rowOrdinal: ordinal,
+            unheldAbsent: UnheldAbsent
         );
     }
 }

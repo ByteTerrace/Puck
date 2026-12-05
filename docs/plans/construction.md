@@ -208,8 +208,10 @@ the commit that recorded this section.
      `accepts`, how many `turns` a module may take in it, and optional `cells`,
      a lattice of mounting points (a grid is one socket with cells). A socket
      cell holds one module. A socket's `clear` asks the authority to refuse a
-     module that would meet a body. Every default refuses nothing and accepts
-     nothing, so a creation without sockets is what it was.
+     module that would meet a body or another mounted module (its parent and
+     its own children apart: their mating is the author's). Every default
+     refuses nothing and accepts nothing, so a creation without sockets is what
+     it was.
    - **Placing is an attachment.** A placed module is an ordinary placement with
      its parent, its stock solid, and a `mount`: the parent's socket and cell,
      its own plug socket, and a turn. The seat sends `WorldMutation.Attach`
@@ -247,13 +249,19 @@ the commit that recorded this section.
      boxes and refuses the install when one meets an active body's collider
      volumes, where the socket or dig asks; it runs for a fresh edit and for an
      undo or redo that toggles one. The box bounds the shape, so clearance is
-     conservative near a rounded module.
+     conservative near a rounded module. The validator judges modules against
+     each other with the same boxes (`WorldSocketMount.Overlaps`, through the
+     placement spatial index): a module on a clear socket that sinks more than
+     a millimetre into another is refused, and touching modules stand. A
+     dig's bounds are met on the decimals the author wrote
+     (`Puck.Maths.DecimalSpelling`), so a brush that meets a bound exactly
+     stays inside it.
    - **Open.** A held module shows as its target's lattice, not as its own
      silhouette: the engine has no seat-local placement a view draws and the
-     authority never sees, which a true ghost needs. Two modules mounted on
-     different sockets can overlap, since only one module per socket cell is
-     checked. A cross-seat undo of the same creation is refused by the journal's
-     row-conflict rule.
+     authority never sees, which a true ghost needs. The tool's targeting skips
+     a held cell but not a cell whose module would meet another, so the
+     authority's refusal is the first a seat hears of that. A cross-seat undo
+     of the same creation is refused by the journal's row-conflict rule.
    - **Reused, not built.** The aim and surface probes of the editor, the seat
      contexts and binding pages of the standard, the grant kind masks, the
      generated names of `GeneratedName`, the creation canonicalizer and the one
