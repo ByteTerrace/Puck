@@ -23,6 +23,8 @@ public sealed class SdfDressedPickMap(ISdfPickMap inner, SdfMeshRows rows) : ISd
         inner.TryWriteMaterialName(identity: Translate(identity: identity), material: material, destination: destination, written: out written);
     /// <inheritdoc/>
     public string? Name(uint identity) => inner.Name(identity: Translate(identity: identity));
+    /// <inheritdoc/>
+    public string? NameOf(object target) => inner.NameOf(target: target);
 
     private int Source(int row) {
         if (rows.Occupancy(row: row) == 0) { return -1; }

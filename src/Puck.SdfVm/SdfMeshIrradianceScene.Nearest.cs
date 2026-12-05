@@ -64,6 +64,10 @@ public sealed partial class SdfMeshIrradianceScene {
         public bool Faces;
         public Vector3 Facing;
         public float Cosine;
+        // When positive, an answering triangle lies under the point: the offset from its closest point to the point
+        // leaves the triangle's plane by no more than this, in metres, sideways. A coplanar neighbour across a shared
+        // edge is near only sideways, so it does not answer.
+        public float Beside;
     }
 
     // Reuse both levels of the ray scene's hierarchy. Transform node boxes conservatively, then test triangles in world
@@ -109,6 +113,13 @@ public sealed partial class SdfMeshIrradianceScene {
             if (!float.IsFinite(squared) || squared > nearest.Squared) { continue; }
             // The world edges' cross carries the transform's determinant, so it faces as Instance.NormalOf does.
             if (nearest.Faces && (Vector3.Dot(Vector3.Normalize(wound), nearest.Facing) < nearest.Cosine)) { continue; }
+            if (nearest.Beside > 0f) {
+                var unit = Vector3.Normalize(wound);
+                var offset = (point - closest);
+                var sideways = (offset - (unit * Vector3.Dot(offset, unit)));
+
+                if (sideways.LengthSquared() > (nearest.Beside * nearest.Beside)) { continue; }
+            }
             if ((nearest.Accept is { } accept) && !accept(instanceIndex, geometry.Triangles[i], closest)) { continue; }
             nearest.Squared = squared;
             nearest.Point = closest;

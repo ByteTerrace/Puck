@@ -219,10 +219,9 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
                 var findings = pairs.Select(selector: pair => {
                     var first = Name(draw: pair.First);
                     var second = Name(draw: pair.Second);
-                    // Two pieces of one baked mesh share their seam's triangles: the same triangles at the same depth and
-                    // material, which draw twice but fight nowhere; the bake's chunking owns that, not the author.
-                    var source = SdfFrame.DrawInstance(identity: pair.First.Identity);
-                    var seam = ((source >= 0) && (source == SdfFrame.DrawInstance(identity: pair.Second.Identity)));
+                    // Two pieces of one placement's baked mesh holding the same surface are the bake's chunking to fix,
+                    // not the author's; two placements, copies of one creation included, are the author's.
+                    var seam = Equals(objA: pair.First.Identity, objB: pair.Second.Identity);
                     var (check, expected) = (seam
                         ? ("piece-seam-duplicates", "no two pieces of one baked mesh hold the same triangles")
                         : ("coincident-surfaces", "no two draws' surfaces lie on one another facing the same way"));
@@ -235,6 +234,7 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
                             ["area"] = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Area:0.###}m2"),
                             ["witnesses"] = pair.Witnesses.ToString(provider: CultureInfo.InvariantCulture),
                             ["drawn"] = $"({Drawn(draw: pair.First)})|({Drawn(draw: pair.Second)})",
+                            ["triangles"] = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Sampled}|{pair.Found}"),
                         });
                 }).ToArray();
                 var coverage = new WorldDiagnosticCoverage(scene.DrawCount, scene.DrawCount, new Dictionary<string, int>(), true);

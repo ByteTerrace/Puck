@@ -409,21 +409,21 @@ public sealed record SdfFrame(
     /// unchanged.</summary>
     internal ISdfPickMap? HostPickMap => m_composition.PickMap;
 
-    /// <summary>Returns the host's name for a mesh draw of this frame (<see cref="SdfMeshDraw.Identity"/>): the name of
-    /// the first instance its surface stands for, a copied surface's or a bake group's, as a pick of it reads.</summary>
+    /// <summary>Returns the host's name for a mesh draw of this frame (<see cref="SdfMeshDraw.Identity"/>), as a pick of
+    /// it reads: a copied surface's own placement, or the first instance a bake group stands for.</summary>
     /// <param name="identity">The draw's identity.</param>
     /// <returns>The name, or <see langword="null"/> for a draw that stands for no named instance (the world group) or a
     /// host that names none.</returns>
     public string? DrawName(object identity) {
+        // A copied surface's host identity names its own placement; the first instance names only the first copy.
+        if ((identity is SdfMeshCopySurface { Identity: { } target }) && (HostPickMap?.NameOf(target: target) is { } named)) { return named; }
         var first = DrawInstance(identity: identity);
 
         return (((first >= 0) && (HostPickMap is { } picks)) ? picks.Name(identity: SdfVisibility.IdentityOf(kind: SdfVisibilityKind.Sdf, source: (uint)(first + 1))) : null);
     }
-    /// <summary>Returns the first program instance a mesh draw's surface stands for (<see cref="SdfMeshDraw.Identity"/>):
-    /// a copied surface's or a bake group's. Every piece of one baked mesh stands for the same instance.</summary>
-    /// <param name="identity">The draw's identity.</param>
-    /// <returns>The instance, or -1 for a draw that stands for none (the world group).</returns>
-    public static int DrawInstance(object identity) => identity switch {
+    // The first program instance a mesh draw's surface stands for: a copied surface's or a bake group's; -1 for none (the
+    // world group).
+    private static int DrawInstance(object identity) => identity switch {
         SdfMeshCopySurface copy => copy.FirstInstance,
         SdfMeshBakeGroup group => group.FirstInstance,
         _ => -1,

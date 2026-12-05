@@ -13,12 +13,19 @@ namespace Puck.SdfVm;
 /// <param name="Witness">A world-space point on the first draw's surface that the second draw's surface lies on.</param>
 /// <param name="Normal">The first draw's unit world-space normal at <paramref name="Witness"/>.</param>
 /// <param name="Witnesses">The samples, over both draws, that found the other draw's surface.</param>
-public readonly record struct SdfMeshCoincidence(SdfMeshDraw First, SdfMeshDraw Second, double Area, Vector3 Witness, Vector3 Normal, int Witnesses);
+/// <param name="Sampled">The world-space corners of the first draw's triangle that holds <paramref name="Witness"/>.</param>
+/// <param name="Found">The world-space corners of the second draw's triangle found within the tolerance of <paramref name="Witness"/>.</param>
+public readonly record struct SdfMeshCoincidence(SdfMeshDraw First, SdfMeshDraw Second, double Area, Vector3 Witness, Vector3 Normal, int Witnesses,
+    (Vector3 A, Vector3 B, Vector3 C) Sampled, (Vector3 A, Vector3 B, Vector3 C) Found);
 
 public sealed partial class SdfMeshIrradianceScene {
+    // How far sideways, in metres, a surface may stand from a sample and still lie under it (NearestSurface.Beside): a
+    // float's rounding at the scale of a world. A coplanar neighbour across a shared edge, in another piece of the same
+    // mesh, stands sideways from every sample but those this close to the edge.
+    private const float Beside = 1e-4f;
     /// <summary>Finds every pair of draws whose surfaces coincide: a point of one draw's triangle with a triangle of
-    /// another draw within <paramref name="tolerance"/> of it, facing within <paramref name="cosine"/> of the same way,
-    /// where no third surface faces back onto the point (a sealed pair, such as two footings on the ground, shows neither
+    /// another draw lying under it, within <paramref name="tolerance"/> along its normal and not merely beside it across
+    /// an edge, facing within <paramref name="cosine"/> of the same way, where no third surface faces back onto the point (a sealed pair, such as two footings on the ground, shows neither
     /// face).
     /// Each triangle is sampled by the plastic-number sequence (<see cref="LowDiscrepancy.R2"/>) folded onto it, at one
     /// sample per <paramref name="spacing"/> squared of its area and at least one, so a large merged polygon is covered as
@@ -37,12 +44,12 @@ public sealed partial class SdfMeshIrradianceScene {
 
         var count = m_content.InstanceCount;
         // Per ordered pair (the sampled draw, the draw it found): the area found, the samples and the first witness.
-        var found = new Dictionary<(int From, int To), (double Area, int Samples, Vector3 Witness, Vector3 Normal)>();
+        var found = new Dictionary<(int From, int To), (double Area, int Samples, Vector3 Witness, Vector3 Normal, (Vector3, Vector3, Vector3) Sampled, (Vector3, Vector3, Vector3) Found)>();
         var gate = new Lock();
         var perArea = (1f / (spacing * spacing));
 
         _ = Parallel.For(fromInclusive: 0, toExclusive: count, parallelOptions: new ParallelOptions { CancellationToken = token }, body: from => {
-            var local = new Dictionary<(int From, int To), (double Area, int Samples, Vector3 Witness, Vector3 Normal)>();
+            var local = new Dictionary<(int From, int To), (double Area, int Samples, Vector3 Witness, Vector3 Normal, (Vector3, Vector3, Vector3) Sampled, (Vector3, Vector3, Vector3) Found)>();
             ref readonly var instance = ref m_content.Instances[from];
             var geometry = instance.Geometry;
             using var mesh = geometry.Mesh.Hold();
@@ -88,7 +95,7 @@ public sealed partial class SdfMeshIrradianceScene {
                     var point = ((a + (ab * u)) + (ac * v));
                     var nearest = new NearestSurface {
                         Squared = (tolerance * tolerance), Instance = -1, Triangle = -1, Skip = from,
-                        Faces = true, Facing = normal, Cosine = cosine,
+                        Faces = true, Facing = normal, Cosine = cosine, Beside = Beside,
                     };
 
                     NearestNode(new FloatNodes(nodes: m_content.Nodes), 0, -1, point, ref nearest);
@@ -98,7 +105,7 @@ public sealed partial class SdfMeshIrradianceScene {
                     // ground), so nothing sees them fight.
                     var sealing = new NearestSurface {
                         Squared = (tolerance * tolerance), Instance = -1, Triangle = -1, Skip = from,
-                        Faces = true, Facing = -normal, Cosine = cosine,
+                        Faces = true, Facing = -normal, Cosine = cosine, Beside = Beside,
                     };
 
                     NearestNode(new FloatNodes(nodes: m_content.Nodes), 0, -1, point, ref sealing);
@@ -107,14 +114,14 @@ public sealed partial class SdfMeshIrradianceScene {
                     var key = (from, nearest.Instance);
 
                     local[key] = (local.TryGetValue(key: key, value: out var held)
-                        ? ((held.Area + share), (held.Samples + 1), held.Witness, held.Normal)
-                        : (share, 1, point, normal));
+                        ? ((held.Area + share), (held.Samples + 1), held.Witness, held.Normal, held.Sampled, held.Found)
+                        : (share, 1, point, normal, (a, (a + ab), (a + ac)), CornersOf(instance: nearest.Instance, slot: nearest.Triangle)));
                 }
             }
             lock (gate) {
                 foreach (var (key, value) in local) {
                     found[key] = (found.TryGetValue(key: key, value: out var held)
-                        ? ((held.Area + value.Area), (held.Samples + value.Samples), held.Witness, held.Normal)
+                        ? ((held.Area + value.Area), (held.Samples + value.Samples), held.Witness, held.Normal, held.Sampled, held.Found)
                         : value);
                 }
             }
@@ -133,9 +140,21 @@ public sealed partial class SdfMeshIrradianceScene {
                 Area: Math.Max(val1: value.Area, val2: reverse.Area),
                 Witness: value.Witness,
                 Normal: value.Normal,
-                Witnesses: (value.Samples + reverse.Samples)));
+                Witnesses: (value.Samples + reverse.Samples),
+                Sampled: value.Sampled,
+                Found: value.Found));
         }
         pairs.Sort(comparison: static (x, y) => y.Area.CompareTo(value: x.Area));
         return pairs;
+    }
+    // The world-space corners of a draw's triangle, by its place in the draw's geometry (NearestSurface.Triangle).
+    private (Vector3, Vector3, Vector3) CornersOf(int instance, int slot) {
+        ref readonly var held = ref m_content.Instances[instance];
+        var geometry = held.Geometry;
+        using var mesh = geometry.Mesh.Hold();
+
+        if (!mesh.Readable) { return default; }
+        Geometry.Corner(e1: out var e1, e2: out var e2, indices: mesh.LevelIndices(geometry.Level).Span, positions: mesh.Positions.Span, triangle: geometry.Triangles[slot], v0: out var v0);
+        return (Vector3.Transform(v0, held.ObjectToWorld), Vector3.Transform((v0 + e1), held.ObjectToWorld), Vector3.Transform((v0 + e2), held.ObjectToWorld));
     }
 }
