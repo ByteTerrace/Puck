@@ -42,90 +42,39 @@ public static class WorldBuildVerbs {
     /// <summary>The verb that reports where the seat's next edit would land.</summary>
     public const string Aim = "build.aim";
 }
-/// <summary>Each seat's construction tool beyond the document: the module it holds, the turn it holds it at and the brush
-/// it digs with, and the targeting that turns the seat's aim into an attachment or a stroke. Presentation state: what it
-/// sends is a <c>WorldMutation.Attach</c> or <c>WorldMutation.Stroke</c> the authority derives the pose of and judges.</summary>
-/// <remarks>A module is a creation one of whose sockets has a kind (a plug). A seat that has chosen none holds the
-/// document's first module, so a tool picked up holds something. Targeting reads floats from the delivered document:
-/// it chooses which socket, cell and brush to name, and the authority derives everything else in fixed point.</remarks>
-public sealed class WorldBuildSeats {
-    private readonly Seat[] m_seats;
-
-    /// <summary>Initializes a new instance of the <see cref="WorldBuildSeats"/> class with every seat holding the
-    /// document's first module at turn zero, digging with its first brush.</summary>
-    public WorldBuildSeats() {
-        m_seats = new Seat[PlayerRoster.MaxSlots];
-        for (var slot = 0; (slot < m_seats.Length); slot++) { m_seats[slot] = new Seat(); }
-    }
-
-    private Seat At(int slot) {
-        ArgumentOutOfRangeException.ThrowIfNegative(value: slot);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(other: m_seats.Length, value: slot);
-
-        return m_seats[slot];
-    }
+/// <summary>The construction tool's targeting: which socket cell a held module would mount on and which quantum cell a
+/// stroke would land on, for a point a seat aims at. It reads floats from the delivered document and only chooses what
+/// to name; the authority derives the pose and the shape in fixed point and judges the edit.</summary>
+/// <remarks>A module is a creation one of whose sockets has a kind (a plug). What each seat holds is
+/// <see cref="WorldEditorSeats"/>'s.</remarks>
+public static class WorldBuildTargets {
+    // A document's modules, derived once per document instance: the preview asks every frame the tool is held.
+    private static readonly WorldDocumentDerivedTable<WorldPrototype[]> ModuleLists = new();
 
     /// <summary>Returns the creations a seat can hold, in document order: every creation with a socket that has a
     /// kind.</summary>
     /// <param name="definition">The document.</param>
     /// <returns>The modules.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     public static IReadOnlyList<WorldPrototype> Modules(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
         return ModuleLists.GetValue(definition: definition, derive: static definition =>
             [.. definition.Creations.Where(predicate: static creation => (creation?.Sockets ?? []).Any(predicate: static socket => (socket?.Kind is not null)))]);
     }
-    // A document's modules, derived once per document instance: the preview asks every frame the tool is held.
-    private static readonly WorldDocumentDerivedTable<WorldPrototype[]> ModuleLists = new();
-    /// <summary>Returns the module a seat holds in a document: the one it chose while the document still holds it as a
-    /// module, else the document's first module.</summary>
-    /// <param name="slot">The seat, zero-based.</param>
-    /// <param name="definition">The document.</param>
-    /// <returns>The module, or <see langword="null"/> when the document has none.</returns>
-    public WorldPrototype? ModuleOf(int slot, WorldDefinition definition) {
-        var modules = Modules(definition: definition);
-        var chosen = At(slot: slot).Module;
+    /// <summary>Returns a module's position among a document's modules by creation id.</summary>
+    /// <param name="modules">The document's modules (<see cref="Modules"/>).</param>
+    /// <param name="id">The creation id, or <see langword="null"/>.</param>
+    /// <returns>The index, or -1 when no module has that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="modules"/> is <see langword="null"/>.</exception>
+    public static int IndexOf(IReadOnlyList<WorldPrototype> modules, string? id) {
+        ArgumentNullException.ThrowIfNull(argument: modules);
 
-        return (modules.FirstOrDefault(predicate: module => string.Equals(a: module.Id.Value, b: chosen, comparisonType: StringComparison.Ordinal)) ?? modules.FirstOrDefault());
+        for (var index = 0; (index < modules.Count); index++) {
+            if (string.Equals(a: modules[index].Id.Value, b: id, comparisonType: StringComparison.Ordinal)) { return index; }
+        }
+        return -1;
     }
-    /// <summary>Moves the module a seat holds through the document's modules by <paramref name="steps"/>, round the
-    /// list.</summary>
-    /// <param name="slot">The seat, zero-based.</param>
-    /// <param name="definition">The document.</param>
-    /// <param name="steps">How many modules to step, negative for back.</param>
-    /// <returns>The module now held, or <see langword="null"/> when the document has none.</returns>
-    public WorldPrototype? Cycle(int slot, WorldDefinition definition, int steps) {
-        var modules = Modules(definition: definition);
-
-        if (modules.Count == 0) { return null; }
-
-        var at = ((ModuleOf(definition: definition, slot: slot) is { } held) ? Math.Max(val1: 0, val2: IndexOf(modules: modules, id: held.Id.Value)) : 0);
-        var next = modules[(int)(((((long)at + steps) % modules.Count) + modules.Count) % modules.Count)];
-
-        At(slot: slot).Module = next.Id.Value;
-        return next;
-    }
-    /// <summary>Makes a seat hold a module by its creation id.</summary>
-    /// <param name="slot">The seat, zero-based.</param>
-    /// <param name="module">The creation id.</param>
-    public void Hold(int slot, string module) => At(slot: slot).Module = module;
-    /// <summary>Returns the turn a seat holds its module at, from zero; a socket reads it round its own turns.</summary>
-    /// <param name="slot">The seat, zero-based.</param>
-    /// <returns>The turn.</returns>
-    public int TurnOf(int slot) => At(slot: slot).Turn;
-    /// <summary>Turns the module a seat holds by whole steps.</summary>
-    /// <param name="slot">The seat, zero-based.</param>
-    /// <param name="steps">The steps, negative for back.</param>
-    public void Turn(int slot, int steps) => At(slot: slot).Turn += steps;
-    /// <summary>Returns the brush name a seat chose, or <see langword="null"/> for a creation's first brush.</summary>
-    /// <param name="slot">The seat, zero-based.</param>
-    /// <returns>The brush name.</returns>
-    public string? BrushOf(int slot) => At(slot: slot).Brush;
-    /// <summary>Sets the brush a seat digs with, by name; <see langword="null"/> for a creation's first.</summary>
-    /// <param name="slot">The seat, zero-based.</param>
-    /// <param name="brush">The brush name.</param>
-    public void SetBrush(int slot, string? brush) => At(slot: slot).Brush = brush;
-
     /// <summary>Returns where a module would mount for a seat aiming at a surface point: the free mounting point nearest
     /// the point among every socket of a placement that accepts one of the module's plugs, within one lattice step (one
     /// unit for a socket with no lattice) times its parent's scale.</summary>
@@ -135,6 +84,8 @@ public sealed class WorldBuildSeats {
     /// <param name="point">The aimed surface point, in world space.</param>
     /// <param name="target">The mounting point.</param>
     /// <returns><see langword="true"/> when a socket takes the module there.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> or <paramref name="module"/> is
+    /// <see langword="null"/>.</exception>
     public static bool TryTarget(WorldDefinition definition, WorldPrototype module, int turn, Vector3 point, out WorldBuildTarget target) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: module);
@@ -174,7 +125,7 @@ public sealed class WorldBuildSeats {
 
                 nearest = distance;
                 found = true;
-                target = new WorldBuildTarget(Cell: cell, Frame: rotation, Parent: row, Pitch: (pitch * frame.Scale), Plug: plug, Point: at, Socket: socket, Turn: (((turn % socket.TurnCount) + socket.TurnCount) % socket.TurnCount));
+                target = new WorldBuildTarget(Cell: cell, Frame: rotation, Parent: row, Pitch: (pitch * frame.Scale), Plug: plug, Point: at, Socket: socket, Turn: turn.FloorModulo(modulus: socket.TurnCount));
             }
         }
         return found;
@@ -189,6 +140,7 @@ public sealed class WorldBuildSeats {
     /// <param name="direction">The aim's direction, in world space, or zero to centre the brush on the point.</param>
     /// <param name="target">The stroke's landing.</param>
     /// <returns><see langword="true"/> when a diggable creation is aimed at.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     public static bool TryStroke(WorldDefinition definition, string? brush, Vector3 point, Vector3 direction, out WorldStrokeTarget target) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
@@ -240,6 +192,7 @@ public sealed class WorldBuildSeats {
     /// <param name="dig">The dig.</param>
     /// <param name="brush">The brush name, or <see langword="null"/>.</param>
     /// <returns>The index.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="dig"/> is <see langword="null"/>.</exception>
     public static int BrushIndex(WorldPrototypeDig dig, string? brush) {
         ArgumentNullException.ThrowIfNull(argument: dig);
 
@@ -254,16 +207,5 @@ public sealed class WorldBuildSeats {
             if ((plug is not null) && socket.Takes(plug: plug)) { return plug; }
         }
         return null;
-    }
-    private static int IndexOf(IReadOnlyList<WorldPrototype> modules, string id) {
-        for (var index = 0; (index < modules.Count); index++) {
-            if (string.Equals(a: modules[index].Id.Value, b: id, comparisonType: StringComparison.Ordinal)) { return index; }
-        }
-        return -1;
-    }
-    private sealed class Seat {
-        public string? Brush;
-        public string? Module;
-        public int Turn;
     }
 }

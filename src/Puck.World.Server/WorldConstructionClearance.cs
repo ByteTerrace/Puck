@@ -70,10 +70,13 @@ internal static class WorldConstructionClearance {
         foreach (var shape in shapes) {
             if ((shape.Detail == true) || !AddsMaterial(blend: shape.Blend)) { continue; }
 
-            var scale = FixedVector3.FromVector3(value: shape.Scale.Value);
+            // A box, sphere or ellipsoid lies within its scale's box; any other primitive is bounded by a cube twice its
+            // largest scale.
+            var extent = FixedVector3.Abs(value: FixedVector3.FromVector3(value: shape.Scale.Value));
+            var reach = (FixedVector3.MaxComponent(value: extent) * FixedQ4816.FromInteger(value: 2));
             var half = ((shape.Type is SdfSolidPrimitive.Box or SdfSolidPrimitive.Sphere or SdfSolidPrimitive.Ellipsoid)
-                ? new FixedVector3(X: FixedQ4816.Abs(value: scale.X), Y: FixedQ4816.Abs(value: scale.Y), Z: FixedQ4816.Abs(value: scale.Z))
-                : Cube(half: (FixedQ4816.Max(x: FixedQ4816.Max(x: FixedQ4816.Abs(value: scale.X), y: FixedQ4816.Abs(value: scale.Y)), y: FixedQ4816.Abs(value: scale.Z)) * FixedQ4816.FromInteger(value: 2))));
+                ? extent
+                : new FixedVector3(X: reach, Y: reach, Z: reach));
 
             Add(frame: frame, half: half, local: FixedVector3.FromVector3(value: shape.Position.Value), material: ref material, rotation: FixedQuaternion.FromQuaternion(value: shape.Rotation.Value));
         }
@@ -98,7 +101,6 @@ internal static class WorldConstructionClearance {
     }
     private static void Add(CompiledPlacementFrame frame, FixedVector3 local, FixedQuaternion rotation, FixedVector3 half, ref List<FixedOrientedBox>? material) =>
         (material ??= []).Add(item: FixedOrientedBox.FromRotation(center: frame.ToWorld(point: local), halfExtents: (half * frame.FixedScale), rotation: (frame.FixedRotation * rotation)));
-    private static FixedVector3 Cube(FixedQ4816 half) => new(X: half, Y: half, Z: half);
     // A shape adds material when it joins the field before it (no blend, or a union of any profile); a cut, an
     // intersection or a seam takes material away or keeps it within what is already there.
     private static bool AddsMaterial(SdfBlendOp? blend) => ((blend is not { } op) || op.ToString().EndsWith(value: "Union", comparisonType: StringComparison.Ordinal));

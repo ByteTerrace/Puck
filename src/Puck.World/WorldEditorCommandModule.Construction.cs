@@ -10,7 +10,7 @@ namespace Puck.World;
 // aims, or cuts into and fills a diggable creation there. Each verb that edits sends what the seat chose (a socket, a
 // cell, a plug and a turn; or a cell and a brush) and never a pose: the authority derives the pose, judges the edit and
 // journals it as every mutation, so world.undo and world.redo take it back and forward. The choosing verbs and build.aim
-// move and read seat-local state only (WorldBuildSeats).
+// move and read seat-local state only (WorldEditorSeats).
 public sealed partial class WorldEditorCommandModule {
     private static readonly CommandForms BuildModuleForms = CommandForms.Of(verb: WorldBuildVerbs.Module, "", "next|prev", "<creation>");
     private static readonly CommandForms BuildTurnForms = CommandForms.Of(verb: WorldBuildVerbs.Turn, "<steps>");
@@ -81,16 +81,48 @@ public sealed partial class WorldEditorCommandModule {
         definition = world.Delivered().Definition;
         return true;
     }
-    private CommandResult EchoModule(int slot, WorldDefinition definition) {
-        var module = seats.Build.ModuleOf(definition: definition, slot: slot);
+    // What a `next|prev|<name>` argument chooses among names, from the one held: the name a step round the list lands
+    // on, or the name given when the list holds it; no argument keeps what is held. Refuses a name the list lacks.
+    private static bool TryChoose(in WireArgs args, IReadOnlyList<string> names, string? held, string verb, string kind, out string? chosen, out CommandResult refusal) {
+        chosen = held;
+        refusal = CommandResult.None;
 
-        return new CommandResult(Output: CommandEcho.Open(verb: WorldBuildVerbs.Module)
-            .Field(key: "seat", value: PlayerRoster.DisplayNumber(slot: slot))
-            .Field(key: "module", value: (module?.Id.Value ?? "none"))
-            .Field(key: "turn", value: seats.Build.TurnOf(slot: slot))
-            .Field(key: "modules", value: string.Join(separator: ",", values: WorldBuildSeats.Modules(definition: definition).Select(selector: static creation => creation.Id.Value)))
-            .Close());
+        if (args.Count == 0) {
+            return true;
+        }
+        if (names.Count == 0) {
+            refusal = CommandResult.Error(output: $"[{verb}: this world authors no {kind} to choose]");
+
+            return false;
+        }
+        if (args.Is(index: 0, value: "next") || args.Is(index: 0, value: "prev")) {
+            var at = 0;
+
+            while ((at < names.Count) && !string.Equals(a: names[at], b: held, comparisonType: StringComparison.Ordinal)) { at++; }
+
+            chosen = names[((at % names.Count) + (args.Is(index: 0, value: "next") ? 1 : -1)).FloorModulo(modulus: names.Count)];
+
+            return true;
+        }
+
+        var named = args[0].ToString();
+
+        if (!names.Contains(value: named, comparer: StringComparer.Ordinal)) {
+            refusal = CommandResult.Error(output: $"[{verb}: this world authors no {kind} '{named}']");
+
+            return false;
+        }
+
+        chosen = named;
+        return true;
     }
+    private CommandResult EchoModule(int slot, WorldDefinition definition) => new(Output: CommandEcho.Open(verb: WorldBuildVerbs.Module)
+        .Field(key: "seat", value: PlayerRoster.DisplayNumber(slot: slot))
+        .Field(key: "module", value: (seats.HeldModuleOf(definition: definition, slot: slot)?.Id.Value ?? "none"))
+        .Field(key: "turn", value: seats.HeldTurnOf(slot: slot))
+        .Field(key: "modules", value: string.Join(separator: ",", values: ModuleNames(definition: definition)))
+        .Close());
+    private static string[] ModuleNames(WorldDefinition definition) => [.. WorldBuildTargets.Modules(definition: definition).Select(selector: static creation => creation.Id.Value)];
     private CommandResult BuildModuleHandler(CommandContext context, WireArgs args) {
         if (args.Count > 1) {
             return BuildModuleForms.Refuse(args: in args);
@@ -101,15 +133,11 @@ public sealed partial class WorldEditorCommandModule {
 
         var slot = context.Slot;
 
-        if ((args.Count == 1) && (args.Is(index: 0, value: "next") || args.Is(index: 0, value: "prev"))) {
-            _ = seats.Build.Cycle(definition: definition, slot: slot, steps: (args.Is(index: 0, value: "next") ? 1 : -1));
-        } else if (args.Count == 1) {
-            var named = args[0].ToString();
-
-            if (!WorldBuildSeats.Modules(definition: definition).Any(predicate: module => string.Equals(a: module.Id.Value, b: named, comparisonType: StringComparison.Ordinal))) {
-                return CommandResult.Error(output: $"[{WorldBuildVerbs.Module}: '{named}' is not a creation with a plug socket in this world]");
-            }
-            seats.Build.Hold(module: named, slot: slot);
+        if (!TryChoose(args: in args, chosen: out var chosen, held: seats.HeldModuleOf(definition: definition, slot: slot)?.Id.Value, kind: "module", names: ModuleNames(definition: definition), refusal: out refusal, verb: WorldBuildVerbs.Module)) {
+            return refusal;
+        }
+        if (chosen is not null) {
+            seats.HoldModule(module: chosen, slot: slot);
         }
         return EchoModule(definition: definition, slot: slot);
     }
@@ -120,7 +148,7 @@ public sealed partial class WorldEditorCommandModule {
         if (!TryBuildWorld(context: context, definition: out var definition, refusal: out var refusal, verb: WorldBuildVerbs.Turn, world: out _)) {
             return refusal;
         }
-        seats.Build.Turn(slot: context.Slot, steps: steps);
+        seats.TurnHeld(slot: context.Slot, steps: steps);
         return EchoModule(definition: definition, slot: context.Slot);
     }
     private CommandResult BuildBrushHandler(CommandContext context, WireArgs args) {
@@ -135,24 +163,15 @@ public sealed partial class WorldEditorCommandModule {
         // Every brush a diggable creation of the world names, in document order, once.
         var names = definition.Creations.SelectMany(selector: static creation => (creation?.Dig?.Brushes ?? [])).Select(selector: static brush => brush.Name).Distinct(comparer: StringComparer.Ordinal).ToArray();
 
-        if (names.Length == 0) {
-            return CommandResult.Error(output: $"[{WorldBuildVerbs.Brush}: no creation in this world authors a dig]");
+        if (!TryChoose(args: in args, chosen: out var chosen, held: (seats.BrushOf(slot: slot) ?? names.FirstOrDefault()), kind: "brush", names: names, refusal: out refusal, verb: WorldBuildVerbs.Brush)) {
+            return refusal;
         }
-        if ((args.Count == 1) && (args.Is(index: 0, value: "next") || args.Is(index: 0, value: "prev"))) {
-            var at = Math.Max(val1: 0, val2: Array.IndexOf(array: names, value: seats.Build.BrushOf(slot: slot)));
-
-            seats.Build.SetBrush(brush: names[(((at + (args.Is(index: 0, value: "next") ? 1 : -1)) % names.Length) + names.Length) % names.Length], slot: slot);
-        } else if (args.Count == 1) {
-            var named = args[0].ToString();
-
-            if (!names.Contains(value: named, comparer: StringComparer.Ordinal)) {
-                return CommandResult.Error(output: $"[{WorldBuildVerbs.Brush}: no dig in this world names a brush '{named}']");
-            }
-            seats.Build.SetBrush(brush: named, slot: slot);
+        if (args.Count != 0) {
+            seats.SetBrush(brush: chosen, slot: slot);
         }
         return new CommandResult(Output: CommandEcho.Open(verb: WorldBuildVerbs.Brush)
             .Field(key: "seat", value: PlayerRoster.DisplayNumber(slot: slot))
-            .Field(key: "brush", value: (seats.Build.BrushOf(slot: slot) ?? names[0]))
+            .Field(key: "brush", value: (chosen ?? "none"))
             .Field(key: "brushes", value: string.Join(separator: ",", values: names))
             .Close());
     }
@@ -176,8 +195,8 @@ public sealed partial class WorldEditorCommandModule {
             .Field(key: "surface", value: VectorText.Compact(decimals: 3, value: point).ToString());
 
         if (
-            (seats.Build.ModuleOf(definition: definition, slot: slot) is { } module) &&
-            WorldBuildSeats.TryTarget(definition: definition, module: module, point: point, target: out var target, turn: seats.Build.TurnOf(slot: slot))
+            (seats.HeldModuleOf(definition: definition, slot: slot) is { } module) &&
+            WorldBuildTargets.TryTarget(definition: definition, module: module, point: point, target: out var target, turn: seats.HeldTurnOf(slot: slot))
         ) {
             echo = echo.Field(key: "module", value: module.Id.Value)
                 .Field(key: "parent", value: target.Parent.Id)
@@ -189,7 +208,7 @@ public sealed partial class WorldEditorCommandModule {
         } else {
             echo = echo.Field(key: "module", value: "none in reach");
         }
-        if (WorldBuildSeats.TryStroke(brush: seats.Build.BrushOf(slot: slot), definition: definition, direction: direction, point: point, target: out var stroke)) {
+        if (WorldBuildTargets.TryStroke(brush: seats.BrushOf(slot: slot), definition: definition, direction: direction, point: point, target: out var stroke)) {
             echo = echo.Field(key: "dig", value: stroke.Creation.Id.Value)
                 .Field(key: "brush", value: stroke.Creation.Dig!.Brushes[stroke.Brush].Name)
                 .Field(key: "stroke", value: stroke.Cell.ToString())
@@ -209,13 +228,13 @@ public sealed partial class WorldEditorCommandModule {
 
         var slot = context.Slot;
 
-        if (seats.Build.ModuleOf(definition: definition, slot: slot) is not { } module) {
+        if (seats.HeldModuleOf(definition: definition, slot: slot) is not { } module) {
             return CommandResult.Error(output: $"[{WorldBuildVerbs.Place}: no creation in '{world.Name}' has a plug socket to hold]");
         }
         if (!TryAim(args: in args, definition: definition, direction: out _, point: out var point, refusal: out refusal, slot: slot, verb: WorldBuildVerbs.Place)) {
             return refusal;
         }
-        if (!WorldBuildSeats.TryTarget(definition: definition, module: module, point: point, target: out var target, turn: seats.Build.TurnOf(slot: slot))) {
+        if (!WorldBuildTargets.TryTarget(definition: definition, module: module, point: point, target: out var target, turn: seats.HeldTurnOf(slot: slot))) {
             return CommandResult.Error(output: $"[{WorldBuildVerbs.Place}: no free socket within reach of where seat {PlayerRoster.DisplayNumber(slot: slot)} aims takes '{module.Id.Value}']");
         }
 
@@ -263,7 +282,7 @@ public sealed partial class WorldEditorCommandModule {
         if (!TryAim(args: in args, definition: definition, direction: out var direction, point: out var point, refusal: out refusal, slot: slot, verb: verb)) {
             return refusal;
         }
-        if (!WorldBuildSeats.TryStroke(brush: ((head == 1) ? args[0].ToString() : seats.Build.BrushOf(slot: slot)), definition: definition, direction: direction, point: point, target: out var target)) {
+        if (!WorldBuildTargets.TryStroke(brush: ((head == 1) ? args[0].ToString() : seats.BrushOf(slot: slot)), definition: definition, direction: direction, point: point, target: out var target)) {
             return CommandResult.Error(output: $"[{verb}: seat {PlayerRoster.DisplayNumber(slot: slot)} aims at no diggable creation]");
         }
 

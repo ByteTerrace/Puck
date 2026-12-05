@@ -88,17 +88,16 @@ public sealed partial class WorldFramePresenter {
             return GridOverlayState.Hidden;
         }
 
-        var build = Editor.Build;
         // The mark wears the world's editor grid line where it authors one.
         var mark = (GridOverlayState.Hidden with {
             Flags = GridOverlayFlags.Object,
             LineWidth = (definition.EditorRaw?.Grid.LineWidth ?? GridOverlayState.DefaultLineWidth),
         });
 
-        if (places && (build.ModuleOf(definition: definition, slot: slot) is { } module) &&
-            WorldBuildSeats.TryTarget(definition: definition, module: module, point: hit.Point, target: out var target, turn: build.TurnOf(slot: slot))) {
+        if (places && (Editor.HeldModuleOf(definition: definition, slot: slot) is { } module) &&
+            WorldBuildTargets.TryTarget(definition: definition, module: module, point: hit.Point, target: out var target, turn: Editor.HeldTurnOf(slot: slot))) {
             mark = (mark with { ObjectFrame = target.Frame, ObjectOrigin = target.Point, ObjectPatchRadius = VectorFunctions.MaxComponent(value: target.Pitch), ObjectPitch = target.Pitch });
-        } else if (digs && WorldBuildSeats.TryStroke(brush: build.BrushOf(slot: slot), definition: definition, direction: aim.Direction, point: hit.Point, target: out var stroke)) {
+        } else if (digs && WorldBuildTargets.TryStroke(brush: Editor.BrushOf(slot: slot), definition: definition, direction: aim.Direction, point: hit.Point, target: out var stroke)) {
             var dig = stroke.Creation.Dig!;
             var scale = WorldDefinitionRows.ResolvedFrame(definition: definition, placement: stroke.Placement).Scale;
 
