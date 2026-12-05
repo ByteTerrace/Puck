@@ -261,6 +261,29 @@ public sealed partial class SdfMeshPathBake {
         var affineSettled = 0L;
         var pricedOut = false;
         var lattice = (final?.Lattice ?? request);
+        var firstBox = !group.BoxReported && !group.Dynamic && !group.IsWorld && SdfMeshBakeReport.ReadsSurfaces;
+        var sign = SdfBakeBoxSign.Unknown;
+        var bracketed = false;
+        if (firstBox && (evaluator is not null)) {
+            var low = group.PlannedLow;
+            var high = group.PlannedHigh;
+            var pad = BoundsPad(lattice, lattice.Cell.Length());
+
+            sign = BoxSign(evaluator, low - pad, high + pad);
+            if (sign == SdfBakeBoxSign.MixedOrUndecided && group.Surface is { } surface) {
+                var axis = surface.ChartAxis(0.5f * (low + high));
+                var lowerFace = high;
+                var upperFace = low;
+                lowerFace[axis] = low[axis];
+                upperFace[axis] = high[axis];
+                var lower = BoxSign(evaluator, low - pad, lowerFace + pad);
+                var upper = BoxSign(evaluator, upperFace - pad, high + pad);
+                // Opposite signs bracket at least one crossing on every column along this chart axis.
+                // Multiple crossings remain possible until interval derivatives can bound the interior.
+                bracketed = ((lower == SdfBakeBoxSign.Solid) && (upper == SdfBakeBoxSign.Empty)) ||
+                    ((lower == SdfBakeBoxSign.Empty) && (upper == SdfBakeBoxSign.Solid));
+            }
+        }
         // What one sample of the lattice costs the GPU in the work units a take prices it in (TakeLimit.PerSample); zero
         // for a bake that samples on the CPU, whose bounds are never priced.
         var sampleWork = (SamplesOnGpu ? (((long)SampleSetupWork + group.FieldInstructions) * lattice.GpuTapsPerSample) : 0L);
@@ -278,6 +301,10 @@ public sealed partial class SdfMeshPathBake {
         using (EnterGate(site: BakeGate.Slab)) {
             group.Contouring = false;
             if (!GroupList.Holds(group: group) || !ReferenceEquals(objA: group.Final, objB: final)) { return; }
+            if (firstBox && (Volatile.Read(location: ref m_field) == field)) {
+                group.BoxReported = true;
+                m_accounts.SurfaceBox(sign, bracketed);
+            }
             m_accounts.BoundWalks += walks;
             m_accounts.BoundInstructions += instructions;
             m_accounts.BoundAffineWalks += affineWalks;
@@ -314,6 +341,16 @@ public sealed partial class SdfMeshPathBake {
         emptied?.Dispose();
     }
 
+    private static SdfBakeBoxSign BoxSign(SdfFieldEvaluator evaluator, Vector3 low, Vector3 high) {
+        if (!evaluator.TryDistanceBounds(lower: SdfMeshAudit.Fixed(point: low), upper: SdfMeshAudit.Fixed(point: high), distance: out var bounds) || bounds.IsUnbounded) { return SdfBakeBoxSign.Unknown; }
+        if (bounds.Lower > FixedQ4816.Zero) { return SdfBakeBoxSign.Empty; }
+        return bounds.Upper < FixedQ4816.Zero ? SdfBakeBoxSign.Solid : SdfBakeBoxSign.MixedOrUndecided;
+    }
+
+    // Past the float arithmetic of the kernel's positions and the fixed-point conversion of the interval endpoints.
+    private static Vector3 BoundsPad(in SdfMeshBakeRequest lattice, float cellReach) => new(
+        value: ((1.0e-5f * (lattice.Origin.Length() + (cellReach * Math.Max(lattice.Dims.X, Math.Max(lattice.Dims.Y, lattice.Dims.Z))))) + (2f / 65536f)));
+
     // The lattice's blocks, each sampled or skipped with its fill. A box asks the interval reading first, and the affine
     // reading (SdfBoundsReading.Affine) only where the interval leaves it unsettled and is wider than the box's diagonal:
     // a field no steeper than a distance varies by at most that diagonal over the box, so a wider interval is the
@@ -342,7 +379,7 @@ public sealed partial class SdfMeshPathBake {
         var (origin, cell) = (lattice.Origin, lattice.Cell);
         var band = (BoundBandDiagonals * cell.Length());
         // Past every float position the kernel computes for a sample in the box (origin + index · cell, two roundings).
-        var pad = new Vector3(value: ((1.0e-5f * (origin.Length() + (cell.Length() * Math.Max(val1: lattice.Dims.X, val2: Math.Max(val1: lattice.Dims.Y, val2: lattice.Dims.Z))))) + (2f / 65536f)));
+        var pad = BoundsPad(lattice, cell.Length());
         var size = new Vector3(x: blocks.Size.X, y: blocks.Size.Y, z: blocks.Size.Z);
         var count = 0L;
         var affineCount = 0L;

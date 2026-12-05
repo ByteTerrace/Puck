@@ -3084,7 +3084,8 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
         var points = ChooseSurfaceRows(final: final);
 
-        Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Crossings);
+        var ticks = Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Crossings);
+        m_accounts.SurfaceWork(column: 0, total: ticks, counts: (group.Surface?.Crossings(points.Span, final.Lattice.Cell.Length()) ?? default));
         _ = Interlocked.Add(location1: ref m_accounts.NearMissed, value: sampled.NearCells.Missed);
         final.Points = points;
 
@@ -3159,7 +3160,8 @@ public sealed partial class SdfMeshPathBake {
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
         }
-        Account(detail: new(Count: contour?.QuadCount, Factor: lattice.Refinement, Measured: lattice.MeasuredCells), group: group, since: started, stage: BakeStage.Contour);
+        var ticks = Account(detail: new(Count: contour?.QuadCount, Factor: lattice.Refinement, Measured: lattice.MeasuredCells), group: group, since: started, stage: BakeStage.Contour);
+        m_accounts.SurfaceWork(column: 1, total: ticks, counts: ((contour is null) ? default : (group.Surface?.Quads(contour, lattice.ContourCell.Length()) ?? default)));
 
         var empty = ((contour is null) || (contour.QuadCount == 0));
         ReadOnlyMemory<int> creases = default;
@@ -3627,6 +3629,7 @@ public sealed partial class SdfMeshPathBake {
                 return;
             }
             Account(since: started, stage: BakeStage.Store);
+            m_accounts.SurfaceWork(column: 2, total: mesh.TriangleCount, counts: (group.Surface?.Triangles(mesh, group.DiagnosticCell.Length()) ?? default));
         } else if ((group.Outcome is not null) && StageCodeCurrent(group)) {
             Library.StoreEmpty(geometry: group.Sealed, identity: group.Identity, persist: true);
         }
@@ -4278,6 +4281,7 @@ public sealed partial class SdfMeshPathBake {
             Settle();
         }
         public bool DeferredReported { get; set; }
+        public bool BoxReported { get; set; }
         // When the account first deferred the group's admission (a Stopwatch timestamp), zero once admitted; under the gate.
         public long DeferredAt { get; set; }
         // The least peak the group's admission reserves, raised each time the account refused one of its stages

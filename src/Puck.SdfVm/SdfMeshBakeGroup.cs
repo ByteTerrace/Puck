@@ -85,6 +85,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
 
     // Derived from the same instructions the group's geometry keys. Replanning a tier keeps the separation geometry.
     internal List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> Boxes { get; } = [];
+    internal SdfMeshBakeSurface? Surface { get; private set; }
 
     /// <summary>Gets the finest feature, in world units, any of the group's instances declares
     /// (<see cref="SdfInstanceRange.Detail"/>); zero for none.</summary>
@@ -361,6 +362,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         replanned.Glyphs = group.Glyphs;
         replanned.Members.AddRange(collection: group.Members);
         replanned.Boxes.AddRange(collection: group.Boxes);
+        replanned.Surface = group.Surface;
 
         foreach (var index in group.m_instances) {
             replanned.m_instances.Add(item: index);
@@ -455,7 +457,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     }
                     group.Members.Add(item: (instance.Center, radius, instance.Detail, low, high));
                 }
-                AddFlatBoxes(boxes: group.Boxes, instance: instance, program: program);
+                group.ReadBoxes(instance: instance, program: program);
                 if (instance.Glyphs is { } glyphs) { group.Glyphs = ((group.Glyphs is { } held) ? held.Join(other: glyphs) : glyphs); }
             }
             if (instance.Detail > 0f) {
@@ -496,9 +498,11 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     // boxes into the scope around it, so its boxes go with it.
     // The invariant is that a kept box's faces are the shape's faces in world axes; this one pass over the stream is the
     // only door a box enters the group by.
-    private static void AddFlatBoxes(List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> boxes, SdfInstanceRange instance, SdfProgram program) {
+    private void ReadBoxes(SdfInstanceRange instance, SdfProgram program) {
+        var boxes = Boxes;
         var instructions = program.Instructions;
         var scopes = default(List<int>);
+        SdfMeshBakeSurface? surface = null;
         var floor = boxes.Count;
         var center = Vector3.Zero;
         var rotation = Quaternion.Identity;
@@ -552,6 +556,17 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                 case SdfOp.ShapeBlend: {
                         edited = false;
                         shaped = true;
+                        if (rigid && SdfMeshBakeReport.ReadsSurfaces) {
+                            var blend = (SdfBlendOp)instruction.Blend;
+
+                            if ((instruction.Shape == (uint)SdfShapeType.Box) && (blend == SdfBlendOp.Intersection) && (instruction.Data0.W == 0f)) {
+                                (surface ??= new()).Cuts.Add(item: (center, scale * new Vector3(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z), Quaternion.Conjugate(rotation)));
+                            } else if (instruction.Shape == (uint)SdfShapeType.Sphere) {
+                                if ((blend == SdfBlendOp.Union) || (blend == SdfBlendOp.Subtraction)) {
+                                    (surface ??= new()).AddSphere(center: center, radius: (scale * instruction.Data0.X), subtracts: (blend == SdfBlendOp.Subtraction));
+                                }
+                            }
+                        }
                         if (!rigid || instruction.Detail || (instruction.Shape != (uint)SdfShapeType.Box) || (instruction.Blend != (uint)SdfBlendOp.Union)) { break; }
 
                         var half = (scale * new Vector3(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z));
@@ -570,6 +585,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             }
         }
         Settle();
+        Surface = ((m_instances.Count == 0) && (surface is { HasClasses: true })) ? surface : null;
 
         // A chain whose non-pose ops drew no shape edited the field its scope holds.
         void Settle() {
