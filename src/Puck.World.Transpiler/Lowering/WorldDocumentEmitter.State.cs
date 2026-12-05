@@ -570,7 +570,7 @@ public static partial class WorldDocumentEmitter {
                 }
 
                 break;
-            case var refused when !DocumentLowering.IsRefusedRead(value: refused):
+            default:
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
                     message: DiagnosticText.Compose(
@@ -718,7 +718,7 @@ public static partial class WorldDocumentEmitter {
         if (pile.Initializer is not null) {
             var initVal = DocumentLowering.LowerValue(expr: pile.Initializer, scope: scope);
 
-            if ((initVal is not JsonArray) && !DocumentLowering.IsRefusedRead(value: initVal)) {
+            if (initVal is not JsonArray) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
                     message: DiagnosticText.Compose(

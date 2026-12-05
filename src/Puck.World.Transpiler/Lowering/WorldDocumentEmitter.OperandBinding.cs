@@ -196,12 +196,12 @@ public static partial class WorldDocumentEmitter {
         // Folds what compile-time constants decide whatever kind the destination reads, so a spelling's document and
         // price never depend on whether the author wrote a constant or an expression of constants: a let of arithmetic
         // becomes the program its expression is (Deferred), any other name bound to a number becomes that number, a
-        // sign on a literal becomes the negated literal, and an operator over whole literals becomes the value the rule
-        // compiler's own folder leaves in every numeric kind
-        // (RuleCompiler.FoldKindFree). What a kind decides (a fractional operand, an Int quotient) and what faults,
-        // including either arm of a choice, stay as written for the rule compiler, which folds them at the
-        // destination's kind and keeps a refusal in the program. Calls, indexes and accesses keep their spelling, since
-        // a name inside one may be a row or a key rather than a value.
+        // sign on a literal becomes the negated literal, and arithmetic that reads nothing becomes the constant the rule
+        // compiler's own folder gives it wherever it is read (FoldContextFree): `4.5 * 1 + 0.05` is `4.55`. What a kind
+        // decides (an Int quotient of whole literals, a comparison's operands) and what faults, including either arm of
+        // a choice, stay as written for the rule compiler, which folds them at the destination's kind and keeps a
+        // refusal in the program. Calls, indexes and accesses keep their spelling, since a name inside one may be a row
+        // or a key rather than a value; a rule-language call of arithmetic that reads nothing folds as an operator does.
         internal Syntax.SyntaxNode Fold(Syntax.SyntaxNode node, OperandExpressionNode operand) {
             switch (node) {
                 case Syntax.SourceGroup group: {
@@ -243,7 +243,7 @@ public static partial class WorldDocumentEmitter {
                         }
                         var folded = (ReferenceEquals(objA: value, objB: unary.Operand) ? unary : unary with { Operand = value });
 
-                        return (((value is Syntax.Literal) && (FoldKindFree(node: folded) is { } whole)) ? whole : folded);
+                        return ((DocumentLowering.IsClosedArithmetic(node: value) && (FoldContextFree(node: folded) is { } constant)) ? constant : folded);
                     }
                 case Syntax.Binary binary: {
                         var left = Fold(node: binary.Left, operand: operand);
@@ -263,6 +263,8 @@ public static partial class WorldDocumentEmitter {
                 // evaluates to, as it is in a document value.
                 case Syntax.SourceCall call when IsCompileTimeCall(call: call):
                     return ElementSyntax(operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: call, operand: operand), scope));
+                case Syntax.SourceCall call when DocumentLowering.IsClosedArithmetic(node: call):
+                    return (FoldContextFree(node: call) ?? call);
                 default:
                     return node;
             }
@@ -281,7 +283,7 @@ public static partial class WorldDocumentEmitter {
                 (((test != 0m) ? whenFalse : whenTrue) is Syntax.Literal { Value: var other }) && Puck.State.NumericLiteral.TryToFixed(result: out _, value: other)) {
                 return arm;
             }
-            return ((((condition, whenTrue, whenFalse) is (Syntax.Literal, Syntax.Literal, Syntax.Literal)) && (FoldKindFree(node: folded) is { } chosen)) ? chosen : folded);
+            return ((((condition, whenTrue, whenFalse) is (Syntax.Literal, Syntax.Literal, Syntax.Literal)) && (FoldContextFree(node: folded) is { } chosen)) ? chosen : folded);
         }
 
         // The number a bare name stands for at compile time, resolved in WriteName's order: a runtime binder, a
@@ -326,22 +328,31 @@ public static partial class WorldDocumentEmitter {
             return ((folded is Syntax.Literal or Syntax.SourceGroup) ? folded : new Syntax.SourceGroup(Value: folded));
         }
 
-        internal static Syntax.Literal? FoldBinary(Syntax.SyntaxNode left, string operation, Syntax.SyntaxNode right) {
+        internal static Syntax.SyntaxNode? FoldBinary(Syntax.SyntaxNode left, string operation, Syntax.SyntaxNode right) {
             // A whole constant decides a short-circuit whatever the other side reads, since the right side of a
             // decided `and` or `or` never runs; a fractional one's truth depends on the kind that rounds it.
             if ((left is Syntax.Literal { Value: { Scale: 0 } decides }) && (((operation == "and") && (decides == 0m)) || ((operation == "or") && (decides != 0m)))) {
                 return new Syntax.Literal(Value: ((operation == "or") ? 1m : 0m));
             }
-            return (((left, right) is (Syntax.Literal, Syntax.Literal)) ? FoldKindFree(node: new Syntax.Binary(Left: left, Operator: operation, Right: right)) : null);
+            return ((DocumentLowering.IsClosedArithmetic(node: left) && DocumentLowering.IsClosedArithmetic(node: right))
+                ? FoldContextFree(node: new Syntax.Binary(Left: left, Operator: operation, Right: right))
+                : null);
         }
 
-        // The literal an operator over literals folds to in every numeric kind, or null where a kind decides it.
-        private static Syntax.Literal? FoldKindFree(Syntax.SyntaxNode node) => ((
-            Syntax.TryParse(error: out _, program: out var program, text: Syntax.PrintSyntax(atom: static _ => "0", syntax: node)) &&
-            (Puck.State.Rules.RuleCompiler.FoldKindFree(expression: program) is { } whole)
-        )
-            ? new Syntax.Literal(Value: whole)
-            : null);
+        // The constant arithmetic that reads nothing is wherever a rule reads it (RuleCompiler.TryFoldContextFree),
+        // spelled so the rule compiler reads the same bits in every context: a whole number every kind agrees on as
+        // that literal, a Fixed value with a fraction as the shortest literal of those bits, and a whole Fixed value
+        // as `toFixed(n)`, since a bare whole literal would take the kind of whatever it meets. Null where the kind of
+        // the place decides the value.
+        private static Syntax.SyntaxNode? FoldContextFree(Syntax.SyntaxNode node) {
+            if (!Syntax.TryParse(error: out _, program: out var program, text: Syntax.PrintSyntax(atom: static _ => "0", syntax: node)) ||
+                !Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: program, kind: out var kind, raw: out var raw)) {
+                return null;
+            }
+            if (kind == Puck.State.CellKind.Int) { return new Syntax.Literal(Value: raw); }
+            if ((raw & 0xFFFFL) != 0L) { return new Syntax.Literal(Value: Puck.State.NumericLiteral.Shortest(value: Puck.Maths.FixedQ4816.FromRawBits(value: raw))); }
+            return new Syntax.SourceCall(Arguments: [new Syntax.SourceArgument(Name: null, Value: new Syntax.Literal(Value: (raw >> 16)))], Name: "toFixed");
+        }
         private void Refuse(string message, SourceSpan span) => scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.OperandParse, message: message, span: span);
         private void WriteOperand(OperandExpressionNode operand) {

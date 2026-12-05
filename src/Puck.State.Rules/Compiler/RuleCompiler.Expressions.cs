@@ -65,22 +65,67 @@ public static partial class RuleCompiler {
             verb: verb
         );
     }
-    /// <summary>Returns the value a program of whole literals has whichever numeric kind reads it: this compiler's
-    /// constant folder run in an Int and in a Fixed carrier. A front end that cannot know a destination's kind
-    /// substitutes a value only when both agree, so its fold never decides what this compiler would decide otherwise.</summary>
+    /// <summary>Returns the constant a program of literals is wherever a rule reads it, for a front end that cannot
+    /// know the kind of the place it lands in, so a fold there never decides what this compiler would decide
+    /// otherwise. A program is a whole constant when its Int and Fixed readings agree on that whole number: an Int
+    /// place refuses a Fixed value, so an Int reading of a fraction succeeds only through a conversion to Int
+    /// (<c>toInt(0.5 + 0.5)</c>, a comparison), whose whole result every kind reads alike. A program of literals and
+    /// arithmetic alone (operations defined over both kinds or over Fixed only) that spells a fraction, converts with
+    /// <c>toFixed</c> or calls a Fixed-only operation is Fixed wherever it is read: every whole literal in it widens
+    /// to Fixed with it, so its constant is its Fixed fold.</summary>
     /// <param name="expression">The authored program.</param>
-    /// <returns>The whole number both readings leave, or <see langword="null"/> when the program reads anything,
-    /// spells a fractional literal, refuses or faults in either kind, or the readings disagree (an Int quotient
-    /// truncates where a Fixed one keeps its fraction).</returns>
-    public static long? FoldKindFree(ExpressionProgram expression) {
+    /// <param name="raw">The constant in the raw encoding of <paramref name="kind"/>, or zero.</param>
+    /// <param name="kind">Int for a whole number every kind agrees on, Fixed for a program that is Fixed wherever it is
+    /// read.</param>
+    /// <returns><see langword="false"/> when the program reads anything, refuses or faults, or the kind of the place
+    /// decides its value (an Int quotient truncates where a Fixed one keeps its fraction; a comparison or a choice
+    /// reads its operands in a kind of its own).</returns>
+    public static bool TryFoldContextFree(ExpressionProgram expression, out long raw, out CellKind kind) {
         ArgumentNullException.ThrowIfNull(argument: expression);
 
-        return ((expression.Instructions.All(predicate: static instruction => ((instruction?.Payload is not InstructionPayload.Constant constant) || (constant.Value.Scale == 0))) &&
-            TryFoldConstant(expression: expression, kind: CellKind.Int, raw: out var whole, refusal: out _) &&
+        kind = CellKind.Int;
+        if (TryFoldConstant(expression: expression, kind: CellKind.Int, raw: out raw, refusal: out _) &&
             TryFoldConstant(expression: expression, kind: CellKind.Fixed, raw: out var fixedRaw, refusal: out _) &&
-            ((fixedRaw & 0xFFFFL) == 0L) && ((fixedRaw >> 16) == whole))
-            ? whole
-            : null);
+            ((fixedRaw & 0xFFFFL) == 0L) && ((fixedRaw >> 16) == raw)) {
+            return true;
+        }
+        kind = CellKind.Fixed;
+        if (IsFixedWherever(expression: expression) && TryFoldConstant(expression: expression, kind: CellKind.Fixed, raw: out raw, refusal: out _)) {
+            return true;
+        }
+        raw = 0L;
+        return false;
+    }
+    // Whether a program of literals carries one kind through every step and that kind is Fixed in any context: each
+    // operation is arithmetic over both kinds (whose operands and result share one kind) or over Fixed alone, or a
+    // `toFixed` of a whole literal, and something in it is Fixed (a fractional spelling, the conversion, a Fixed-only
+    // operation). Context flows back through such arithmetic (CompileInstructions), so a whole literal or a quotient
+    // of whole literals inside it reads as Fixed too, exactly as this compiler's Fixed fold of the program reads it.
+    private static bool IsFixedWherever(ExpressionProgram expression) {
+        if (expression.Subprograms.Count != 0) { return false; }
+        var instructions = expression.Instructions;
+        var widens = false;
+
+        for (var index = 0; (index < instructions.Count); index++) {
+            var instruction = instructions[index];
+
+            if (instruction?.Payload is InstructionPayload.Constant constant) {
+                widens |= (constant.Value.Scale != 0);
+                continue;
+            }
+            if ((instruction is null) || (instruction.Payload is not null) || (ExpressionOperators.Find(operation: instruction.Operation) is not { } row)) { return false; }
+            if (instruction.Operation == ExpressionOp.ToFixed) {
+                if ((index == 0) || (instructions[(index - 1)]?.Payload is not InstructionPayload.Constant { Value.Scale: 0 })) { return false; }
+                widens = true;
+                continue;
+            }
+            if (row.Signature == ExpressionSignature.Fixed) {
+                widens = true;
+            } else if (row.Signature != ExpressionSignature.Numeric) {
+                return false;
+            }
+        }
+        return widens;
     }
     /// <summary>Returns the raw value a program of literals has where a place of <paramref name="kind"/> reads it:
     /// this compiler's own constant folder, which runs the rule evaluator's arithmetic (ExpressionArithmetic) in that
