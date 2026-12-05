@@ -471,8 +471,15 @@ The two evaluators fold a name differently, on purpose:
   through the rule compiler's constant folder (`RuleCompiler.TryFoldConstant`). A `let` carries its expression rather
   than a number, so its kind is the kind of each place that reads it: with `let half = 7 / 2`, a rule writing an
   `Int` cell writes 3, one writing a `Fixed` cell writes 3.5, and `slot n: Int = half` holds 3, exactly as `7 / 2`
-  written in each place does. A let whose arithmetic has no real value (a zero divisor, a whole result past signed
-  64 bits) is refused where it is declared.
+  written in each place does. An element of a compile-time array or record carries its expression the same way when
+  it is read into such a place (`xs[0]`, `look.speed`, a table's `= [7 / 2]` or `= map(range(0, n), i => i / 2)`
+  cell), and so does a let a cartridge operand reads, unless every kind agrees on one whole number. A let whose real
+  arithmetic has no value (a zero divisor, a whole result past signed 64 bits) is no error until something reads it:
+  a rule faults on it as on the expression written there, a cell of a kind refuses it in that kind, and a place the
+  document reads refuses it where it is read.
+- A row that writes no kind takes it from its value, and holds the value it took it from. A whole value makes it `Int`
+  only where `Int` arithmetic gives that value too: `slot n = floor(-7 / 2)` is a `Fixed` -4, since `Int` division
+  truncates to -3 first, and `slot n = 6 / 2` is an `Int` 3.
 - Every place the document itself reads (a shape's size, a colour, a `range` bound, an index, a family's size) holds
   a real and keeps the document's own arithmetic, an infix operator meaning what its row in `ExpressionOperators`
   means over the reals, at the document's own precision rather than quantized to `Q48.16`. Two whole numbers whose
