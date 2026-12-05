@@ -149,8 +149,8 @@ public sealed class CreationCharacterLawTests {
     public void DriverCurvesScaleTheCadenceAndWeightAndADriverSignalSharesThePhase() {
         CreationDriverDocument[] Drivers(string runSignal = "driver.stride", string? runDynamics = null, string fadeCurve = "fade") => [
             new CreationDriverDocument(Name: "pace", Signal: CreationDriverDocument.SignalSpeed, Cadence: 1f, When: ["always"]),
-            new CreationDriverDocument(Name: "stride", Signal: CreationDriverDocument.SignalPlanarTravel, Cadence: 1f, When: ["always"], CadenceBy: new CreationDriverCurveDocument(Driver: "pace", Curve: "rate")),
-            new CreationDriverDocument(Name: "run", Signal: runSignal, Cadence: 2f, When: ["always"], BlendInSeconds: 0f, Dynamics: runDynamics, WeightBy: new CreationDriverCurveDocument(Driver: "pace", Curve: fadeCurve)),
+            new CreationDriverDocument(Name: "stride", Signal: CreationDriverDocument.SignalPlanarTravel, Cadence: 1f, When: ["always"], CadenceBy: [new CreationDriverCurveDocument(Driver: "pace", Curve: "rate")]),
+            new CreationDriverDocument(Name: "run", Signal: runSignal, Cadence: 2f, When: ["always"], BlendInSeconds: 0f, Dynamics: runDynamics, WeightBy: [new CreationDriverCurveDocument(Driver: "pace", Curve: fadeCurve)]),
         ];
         CreationDocument Creation(CreationDriverDocument[] drivers) => CreationFixtures.Rig(
             drivers: drivers,

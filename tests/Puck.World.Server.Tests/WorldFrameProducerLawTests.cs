@@ -24,7 +24,7 @@ public sealed class WorldFrameProducerLawTests {
             ["turnScale"] = 1f,
         };
         var kit = sourceKit with {
-            Motion = sourceMotion with { MoveFrame = MotionMoveFrame.World, FacingSnap = true },
+            Motion = sourceMotion with { MoveFrame = MotionMoveFrame.World, Facing = new WorldFacing(Rate: 10f, AtOnceBelow: 0.5f) },
             ProducersRaw = new Dictionary<string, BodyProgramParameters> {
                 ["roam"] = Fixtures.TravelerRoamParameters with { Scalars = scalars },
             },
