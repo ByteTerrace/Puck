@@ -300,8 +300,6 @@ public sealed partial class SdfMeshPathBake {
             if (!m_measurePosted) { return; }
 
             var lane = m_measureLane!;
-            var outcome = WaitOutcome.DeadlinePassed;
-
             var waits = !lane.Ready;
 
             if (waits) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DemandJoinWaits); }
@@ -309,15 +307,15 @@ public sealed partial class SdfMeshPathBake {
                 // A wait on the frame thread is its own part of host.frames, apart from the capture it holds up.
                 using var work = (waits ? HostFrameWork.Measure(HostFrameWorkPart.DemandWait) : default);
 
-                outcome = lane.Collect(deadline: WaitDeadline.Synchronous(), reason: in MeasureWait);
+                // The measure reads the frozen groups, so the door returns only once it has finished.
+                lane.Collect(reason: in MeasureWait);
             } finally {
                 // A measure that threw is collected too: the lane is free, and the throw reaches the caller.
-                if ((outcome == WaitOutcome.Completed) || !lane.InFlight) {
+                if (!lane.InFlight) {
                     m_measurePosted = false;
                     m_groups.Frozen = false;
                 }
             }
-            if (outcome == WaitOutcome.DeadlinePassed) { HostWaits.ThrowIfPending(pending: MeasureWait); }
         }
     }
     // Whether no measure is posted, collecting a posted one that has finished; false, waiting for nothing, while one still

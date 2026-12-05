@@ -270,6 +270,10 @@ result.ThrowIfFailed(operation: "vkCreateInstance");  // throws VulkanException 
 swapchain status codes (`SuboptimalKhr`, `ErrorOutOfDateKhr`) and not-ready codes are **not**
 treated as hard failures by the frame presenter—see below.
 
+A blocking fence wait (`VulkanFenceWait.Wait`) never reports a loss because time passed: it waits
+in slices until the fence signals or the driver answers `VK_ERROR_DEVICE_LOST`, so a slow device is
+waited for ([device loss](../reference/hosting.md#render-lifecycle-and-publication)).
+
 ---
 
 ## Quick start—bootstrap order

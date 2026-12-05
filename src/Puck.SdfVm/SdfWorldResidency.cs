@@ -827,16 +827,15 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (!m_packPosted || PackingAhead) { return; }
 
         var lane = m_packLane!;
-        var outcome = WaitOutcome.DeadlinePassed;
 
         if (!lane.Ready) { SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.PackAheadWaits); }
+        // The pack works on this residency's state, so the door returns only once it has finished. A pack that threw is
+        // collected too: the lane is free, and the throw reaches the caller.
         try {
-            outcome = lane.Collect(deadline: WaitDeadline.Synchronous(), reason: in PackWait);
+            lane.Collect(reason: in PackWait);
         } finally {
-            // A pack that threw is collected too: the lane is free, and the throw reaches the caller.
-            if ((outcome == WaitOutcome.Completed) || !lane.InFlight) { m_packPosted = false; }
+            if (!lane.InFlight) { m_packPosted = false; }
         }
-        if (outcome == WaitOutcome.DeadlinePassed) { HostWaits.ThrowIfPending(pending: PackWait); }
     }
     private void RunPackHeld() {
         if (m_pack != PackStage.Begun) { return; }

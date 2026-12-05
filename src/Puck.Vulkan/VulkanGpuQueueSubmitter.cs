@@ -171,7 +171,7 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
 
 /// <summary>
 /// The Vulkan <see cref="IGpuSubmissionFence"/>: one unsignaled <c>VkFence</c>, armed by a fenced queue submit and
-/// drained by a bounded <c>vkWaitForFences</c> (<see cref="VulkanFenceWait"/>) + reset. Its batch and alias states are the shared
+/// drained by a sliced <c>vkWaitForFences</c> (<see cref="VulkanFenceWait"/>) + reset. Its batch and alias states are the shared
 /// <see cref="GpuBatchedSubmissionFence"/>'s: a fence answering from its batch's owner waits on the owner's
 /// <c>VkFence</c> without resetting it. A completion signal is the shared fence watcher's, which waits the
 /// <c>VkFence</c> in the driver and is withdrawn before the fence is reset or destroyed.
@@ -224,9 +224,9 @@ internal sealed class VulkanGpuSubmissionFence : GpuBatchedSubmissionFence {
         return true;
     }
     /// <inheritdoc/>
-    /// <remarks>Bounded by <see cref="VulkanFenceWait.TimeoutNanoseconds"/>: a hung GPU surfaces as a device loss
-    /// (ThrowIfFailed maps <c>VK_ERROR_DEVICE_LOST</c> to the neutral <see cref="DeviceLostException"/> the host pump's
-    /// recovery catches).</remarks>
+    /// <remarks>Waits however long the device takes (<see cref="VulkanFenceWait"/>); only the driver's
+    /// <c>VK_ERROR_DEVICE_LOST</c> ends it early, which ThrowIfFailed maps to the neutral
+    /// <see cref="DeviceLostException"/> the host pump's recovery catches.</remarks>
     protected override void WaitNative() => VulkanFenceWait.Wait(
         api: m_frameSynchronizationApi,
         device: m_device,

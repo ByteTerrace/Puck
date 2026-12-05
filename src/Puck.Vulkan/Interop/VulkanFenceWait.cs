@@ -1,40 +1,50 @@
-using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 
 namespace Puck.Vulkan.Interop;
 
-/// <summary>Blocks the calling thread on a <c>VkFence</c> the GPU signals, bounded, so a wait on a device that stopped
-/// making progress without reporting a loss ends in the device-loss recovery rather than never. The one blocking fence
-/// wait; every other fence read polls or passes a zero timeout.</summary>
+/// <summary>Blocks the calling thread on a <c>VkFence</c> the GPU signals until it signals or the driver reports the
+/// device lost, however long a slow device takes (<see cref="GpuFenceWait"/>). The one blocking fence wait; every other
+/// fence read polls or passes a bounded timeout it treats as "not yet".</summary>
 public static class VulkanFenceWait {
-    /// <summary>The longest <see cref="Wait"/> blocks, in nanoseconds. Operating systems reset a device whose work has not
-    /// retired within a couple of seconds (reported by the wait itself as <c>VK_ERROR_DEVICE_LOST</c>), so a fence that
-    /// outlasts many times that has no GPU work behind it.</summary>
-    public const ulong TimeoutNanoseconds = 30_000_000_000UL;
-
-    /// <summary>Waits for a fence to become signaled for at most <see cref="TimeoutNanoseconds"/>.</summary>
+    /// <summary>Waits for a fence to become signaled, a slice at a time, writing a stall line each
+    /// <see cref="GpuFenceWait.ReportEvery"/> it goes on.</summary>
     /// <param name="api">The frame synchronization calls.</param>
     /// <param name="device">The device the fence belongs to.</param>
     /// <param name="fenceHandle">The native <c>VkFence</c> handle waited on.</param>
-    /// <returns><see cref="VkResult.Success"/> once the fence is signaled; <see cref="VkResult.ErrorDeviceLost"/> when the
-    /// device reported its loss or the fence did not signal within the timeout (written to the error stream); otherwise
-    /// the call's error code.</returns>
+    /// <returns><see cref="VkResult.Success"/> once the fence is signaled; otherwise the error the wait reported, such as
+    /// <see cref="VkResult.ErrorDeviceLost"/> when the driver reported the device lost.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="api"/> is <see langword="null"/>.</exception>
     public static VkResult Wait(IVulkanFrameSynchronizationApi api, VulkanDeviceCommands device, nint fenceHandle) {
         ArgumentNullException.ThrowIfNull(argument: api);
 
-        var result = api.WaitForFence(
+        var slices = new FenceSlices(
+            api: api,
             device: device,
-            fenceHandle: fenceHandle,
-            timeout: TimeoutNanoseconds
+            fenceHandle: fenceHandle
         );
 
-        if (result != VkResult.Timeout) {
-            return result;
+        GpuFenceWait.Until(fence: ref slices, source: "Puck.Vulkan");
+
+        return slices.Result;
+    }
+
+    // One fence wait's slices: vkWaitForFences bounded by the slice, which answers VK_ERROR_DEVICE_LOST itself when the
+    // driver lost the device. Every answer but VK_TIMEOUT ends the wait and is kept for the caller.
+    private struct FenceSlices(IVulkanFrameSynchronizationApi api, VulkanDeviceCommands device, nint fenceHandle) : IGpuFenceSlices {
+        public VkResult Result;
+
+        public readonly ulong? Completed => null;
+
+        public readonly string Describe() => $"vulkan fence 0x{fenceHandle:X}";
+        public bool WaitSlice(TimeSpan slice) {
+            Result = api.WaitForFence(
+                device: device,
+                fenceHandle: fenceHandle,
+                timeout: ((ulong)Math.Max(val1: 1L, val2: (slice.Ticks * 100L)))
+            );
+
+            return (Result != VkResult.Timeout);
         }
-
-        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[vulkan] a fence did not signal within {TimeoutNanoseconds / 1_000_000_000UL} seconds; reporting the device lost (hung).");
-
-        return VkResult.ErrorDeviceLost;
     }
 }
