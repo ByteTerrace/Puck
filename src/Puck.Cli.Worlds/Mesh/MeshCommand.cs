@@ -290,7 +290,7 @@ public static class MeshCommand {
 
     // The rest program's segment directory as mapCore walks it: how many entries, how many a skip sphere bounds, and how
     // many the rigid plan carries; then the generic entries grouped by their instruction pattern, most common first, which
-    // names the shapes of chain the plan leaves to the generic loop, each with the owner of its first entry.
+    // names the shapes of chain the plan leaves to the generic interpreter, each with the owner of its first entry.
     private static void WriteProgramCoverage(StringBuilder output, RestScene scene) {
         const int Patterns = 16;
         const int PatternOps = 12;

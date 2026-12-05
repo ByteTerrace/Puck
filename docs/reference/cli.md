@@ -4108,7 +4108,7 @@ another line says how many groups the store holds at no tier.
 
 Its header also reads the rest scene's program as `mapCore` walks it: the
 segment directory's entries, how many a skip sphere bounds, how many carry a
-rigid-leaf plan and how many run the generic loop. It then counts the entries
+rigid-leaf plan and how many run the generic interpreter. It then counts the entries
 that hold only scope pushes and the entries that compose nothing (point ops
 with no shape), and lists the most common instruction patterns of the generic
 entries. Each count and pattern names its first instruction and the instance,
