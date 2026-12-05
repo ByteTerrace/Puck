@@ -45,6 +45,9 @@ public sealed class WorldEditorSeats {
     public Func<int, WorldEditorPointerHit?>? PointerProbe { get; set; }
     /// <summary>Gets a revision that moves whenever any seat's editor state moves.</summary>
     public long Revision { get; private set; }
+    /// <summary>Gets each seat's construction tool: the module it holds, its turn and its brush, which the
+    /// <c>build.*</c> verbs move and its view previews through the same aim probes.</summary>
+    public WorldBuildSeats Build { get; } = new();
 
     /// <summary>Reads whether the seat shows its presentation inspector.</summary>
     public bool InspectorEnabled(int slot) => At(slot: slot).Inspector;

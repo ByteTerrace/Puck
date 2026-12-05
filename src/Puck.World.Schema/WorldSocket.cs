@@ -236,21 +236,60 @@ public static class WorldSocketMount {
         mounted = (row with { Position = position, YawDegrees = yaw });
         return true;
     }
+    /// <summary>Returns the document with every mounted row the mount can pose carrying the pose its mount derives, so an
+    /// author writes a module's attachment and never its pose; a row the mount refuses is left for validation to refuse
+    /// by name. A mounted row's pose is relative to its parent, so no row's derivation reads another's.</summary>
+    /// <param name="definition">The document about to be admitted.</param>
+    /// <returns>The posed document, or <paramref name="definition"/> itself when no row's pose changes.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static WorldDefinition PoseMounted(WorldDefinition definition) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        var placements = definition.Placements;
+        List<WorldPlacement>? posed = null;
+
+        for (var index = 0; (index < placements.Count); index++) {
+            if (
+                (placements[index] is { Mount: not null } row) &&
+                TryMount(definition: definition, mounted: out var mounted, reason: out _, row: row) &&
+                ((mounted.Position != row.Position) || (mounted.YawDegrees != row.YawDegrees))
+            ) {
+                posed ??= [.. placements];
+                posed[index] = mounted;
+            }
+        }
+        return ((posed is null)
+            ? definition
+            : (definition with { PlacementRowsRaw = posed }));
+    }
     /// <summary>Returns the id of another mounted row holding the same socket cell of the same parent, or
     /// <see langword="null"/> when the cell is free: a socket cell holds one module.</summary>
     /// <param name="placements">The document's placements.</param>
     /// <param name="row">The mounted row asking.</param>
     /// <returns>The holder's id, or <see langword="null"/>.</returns>
     public static string? HolderOf(IReadOnlyList<WorldPlacement> placements, WorldPlacement row) {
-        ArgumentNullException.ThrowIfNull(argument: placements);
         ArgumentNullException.ThrowIfNull(argument: row);
 
-        if ((row.Mount is not { } mount) || !WorldSocketCell.TryOf(indices: mount.Cell, cell: out var cell)) { return null; }
+        return (((row.Mount is { } mount) && WorldSocketCell.TryOf(indices: mount.Cell, cell: out var cell))
+            ? HolderOf(cell: cell, excluding: row.Id, parent: row.Parent, placements: placements, socket: mount.Socket)
+            : null);
+    }
+    /// <summary>Returns the id of the mounted row holding a socket cell of a parent, or <see langword="null"/> when the
+    /// cell is free.</summary>
+    /// <param name="placements">The document's placements.</param>
+    /// <param name="parent">The parent placement's id.</param>
+    /// <param name="socket">The parent creation's socket.</param>
+    /// <param name="cell">The cell.</param>
+    /// <param name="excluding">A row that does not count as holding it (the row asking), or <see langword="null"/>.</param>
+    /// <returns>The holder's id, or <see langword="null"/>.</returns>
+    public static string? HolderOf(IReadOnlyList<WorldPlacement> placements, string? parent, string socket, WorldSocketCell cell, string? excluding = null) {
+        ArgumentNullException.ThrowIfNull(argument: placements);
+
         foreach (var other in placements) {
             if (
-                (other?.Mount is { } held) && !string.Equals(a: other.Id, b: row.Id, comparisonType: StringComparison.Ordinal) &&
-                string.Equals(a: other.Parent, b: row.Parent, comparisonType: StringComparison.Ordinal) &&
-                string.Equals(a: held.Socket, b: mount.Socket, comparisonType: StringComparison.Ordinal) &&
+                (other?.Mount is { } held) && !string.Equals(a: other.Id, b: excluding, comparisonType: StringComparison.Ordinal) &&
+                string.Equals(a: other.Parent, b: parent, comparisonType: StringComparison.Ordinal) &&
+                string.Equals(a: held.Socket, b: socket, comparisonType: StringComparison.Ordinal) &&
                 WorldSocketCell.TryOf(indices: held.Cell, cell: out var heldCell) && (heldCell == cell)
             ) {
                 return other.Id;

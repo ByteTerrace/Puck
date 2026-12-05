@@ -1,0 +1,118 @@
+// Building on foot: the construction tool a seat picks up while it walks, and the two pages it works through. A library:
+// it hands its importers a function and a template and emits no document.
+//
+// `constructionPlay()` authors the context: the `construct` channel steps a body's tool off, to placing, to digging and
+// off again; the `construct` row holds the step, 0 off, 1 placing and 2 digging, keyed by body; and the `construct-place`
+// and `construct-dig` binding groups the seat's controls switch to while its body's cell is 1 or 2. Both pages inherit
+// the on-foot page (`restingPage`), so the body walks, runs and looks while it builds, and each restates only what the
+// tool takes over. The pick-up keys join the resting page itself, so the tool is a key away from play.
+//
+//   import "../standard/contexts/construction"
+//   constructionPlay()
+//
+// What the pages bind is the engine's construction verbs (`help build`): the placing page attaches the held module
+// (`build.place`), turns it (`build.turn`) and steps through the world's modules (`build.module`); the digging page cuts
+// and fills (`build.cut`, `build.fill`) and steps through the brushes (`build.brush`); both undo and redo the seat's own
+// edits (`world.undo`, `world.redo`). A seat whose page binds one of those verbs sees, in its own view, where its next
+// edit would land: the lattice of the socket the held module would mount on about its mounting point, or the dig's
+// quantum lattice about the stroke's centre, drawn in the world's editor grid line. What a module is, what a socket takes
+// and how a creation is dug are ../construction.puck's.
+//
+// Each page's keys are parameters, defaulting to keys the resting page leaves free: the keyboard's E, Q, R, F, C, X, Z, Y
+// and B, and on the pad the d-pad, West, North, East and the left stick's press, which the pages take over from dash,
+// flight, descend, the d-pad's walk and the run toggle while the tool is held.
+
+// The tool's pages as a binding overlay row, for a world that keeps the `construct` row itself.
+function constructionControls(restingPage = "base", pickupKeys = ["keyboard.b"], stepKeys = [
+  "keyboard.b",
+  "gamepad.leftStickPress"
+], useKeys = ["keyboard.e", "gamepad.buttonWest"], turnLeftKeys = ["keyboard.q", "gamepad.dpadLeft"], turnRightKeys = [
+  "keyboard.r",
+  "gamepad.dpadRight"
+], nextKeys = ["keyboard.c", "gamepad.dpadUp"], previousKeys = ["keyboard.x", "gamepad.dpadDown"], fillKeys = [
+  "keyboard.f",
+  "gamepad.dpadRight"
+], undoKeys = ["keyboard.z", "gamepad.buttonEast"], redoKeys = ["keyboard.y", "gamepad.buttonNorth"]) = {
+  id: "construction"
+  document {
+    version: "puck.input.bindings.v1"
+    modifiers []
+    contexts [
+      { family: "state:construct", state: "1", group: "construct-place" }
+      { family: "state:construct", state: "2", group: "construct-dig" }
+    ]
+    chords [
+      // The pick-up joins the resting page: its entry merges into that page by source.
+      {
+        chord []
+        group: "play"
+        page {
+          id: restingPage
+          entries [{ channel: "construct", id: "construct", label: "Build", scale: 1, sources: pickupKeys }]
+        }
+      }
+      {
+        chord []
+        group: "construct-place"
+        page {
+          id: "construct-place"
+          inherits: restingPage
+          label: "Place"
+          entries [
+            { channel: "construct", id: "construct", label: "Dig", scale: 1, sources: stepKeys }
+            { command: "build.place", id: "build.place", label: "Place", sources: useKeys }
+            { command: "build.turn", id: "build.turn.left", label: "Turn left", text: "-1", sources: turnLeftKeys }
+            { command: "build.turn", id: "build.turn.right", label: "Turn right", text: "1", sources: turnRightKeys }
+            { command: "build.module", id: "build.module.next", label: "Next module", text: "next", sources: nextKeys }
+            {
+              command: "build.module"
+              id: "build.module.previous"
+              label: "Previous module"
+              text: "prev"
+              sources: previousKeys
+            }
+            { command: "world.undo", id: "build.undo", label: "Undo", sources: undoKeys }
+            { command: "world.redo", id: "build.redo", label: "Redo", sources: redoKeys }
+          ]
+        }
+      }
+      {
+        chord []
+        group: "construct-dig"
+        page {
+          id: "construct-dig"
+          inherits: restingPage
+          label: "Dig"
+          entries [
+            { channel: "construct", id: "construct", label: "Put away", scale: 1, sources: stepKeys }
+            { command: "build.cut", id: "build.cut", label: "Cut", sources: useKeys }
+            { command: "build.fill", id: "build.fill", label: "Fill", sources: fillKeys }
+            { command: "build.brush", id: "build.brush.next", label: "Next brush", text: "next", sources: nextKeys }
+            { command: "build.brush", id: "build.brush.previous", label: "Previous brush", text: "prev", sources: previousKeys }
+            { command: "world.undo", id: "build.undo", label: "Undo", sources: undoKeys }
+            { command: "world.redo", id: "build.redo", label: "Redo", sources: redoKeys }
+          ]
+        }
+      }
+    ]
+  }
+}
+
+template constructionPlay(restingPage = "base", pickupKeys = ["keyboard.b"]) {
+  channels [{ composition: true, name: "construct", shape: Binary }]
+  state {
+    world {
+      table construct
+    }
+  }
+
+  // A press of the tool's channel steps the presser's tool: off, placing, digging, off.
+  rule "construct-step" {
+    when channel(each, construct) >= 1
+    mode: Edge
+    forEach: $players
+    construct[$each] = ((construct[$each] ?? 0) + 1) % 3
+  }
+
+  bindingOverlays [constructionControls(restingPage: restingPage, pickupKeys: pickupKeys)]
+}

@@ -93,6 +93,23 @@ public static class WorldDig {
 
         return (new Vector3(x: cell.X, y: cell.Y, z: cell.Z) * dig.Quantum);
     }
+    /// <summary>Returns whether a brush centred at a quantum step along one axis stays inside the dig's bounds on that
+    /// axis: the one test the authority holds a stroke to, axis by axis, and a seat's targeting steps inward by.</summary>
+    /// <param name="dig">The dig facet.</param>
+    /// <param name="brush">The brush.</param>
+    /// <param name="axis">The axis: 0 for x, 1 for y, 2 for z.</param>
+    /// <param name="step">The step along the axis, in quanta.</param>
+    /// <returns><see langword="true"/> when the brush stays inside.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="dig"/> or <paramref name="brush"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool Holds(WorldPrototypeDig dig, WorldDigBrush brush, int axis, int step) {
+        ArgumentNullException.ThrowIfNull(argument: dig);
+        ArgumentNullException.ThrowIfNull(argument: brush);
+
+        var centre = (step * dig.Quantum);
+
+        return (float.IsFinite(f: centre) && ((centre - brush.HalfExtent[axis]) >= dig.Bounds.Min[axis]) && ((centre + brush.HalfExtent[axis]) <= dig.Bounds.Max[axis]));
+    }
     /// <summary>Returns the creation document with a stroke appended after every shape it holds, the stroke a brush
     /// shape named <c>stroke$&lt;n&gt;</c>: a subtraction for a cut, a union for a fill, in the dig facet's material.
     /// Refuses by name a stroke on a creation that takes none, a brush or cell the facet does not hold, a brush that
@@ -125,9 +142,7 @@ public static class WorldDig {
         var brush = dig.Brushes[stroke.Brush];
         var centre = Centre(cell: cell, dig: dig);
 
-        if (!VectorFunctions.IsFinite(vector: centre) ||
-            (Vector3.Min(value1: (centre - brush.HalfExtent), value2: dig.Bounds.Min) != dig.Bounds.Min) ||
-            (Vector3.Max(value1: (centre + brush.HalfExtent), value2: dig.Bounds.Max) != dig.Bounds.Max)) {
+        if (!Holds(axis: 0, brush: brush, dig: dig, step: cell.X) || !Holds(axis: 1, brush: brush, dig: dig, step: cell.Y) || !Holds(axis: 2, brush: brush, dig: dig, step: cell.Z)) {
             reason = $"brush '{brush.Name}' at cell {cell} leaves creation '{creation.Id.Value}''s dig bounds";
             return false;
         }

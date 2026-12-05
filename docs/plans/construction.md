@@ -225,9 +225,21 @@ the commit that recorded this section.
      from the two sockets (`WorldSocketMount`) and writes it into the row; the
      validator refuses a mounted row whose pose is not its mount's, whose plug
      the socket does not accept, whose cell is outside the lattice or already
-     held, or whose id is taken. The client draws its preview from the same
-     function. `Attach` is its own mutation kind so an admission row can grant
-     building (`kindMask: "Attach"`) without granting authoring.
+     held, or whose id is taken. An authored mounted row is posed the same way
+     before admission (`WorldSocketMount.PoseMounted`), so a document names an
+     attachment and never its pose. `Attach` is its own mutation kind so an
+     admission row can grant building (`kindMask: "Attach"`) without granting
+     authoring.
+   - **The tool.** `build.place`, `build.cut` and `build.fill` choose a socket
+     cell or a quantum cell from the seat's aim (the editor's aim and surface
+     probes, or a point a script names with `at`) and submit the edit;
+     `build.module`, `build.turn` and `build.brush` move what the seat holds,
+     and `build.aim` echoes what the next edit would name. The standard's
+     construction context binds them on two pages over the resting one. While a
+     seat's page binds an editing verb, its view draws the target's lattice as
+     the object grid about the mounting point or the stroke's centre. The
+     projection carries a creation's sockets and dig, so a presentation-tier
+     seat targets as the authority's own seats do.
    - **Digging is a stroke.** A creation row's `dig` makes it diggable: a
      quantum, a box the strokes stay inside, a list of brushes, the material cut
      faces and fills show, how many strokes it holds, and `clear`. The seat
@@ -238,10 +250,18 @@ the commit that recorded this section.
      whole and rebakes; contact reads the new shapes analytically.
    - **One path.** Both kinds compose, validate, journal, undo, redo and reach a
      remote seat as every mutation does. A refused edit never reaches the
-     journal, so it leaves no undo depth. Clearance compares the installed and
-     the staged solid fields at each body's volumes and refuses an install that
-     closes material onto one; it runs for a fresh edit and for an undo or redo
-     that toggles one.
+     journal, so it leaves no undo depth. Clearance takes the material an edit
+     adds (a module's additive shapes, a fill's brush) as fixed-point oriented
+     boxes and refuses the install when one meets an active body's collider
+     volumes, where the socket or dig asks; it runs for a fresh edit and for an
+     undo or redo that toggles one. The box bounds the shape, so clearance is
+     conservative near a rounded module.
+   - **Open.** A held module shows as its target's lattice, not as its own
+     silhouette: the engine has no seat-local placement a view draws and the
+     authority never sees, which a true ghost needs. Two modules mounted on
+     different sockets can overlap, since only one module per socket cell is
+     checked. A cross-seat undo of the same creation is refused by the journal's
+     row-conflict rule.
    - **Reused, not built.** The aim and surface probes of the editor, the seat
      contexts and binding pages of the standard, the grant kind masks, the
      generated names of `GeneratedName`, the creation canonicalizer and the one
