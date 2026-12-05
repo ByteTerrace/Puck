@@ -2471,7 +2471,12 @@ and the pixel-pass gap at locked clocks.
   follows the creation of `sdf-world-views-shade`; in the far-disclosure lab
   the open queue scope was `sdf-mesh-bake`, then `shadows`, then
   `gpu-work readback copy`, and the process ended in an access violation
-  during the fourth recovery, with the world residency's bake unfinished.
+  during the fourth recovery, with the world residency's bake unfinished. The
+  rules lab recovers twice, each recovery creating every pipeline again up to
+  `sdf-world-views-shade`, and its third removal ends the process
+  in an access violation (`0xC0000005`) with no managed stack in the runtime's
+  report; a crash dump (`DOTNET_DbgEnableMiniDump`) would name the faulting
+  module.
   Find what WARP faults on (a capture, or a dispatch replayed alone) and fix
   the kernel or hand WARP's defect to [upstream bugs](../upstream/README.md),
   and find the access violation in the recovery path. The system's WARP never
