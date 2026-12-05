@@ -16,10 +16,11 @@ namespace Puck.SdfVm;
 // members without spelling HLSL offsets. Temporal sampling is the instance's, and graph versions check last writes.
 // A pass signs with the revision of its motion scope (SdfMotionScope), which moves only for the draws and slots the pass
 // can show, so a body moving where a pass draws nothing leaves that pass standing. The whole view signs with the
-// revisions of every scope the tables hold for it, and the static draws' revision the distant map signs with, in place of
-// the residency's (m_dynamicTransformRevision, m_meshRevision): every pass of the view signs with one of those scopes or
-// with the distant map's own inputs, so no change a pass can show leaves the whole view standing. A view the tables hold
-// no scope for yet signs with the residency's revisions.
+// revisions of every scope the tables hold for it in place of the residency's (m_dynamicTransformRevision,
+// m_meshRevision), and with what it reads of the shared shadow layers (SdfWorldShadows.ContentRevisionOf), which moves
+// when the distant map draws a changed static caster again: every pass of the view signs with one of those scopes or with
+// the layers it reads, so no change a pass can show leaves the whole view standing. A view the tables hold no scope for
+// yet signs with the residency's revisions.
 // Whole-view coverage:
 //   - m_programRevision  : changed program words and every kernel reload. The geometry signature uses the separate
 //                          m_programGeometryRevision, which excludes only palette values with identical bindings.
@@ -646,7 +647,7 @@ public sealed partial class SdfWorldTables {
         hash.Add(values: MemoryMarshal.AsBytes(span: values));
         m_tablesSignature = hash.Value;
         // As a pass signs, the draw count stands as none or some, and the poses and records as the view's scopes.
-        values[2] = unchecked((ulong)m_staticDrawRevision);
+        values[2] = 0UL;
         values[3] = 0UL;
         values[4] = Math.Min(val1: m_meshDrawCount, val2: 1u);
         m_tablesStillSignature = ProbeHash.Compute(values: MemoryMarshal.AsBytes(span: values));
