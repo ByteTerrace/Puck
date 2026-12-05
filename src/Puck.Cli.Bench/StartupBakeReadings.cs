@@ -18,6 +18,8 @@ namespace Puck.Cli.Bench;
 /// <param name="HostPhysicalBytes">The host pool's physical bytes, the sum of its rows.</param>
 /// <param name="WorkingSetMebibytes">The process's working set.</param>
 /// <param name="PeakWorkingSetMebibytes">The most the process's working set held.</param>
+/// <param name="ManagedAllocatedBytes">Total managed bytes allocated over the process's life, as <c>host.memory</c>
+/// reports (<c>allocated-bytes</c>), or <see langword="null"/> when absent.</param>
 public sealed record StartupBakeMemory(
     long? Refusals,
     long? ForcedJobs,
@@ -30,7 +32,8 @@ public sealed record StartupBakeMemory(
     long? NativeAllocatorRowBytes,
     long? HostPhysicalBytes,
     long? WorkingSetMebibytes,
-    long? PeakWorkingSetMebibytes
+    long? PeakWorkingSetMebibytes,
+    long? ManagedAllocatedBytes = null
 ) {
     /// <summary>Reads a bake's memory from its transcript: the last <c>host.memory</c> answer and every
     /// <c>[sdf.mesh-bake] done</c> line.</summary>
@@ -56,7 +59,7 @@ public sealed record StartupBakeMemory(
         var segments = answer.Split(separator: " | ");
         string Segment(string prefix) => (segments.FirstOrDefault(predicate: segment => segment.StartsWith(value: prefix, comparisonType: StringComparison.Ordinal)) ?? string.Empty);
         static long? Number(string segment, string name) => (long.TryParse(s: CliLineFields.Field(line: segment, name: name), provider: CultureInfo.InvariantCulture, result: out var value) ? value : null);
-        var (process, account, pool) = (Segment(prefix: "[host.memory: process "), Segment(prefix: "account bytes "), Segment(prefix: "pool host "));
+        var (process, managed, account, pool) = (Segment(prefix: "[host.memory: process "), Segment(prefix: "managed "), Segment(prefix: "account bytes "), Segment(prefix: "pool host "));
 
         return new(
             AdmissionWaitSeconds: wait,
@@ -65,6 +68,7 @@ public sealed record StartupBakeMemory(
             Deferrals: deferrals,
             ForcedJobs: Number(segment: pool, name: "forced-jobs"),
             HostPhysicalBytes: Number(segment: pool, name: "physical"),
+            ManagedAllocatedBytes: Number(segment: managed, name: "allocated-bytes"),
             NativeAllocatorRowBytes: Number(segment: Segment(prefix: "row host.native-allocator "), name: "bytes"),
             PeakWorkingSetMebibytes: Number(segment: process, name: "peak-ws"),
             PrivateResidentBytes: Number(segment: account, name: "process-private-resident"),
@@ -396,4 +400,99 @@ public sealed record StartupBakeCollapse(IReadOnlyDictionary<string, long> Count
     /// <returns>The text.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
         handler: $"collapse {string.Join(separator: ' ', values: Counts.Select(selector: static pair => $"{pair.Key}={pair.Value}"))} dropped={Dropped?.ToString(provider: CultureInfo.InvariantCulture) ?? "?"}");
+}
+
+/// <summary>Each bake CPU stage's summed worker wall time and the bake's managed allocation and GC pause, parsed from
+/// every <c>[sdf.mesh-bake] done</c> line (<c>stages=[…]</c> and <c>managed=[…]</c>).</summary>
+/// <param name="StageWallSeconds">Worker wall seconds per stage name, summed across every residency done line in the
+/// sample, in ordinal stage-name order.</param>
+/// <param name="ManagedAllocatedGigabytes">Largest managed allocation reported on any done line, in gigabytes
+/// (<c>10⁹</c> bytes), used when <c>host.memory</c> lacks <c>allocated-bytes</c>, or <see langword="null"/>.</param>
+/// <param name="GcPauseSeconds">Largest collector pause reported on any done line, in seconds, or
+/// <see langword="null"/>.</param>
+public sealed record StartupBakeStages(
+    IReadOnlyDictionary<string, double> StageWallSeconds,
+    double? ManagedAllocatedGigabytes,
+    double? GcPauseSeconds
+) {
+    /// <summary>Reads stage wall times and managed allocation/pause figures from every <c>[sdf.mesh-bake] done</c> line
+    /// in a transcript.</summary>
+    /// <param name="lines">The transcript's lines.</param>
+    /// <returns>The reading, or <see langword="null"/> when no done line carried <c>stages=[…]</c> or
+    /// <c>managed=[…]</c>.</returns>
+    public static StartupBakeStages? Read(IEnumerable<CliProcessOutputLine> lines) {
+        var stages = new SortedDictionary<string, double>(comparer: StringComparer.Ordinal);
+        double? allocatedGb = null;
+        double? gcPauseSeconds = null;
+        var found = false;
+
+        foreach (var line in lines) {
+            var text = line.Line;
+
+            if (!text.StartsWith(value: "[sdf.mesh-bake] done ", comparisonType: StringComparison.Ordinal)) { continue; }
+
+            const string StagesPrefix = " stages=[";
+            var stagesStart = text.IndexOf(value: StagesPrefix, comparisonType: StringComparison.Ordinal);
+
+            if (stagesStart >= 0) {
+                var bodyStart = (stagesStart + StagesPrefix.Length);
+                var bodyEnd = text.IndexOf(value: ']', startIndex: bodyStart);
+
+                if (bodyEnd > bodyStart) {
+                    foreach (var entry in text[bodyStart..bodyEnd].Split(separator: ',', options: StringSplitOptions.RemoveEmptyEntries)) {
+                        var marker = entry.IndexOf(value: ":wall=", comparisonType: StringComparison.Ordinal);
+
+                        if (marker <= 0) { continue; }
+
+                        var name = entry[..marker].Trim();
+                        var afterWall = entry[(marker + ":wall=".Length)..];
+                        var slash = afterWall.IndexOf(value: '/');
+                        var numberText = ((slash >= 0) ? afterWall[..slash] : afterWall).TrimEnd('s');
+
+                        if ((name.Length > 0) && double.TryParse(s: numberText, style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var seconds) && double.IsFinite(d: seconds)) {
+                            stages[name] = (stages.GetValueOrDefault(key: name) + seconds);
+                            found = true;
+                        }
+                    }
+                }
+            }
+
+            const string ManagedPrefix = " managed=[";
+            var managedStart = text.IndexOf(value: ManagedPrefix, comparisonType: StringComparison.Ordinal);
+
+            if (managedStart >= 0) {
+                var bodyStart = (managedStart + ManagedPrefix.Length);
+                var nested = text.IndexOf(value: '[', startIndex: bodyStart);
+                var close = text.IndexOf(value: ']', startIndex: bodyStart);
+                var end = ((nested >= 0) && ((close < 0) || (nested < close)) ? nested : close);
+
+                if (end > bodyStart) {
+                    foreach (var token in text[bodyStart..end].Split(separator: ',', options: StringSplitOptions.RemoveEmptyEntries)) {
+                        if (token.StartsWith(value: "allocated:", comparisonType: StringComparison.Ordinal) &&
+                            double.TryParse(s: token["allocated:".Length..].TrimEnd('G', 'B'), style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var gb) &&
+                            double.IsFinite(d: gb)) {
+                            allocatedGb = ((allocatedGb is { } prior) ? Math.Max(val1: prior, val2: gb) : gb);
+                            found = true;
+                        } else if (token.StartsWith(value: "gc-pause:", comparisonType: StringComparison.Ordinal) &&
+                            double.TryParse(s: token["gc-pause:".Length..].TrimEnd('s'), style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var pause) &&
+                            double.IsFinite(d: pause)) {
+                            gcPauseSeconds = ((gcPauseSeconds is { } prior) ? Math.Max(val1: prior, val2: pause) : pause);
+                            found = true;
+                        }
+                    }
+                }
+            }
+        }
+        return (found ? new StartupBakeStages(GcPauseSeconds: gcPauseSeconds, ManagedAllocatedGigabytes: allocatedGb, StageWallSeconds: stages) : null);
+    }
+
+    /// <summary>Describes the heaviest stage walls and collector pause on one line.</summary>
+    /// <returns>The text.</returns>
+    public string Describe() {
+        var top = StageWallSeconds.Where(predicate: static pair => (pair.Value > 0.0)).OrderByDescending(keySelector: static pair => pair.Value).Take(count: 5)
+            .Select(selector: static pair => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Key}={pair.Value:F2}s"));
+        var pause = ((GcPauseSeconds is { } seconds) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $", gc-pause {seconds:F2}s") : string.Empty);
+
+        return $"stages [{string.Join(separator: ", ", values: top)}]{pause}";
+    }
 }

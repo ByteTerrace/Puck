@@ -1,0 +1,65 @@
+[
+  {
+    "Id": "fractional-factorial.structure-and-aliases",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.FractionalFactorial", "Name": "Standard" },
+      { "Type": "Puck.Maths.FractionalFactorial", "Name": "Create" },
+      { "Type": "Puck.Maths.FractionalFactorialDesign", "Name": "Level" },
+      { "Type": "Puck.Maths.FractionalFactorialDesign", "Name": "Levels" },
+      { "Type": "Puck.Maths.FractionalFactorialDesign", "Name": "BaseMaskOf" },
+      { "Type": "Puck.Maths.FractionalFactorialDesign", "Name": "Effects" },
+      { "Type": "Puck.Maths.FractionalFactorialEffect", "Name": "Clear" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "Every standard 2^(k-p) catalog design from 1 to 8 factors (full factorials plus 15 fractional designs across resolutions III through VIII)",
+        "Against": "direct evaluation of the run-by-factor sign matrix checking exact zero column sums (balance), zero pairwise inner products (orthogonality), defining subgroup resolution, and exact order-1/order-2 alias lists computed by brute-force column equality over all runs",
+        "Shared": "",
+        "Citation": "G. E. P. Box, W. G. Hunter and J. S. Hunter, Statistics for Experimenters (1978), chapter 12",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "fractional-factorial.vs-qr-oracle",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.FractionalFactorial", "Name": "BlockContrasts" },
+      { "Type": "Puck.Maths.FractionalFactorial", "Name": "Analyze" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "FractionalFactorial.Analyze and BlockContrasts over seeded multi-figure responses on 2^3, 2^(4-1)_IV, 2^(5-1)_V, 2^(6-2)_IV and 2^(7-3)_IV designs across 3 to 5 replicate blocks and 3 to 6 figures",
+        "Against": "the shared independent Householder QR oracle (DenseLinearOracle.SolveByHouseholderQr) solving the full (replicates*runs) x (1+effects) OLS model matrix and each per-replicate block model matrix directly, checking grand means against the QR intercept and every mean effect and per-block contrast against 2*beta_QR to 1e-10",
+        "Shared": "",
+        "Citation": "D. C. Montgomery, Design and Analysis of Experiments (9th ed.), chapters 6 and 8",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "fractional-factorial.recovery-and-refusals",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.FractionalFactorialDesign", "Name": "RandomizedRunOrder" },
+      { "Type": "Puck.Maths.FractionalFactorialResult", "Name": "Effects" },
+      { "Type": "Puck.Maths.FractionalFactorialEffectResult", "Name": "Verdict" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "FractionalFactorial.Analyze on a 4-replicate 2^(5-1)_V 6-figure experiment with block drift, true main effects on factors A and C and interaction A:C, randomized run orders, a 2-replicate insufficient-units run, and invalid generator/shape inputs",
+        "Against": "exact recovery of A, C and A:C as Changed with their true carrier figures, inert factor B unchanged, deterministic valid permutations from RandomizedRunOrder, InsufficientUnits on 2 replicates, and ArgumentException/ArgumentOutOfRangeException on resolution < III and invalid inputs",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]
