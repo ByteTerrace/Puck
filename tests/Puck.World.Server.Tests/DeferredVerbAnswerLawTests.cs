@@ -105,9 +105,9 @@ public sealed class DeferredVerbAnswerLawTests {
             )
         );
     }
-    /// <summary>A seat granting over another seat's body is refused inside its submit: through the console link the
-    /// refusal counts once and leaves nothing pending, and the control, a grant over its own body, counts nothing;
-    /// the same refusal through the bare transport is no console line and counts nothing.</summary>
+    /// <summary>A fire-and-forget grant refused inside its submit counts once through the console link and leaves
+    /// nothing pending; the control, a grant over its own body, counts nothing; the same refusal through the bare
+    /// transport is no console line and counts nothing.</summary>
     [InlineData(true, 0, 1)]
     [InlineData(true, 1, 0)]
     [InlineData(false, 0, 0)]
@@ -120,25 +120,93 @@ public sealed class DeferredVerbAnswerLawTests {
             ? consoleLink
             : new LoopbackTransport(server: fixture.Server));
         var answers = new List<WorldDeferredVerbAnswer>();
-        var completions = new List<WorldSubmissionResult>();
 
         echoes.Answered += answers.Add;
-        _ = link.SubmitEnvelope(
-            principal: Principal.Seat(slot: 1),
-            payload: new WorldSubmissionPayload.Grant(new WorldGrant(
+        link.SubmitGrant(
+            actor: Principal.Seat(slot: 1),
+            grant: new WorldGrant(
                 Budget: 4,
                 Capability: WorldCapability.Drive,
                 Exclusive: false,
                 Grantee: Principal.Seat(slot: 2),
                 Subject: GrantSubject.Body(index: body)
-            )),
-            operationId: Guid.Empty,
-            completion: completions.Add
+            )
         );
 
-        Assert.Same(WorldSubmissionResult.Ack.Instance, Assert.Single(completions));
         Assert.Equal(actual: answers.Count(predicate: static answer => answer.Counts), expected: counted);
         Assert.Equal(actual: echoes.PendingCount, expected: 0);
+    }
+    /// <summary>Through the console verb, a refused grant (missing budget on an untrusted observe grant) or a no-op
+    /// revoke returns an error naming why and counts once in <c>wire.errors</c>, never twice; an accepted grant or
+    /// revoke returns its confirmation and counts zero.</summary>
+    [Fact]
+    public void ConsoleGrantAndRevokeRefusalsReturnTheReasonAndCountOnce() {
+        var document = (Fixtures.BuildDocument() with {
+            Admission = [new(
+                Domain: WorldAdmissionEntry.AnyAuthority,
+                Mode: WorldAdmissionTrustMode.FederatedAuthority,
+                Grants: [new(
+                    Capability: WorldCapability.Observe,
+                    Subject: GrantSubject.All,
+                    Budget: 64
+                )],
+                Admits: WorldAdmissionArrival.Session
+            )],
+        });
+        using var row = HostRow.Build(
+            definition: document,
+            name: Row
+        );
+        var echoes = new WorldDeferredVerbEchoes();
+        var transport = new LoopbackTransport(server: row.Server);
+        var instance = new WorldInstance(
+            documentOrigin: row.Instance.Origin,
+            federation: row.Instance.Federation,
+            link: transport,
+            name: row.Instance.Name,
+            origin: () => row.Instance.Name,
+            ownedMachines: null,
+            server: row.Server
+        ) {
+            ConsoleLink = transport.ForConsole(row: echoes.ForRow(row: Row)),
+        };
+        var registry = new CommandRegistry(modules: [
+            new WorldGrantCommandModule(
+                authority: new FixedAuthority(instance: instance),
+                echoes: echoes
+            ),
+        ]);
+        var answers = WorldDeferredVerbAnswers.Attach(
+            echoes: echoes,
+            registry: registry
+        );
+
+        row.Server.EchoTap = echo => answers.Answer(echo: in echo, row: Row);
+        Assert.True(condition: row.Server.TryAdmitSession(refusal: out var admitRefusal, session: out var session, sourceAuthority: "lab", tier: out _), userMessage: admitRefusal);
+        row.Server.Advance(stepTicks: Fixtures.StepTicks);
+
+        var revoked = registry.Submit(line: $"world.revoke {session.Describe()} observe all");
+
+        Assert.False(condition: revoked.IsError, userMessage: revoked.Output);
+        Assert.Equal(actual: revoked.Output, expected: $"[world.revoke: {session.Describe()} observe all]");
+
+        var nothingHeld = registry.Submit(line: $"world.revoke {session.Describe()} observe all");
+
+        Assert.True(condition: nothingHeld.IsError, userMessage: nothingHeld.Output);
+        Assert.Contains(actualString: nothingHeld.Output, comparisonType: StringComparison.Ordinal, expectedSubstring: "held no observe over all");
+        Assert.Equal(actual: registry.Submit(line: "wire.errors").Output, expected: "[wire.errors: 1 rejected]");
+
+        var missingBudget = registry.Submit(line: $"world.grant {session.Describe()} observe all");
+
+        Assert.True(condition: missingBudget.IsError, userMessage: missingBudget.Output);
+        Assert.Contains(actualString: missingBudget.Output, comparisonType: StringComparison.Ordinal, expectedSubstring: "requires an explicit budget:<n>");
+        Assert.Equal(actual: registry.Submit(line: "wire.errors").Output, expected: "[wire.errors: 2 rejected]");
+
+        var granted = registry.Submit(line: $"world.grant {session.Describe()} observe all budget:64");
+
+        Assert.False(condition: granted.IsError, userMessage: granted.Output);
+        Assert.Equal(actual: granted.Output, expected: $"[world.grant: {session.Describe()} observe all budget:64]");
+        Assert.Equal(actual: registry.Submit(line: "wire.errors").Output, expected: "[wire.errors: 2 rejected]");
     }
     [Fact]
     public void ACodecRefusalWithAnAnswerIsReportedOnlyByThatAnswer() {
@@ -175,7 +243,7 @@ public sealed class DeferredVerbAnswerLawTests {
 
         Console.SetError(newError: captured);
         try {
-            _ = link.Submit(mutation: new WorldMutation.RemoveKit(Principal.Console, oversized));
+            _ = link.SubmitWorldMutation(mutation: new WorldMutation.RemoveKit(Principal.Console, oversized));
         } finally {
             Console.SetError(newError: original);
         }

@@ -16,7 +16,16 @@ public sealed partial class WorldDocument {
 
     internal string LastMutationFailureCode => m_lastMutationFailureCode;
 
-    internal bool ApplyDesignationCore(WorldDesignation designation, Principal principal, bool knownSubject, int connectionId, long correlationId) {
+    internal bool ApplyDesignationCore(WorldDesignation designation, Principal principal, bool knownSubject, int connectionId, long correlationId) =>
+        (ApplyDesignationResult(
+            connectionId: connectionId,
+            correlationId: correlationId,
+            designation: designation,
+            knownSubject: knownSubject,
+            principal: principal
+        ) is WorldSubmissionResult.Ack);
+
+    private WorldSubmissionResult ApplyDesignationResult(WorldDesignation designation, Principal principal, bool knownSubject, int connectionId, long correlationId) {
         var sourceIndex = designation.EntityIndex;
 
         if (
@@ -117,7 +126,7 @@ public sealed partial class WorldDocument {
                 ConnectionId: connectionId,
                 CorrelationId: correlationId
             ));
-            return true;
+            return WorldSubmissionResult.Ack.Instance;
         }
         if (designation.Subject.Kind != GrantSubjectKind.Body) {
             return Refuse($"subject '{designation.Subject.Describe()}' is not a body");
@@ -198,9 +207,9 @@ public sealed partial class WorldDocument {
             ConnectionId: connectionId,
             CorrelationId: correlationId
         ));
-        return true;
+        return WorldSubmissionResult.Ack.Instance;
 
-        bool Refuse(string reason, bool denied = false) {
+        WorldSubmissionResult Refuse(string reason, bool denied = false) {
             Host.Population.NoteDesignationRefusal(
                 bodyIndex: sourceIndex,
                 reason: reason
@@ -216,7 +225,10 @@ public sealed partial class WorldDocument {
                 ConnectionId: connectionId,
                 CorrelationId: correlationId
             ));
-            return false;
+            return new WorldSubmissionResult.Refusal(
+                Code: (denied ? "world.grant.denied" : "world.designation.refused"),
+                Detail: reason
+            );
         }
     }
     // Dispatches one envelope to the apply method its payload kind names, stamping the envelope's connection/
@@ -239,23 +251,19 @@ public sealed partial class WorldDocument {
 
                 return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Grant grant:
-                Host.Grant(
+                return Host.GrantTable.ApplyGrant(
                     grant: grant.Value,
                     actor: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Revoke revoke:
-                Host.Revoke(
+                return Host.GrantTable.ApplyRevoke(
                     grant: revoke.Value,
                     actor: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Session session:
                 return new WorldSubmissionResult.Session(Reply: Host.ApplySession(request: session.Value));
             case WorldSubmissionPayload.Rebuild rebuild:
@@ -300,23 +308,19 @@ public sealed partial class WorldDocument {
 
                 return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Composition composition:
-                ApplyComposition(
+                return ApplyComposition(
                     composition: composition.Value,
                     principal: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Lever lever:
-                Host.ApplySessionLever(
+                return Host.GrantTable.ApplySessionLever(
                     lever: lever.Value,
                     principal: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Query query:
                 return new WorldSubmissionResult.Query(Answer: Host.RuleHost.AnswerSubmittedQuery(
                     query: query.Value,
@@ -326,23 +330,20 @@ public sealed partial class WorldDocument {
                 // Synchronous, like Command/Grant/Revoke — never buffered to the tick boundary — so a following
                 // WorldCommand.ComposeControl submitted in the same batch (body.engage's auto-insert precheck) observes
                 // this op's effect immediately. See WorldScreenOp's own remarks for why.
-                TryApplyScreenOp(
+                return TryApplyScreenOp(
                     op: screenOp.Value,
                     principal: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Designation designation:
-                ApplyDesignation(
-                    designation: designation.Value,
-                    principal: envelope.Principal,
+                return ApplyDesignationResult(
                     connectionId: envelope.ConnectionId,
-                    correlationId: envelope.CorrelationId
+                    correlationId: envelope.CorrelationId,
+                    designation: designation.Value,
+                    knownSubject: false,
+                    principal: envelope.Principal
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Operation operation:
                 return new WorldSubmissionResult.MachineOperation(Result: Host.ApplyMachineOperation(
                     operation: operation.Value,
@@ -1472,7 +1473,7 @@ public sealed partial class WorldDocument {
     // the SAME grant subject ScreenCommandModule's pre-inversion client-side precheck used, now checked
     // AUTHORITATIVELY server-side — then the mechanical apply through Host.Machines. ScreenOpTap fires exactly once,
     // after the outcome (success or refusal) is known, so a refused op still reproduces on replay.
-    private bool TryApplyScreenOp(WorldScreenOp op, Principal principal, int connectionId, long correlationId) {
+    private WorldSubmissionResult TryApplyScreenOp(WorldScreenOp op, Principal principal, int connectionId, long correlationId) {
         var verb = op switch {
             WorldScreenOp.Select => "screen.select",
             WorldScreenOp.Link => "screen.link",
@@ -1507,7 +1508,10 @@ public sealed partial class WorldDocument {
                 arg2: principal
             );
 
-            return false;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.denied",
+                Detail: denial
+            );
         }
 
         var (ok, message) = op switch {
@@ -1530,7 +1534,7 @@ public sealed partial class WorldDocument {
         Host.MachineTape.EndEpoch();
 
         if (Host.Output.HasNarrationSink) {
-            Host.Output.Narrate(channel: "{verb}", text: $"[{verb}: {message}]");
+            Host.Output.Narrate(channel: verb, text: $"[{verb}: {message}]");
         }
         Host.EchoTap?.Invoke(obj: new WorldEditEcho(
             Message: message,
@@ -1552,7 +1556,12 @@ public sealed partial class WorldDocument {
         // past the authority gate, over-blocking a recording is safe and under-blocking is a silent divergence.
         Host.NoteScreenOpApplied();
 
-        return ok;
+        return (ok
+            ? WorldSubmissionResult.Ack.Instance
+            : new WorldSubmissionResult.Refusal(
+                Code: "world.screen-op.refused",
+                Detail: message
+            ));
     }
 
     // Build the SDF contact field for a candidate — null when the requirements permit analytic contact (the set is
@@ -2048,7 +2057,7 @@ public sealed partial class WorldDocument {
     /// defaults to the local connection for a direct caller with no originating envelope.</param>
     /// <param name="correlationId">The submitting envelope's correlation id; defaults to none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="composition"/> is <see langword="null"/>.</exception>
-    internal void ApplyComposition(WorldComposition composition, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
+    internal WorldSubmissionResult ApplyComposition(WorldComposition composition, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
         ArgumentNullException.ThrowIfNull(argument: composition);
 
         if (Host.GrantTable.Allows(
@@ -2075,10 +2084,15 @@ public sealed partial class WorldDocument {
                 CorrelationId: correlationId
             ));
 
-            return;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.denied",
+                Detail: denial
+            );
         }
 
         Host.Output.DeliverComposition(composition: composition);
+
+        return WorldSubmissionResult.Ack.Instance;
     }
     /// <summary>Validates and applies one subject-bearing target-register write.</summary>
     internal bool ApplyDesignation(WorldDesignation designation, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
@@ -2097,7 +2111,7 @@ public sealed partial class WorldDocument {
     /// <param name="op">The screen op.</param>
     /// <param name="principal">The acting identity the op is checked against.</param>
     internal void ApplyScreenOp(WorldScreenOp op, Principal principal) =>
-        TryApplyScreenOp(
+        _ = TryApplyScreenOp(
             connectionId: SubmissionEnvelope.LocalConnectionId,
             correlationId: 0,
             op: op,
