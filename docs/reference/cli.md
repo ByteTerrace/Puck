@@ -3624,12 +3624,17 @@ and records what the bake cost the host, per sample and as `bake.*` metrics:
   its lattices' instance masks leave visible (`masked-instructions`, summed over
   the lattices, and `masked-work`, weighted by each lattice's samples and taps),
   which a fitted price reads;
-- the owner census taken when the allocator's committed bytes stood highest
-  (`bake.census-*`): the owner names with their owner counts and owned,
-  reserved and per-row bytes, the owned total and the residual (committed less
-  what the census names, which includes allocator slack), the time the census
-  was written and the time the allocator's final committed peak was first seen,
-  with the private resident peak beside it. The `sdf-programs` owner holds the
+- the owner census taken when the account's charge stood highest
+  (`bake.census-*`): the census with the most live plus reserved bytes, which
+  is what admission charges (the allocator's committed bytes cannot pick it,
+  since on Linux they only grow and stand highest after the bake). It records
+  the owner names with their owner counts and owned, reserved and per-row
+  bytes, the owned total and the residual (committed less what the census
+  names, which includes allocator slack), the time the census was written, and
+  the private resident peak beside it. Beside it, `peaks` holds one row per
+  name listed in any census with its largest owned and its largest reserved
+  bytes, which is what decides a claim about who held memory during the bake.
+  The `sdf-programs` owner holds the
   programs' native instructions and words; the managed instruction rows and
   rigid leaves a program build holds are charged to it as managed bytes while
   the build runs;
