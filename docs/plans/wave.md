@@ -130,8 +130,9 @@ needs them.
     what an edit needs. It is also what the frame leap's per-draw moved bit
     answers each frame (`SdfMovedTransforms`), what an author's edit needs
     instead of a whole install (`WorldInstallKind.Full`), and what lighting
-    (`ChangedBoxes`), the distant shadow map (`StaticDrawRevision`) and
-    navigation (`TryDifference`) each answer for themselves today. It is one
+    (`ChangedBoxes`) and navigation (`TryDifference`) each answer for
+    themselves today; the distant shadow map reads it
+    ([the change record](change-record.md)). It is one
     "what changed" answer at two granularities, a draw per frame and a box per
     edit, built once for both leaps. Built for edits, it makes moving bodies,
     author edits and the relight cheaper too.

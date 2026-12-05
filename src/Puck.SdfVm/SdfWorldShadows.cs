@@ -20,8 +20,7 @@ namespace Puck.SdfVm;
 /// it. The distant entry is one for the world, centred on its first shadowed view: its reach spans a place of a kilometre
 /// and more from anywhere in it.</para>
 /// <para>Every entry is cached: its layers are drawn whole only when the light turns past the entry's tolerance, its eye
-/// crosses into another cell or its texels change, and the distant map also when a static draw changes
-/// (<see cref="SdfWorldTables.StaticDrawRevision"/>); the other entries redraw a changed static caster by rectangles.
+/// crosses into another cell or its texels change; between those, every entry draws again by rectangles what changed.
 /// A whole redraw is drawn in shares, each a part of the draw list, and the world schedules every entry's shares together:
 /// each upload draws the shares that fit <see cref="UploadVertices"/>, in order of the redraws already under way, the
 /// entries no view has seen drawn yet, the anchor, and the entry (far, near, secondary, distant), so a world first shown
@@ -40,7 +39,10 @@ namespace Puck.SdfVm;
 /// it is, merged into at most <see cref="MaxRectangles"/>; the upload clears and draws every caster inside each rectangle
 /// again through a viewport of its own. A still world draws nothing; a walking player costs the rectangles its body's
 /// shadow sweeps; a grass blade swaying less than a texel costs nothing. The distant entry holds the static scene
-/// alone.</para>
+/// alone and follows only its casters' changes (<see cref="CasterChanged"/>): a caster added, removed or changed, which
+/// the tables' staging names once with the boxes it held and holds, owes those rectangles, so a construction edit or a
+/// thinned copy redraws its own rectangles of the map, while a tier swap, an eviction or a moving body owes it
+/// nothing.</para>
 /// <para>Invariant: a layer is read only through the camera it was drawn from. One door enforces it: <see cref="Decide"/>
 /// chooses every entry's work for the upload about to be submitted, the cameras readers read after it and the layers
 /// they bind (<see cref="ViewOf"/>), <see cref="Record"/> draws exactly that work into the upload's command buffer, which
@@ -175,6 +177,9 @@ internal sealed class SdfWorldShadows : IDisposable {
     private long m_movedChanges;
     private long m_movedUnbounded;
     private long m_movedJudged;
+    // The static casters' changes the stagings reported (CasterChanged), and those no box bounds.
+    private long m_casterChanges;
+    private long m_casterUnbounded;
     private long m_redrawSerial;
 
     /// <summary>Initializes a new instance of the <see cref="SdfWorldShadows"/> class: the distant entry, the timestamps the
@@ -385,6 +390,22 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var anchor in m_anchors) {
             foreach (var entry in anchor.Entries) { entry.OweAll(); }
         }
+    }
+    /// <summary>Notes a change to one of the static scene's casters (<see cref="SdfMeshDraw.SameCaster"/>), which the
+    /// tables' staging names once (a caster added, removed or changed, or one landing that a drawing of the static casters
+    /// may lack): the distant map, which draws the static casters alone, owes the rectangles of the box the caster held and
+    /// the box it holds. A tier swap or a pose is no such change, so the map holds across them.</summary>
+    /// <param name="before">The world box the caster held, or <see langword="null"/> where no static caster stood.</param>
+    /// <param name="after">The world box the caster holds, or <see langword="null"/> where no static caster stands.</param>
+    internal void CasterChanged(in SdfMeshBox? before, in SdfMeshBox? after) {
+        m_casterChanges++;
+        m_distant.OweCaster(before: in before, after: in after);
+    }
+    /// <summary>Notes a change to the static scene's casters no box bounds: the distant map owes its whole layer.</summary>
+    internal void CastersChangedEverywhere() {
+        m_casterChanges++;
+        m_casterUnbounded++;
+        m_distant.OweAll();
     }
     /// <summary>Decides, once for the upload about to be submitted, which anchor every view reads, what every entry draws
     /// and through which camera receivers read it after that upload. Every reader of the frame and the upload's recording
@@ -816,7 +837,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// each serves, and each entry's camera, texels, holds, redraw, owed rectangles and measured triangles.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
     private static double Most(SampleSummary summary) => ((summary.Count > 0L) ? summary.Maximum : 0d);
 
@@ -1043,7 +1064,6 @@ internal sealed class SdfWorldShadows : IDisposable {
         public bool Completes;
         public SdfMeshShadowCamera Camera;
         public Vector3 Cell;
-        public long Revision;
         public Pair? Target;
         public long Tag;
         // The rectangles drawn again this upload, taken from the entry's owed rectangles when decided.
@@ -1054,10 +1074,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         public WorkCounterSet? Counts;
     }
 
-    // A redraw of an entry's layers: the camera, cell, static revision and texels it draws from, its shares, the share it
-    // draws next, the pair lent to it (null while it draws into the entry's own layers, which no reader reads), and its
-    // serial, which its shares' measurements carry. Until its first share is submitted it follows the entry's fit.
-    private readonly record struct Redraw(SdfMeshShadowCamera Camera, Vector3 Cell, long Revision, int Slices, int Next, int Texels, Pair? Target, long Serial) {
+    // A redraw of an entry's layers: the camera, cell and texels it draws from, its shares, the share it draws next, the
+    // pair lent to it (null while it draws into the entry's own layers, which no reader reads), and its serial, which its
+    // shares' measurements carry. Until its first share is submitted it follows the entry's fit.
+    private readonly record struct Redraw(SdfMeshShadowCamera Camera, Vector3 Cell, int Slices, int Next, int Texels, Pair? Target, long Serial) {
         public bool Started => (Next > 0);
     }
 
@@ -1106,11 +1126,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         // The pair readers bound after the last decision, whose replacement moves the views' binding revision.
         private Pair? m_bound;
 
-        // What the last submitted upload committed: the camera, cell, revision and texels the layers were drawn at and
-        // whether they stand.
+        // What the last submitted upload committed: the camera, cell and texels the layers were drawn at and whether they
+        // stand.
         private SdfMeshShadowCamera m_camera;
         private Vector3 m_cell;
-        private long m_revision = -1;
         private bool m_stands;
         private Redraw? m_redraw;
         private int m_heldUploads;
@@ -1303,12 +1322,10 @@ internal sealed class SdfWorldShadows : IDisposable {
                 return;
             }
 
-            var tables = m_owner.m_tables;
             var fresh = fit[Index];
             var texels = fit.TexelsOf(index: Index);
             var reach = SdfMeshShadowCascades.ReachOf(frame: frame, index: Index);
             var cell = SdfMeshShadowCascades.CellOf(eye: eye, reach: reach);
-            var revision = tables.StaticDrawRevision;
             var rates = frame.UpdateRates;
             var holds = ((rates & SdfUpdateRates.ShadowDistant) != 0);
             var tolerance = TurnRadiansOf(frame: frame, camera: in fresh, texels: texels, reach: reach, slope: fit.Entry(index: Index).Slope);
@@ -1329,10 +1346,8 @@ internal sealed class SdfWorldShadows : IDisposable {
                 (m_cell == cell) &&
                 // The chord between unit directions is their angle to well under a part in a million at these turns.
                 (Vector3.Distance(value1: m_camera.Forward, value2: fresh.Forward) <= tolerance) &&
-                // An entry that follows motion redraws a changed static caster by the rectangles its change owes; only
-                // the distant map, which follows none, holds for the static revision.
-                (FollowsMotion || (m_revision == revision)) &&
-                // A layer owed whole is drawn again by a scheduled redraw, never by one rectangle in one upload.
+                // A changed caster is drawn again by the rectangles its change owes (Note, OweCaster); a layer owed whole
+                // is drawn again by a scheduled redraw, never by one rectangle in one upload.
                 !m_owed.All
             );
 
@@ -1344,12 +1359,12 @@ internal sealed class SdfWorldShadows : IDisposable {
             if (m_stands && (m_redraw is null)) {
                 if ((m_camera.HalfHeight != fresh.HalfHeight) || (m_camera.Far != fresh.Far)) { m_endedByFit++; }
                 else if (m_cell != cell) { m_endedByCell++; }
-                else if (!FollowsMotion && (m_revision != revision)) { m_endedByStatic++; }
+                else if (m_owed.All && !FollowsMotion) { m_endedByStatic++; }
                 else if (m_owed.All) { m_endedByMotion++; }
                 else if (holds) { m_endedByTurn++; }
             }
             // A redraw not yet under way follows the fit, keeping a pair already lent to it.
-            m_redraw = new Redraw(Camera: fresh, Cell: cell, Revision: revision, Slices: SlicesOf(frame: frame, rates: rates), Next: 0, Texels: texels,
+            m_redraw = new Redraw(Camera: fresh, Cell: cell, Slices: SlicesOf(frame: frame, rates: rates), Next: 0, Texels: texels,
                 Target: m_redraw?.Target, Serial: (m_redraw?.Serial ?? ++m_owner.m_redrawSerial));
         }
         // Admits this upload's share of the wanted redraw: one of a standing entry not yet under way borrows a spare pair,
@@ -1380,7 +1395,6 @@ internal sealed class SdfWorldShadows : IDisposable {
                 m_work.Completes = (drawing.Next == (drawing.Slices - 1));
                 m_work.Camera = drawing.Camera;
                 m_work.Cell = drawing.Cell;
-                m_work.Revision = drawing.Revision;
                 m_work.Target = drawing.Target;
                 m_work.Tag = ((drawing.Serial << SliceBits) | (long)drawing.Slices);
             }
@@ -1388,34 +1402,33 @@ internal sealed class SdfWorldShadows : IDisposable {
             var completes = Completes;
             var reallocated = (ReadPair != m_bound);
 
-            if (FollowsMotion) {
-                // The far entry draws its moving casters at its authored rate, owing what moved between.
-                var rates = frame.UpdateRates;
-                var paced = (((rates & SdfUpdateRates.ShadowFar) == 0) || (Index != SdfMeshShadowCascades.FarEntry) || ((upload % (ulong)FarPeriodOf(frame: frame)) == 0UL));
+            // The far entry draws its moving casters at its authored rate, owing what moved between; every other entry takes
+            // its owed rectangles on every upload, the distant map's being where static casters changed (OweCaster).
+            var rates = frame.UpdateRates;
+            var paced = (((rates & SdfUpdateRates.ShadowFar) == 0) || (Index != SdfMeshShadowCascades.FarEntry) || ((upload % (ulong)FarPeriodOf(frame: frame)) == 0UL));
 
-                // A layer drawn anew answers every move its redraw saw; what moved while it drew is owed when it lands.
-                // This upload takes the owed rectangles whose expected vertices fit RectangleVertices, at least one, and
-                // the rest wait; a layer owed whole waits for the scheduled redraw that owing it wants.
-                if ((ReaderCamera.HalfHeight > 0f) && paced && !completes && !m_owed.All) {
-                    var density = RectangleDensity;
-                    var spent = 0d;
+            // A layer drawn anew answers every change its redraw saw; what changed while it drew is owed when it lands.
+            // This upload takes the owed rectangles whose expected vertices fit RectangleVertices, at least one, and the
+            // rest wait; a layer owed whole waits for the scheduled redraw that owing it wants.
+            if ((ReaderCamera.HalfHeight > 0f) && paced && !completes && !m_owed.All) {
+                var density = RectangleDensity;
+                var spent = 0d;
 
-                    for (var at = 0; (at < m_owed.Count);) {
-                        var cost = (density * m_owed[at].Area);
+                for (var at = 0; (at < m_owed.Count);) {
+                    var cost = (density * m_owed[at].Area);
 
-                        if ((m_taken.Count > 0) && ((spent + cost) > RectangleVertices)) {
-                            at++;
-                            continue;
-                        }
-                        m_taken.Add(rect: m_owed.TakeAt(index: at), texels: m_texels);
-                        spent += cost;
+                    if ((m_taken.Count > 0) && ((spent + cost) > RectangleVertices)) {
+                        at++;
+                        continue;
                     }
-                    m_work.Rectangles = m_taken.Count;
-                    m_takenOptical = m_owedOptical;
-                    m_owedOptical = false;
+                    m_taken.Add(rect: m_owed.TakeAt(index: at), texels: m_texels);
+                    spent += cost;
                 }
-                m_work.Optical = ((completes || m_takenOptical) && (Optical is not null));
+                m_work.Rectangles = m_taken.Count;
+                m_takenOptical = m_owedOptical;
+                m_owedOptical = false;
             }
+            m_work.Optical = ((completes || m_takenOptical) && (Optical is not null));
             Bind();
 
             var changes = (completes || (m_work.Rectangles > 0) || m_work.Optical || reallocated);
@@ -1455,6 +1468,14 @@ internal sealed class SdfWorldShadows : IDisposable {
                 m_owedOptical = true;
             }
             if (m_redraw is { Started: true }) { m_pending.OweAll(); }
+        }
+        // Owes the places a static caster was and is, whatever its box did: a caster's change (SdfMeshDraw.SameCaster) can
+        // change its surface inside a box that stands. A side that held or holds no caster is null.
+        public void OweCaster(in SdfMeshBox? before, in SdfMeshBox? after) {
+            if (m_redraw is { Started: true } redraw) { NotePending(redraw: in redraw, before: in before, after: in after, conceals: true); }
+            if (!m_stands || m_owed.All || (m_texels <= 0)) { return; }
+            if (before is { } was) { _ = m_owed.Owe(footprint: Footprint.Of(box: in was, camera: in m_camera, texels: m_texels), texels: m_texels); }
+            if (after is { } now) { _ = m_owed.Owe(footprint: Footprint.Of(box: in now, camera: in m_camera, texels: m_texels), texels: m_texels); }
         }
         // Judges one draw's change against where this entry last drew it, in the committed camera's texels: a draw that
         // appears or goes owes the rectangle it covers, and one that moves owes where it was drawn and where it is once it
@@ -1643,6 +1664,9 @@ internal sealed class SdfWorldShadows : IDisposable {
 
             var camera = ReaderCamera;
 
+            // A rectangle of the static casters alone is drawn over the records as they stand, so it may miss a caster
+            // absent from them as a whole redraw may.
+            if (!FollowsMotion && (m_work.Rectangles > 0)) { m_owner.m_tables.CastersRead(); }
             for (var at = 0; (at < m_work.Rectangles); at++) {
                 var rect = m_taken[at];
                 var area = new GpuPixelRect(Height: (uint)(rect.Y1 - rect.Y0), Width: (uint)(rect.X1 - rect.X0), X: rect.X0, Y: rect.Y0);
@@ -1941,7 +1965,6 @@ internal sealed class SdfWorldShadows : IDisposable {
                     m_redraw = null;
                     m_camera = m_work.Camera;
                     m_cell = m_work.Cell;
-                    m_revision = m_work.Revision;
                     m_stands = true;
                     m_heldUploads = 0;
                     // The new layer answers every move before its redraw; what moved while it drew is owed now, and where

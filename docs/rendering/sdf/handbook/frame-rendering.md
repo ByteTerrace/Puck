@@ -1943,8 +1943,8 @@ entry's tolerance (`farShadows.turnDegrees` and `distantShadows.turnDegrees`
 where authored, otherwise the turn that moves the shadow of a caster as tall as
 the entry's reach by a quarter of the penumbra the surface pass draws for it and
 a texel besides, `SdfWorldShadows.PenumbraShare`), its eye crosses into another
-cell or its texels change; the distant map also when a static draw changes
-(`SdfWorldTables.StaticDrawRevision`). A whole redraw is drawn in shares, and
+cell or its texels change; between those, an entry draws again by rectangles
+what changed. A whole redraw is drawn in shares, and
 the world schedules every entry's shares together under one vertex budget an
 upload (`SdfWorldShadows.UploadVertices`), each entry's shares sized by the
 vertices its last redraw measured and never fewer than the far rate's period
@@ -1992,8 +1992,18 @@ precision. A view's shadow tier halves its texels as it does the entries',
 down to 256. It draws only the static scene (`SdfMeshDraw.IsStatic`, derived
 from the draw: never a skinned or displaced draw, which moves without its record
 changing; the selection rejects a record carrying `SdfMeshRecord.DynamicFlag`),
-at the coarsest level whose error fits its texel, follows no motion, and spreads
-each redraw over at least `frames` frames (`SdfDistantShadows.Slices`), more where its measured work asks.
+at the coarsest level whose error fits its texel, and spreads each whole redraw
+over at least `frames` frames (`SdfDistantShadows.Slices`), more where its
+measured work asks. It follows no motion: between whole redraws it follows only
+its casters' changes. The tables' staging names each change to a static caster
+once (`SdfWorldShadows.CasterChanged`): a caster added or removed, one whose
+placement, material, clip or mesh changed (`SdfMeshDraw.SameCaster`, which
+leaves out a bake group's tier swap), and a landing the map may have been drawn
+without. Each owes the rectangles of the box the caster held and the box it
+holds, drawn as the other entries draw theirs, so a construction edit or a
+thinned copy redraws its own part of the map. A tier swap, an eviction and a
+moving body owe it nothing. A caster the host cannot box (one riding a slot)
+owes the whole layer.
 
 A shadow handoff (`SdfShadowHandoff`) is a pass value: while one runs, the
 outgoing light fades from its stable slot's cascade by the handoff's weight, and

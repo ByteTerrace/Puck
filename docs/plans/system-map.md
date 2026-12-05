@@ -255,30 +255,35 @@ list what looked like a duplicate and is not worth merging.
 
 ### What changed
 
+[The change record](change-record.md) is the design: one record at two
+granularities, rows and boxes, each written at one door, with what each system
+below became.
+
 | Who answers | How |
 |---|---|
-| The scene emitters | Revisions, a change list for copies and a row journal for draws (`MeshInstanceChanges`, `MeshDrawChanges`) |
-| `SdfMovedTransforms` | The transform slots each frame rewrote, kept so a reader that skipped frames reads every change since its own endpoint |
-| `SdfWorldTables.NoteMotion` | Each staged change with its box before and after, handed to the shadows |
-| `SdfWorldTables.StaticDrawRevision` | One counter for the static casters |
+| The scene emitters | A change list for copies and a row journal for draws (`MeshInstanceChanges`, `MeshDrawChanges`), both on the row record (`GpuChangedRows`); their revisions say a program must be composed again |
+| `SdfMovedTransforms` | The transform slots each frame rewrote, on the row record |
+| `SdfWorldTables.NoteMotion` | The box record's selection view: each staged change with its box before and after, read by the motion scopes and the near, far and secondary cascades |
+| `SdfWorldShadows.CasterChanged` | The box record's caster view: each static caster change, named once at the same staging with its boxes, read by the distant map, which redraws its rectangles |
 | `SdfMeshIrradiance.ChangedBoxes` | The trace scene's static draws compared before and after, as multisets of mesh, transform and material |
 | `SdfProgram.Of`, `SharesField` | Whether a new program holds the same field |
 | `WorldDocumentInputs` | Which parts of a document a product read, and which an edit changed |
 | `IRegionalContactField.TryDifference` | The box where two contact fields differ, on the authority |
 
-**Static draws: looks alike.** `NoteMotion`, `StaticDrawRevision` and
-`ChangedBoxes` report different sets, each on purpose:
+**Static draws: one door, two views; the light apart.** The staging names
+each change once and each reader takes the view it shows:
 
-- **`NoteMotion`** reports every staged row, so the shadows see a tier swap.
-- **`StaticDrawRevision`** moves only when a caster changes
-  (`SdfMeshDraw.SameCaster`). Its documentation excludes "a tier swap the view
-  or the memory budget makes and an eviction", because the distant shadow map
-  draws casters coarser than a tier's step.
+- **The selection view** (`NoteMotion`) reports every staged row, so the
+  cascades see a tier swap.
+- **The caster view** (`CasterChanged`) reports only a caster change
+  (`SdfMeshDraw.SameCaster`), leaving out a tier swap the view or the memory
+  budget makes and an eviction, because the distant shadow map draws casters
+  coarser than a tier's step. It replaced a counter that redrew the whole map.
 - **`ChangedBoxes`** compares what the light traced (`TraceDraws`), which holds
-  a group's floor where the floor stands. That keeps a view's retier from
-  reaching the light, which streaming's decision 9 requires.
-
-One record would make the light see retiers, or the shadows miss them.
+  a group's floor where the floor stands and leaves out meshes whose words do
+  not stand. That set is not the staged casters, so the light stays apart until
+  its trace scene is built incrementally
+  ([change record](change-record.md#steps), step 2).
 
 **The same field: agree, already one door.** `SdfProgram.Of` is where a
 program is kept or replaced. After it, `SharesField` (the same storage) is what
@@ -442,13 +447,12 @@ reaches two readers:
 
 - The lighting relights the box of each static draw added or dropped
   (`SdfMeshIrradiance.ChangedBoxes`).
-- The static casters' revision moves (`SdfWorldTables.StaticDrawRevision`).
-  The distant shadow map holds only while that revision stands
-  (`SdfWorldShadows`), so it draws again.
+- Each is a static caster change (`SdfWorldShadows.CasterChanged`), so the
+  distant shadow map draws its rectangle again.
 
-So walking through a placement with a band relights probes and redraws the
-distant shadows for copies whose world did not change. The cost is not
-measured.
+So walking through a placement with a band relights probes and redraws
+rectangles of the distant shadows for copies whose world did not change. The
+cost is not measured.
 
 - **Home:** the lighting and the shadows read what the world holds, the
   streamed copies. Thinning cuts only what a view draws. Whether that cut is
@@ -670,9 +674,10 @@ this map.
 
 ## The order
 
-- **Construction** runs its research with today's change channels. From this
-  map it takes the edit's padded box as one function both sides call, and
-  ground as a height function remains its own open question.
+- **Construction** reads edits through [the change record](change-record.md)'s
+  doors. From this map it takes the edit's padded box as one function both
+  sides call, built with that function's second reader, and ground as a height
+  function remains its own open question.
 - **The cold-bake leap** takes action 1 of the summary first, as its admission
   and estimates step, with field projections and lazy GPU packing already in
   place before the per-axis splits and the sparse slot index
@@ -696,8 +701,9 @@ this map.
 
 ## Rejected merges
 
-- **One change journal for the static scene.** The three channels differ on
-  purpose ([what changed](#what-changed)).
+- **The light's trace on the staged casters.** The trace scene holds floors and
+  leaves out meshes whose words do not stand, so its changes are not the staged
+  casters' ([what changed](#what-changed)).
 - **One contact program.** Each subset serves its reader, and the authority's
   programs are fixed-point state that presentation never feeds.
 - **Line of sight on the analytic colliders.** A world that needs line of sight
@@ -751,4 +757,4 @@ Each item is a request to the lead.
 
 ---
 
-[Plans](README.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md) · [Frame provenance](disclosure/frame-provenance.md)
+[Plans](README.md) · [Change record](change-record.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md) · [Frame provenance](disclosure/frame-provenance.md)
