@@ -17,7 +17,9 @@ public interface IGpuRecorder {
     /// <see cref="EndDebugGroup"/>, which GPU capture tools show as a labeled scope. It maps to
     /// <c>vkCmdBeginDebugUtilsLabelEXT</c> and a Direct3D 12 PIX event, recorded only on a device that names its objects
     /// (<see cref="GpuDeviceOptions.NameObjects"/>: a debug-layers or capture-tool run), is a no-op otherwise and when the
-    /// backend's debug-label facility is unavailable, and records no GPU work.</summary>
+    /// backend's debug-label facility is unavailable. The scope is also the queue's breadcrumb
+    /// (<see cref="GpuQueueBreadcrumbs"/>) on a device created with <see cref="GpuDeviceOptions.Breadcrumbs"/>, where its
+    /// open and close each record one small buffer write; otherwise it records no GPU work.</summary>
     /// <param name="commandBufferHandle">The command buffer being recorded.</param>
     /// <param name="label">The non-empty capture-tool label.</param>
     void BeginDebugGroup(nint commandBufferHandle, string label);

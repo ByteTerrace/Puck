@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Messages;
@@ -19,8 +20,40 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     private nint m_drainFence;
     private bool m_disposed;
     private VulkanQueueTimeline? m_timeline;
+    // The graphics queue's breadcrumbs, opened once under the gate by the first recorder that asks; disposed before the
+    // device, since their buffer is the device's.
+    private readonly Lock m_breadcrumbsGate = new();
+    private GpuQueueBreadcrumbs? m_breadcrumbs;
+    private bool m_breadcrumbsAsked;
 
     internal GpuQueueTimeline Timeline => (m_timeline ??= new VulkanQueueTimeline(device: this));
+
+    /// <summary>Gets the graphics queue's live breadcrumbs once a recorder opened them
+    /// (<see cref="OpenQueueBreadcrumbs"/>), or <see langword="null"/>.</summary>
+    public GpuQueueBreadcrumbs? QueueBreadcrumbs => Volatile.Read(location: ref m_breadcrumbs);
+
+    /// <summary>Returns the graphics queue's live breadcrumbs, opening them the first time a device whose buffer markers
+    /// are enabled (<see cref="VulkanDeviceCommands.BufferMarkers"/>) is asked. A failure to open them is written to the
+    /// diagnostics once and leaves the device without breadcrumbs.</summary>
+    /// <param name="deviceContext">The device context whose logical device this is.</param>
+    /// <param name="bufferApi">The buffer API that creates the breadcrumb buffer.</param>
+    /// <returns>The breadcrumbs, or <see langword="null"/> when the device keeps none.</returns>
+    public GpuQueueBreadcrumbs? OpenQueueBreadcrumbs(IVulkanDeviceContext deviceContext, IVulkanBufferApi bufferApi) {
+        if (Volatile.Read(location: ref m_breadcrumbs) is { } open) { return open; }
+        if (!Commands.BufferMarkers.IsEnabled || Volatile.Read(location: ref m_breadcrumbsAsked)) { return null; }
+
+        lock (m_breadcrumbsGate) {
+            if (m_breadcrumbsAsked || m_disposed) { return m_breadcrumbs; }
+            m_breadcrumbsAsked = true;
+            try {
+                Volatile.Write(location: ref m_breadcrumbs, value: VulkanBufferMarkers.Open(bufferApi: bufferApi, deviceContext: deviceContext));
+            } catch (Exception failure) {
+                EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[vulkan] queue breadcrumbs unavailable: {failure.GetType().Name}: {failure.Message}");
+            }
+
+            return m_breadcrumbs;
+        }
+    }
     // Assigned only by the factory after enabling both sparse buffer features and requesting this queue family.
     internal VkQueue? SparseQueue { get; }
 
@@ -299,6 +332,10 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         AbandonSparse();
         PipelineCache?.Dispose();
         m_timeline?.Dispose();
+        lock (m_breadcrumbsGate) {
+            m_breadcrumbsAsked = true;
+            Interlocked.Exchange(location1: ref m_breadcrumbs, value: null)?.Dispose();
+        }
         lock (m_drainGate) {
             m_synchronization.DestroyFence(device: Commands, fenceHandle: m_drainFence);
             m_drainFence = 0;

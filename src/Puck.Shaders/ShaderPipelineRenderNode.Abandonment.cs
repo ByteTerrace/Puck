@@ -132,8 +132,15 @@ public sealed partial class ShaderPipelineRenderNode {
         if ((slot < m_timingSlots.Length) && (m_timingSlots[slot] is { } timing) && ReferenceEquals(objA: timing.Fence, objB: fence)) {
             timing.Fence = null;
         }
+        // The watched first submission never ran, so the watch moves to the oldest later submission that reached the
+        // queue, which the waits below complete. With none, nothing the node submitted is outstanding: its latest
+        // submission is this one, which never ran, so the node reads as having none in flight rather than one that
+        // never completes.
         if (ReferenceEquals(objA: m_firstSubmission, objB: fence)) {
-            m_firstSubmission = null;
+            m_firstSubmission = OldestReachedAfter(slot: slot);
+        }
+        if (ReferenceEquals(objA: m_lastSubmissionFence, objB: fence)) {
+            m_lastSubmissionFence = null;
         }
         for (var other = 0; (other < m_slots.Length); other++) {
             if ((other != slot) && (m_slots[other].Fence is not null)) {
@@ -143,6 +150,25 @@ public sealed partial class ShaderPipelineRenderNode {
         // The abandoned submission did not execute, and every other slot has now been waited. This settles
         // resource use, without certifying the abandoned render or its readbacks as completed.
         m_completedSubmissions = Math.Max(m_completedSubmissions, m_slots[slot].Submission);
+    }
+    // The fence of the oldest submission made after the slot's that reached the queue, or null.
+    private IGpuSubmissionFence? OldestReachedAfter(int slot) {
+        var after = m_slots[slot].Submission;
+        IGpuSubmissionFence? oldest = null;
+        var oldestSubmission = long.MaxValue;
+
+        for (var other = 0; (other < m_slots.Length); other++) {
+            if (
+                (m_slots[other].Fence is { ReachedQueue: true } candidate) &&
+                (m_slots[other].Submission > after) &&
+                (m_slots[other].Submission < oldestSubmission)
+            ) {
+                oldest = candidate;
+                oldestSubmission = m_slots[other].Submission;
+            }
+        }
+
+        return oldest;
     }
     private int SlotOf(IGpuSubmissionFence fence) {
         for (var slot = 0; (slot < m_slots.Length); slot++) {
