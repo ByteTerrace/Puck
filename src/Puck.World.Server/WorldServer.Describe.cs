@@ -142,6 +142,8 @@ public sealed partial class WorldServer {
         WorldMutation.RemoveCreation m => $"RemoveCreation '{m.Id}'",
         WorldMutation.UpsertPlacement m => $"UpsertPlacement '{m.Placement.Id}'",
         WorldMutation.RemovePlacement m => $"RemovePlacement '{m.Id}'",
+        WorldMutation.Attach m => $"Attach '{m.Placement.Id}' to '{m.Placement.Parent}' socket '{m.Placement.Mount?.Socket}'",
+        WorldMutation.Stroke m => $"Stroke {(m.Edit.Fill ? "fill" : "cut")} '{m.Creation}' cell [{string.Join(separator: ", ", values: m.Edit.Cell ?? [])}] brush {m.Edit.Brush}",
         WorldMutation.SetAuthoringDefaults => "SetAuthoringDefaults",
         WorldMutation.UpsertSpeaker m => $"UpsertSpeaker '{m.Speaker.Name}'",
         WorldMutation.RemoveSpeaker m => $"RemoveSpeaker '{m.Name}'",

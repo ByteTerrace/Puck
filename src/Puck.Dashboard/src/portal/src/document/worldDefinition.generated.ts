@@ -8262,6 +8262,36 @@ export type WorldDeviceProfile = {
 
 export type WorldDeviceSeating = "Explicit" | "SharedFirstSeat" | "SeparateGamepads";
 
+export type WorldDigBounds = {
+  /**
+   * The box's least corner, in creation units.
+   */
+  min: [number, number, number];
+  /**
+   * The box's greatest corner, in creation units.
+   */
+  max: [number, number, number];
+};
+
+export type WorldDigBrush = {
+  /**
+   * The brush's name, which a seat's tool selects it by.
+   */
+  name: string;
+  /**
+   * The primitive: Sphere (its radius every component of Scale) or Box (half extents).
+   */
+  type: SdfSolidPrimitive;
+  /**
+   * The primitive's scale, in creation units.
+   */
+  scale: [number, number, number];
+  /**
+   * How far past the aimed surface, along the aim, a seat's tool centres the brush, in creation units; negative stands it out of the surface. The authority reads only the cell a stroke names.
+   */
+  depth?: number;
+};
+
 export type WorldDisclosureTier = "Frames" | "Presentation" | "Replica";
 
 /**
@@ -12098,6 +12128,10 @@ export type WorldPlacement = {
    * On-demand procedural scatter configuration; streams visual copies and collision cells from seed.
    */
   scatter?: WorldPlacementScatter | null;
+  /**
+   * The placement's mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent's creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.
+   */
+  mount?: WorldPlacementMount | null;
 };
 
 /**
@@ -12354,6 +12388,28 @@ export type WorldPlacementMirror = {
    * The signed plane offset along the normalized Normal.
    */
   offset: number;
+};
+
+/**
+ * A placement's mount facet: the row is a module attached to a socket of its parent's creation by a socket of its own (its plug), at one of the parent socket's cells and one of its turns. The row's pose is the mount's, derived in fixed point by TryDerive: a submission names the attachment and never a pose, and the validator refuses a mounted row whose stored pose is not its mount's.
+ */
+export type WorldPlacementMount = {
+  /**
+   * The parent creation's socket the row mounts on.
+   */
+  socket: string;
+  /**
+   * The row's own creation's socket that mates with it.
+   */
+  plug: string;
+  /**
+   * The socket's mounting point, three indices; null for the origin.
+   */
+  cell?: number[] | null;
+  /**
+   * Which of the socket's evenly spaced headings the row takes, from zero.
+   */
+  turn?: number;
 };
 
 /**
@@ -13283,9 +13339,44 @@ export type WorldPrototype = {
    */
   localMaterials?: boolean;
   /**
+   * The named frames other creations mount on and by (WorldSocket), or null for none: what makes the creation a building module or a grid.
+   */
+  sockets?: (WorldSocket | null)[] | null;
+  /**
+   * Whether and how the creation is cut into and filled in play (WorldPrototypeDig), or null, the default, for a creation that takes no stroke.
+   */
+  dig?: WorldPrototypeDig | null;
+  /**
    * Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author's own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.
    */
   document: CreationDocument | null;
+};
+
+export type WorldPrototypeDig = {
+  /**
+   * The lattice a stroke's centre stands on, in creation units.
+   */
+  quantum: number;
+  /**
+   * The box every stroke stays inside, brush and all, in the creation's frame.
+   */
+  bounds: WorldDigBounds;
+  /**
+   * The brushes a stroke may take, by index.
+   */
+  brushes: (WorldDigBrush | null)[];
+  /**
+   * The palette slot a cut's faces and a fill show.
+   */
+  material: number;
+  /**
+   * The most strokes the creation holds; a stroke past it is refused.
+   */
+  strokes: number;
+  /**
+   * Whether the authority refuses material a stroke would close onto a body (a fill, or the undo of a cut).
+   */
+  clear?: boolean;
 };
 
 export type WorldPrototypeMesh = {
@@ -16950,6 +17041,52 @@ export type WorldSkyProjection = "equirect" | "octahedral";
 export type WorldSkyTier = "low" | "medium" | "high";
 
 export type WorldSkyVisibility = "camera" | "lighting" | "both";
+
+export type WorldSocket = {
+  /**
+   * The socket's name, unique within its creation.
+   */
+  name: string;
+  /**
+   * The socket's point in the creation's frame, in creation units.
+   */
+  position: [number, number, number];
+  /**
+   * The socket's heading about the creation's +Y, in degrees.
+   */
+  yawDegrees?: number;
+  /**
+   * What the socket plugs in as, an author's label matched against another socket's Accepts; null for a socket that mounts on nothing.
+   */
+  kind?: string | null;
+  /**
+   * The kinds of plug the socket takes; null or empty takes none.
+   */
+  accepts?: (string | null)[] | null;
+  /**
+   * How many evenly spaced headings a module may take in the socket about +Y (4 is quarter turns); null is one, no turning.
+   */
+  turns?: number | null;
+  /**
+   * The socket's lattice of mounting points, or null for the one point.
+   */
+  cells?: WorldSocketCells | null;
+  /**
+   * Whether the authority refuses a module mounted here that would meet a body.
+   */
+  clear?: boolean;
+};
+
+export type WorldSocketCells = {
+  /**
+   * The points along each axis, three counts of at least one.
+   */
+  count: number[];
+  /**
+   * The distance between neighbouring points along each axis, in creation units.
+   */
+  step: [number, number, number];
+};
 
 /**
  * A row's solidity facet — it participates in contact resolution using its own declared shape. Presence is the whole switch; null means decoration — the row is drawn but bodies pass through it.

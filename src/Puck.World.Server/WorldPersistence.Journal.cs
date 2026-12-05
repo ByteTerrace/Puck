@@ -217,6 +217,12 @@ public sealed partial class WorldPersistence {
         ) {
             return RefuseUndo(connectionId: connectionId, correlationId: correlationId, refusal: $"{verb} refused: {stageReason}");
         }
+        // An undone cut and a redone fill or attachment put material back into the world, judged as a fresh edit is.
+        if (!Host.Document.TryKeepClear(candidate: restoredDocument, edits: toggled.Select(selector: index => ((WorldMutation?)journal[index].Mutation, redo)), reason: out var clearReason)) {
+            stage.Dispose();
+
+            return RefuseUndo(connectionId: connectionId, correlationId: correlationId, refusal: $"{verb} refused: {clearReason}");
+        }
         Host.Document.CommitInstall(stage: stage);
         // The restored document already carries the deal projection its replay made.
         Host.Tick.PrimeDealProjection();

@@ -54,7 +54,9 @@ public static class WorldStateSettlement {
             seeded: seeded
         );
     }
-    /// <summary>Settles a document ahead of the one admission that will validate it.</summary>
+    /// <summary>Settles a document ahead of the one admission that will validate it: its contributed state declared,
+    /// its mounted placements posed by their mounts (<see cref="WorldSocketMount.PoseMounted"/>), and its state
+    /// settled.</summary>
     /// <param name="definition">The drawn document a loader is about to admit.</param>
     /// <returns>The settled document, or the same instance when nothing settled or the section cannot be held.</returns>
     /// <remarks>This runs over a document admission has not yet proved, so a section no arena can hold is handed on
@@ -63,7 +65,7 @@ public static class WorldStateSettlement {
     public static WorldDefinition SettleBeforeAdmission(WorldDefinition definition) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
-        definition = WorldContributionState.Declare(definition);
+        definition = WorldSocketMount.PoseMounted(definition: WorldContributionState.Declare(definition));
         try {
             var time = BootTime(definition: definition);
 

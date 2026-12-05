@@ -612,7 +612,15 @@ a reset changes every part; a presentation install fits the envelope alone. The
 `[world.products]` line names the changed parts, each rebuilt product with the
 parts that moved it, and the products kept; `world.boot.product-plans`,
 `envelope-fits`, `solid-builds`, `addon-prepares`, `machine-prepares` and
-`population-rebuilds` count them.
+`population-rebuilds` count them. The line ends with the wall time each step of
+a full or presentation install took, in microseconds (`took us envelope …
+solids … addons … machines … install …`: the solid field is what contact reads,
+and `install` swaps the definition in and rebuilds the rules and the
+population), and `world.boot.envelope-microseconds`, `solid-microseconds`,
+`addon-microseconds`, `machine-microseconds` and `install-microseconds` sum
+them, so `world.counters world.boot` read before and after an edit splits its
+authority-side cost by consumer. The presentation's own share (the bake, the
+mesh upload, the first frame that shows the edit) is the `sdf.mesh-*` sources'.
 
 The invariant is that no product reads a part it does not declare. It holds by
 construction for every read made through a `WorldDefinition` property on the
