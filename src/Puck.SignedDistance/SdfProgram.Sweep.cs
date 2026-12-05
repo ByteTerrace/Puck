@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -124,15 +125,13 @@ public sealed partial class SdfProgram {
             );
         }
     }
-    // A linear scan is fine: a program's Sweep count is small, and this runs at Build() time (or once at
-    // SdfFieldEvaluator construction), never per query.
+    // Every program enters through SdfFieldGraph.Admit, which orders sweep curves by InstructionIndex ascending.
     private static bool TryFindSweepCurve(SdfSweepCurve[] sweepCurves, int instructionIndex, out SdfSweepCurve curve) {
-        for (var index = 0; (index < sweepCurves.Length); index++) {
-            if (sweepCurves[index].InstructionIndex == instructionIndex) {
-                curve = sweepCurves[index];
+        var at = PartitionPoint.Of(span: sweepCurves.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
 
-                return true;
-            }
+        if ((at < sweepCurves.Length) && (sweepCurves[at].InstructionIndex == instructionIndex)) {
+            curve = sweepCurves[at];
+            return true;
         }
 
         curve = default;

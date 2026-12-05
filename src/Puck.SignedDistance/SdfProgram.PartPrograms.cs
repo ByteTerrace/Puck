@@ -214,10 +214,12 @@ public sealed partial class SdfProgram {
     // may stand at the root.
     // Scope validation bounds nesting and forbids crossing instance ownership, so each scope is a complete root operand;
     // cuts and field edits inside one stay inside it.
-    internal bool ComposesByHardUnion(bool parts) {
+    internal bool ComposesByHardUnion(bool parts) => ComposesByHardUnion(instructions: InstructionRows, parts: parts);
+
+    internal static bool ComposesByHardUnion(ReadOnlySpan<SdfInstruction> instructions, bool parts) {
         var depth = 0;
 
-        foreach (var instruction in InstructionRows) {
+        foreach (var instruction in instructions) {
             switch (SdfFieldOps.CullInstancesOf(value: instruction.Op)) {
                 case SdfCullInstancesAction.PushField: {
                         depth++;

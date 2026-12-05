@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -56,5 +57,17 @@ public sealed partial class SdfProgram {
                 offset += 2;
             }
         }
+    }
+    // Every program enters through SdfFieldGraph.Admit, which orders paths by InstructionIndex ascending.
+    private static bool TryFindPathEdges(SdfCompiledPath[] paths, int instructionIndex, out IReadOnlyList<SdfPathEdge> edges) {
+        var at = PartitionPoint.Of(span: paths.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
+
+        if ((at < paths.Length) && (paths[at].InstructionIndex == instructionIndex)) {
+            edges = paths[at].Edges;
+            return true;
+        }
+
+        edges = [];
+        return false;
     }
 }

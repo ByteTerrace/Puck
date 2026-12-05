@@ -63,6 +63,7 @@ public sealed partial class SdfMeshPathBake {
         var floor = (group.Memory.HeldPeak + refused.Bytes);
 
         if (!group.Retired) {
+            group.ReleaseProjectedField();
             group.Final?.Dispose();
             group.Projection?.Dispose();
             group.Points.Resize(length: 0);

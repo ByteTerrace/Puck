@@ -19,10 +19,9 @@ namespace Puck.SignedDistance;
 // the constructor would derive differently. A new constructor input is a new field of the graph and of its root.
 public sealed partial class SdfProgram {
     /// <summary>Gets the key of the field this program was derived from (<see cref="SdfFieldGraph.Root"/>): equal keys name
-    /// one canonical field, however it was spelled. Zero for an <see cref="Excerpt"/>, which is never reused.</summary>
+    /// one canonical field, however it was spelled.</summary>
     public UInt128 FieldKey { get; private set; }
-    /// <summary>Gets what admitting this program's field did (<see cref="SdfFieldGraph.Counts"/>); empty for an
-    /// <see cref="Excerpt"/>.</summary>
+    /// <summary>Gets what admitting this program's field did (<see cref="SdfFieldGraph.Counts"/>).</summary>
     public SdfFieldGraphCounts Admission { get; private set; }
 
     /// <summary>Returns whether another program shares this program's field derivation: one derived it and the other took

@@ -10,17 +10,18 @@ public sealed partial class SdfProgram {
     /// that carry the same shape; the entry's values do not.</summary>
     /// <param name="instructionIndex">The instruction's index in <see cref="Instructions"/>.</param>
     /// <returns>The entry's values, or empty for an instruction that names no side-table entry.</returns>
-    public ReadOnlySpan<float> SideTableValues(int instructionIndex) {
-        foreach (var (index, vertices) in m_convexPolygonProfiles) {
-            if (index == instructionIndex) { return MemoryMarshal.Cast<System.Numerics.Vector2, float>(span: vertices); }
+    public ReadOnlySpan<float> SideTableValues(int instructionIndex) =>
+        SideTableValuesOf(instructionIndex: instructionIndex, source: this);
+
+    internal static ReadOnlySpan<float> SideTableValuesOf<TSource>(TSource source, int instructionIndex) where TSource : ISdfFieldSource {
+        if (source.TryConvexPolygonVertices(instructionIndex: instructionIndex, vertices: out var vertices)) {
+            return MemoryMarshal.Cast<System.Numerics.Vector2, float>(span: vertices);
         }
-        foreach (var curve in m_sweepCurves) {
-            if (curve.InstructionIndex == instructionIndex) {
-                return new float[] { curve.A.X, curve.A.Y, curve.A.Z, curve.B.X, curve.B.Y, curve.B.Z, curve.C.X, curve.C.Y, curve.C.Z, curve.RadiusStart, curve.RadiusEnd, curve.Bulge };
-            }
+        if (source.TrySweepCurve(instructionIndex: instructionIndex, curve: out var curve)) {
+            return new float[] { curve.A.X, curve.A.Y, curve.A.Z, curve.B.X, curve.B.Y, curve.B.Z, curve.C.X, curve.C.Y, curve.C.Z, curve.RadiusStart, curve.RadiusEnd, curve.Bulge };
         }
-        foreach (var path in m_paths) {
-            if (path.InstructionIndex == instructionIndex) { return MemoryMarshal.Cast<SdfPathEdge, float>(span: (SdfPathEdge[])path.Edges); }
+        if (source.TryPathEdges(instructionIndex: instructionIndex, edges: out var edges)) {
+            return MemoryMarshal.Cast<SdfPathEdge, float>(span: (edges is SdfPathEdge[] array ? array : [.. edges]));
         }
 
         return [];

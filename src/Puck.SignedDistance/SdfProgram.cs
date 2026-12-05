@@ -52,7 +52,7 @@ namespace Puck.SignedDistance;
 //                         share the field's words; the device region holds the two back to back.
 /// <summary>Contains the typed SDF instruction stream and its packed GPU representation, bounds, instances,
 /// materials, screen surfaces, and acceleration metadata.</summary>
-public sealed partial class SdfProgram {
+public sealed partial class SdfProgram : ISdfFieldSource {
     /// <summary>The float-safety inflation applied to every packed bound radius: the skip compares a HOST-float bound
     /// against a SHADER-float running minimum, so the radius is padded past both precisions' worst rounding — a skip
     /// then only fires with real margin, keeping the skipped field bit-identical to full evaluation.</summary>
@@ -154,11 +154,10 @@ public sealed partial class SdfProgram {
     /// <param name="sampledBindings">Each sampled instruction's field (<see cref="SampledFields"/>).</param>
     /// <param name="glyphAtlas">The content identity of the atlas pixels the glyph shapes sample (<see cref="GlyphAtlas"/>).</param>
     /// <param name="glyphStroke">The thinnest stroke the glyph shapes are taken to have (<see cref="GlyphStroke"/>).</param>
-    /// <param name="rawExcerptShapes">In an excerpt, the shape indices whose source candidates the full field reads unscaled.</param>
     /// <param name="field">The storage holding a snapshot of <paramref name="instructions"/> the words are packed beside,
     /// which a refusal leaves to its caller to release (<see cref="Of"/>); <see langword="null"/> snapshots them into
     /// managed arrays.</param>
-    private SdfProgram(IReadOnlyList<SdfInstruction> instructions, SdfAppearanceOutline appearance, IReadOnlyList<SdfInstanceRange>? instances, IReadOnlyList<(int InstructionIndex, Vector2[] Vertices)>? convexPolygonProfiles, IReadOnlyList<SdfSweepCurve>? sweepCurves, IReadOnlyList<SdfCompiledPath>? paths, int reservedPathWords, IReadOnlyList<SdfSampledBinding>? sampledBindings, ulong glyphAtlas, float glyphStroke, HashSet<int>? rawExcerptShapes = null, FieldStorage? field = null) {
+    private SdfProgram(IReadOnlyList<SdfInstruction> instructions, SdfAppearanceOutline appearance, IReadOnlyList<SdfInstanceRange>? instances, IReadOnlyList<(int InstructionIndex, Vector2[] Vertices)>? convexPolygonProfiles, IReadOnlyList<SdfSweepCurve>? sweepCurves, IReadOnlyList<SdfCompiledPath>? paths, int reservedPathWords, IReadOnlyList<SdfSampledBinding>? sampledBindings, ulong glyphAtlas, float glyphStroke, FieldStorage? field = null) {
         ArgumentNullException.ThrowIfNull(instructions);
         ArgumentOutOfRangeException.ThrowIfNegative(reservedPathWords);
         if (!float.IsFinite(f: glyphStroke) || (glyphStroke < 0f)) {
@@ -223,7 +222,7 @@ public sealed partial class SdfProgram {
         // The Lipschitz pass PATCHES scoped PopField instructions in place (Data1.y gains the scope's 1/L candidate
         // scale), so it runs before packing: the packed words and the typed stream describe one program. A warp-free,
         // seam-free program gets exactly 1.0f, and a factor-1 scope stays unpatched (Data1.y = 0 reads as no scale).
-        StepScale = AnalyzeLipschitz(chainFactors: out var chainFactors, convexPolygonProfiles: m_convexPolygonProfiles, instructions: InstructionRows, maskSlopes: ReliefMaskSlopes(), rawExcerptShapes: rawExcerptShapes, reliefCharges: out var reliefCharges, shapeStepScales: out m_shapeStepScales, sweepCurves: m_sweepCurves);
+        StepScale = AnalyzeLipschitz(chainFactors: out var chainFactors, convexPolygonProfiles: m_convexPolygonProfiles, instructions: InstructionRows, maskSlopes: ReliefMaskSlopes(), reliefCharges: out var reliefCharges, shapeStepScales: out m_shapeStepScales, sweepCurves: m_sweepCurves);
 
         FieldScopeClamps = ReadFieldScopeClamps(instructionOwners: instructionOwners);
 
@@ -471,22 +470,87 @@ public sealed partial class SdfProgram {
     /// mutation through a downcast would desync them silently.</para></summary>
     public IReadOnlyList<SdfInstruction> Instructions => m_instructionsView;
 
-    /// <summary>Gets every <see cref="SdfShapeType.ConvexPolygon"/> instruction's own vertex list, keyed by that
-    /// instruction's index in <see cref="Instructions"/> — the host-side twin of the packed side table
-    /// <see cref="FieldWords"/> carries, so a CPU consumer (<c>Puck.SignedDistance.Queries.SdfFieldEvaluator</c>) can
-    /// mirror the field without decoding the packed word offset. Empty for a program with no convex-polygon
-    /// profile.</summary>
-    internal IReadOnlyList<(int InstructionIndex, Vector2[] Vertices)> ConvexPolygonProfiles => m_convexPolygonProfiles;
-    /// <summary>Gets every <see cref="SdfShapeType.Sweep"/> instruction's own control points and radius endpoints,
-    /// keyed by that instruction's index in <see cref="Instructions"/> — the host-side twin of the packed side table
-    /// <see cref="FieldWords"/> carries, so a CPU consumer (<c>Puck.SignedDistance.Queries.SdfFieldEvaluator</c>) can
-    /// mirror the field without decoding the packed word offset. Empty for a program with no Sweep shape.</summary>
-    internal IReadOnlyList<SdfSweepCurve> SweepCurves => m_sweepCurves;
-    /// <summary>Gets every <see cref="SdfShapeType.Path"/> instruction's own edge table, keyed by that instruction's index
-    /// in <see cref="Instructions"/> — the host-side twin of the packed side table <see cref="FieldWords"/> carries, so a CPU
-    /// consumer (<c>Puck.SignedDistance.Queries.SdfFieldEvaluator</c>) can mirror the field without decoding the packed
-    /// word offset. Empty for a program with no Path shape.</summary>
-    internal IReadOnlyList<SdfCompiledPath> Paths => m_paths;
+    /// <summary>Projects an admitted subtree of this program under an explicit root mode and optional slot poses,
+    /// sampled-field snapshots and union-promoted roots (<see cref="SdfFieldProjection"/>). Unlike rebuilding a program,
+    /// a projection runs no validation, bounds, rigid-plan or GPU packing pass and never retains this program.</summary>
+    /// <param name="indices">The indices in <see cref="Instructions"/> to keep, in evaluation order.</param>
+    /// <param name="rootMode">The root mode to apply.</param>
+    /// <param name="poses">Optional dynamic slot poses. When non-null, each <see cref="SdfOp.TransformDynamic"/> expands
+    /// to <see cref="SdfOp.Translate"/> and <see cref="SdfOp.Rotate"/> if its slot is present, or is omitted if absent;
+    /// when <see langword="null"/>, dynamic transforms remain unbound.</param>
+    /// <param name="sampled">Optional sampled-field snapshot overrides keyed by handle.</param>
+    /// <param name="unionShapes">Optional source indices whose <see cref="SdfOp.ShapeBlend"/> projects as
+    /// <see cref="SdfBlendOp.Union"/>.</param>
+    /// <returns>The projection.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="indices"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An index lies outside <see cref="Instructions"/>.</exception>
+    /// <exception cref="ArgumentException">The projected field scopes are unbalanced, nested past the supported depth,
+    /// or close an empty scope.</exception>
+    public SdfFieldProjection Project(
+        IReadOnlyList<int> indices,
+        SdfFieldRootMode rootMode = SdfFieldRootMode.None,
+        IReadOnlyDictionary<int, DynamicTransform>? poses = null,
+        IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled = null,
+        IReadOnlySet<int>? unionShapes = null
+    ) {
+        ArgumentNullException.ThrowIfNull(argument: indices);
+
+        return SdfFieldProjection.ProjectFrom(
+            indices: indices,
+            poses: poses,
+            rootMode: rootMode,
+            sampled: sampled,
+            source: this,
+            unionShapes: unionShapes
+        );
+    }
+    /// <summary>Projects the whole program under an explicit root mode and optional bindings.</summary>
+    /// <param name="rootMode">The root mode to apply.</param>
+    /// <param name="poses">Optional dynamic slot poses.</param>
+    /// <param name="sampled">Optional sampled-field snapshot overrides keyed by handle.</param>
+    /// <param name="unionShapes">Optional source indices whose <see cref="SdfOp.ShapeBlend"/> projects as
+    /// <see cref="SdfBlendOp.Union"/>.</param>
+    /// <returns>The projection.</returns>
+    public SdfFieldProjection Project(
+        SdfFieldRootMode rootMode = SdfFieldRootMode.None,
+        IReadOnlyDictionary<int, DynamicTransform>? poses = null,
+        IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled = null,
+        IReadOnlySet<int>? unionShapes = null
+    ) => SdfFieldProjection.ProjectFrom(
+        indices: null,
+        poses: poses,
+        rootMode: rootMode,
+        sampled: sampled,
+        source: this,
+        unionShapes: unionShapes
+    );
+
+    ReadOnlySpan<SdfInstruction> ISdfFieldSource.InstructionsSpan => InstructionRows;
+    ReadOnlyMemory<RootFrame> ISdfFieldSource.RootFrames => m_rootFrames;
+    bool ISdfFieldSource.Primeable => ComposesByHardUnion(parts: false);
+    bool ISdfFieldSource.TryConvexPolygonVertices(int instructionIndex, out Vector2[] vertices) =>
+        TryFindConvexPolygonVertices(convexPolygonProfiles: m_convexPolygonProfiles, instructionIndex: instructionIndex, vertices: out vertices);
+    bool ISdfFieldSource.TrySweepCurve(int instructionIndex, out SdfSweepCurve curve) =>
+        TryFindSweepCurve(curve: out curve, instructionIndex: instructionIndex, sweepCurves: m_sweepCurves);
+    bool ISdfFieldSource.TryPathEdges(int instructionIndex, out IReadOnlyList<SdfPathEdge> edges) =>
+        TryFindPathEdges(edges: out edges, instructionIndex: instructionIndex, paths: m_paths);
+    bool ISdfFieldSource.TrySampledRegion(int handle, out int dimX, out int dimY, out int dimZ, out SdfSampledSnapshot snapshot) {
+        if ((((uint)handle) < ((uint)Sampled.Count)) && (((uint)handle) < ((uint)m_sampledFields.Length))) {
+            var field = m_sampledFields[handle];
+
+            dimX = field.DimX;
+            dimY = field.DimY;
+            dimZ = field.DimZ;
+            snapshot = Sampled[handle];
+            return true;
+        }
+
+        dimX = 0;
+        dimY = 0;
+        dimZ = 0;
+        snapshot = null!;
+        return false;
+    }
 
     /// <summary>Gets the number of materials in this program's palette: the value the packed header's material lane
     /// carries, readable after the program's last claim is released. Exposed so a caller rebuilding a similar program (a

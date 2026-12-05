@@ -59,9 +59,6 @@ public sealed partial class SdfMeshPathBake {
     // The resources a group's GPU field reads that its CPU field cannot see.
     private const SdfFieldResource BoundUnseen = (SdfFieldResource.GlyphAtlas | SdfFieldResource.SampledHandle | SdfFieldResource.SlotLanes);
 
-    // A group's CPU field, or none where it cannot be read, as CpuField built it.
-    internal sealed record CpuFieldHold(SdfFieldEvaluator? Evaluator);
-
     // A grid lattice's blocks and what each takes: NaN for a sampled block, else the value every sample of it takes.
     internal sealed class LatticeBlocks {
         public LatticeBlocks((int X, int Y, int Z) dims) {
@@ -165,11 +162,11 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    /// <summary>Returns whether a group's GPU field is one its CPU field reads, so the bake's interval and affine bounds
-    /// may stand in for its samples: the group's resource closure (<see cref="SdfMeshGeometryBuilder.Resources"/>, each
-    /// instruction asked with its shape and blend, the closure its geometry keys) holds nothing the CPU excerpt cannot see,
-    /// and no glyph is thickened. A group refused here samples every block, so its bounds never clear a block that holds
-    /// its kernel's surface.</summary>
+    /// <summary>Returns whether a group's GPU field is one its CPU projection reads, so the bake's interval and affine
+    /// bounds may stand in for its samples: the group's resource closure (<see cref="SdfMeshGeometryBuilder.Resources"/>,
+    /// each instruction asked with its shape and blend, the closure its geometry keys) holds nothing the CPU projection
+    /// cannot see, and no glyph is thickened. A group refused here samples every block, so its bounds never clear a block
+    /// that holds its kernel's surface.</summary>
     /// <param name="group">The group.</param>
     /// <returns>Whether the bounds may skip the group's samples.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
@@ -206,15 +203,16 @@ public sealed partial class SdfMeshPathBake {
         return true;
     }
 
-    // The group's CPU field for the bake's field version, built once and kept on the group for its later stages; null when
-    // the evaluator refuses it. Only a group Boundable admits reaches here, so the excerpt reads every input the kernel
-    // does. On the pool, holding the group.
-    private static SdfFieldEvaluator? CpuField(Group group, SdfProgram program, long field) {
-        if ((group.BoundField is { } held) && (group.BoundFieldVersion == field)) { return held.Evaluator; }
+    // Compiles the group's admitted-subtree projection (SdfMeshAudit.Field) into an evaluator once for the bake's
+    // current field version and holds it only across the group's active CPU stages (Bound and DecideMaterials),
+    // releasing it once DecideMaterials finishes or the group finishes/readmits/retires. Null when the evaluator refuses
+    // the projection. Only a group Boundable admits reaches here, so the projection reads every input the kernel does.
+    // On the pool, holding the group.
+    private static SdfFieldEvaluator? ProjectFieldEvaluator(Group group, SdfProgram program, long field) {
+        if (group.TryGetProjectedEvaluator(field: field, evaluator: out var existing)) { return existing; }
 
-        _ = SdfMeshAudit.TryEvaluator(field: out var evaluator, program: SdfMeshAudit.Field(group: group, program: program), refusal: out _);
-        group.BoundField = new(Evaluator: evaluator);
-        group.BoundFieldVersion = field;
+        _ = SdfMeshAudit.TryEvaluator(field: out var evaluator, projection: SdfMeshAudit.Field(group: group, program: program), refusal: out _);
+        group.SetProjectedEvaluator(evaluator: evaluator, field: field);
         return evaluator;
     }
 
@@ -250,10 +248,12 @@ public sealed partial class SdfMeshPathBake {
         var started = SdfMeshBakeReport.StageStart.Now();
         SdfFieldEvaluator? evaluator = null;
 
-        if ((group.BoundField is { } held) && (group.BoundFieldVersion == field)) {
-            evaluator = held.Evaluator;
-        } else if (ClaimProgram(field: field) is { } program) {
-            try { evaluator = CpuField(field: field, group: group, program: program); } finally { program.Release(); }
+        if (!group.TryGetProjectedEvaluator(field: field, evaluator: out evaluator)) {
+            if (ClaimProgram(field: field) is { } program) {
+                try { evaluator = ProjectFieldEvaluator(field: field, group: group, program: program); } finally { program.Release(); }
+            } else {
+                group.ReleaseProjectedField();
+            }
         }
         var walks = 0L;
         var instructions = 0L;
@@ -303,6 +303,7 @@ public sealed partial class SdfMeshPathBake {
                     group.Next = SlabOf(group: group);
                 }
             } else if (bounded && empty) {
+                group.ReleaseProjectedField();
                 group.FoundNoSurface(how: $" after {group.Refinements} refinements, by its bounds");
                 group.Next = null;
                 group.Done = true;
@@ -553,6 +554,7 @@ public sealed partial class SdfMeshPathBake {
     private FinalLattice? EndEmptyFinal(Group group) {
         var emptied = group.Final;
 
+        group.ReleaseProjectedField();
         group.Outcome = "no crossed cell in the final lattice";
         group.Final = null;
         group.Next = null;

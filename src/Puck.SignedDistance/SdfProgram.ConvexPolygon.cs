@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -30,14 +31,13 @@ public sealed partial class SdfProgram {
             }
         }
     }
-    // A linear scan is fine: a program's convex-polygon count is small, and this runs at Build() time, never per query.
+    // Every program enters through SdfFieldGraph.Admit, which orders profiles by InstructionIndex ascending.
     private static bool TryFindConvexPolygonVertices((int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, int instructionIndex, out Vector2[] vertices) {
-        for (var index = 0; (index < convexPolygonProfiles.Length); index++) {
-            if (convexPolygonProfiles[index].InstructionIndex == instructionIndex) {
-                vertices = convexPolygonProfiles[index].Vertices;
+        var at = PartitionPoint.Of(span: convexPolygonProfiles.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
 
-                return true;
-            }
+        if ((at < convexPolygonProfiles.Length) && (convexPolygonProfiles[at].InstructionIndex == instructionIndex)) {
+            vertices = convexPolygonProfiles[at].Vertices;
+            return true;
         }
 
         vertices = [];
