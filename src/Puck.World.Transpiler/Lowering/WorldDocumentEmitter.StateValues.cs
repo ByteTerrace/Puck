@@ -52,12 +52,17 @@ public static partial class WorldDocumentEmitter {
             return LowerStateScalarLiteral(expr: literal, kind: kind, context: context, scope: scope);
         }
 
+        // A cell of a numeric kind is a place of that kind: `slot n: Int = 7 / 2` holds 3, as a rule writing it would.
         return LowerResolvedStateScalar(
             context: context,
             expr: expr,
             kind: kind,
             scope: scope,
-            value: DocumentLowering.LowerValue(expr: expr, scope: scope)
+            value: (kind switch {
+                "Int" => DocumentLowering.LowerInKind(expr: expr, kind: Puck.State.CellKind.Int, scope: scope),
+                "Fixed" => DocumentLowering.LowerInKind(expr: expr, kind: Puck.State.CellKind.Fixed, scope: scope),
+                _ => DocumentLowering.LowerValue(expr: expr, scope: scope),
+            })
         );
     }
 

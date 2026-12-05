@@ -1298,11 +1298,13 @@ public static partial class DocumentLowering {
 
         return JsonValue.Create(value: value);
     }
-    // A document number is an exact rational, held as a whole number, an authored decimal or a computed double, and
-    // an operator means what its row means over the reals: the rule language's Fixed reading of it, carried at the
-    // precision the document holds rather than quantized to Q48.16. Whole operands with a whole result evaluate
-    // through the Int arm of the rule evaluator itself, so a whole-number fold is the rule's own answer; `/` of two
-    // whole numbers whose quotient is not whole is the real quotient, where an Int rule truncates.
+    // The arithmetic of a document value: a number held as a whole number, an authored decimal or a computed double, an
+    // operator meaning what its row means over the reals. Whole operands with a whole result evaluate through the Int
+    // arm of the rule evaluator itself, and `/` of two whole numbers whose quotient is not whole is the real quotient.
+    // Every place the document itself reads takes this real value (a shape's size, and also a range bound, an index or
+    // a family size, which refuse one that is not whole rather than truncate it). A cell of kind Int or Fixed folds its
+    // value in its kind (DocumentLowering.Kinds), and a rule operand reads a let as its expression, so `7 / 2` is 3
+    // where an Int cell holds it.
     private static JsonNode? EvaluateNumberBinary(BinaryExpressionNode bin, ExpressionOperator row, DocumentScope scope, JsonNode? leftNode, JsonNode? rightNode) {
         if (
             !TryReadNumber(
@@ -1419,9 +1421,10 @@ public static partial class DocumentLowering {
                 ExpressionOp.Subtract => (lNum - rNum),
                 ExpressionOp.Multiply => (lNum * rNum),
                 ExpressionOp.Divide => (lNum / rNum),
-                // There is deliberately no `//` for integer division: `//` opens a line comment, so `a // b` can only
-                // ever read as `a` followed by a comment. `floor(a / b)` is the spelling, and it is the rule language's
-                // own `floor` — the same name, the same rounding — rather than a second one invented here.
+                // There is no `//`: it opens a line comment. `floorDivide(a, b)` is the floored quotient in both
+                // languages. `/` in an Int cell or rule truncates toward zero, while `floor(a / b)` in a document value
+                // floors the real quotient, so the two differ for a negative quotient: -7 / 2 is -3 in an Int cell,
+                // and floor(-7 / 2) is -4 in a value.
                 _ => (lNum % rNum),
             },
             span: bin.Span

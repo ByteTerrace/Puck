@@ -254,6 +254,89 @@ public class ConstantFoldLawTests {
         AssertSame(left: definition, right: respelled);
         Assert.True(condition: Source(rule: Lower(definition: definition).Rule).IsExpression);
     }
+    // Written in place or read through a let, an expression has one value: the let carries its expression, and the
+    // place it lands in gives it a kind, so both spellings fold through the rule compiler's one arithmetic. A row of
+    // each kind is written both ways, and both agree on the value, on a fault, and on a refusal. A let whose
+    // arithmetic has no real value (a zero divisor, a whole product beyond 64 bits) is refused where it is declared,
+    // where the same expression written in a rule compiles to a fault, so those are not among the cases.
+    [Theory]
+    [InlineData("7 / 2")]
+    [InlineData("-7 / 2")]
+    [InlineData("7 / -2")]
+    [InlineData("-7 % 2")]
+    [InlineData("7 % -2")]
+    [InlineData("-7.5 % 2")]
+    [InlineData("(7 / 2) * 2")]
+    [InlineData("1 / 3 * 3")]
+    [InlineData("7 / 2 > 3")]
+    [InlineData("-(7 / 2)")]
+    [InlineData("abs(-7 / 2)")]
+    [InlineData("limit / 2 + even / 4")]
+    [InlineData("140737488355327 + 1")]
+    [InlineData("4611686018427387904 + 4611686018427387903")]
+    [InlineData("-9223372036854775807 - 1")]
+    [InlineData("0.5 * 4")]
+    public void ALetAndTheExpressionWrittenInPlaceHaveOneValue(string expression) {
+        foreach (var (row, kind) in ((string, CellKind)[])[("count", CellKind.Int), ("speed", CellKind.Fixed)]) {
+            var inPlace = TryCompile(kind: kind, rules: $"rule fold {{\n  {row} = {expression}\n}}\n", state: State);
+            var throughLet = TryCompile(kind: kind, rules: $"rule fold {{\n  {row} = folded\n}}\n", state: State + $"let folded = {expression}\n");
+            var throughLets = TryCompile(kind: kind, rules: $"rule fold {{\n  {row} = twice\n}}\n", state: State + $"let folded = {expression}\nlet twice = folded\n");
+
+            Assert.Equal(expected: inPlace, actual: throughLet);
+            Assert.Equal(expected: inPlace, actual: throughLets);
+        }
+    }
+    [Theory]
+    [InlineData("count", CellKind.Int, 3L)]
+    [InlineData("speed", CellKind.Fixed, (7L << 16) / 2L)]
+    public void ALetQuotientTakesTheKindOfTheCellItLandsIn(string row, CellKind kind, long raw) {
+        Assert.Equal(expected: (Refused: false, Value: (long?)raw), actual: TryCompile(kind: kind, rules: $"rule fold {{\n  {row} = half\n}}\n", state: State + "let half = 7 / 2\n"));
+    }
+    // A cell's initial value is a place of the cell's kind too, so a let quotient reads there as a rule writing the cell
+    // reads it.
+    [Theory]
+    [InlineData("Int", "3")]
+    [InlineData("Fixed", "3.5")]
+    public void ALetQuotientInitializesACellInTheCellsKind(string kind, string value) {
+        var direct = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: $$"""
+            schema: "puck.world.definition.v1"
+            documentId: "fold"
+
+            let half = 7 / 2
+
+            state {
+              world {
+                slot held: {{kind}} = half
+                slot inPlace: {{kind}} = 7 / 2
+              }
+            }
+            """);
+
+        Assert.False(condition: direct.Diagnostics.HasErrors, userMessage: direct.Diagnostics.FormatReport(sourceText: ""));
+        var rows = direct.Json!["state"]!["world"]!.AsArray();
+        string Value(string name) => rows.Single(predicate: row => (row!["name"]!.GetValue<string>() == name))!["value"]!.ToJsonString().Trim('"');
+
+        Assert.Equal(expected: value, actual: Value(name: "held"));
+        Assert.Equal(expected: value, actual: Value(name: "inPlace"));
+    }
+    // What a document compiles to where a rule writes `expression`: refused, a fault (null), or the raw value.
+    private static (bool Refused, long? Value) TryCompile(string rules, string state, CellKind kind) {
+        var source = (state + rules);
+        var compiled = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: source);
+
+        if (compiled.Diagnostics.HasErrors) { return (true, null); }
+        var definition = Read(json: compiled.Json!);
+        CompiledRule rule;
+        try {
+            rule = Lower(definition: definition).Rule;
+        } catch (RuleException) {
+            return (true, null);
+        }
+        var written = Source(rule: rule);
+
+        return (false, (written.IsLiteral ? written.RawValue
+            : (RuleExpressions.EvaluateDetached(kind: kind, program: written.Expression!, reader: null).TryFinite(raw: out var raw) ? raw : null)));
+    }
     [Fact]
     public void AConstantLocalReadsAsItsLiteral() {
         var (definition, _) = Compile(rules: """
