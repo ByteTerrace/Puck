@@ -168,6 +168,8 @@ public sealed partial class SdfMeshIrradiance {
         var now = Time.GetTimestamp();
         candidates.Clear();
         var deferred = false;
+        var placements = 0;
+        var untouched = 0;
         // Only a probe published into the current slot can carry its hits into a relight.
         for (var level = layout.Finest; level < m_levels.Length; level++) {
             var low = snapshot.Lows[level];
@@ -195,26 +197,52 @@ public sealed partial class SdfMeshIrradiance {
                         }
                         if (DefersUnread(all: all, read: read)) { continue; }
                         var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
-                        candidates.Add(new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: present ? probe.LitAt : 0, Trace: (token == 0 || probe.Geometry != snapshot.Geometry), ValidateHits: token != 0,
+                        var (trace, check) = ClassifyHits(center: center, placements: ref placements, present: present, probe: in probe, snapshot: in snapshot, spacing: spacing, token: token, untouched: ref untouched);
+                        candidates.Add(new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: present ? probe.LitAt : 0, Trace: trace, ValidateHits: check,
                             Overdue: bound > 0 && age >= bound, Stale: present && change != InputChange.None, Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible,
                             Seen: owed, Unread: !read, Deadline: deadline));
                     }
                 }
             }
         }
+        Counters.Add(kind: ChangedPlacements, amount: placements);
+        Counters.Add(kind: UnchangedReach, amount: untouched);
         OrderCandidates(candidates, all);
         return deferred;
     }
+    // Classifies a listed cell's hits before anything is charged for it (the device half of Affected): a trace where it has
+    // no hits it can use (no probe, or no owned hit slot) or a change since its geometry meets the region its placement
+    // searches; a relight where its hits are current, or no change since reaches their recorded reach; otherwise a check,
+    // which a relight batch's device selection answers (SelectBatch) and which is priced as a relight until it answers.
+    private static (bool Trace, bool Check) ClassifyHits(bool present, ulong token, in ProbeData probe, Vector3 center, Vector3 spacing, in Snapshot snapshot, ref int placements, ref int untouched) {
+        if (!present || (token == 0UL)) { return (true, false); }
+        if (probe.Geometry == snapshot.Geometry) { return (false, false); }
 
-    // Validate only the batch granted time to land. A newer scene can retire a listing before it gets
-    // that grant. Testing every pending cell up front spent whole frames on lists that published nothing.
-    private void SelectBatch(List<Candidate> candidates, int first, int count, in Snapshot snapshot, in ReaderEpochs<Reclaimable>.Hold hold) {
+        var placement = ((1.5f * spacing) + new Vector3(value: SdfMeshIrradianceProbe.Clearance));
+
+        if (MeetsChange(changes: snapshot.Changes, high: (center + placement), low: (center - placement), since: probe.Geometry)) {
+            placements++;
+            return (true, false);
+        }
+
+        var origin = (center + probe.Offset);
+        var reach = new Vector3(value: Extended(reach: probe.Reach));
+
+        if (!MeetsChange(changes: snapshot.Changes, high: (origin + reach), low: (origin - reach), since: probe.Geometry)) {
+            untouched++;
+            return (false, false);
+        }
+        return (false, true);
+    }
+
+    // Asks the device whether a batch's check entries (ClassifyHits) keep their hits, for the batch granted time to land,
+    // and answers how many it turned into traces, which the caller charges to the trace bank (ChargeTraces).
+    private int SelectBatch(List<Candidate> candidates, int first, int count, in Snapshot snapshot, in ReaderEpochs<Reclaimable>.Hold hold) {
         var origins = ArrayCapacity.EnsureScratch(ref m_gpuOrigins, count);
         var input = ArrayCapacity.EnsureScratch(ref m_gpuInput, count * SdfMeshProbeRelight.SelectionInputWords);
         var indices = ArrayCapacity.EnsureScratch(ref m_gpuSelectRows, count);
         var selections = 0;
-        var placements = 0;
-        var untouched = 0;
+        var traces = 0;
         for (var index = first; index < first + count; index++) {
             var candidate = candidates[index];
             if (!candidate.ValidateHits) { continue; }
@@ -223,28 +251,11 @@ public sealed partial class SdfMeshIrradiance {
             if (!m_levels[level].Cache.TryGetValue(cell, out var probe, hold: in hold) ||
                 !m_hitOwners.TryGetValue((level, cell), out var owner) || owner.Token != probe.GpuToken) {
                 candidates[index] = candidate with { Trace = true, ValidateHits = false };
+                traces++;
                 continue;
             }
-            var spacing = snapshot.Layout.SpacingOf(level);
-            var center = new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * spacing;
+            var center = new Vector3(cell.X + .5f, cell.Y + .5f, cell.Z + .5f) * snapshot.Layout.SpacingOf(level);
             var geometry = probe.Geometry;
-            if (geometry == snapshot.Geometry) {
-                candidates[index] = candidate with { Trace = false, ValidateHits = false };
-                continue;
-            }
-            var placement = 1.5f * spacing + new Vector3(SdfMeshIrradianceProbe.Clearance);
-            if (MeetsChange(snapshot.Changes, geometry, center - placement, center + placement)) {
-                candidates[index] = candidate with { Trace = true, ValidateHits = false };
-                placements++;
-                continue;
-            }
-            var origin = center + probe.Offset;
-            var reach = new Vector3(Extended(probe.Reach));
-            if (!MeetsChange(snapshot.Changes, geometry, origin - reach, origin + reach)) {
-                candidates[index] = candidate with { Trace = false, ValidateHits = false };
-                untouched++;
-                continue;
-            }
             indices[selections] = index;
             origins[selections] = new(center, probe.Reach);
             var row = input.AsSpan(selections++ * SdfMeshProbeRelight.SelectionInputWords, SdfMeshProbeRelight.SelectionInputWords);
@@ -257,9 +268,7 @@ public sealed partial class SdfMeshIrradiance {
             row[6] = PackedIntPair.Low(value: owner.Token);
             row[7] = PackedIntPair.High(value: owner.Token);
         }
-        Counters.Add(kind: ChangedPlacements, amount: placements);
-        Counters.Add(kind: UnchangedReach, amount: untouched);
-        if (selections == 0) { return; }
+        if (selections == 0) { return traces; }
         if (!ReferenceEquals(m_packedChanges, snapshot.Changes) || m_packedLayout != snapshot.Layout || m_packedGeometry != snapshot.Geometry) {
             m_gpuSelectionRows = SelectionRows(snapshot.Geometry, snapshot.Changes, snapshot.Layout, m_gpuSelectionRows);
             m_packedChanges = snapshot.Changes;
@@ -272,7 +281,9 @@ public sealed partial class SdfMeshIrradiance {
         for (var i = 0; i < selections; i++) {
             var index = indices[i];
             candidates[index] = candidates[index] with { Trace = selected[i] != 0, ValidateHits = false };
+            if (selected[i] != 0) { traces++; }
         }
+        return traces;
     }
     // The relight's lighting rows, exactly sized: the array `rows` holds is rewritten and returned when it already has
     // the length, so batches under one lighting share one array. A null `rows` always allocates; a caller that keeps the

@@ -1547,6 +1547,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // room, so a count that leaves a fraction of a probe still reaches one.
     private static double Banked(double credits, int perFrame) =>
         Math.Min(val1: (credits + perFrame), val2: Math.Max(val1: 1.0, val2: (((double)perFrame) * MostBankedFrames)));
+    // Charges the trace bank for the check entries a relight batch's device selection turned into traces: the one price
+    // a listing could not know (ClassifyHits). A trace's price includes the relight that makes its record. The bank may go
+    // into debt by at most one batch, which later grants repay before the trace segment runs again. Under the gate.
+    private void ChargeTraces(int traces) {
+        lock (m_gate) {
+            if (m_arriving || (m_budget.TracePerFrame <= 0)) { return; }
+            m_traceCredits = Math.Max(val1: (m_traceCredits - traces), val2: -DrainBatchProbes);
+        }
+    }
     // Owes the worker work; the clock the done line reports starts when the volume leaves its settled state.
     private void Owe() {
         m_nextLightCheck = 0;
@@ -2220,8 +2229,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // the scene while this frame traces it. The lockstep caller resolves this frame again after it lands.
         if (m_build is { IsCompleted: false }) { return m_build; }
         // The draws' key alone does not decide: a scene the probe service could not bind (m_sceneUnplaced) is built again
-        // from the meshes that stand now, and so is one that left out a mesh that has come to stand since.
-        if ((key == m_sceneKey) && !m_sceneUnplaced && !OmittedStands()) { m_sceneRefusedAt = null; return null; }
+        // from the meshes that stand now, and so is one that left out a mesh that has come to stand since, or one whose
+        // materials emit otherwise under the frame's appearance than they did under its build's (EmittersStand).
+        if ((key == m_sceneKey) && !m_sceneUnplaced && !OmittedStands() && EmittersStand(appearance: frame.Program.Appearance)) { m_sceneRefusedAt = null; return null; }
         if (WaitingForMemory(m_sceneRefusedAt)) { return null; }
         if (key == m_buildingKey) { return m_build; }
         if (bakePending && (draws == 0)) { return null; }
@@ -2334,6 +2344,33 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         return false;
     }
+    // A scene's identity is its draws' key and which of its materials emit (SdfMeshIrradianceScene.Emits), since the build
+    // gathers emitting patches only from those: a material that comes to emit, or stops, with its draws unchanged makes
+    // the next build due. That build reuses every geometry and changes no box, so the edit costs a relight and no trace.
+    // The digest of the emitting materials among a scene's, by id.
+    private static ulong EligibilityOf(SdfAppearance appearance, int[] materials) {
+        var hash = ProbeHash.Create();
+
+        foreach (var id in materials) {
+            if (SdfMeshIrradianceScene.Emits(appearance: appearance, material: id)) { hash.Add(value: unchecked((uint)id)); }
+        }
+        return hash.Value;
+    }
+    // Whether the installed scene's materials emit under `appearance` as they did under its build's, the digest read again
+    // only when the appearance or the scene changes. Under the gate.
+    private bool EmittersStand(SdfAppearance appearance) {
+        if (m_scene is not { } scene) { return true; }
+        if (!ReferenceEquals(objA: appearance, objB: m_eligibilityAppearance) || !ReferenceEquals(objA: scene, objB: m_eligibilityScene)) {
+            (m_eligibility, m_eligibilityAppearance, m_eligibilityScene) = (EligibilityOf(appearance: appearance, materials: scene.Materials), appearance, scene);
+        }
+        return (m_eligibility == m_sceneEligibility);
+    }
+    // The installed scene's emitting materials as its build saw them, and the frame's as EmittersStand last read them, with
+    // what they were read from. Under the gate.
+    private ulong m_sceneEligibility;
+    private ulong m_eligibility;
+    private SdfAppearance? m_eligibilityAppearance;
+    private SdfMeshIrradianceScene? m_eligibilityScene;
     // The meshes the installed scene left out because their words did not stand when it was built (TraceDraws), and the
     // list a build being started fills. Under the gate.
     private SdfMesh[] m_sceneOmitted = [];
@@ -2406,7 +2443,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             Counters.Add(amount: scene.EntryCount, kind: Entries);
             Counters.Raise(kind: PeakEntries, value: scene.EntryCount);
 
-            var install = new SceneInstall(Changed: changed, Count: count, Draws: snapshot, Key: key, Omitted: omitted, Scene: scene);
+            var install = new SceneInstall(Changed: changed, Count: count, Draws: snapshot, Key: key, Omitted: omitted, Scene: scene, Eligibility: EligibilityOf(appearance: appearance, materials: scene.Materials));
             var held = false;
 
             lock (m_gate) {
@@ -2439,7 +2476,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // A built scene waiting to replace the installed one: its input, its key, the meshes it left out for not standing
     // and the change it makes; Done completes once it is installed, or dropped by a disposed volume.
-    private sealed record SceneInstall(SdfMeshIrradianceScene Scene, MultisetDigest Key, SdfMeshDraw[] Draws, int Count, SdfMesh[] Omitted, ChangeTree? Changed) {
+    private sealed record SceneInstall(SdfMeshIrradianceScene Scene, MultisetDigest Key, SdfMeshDraw[] Draws, int Count, SdfMesh[] Omitted, ChangeTree? Changed, ulong Eligibility) {
         public TaskCompletionSource Done { get; } = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
     }
     // The trace units in flight (BeginUnit): a listing or a batch the worker runs on the snapshot it took. A scene built
@@ -2472,6 +2509,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // The replaced draws' array becomes the next snapshot's.
         (m_snapshotDraws, m_diagnosticDraws, m_diagnosticCount) = (m_diagnosticDraws, install.Draws, install.Count);
         m_sceneKey = install.Key;
+        m_sceneEligibility = install.Eligibility;
         m_sceneOmitted = install.Omitted;
         m_sceneRefusedAt = null;
         m_buildingKey = null;
@@ -2959,7 +2997,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_listTraces = 0;
                 while ((m_listTraces < candidates.Count) && candidates[m_listTraces].Trace) { m_listTraces++; }
                 m_listUrgent = m_listTraces;
-                while ((m_listUrgent < candidates.Count) && (candidates[m_listUrgent].Seen || candidates[m_listUrgent].Overdue || candidates[m_listUrgent].Stale)) { m_listUrgent++; }
+                while ((m_listUrgent < candidates.Count) && (candidates[m_listUrgent].Seen || candidates[m_listUrgent].ValidateHits || candidates[m_listUrgent].Overdue || candidates[m_listUrgent].Stale)) { m_listUrgent++; }
                 var seen = m_listTraces;
                 while ((seen < candidates.Count) && candidates[seen].Seen) { seen++; }
                 m_listTraceCursor = 0;
@@ -3268,6 +3306,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (a.Trace && a.Visible != b.Visible) { return a.Visible ? -1 : 1; }
             if (!a.Trace) {
                 if (a.Seen != b.Seen) { return a.Seen ? -1 : 1; }
+                // A check (ClassifyHits) shows light from before a change near it: it goes ahead of other relights.
+                if (a.ValidateHits != b.ValidateHits) { return a.ValidateHits ? -1 : 1; }
                 if (a.Overdue != b.Overdue) { return a.Overdue ? -1 : 1; }
                 if (a.Stale != b.Stale) { return a.Stale ? -1 : 1; }
                 if (a.Urgency != b.Urgency) { return b.Urgency.CompareTo(a.Urgency); }
@@ -3452,7 +3492,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var (candidates, first, count, pass) = (batch.Candidates!, batch.First, batch.Count, batch.Pass);
 
         if (batch.Results.Length < count) { batch.Results = new ProbeData[Math.Max(val1: DrainBatchProbes, val2: count)]; }
-        if (GpuTrace is not null && pass <= 0) { SelectBatch(candidates, first, count, in batch.Snapshot, in batch.Hold); }
+        if (GpuTrace is not null && pass <= 0) {
+            var made = SelectBatch(candidates, first, count, in batch.Snapshot, in batch.Hold);
+
+            if ((made > 0) && (pass < 0)) { ChargeTraces(traces: made); }
+        }
         var traces = false;
 
         for (var index = 0; (index < count); index++) { traces |= candidates[(first + index)].Trace; }
