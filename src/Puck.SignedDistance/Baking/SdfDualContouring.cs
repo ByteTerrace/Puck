@@ -665,6 +665,9 @@ internal static class SdfDualContouring {
             }
 
             var complete = true;
+            // On an unsplit axis a coarse crossing also has a unit edge key. Only a refined ring member gives
+            // this pass ownership of that crossing. The coarse pass owns rings made entirely of whole cells.
+            var touchesRefined = false;
 
             for (var corner = 0; (corner < 4); corner++) {
                 cell[axis] = at[axis];
@@ -678,6 +681,7 @@ internal static class SdfDualContouring {
                 var vertex = -1;
 
                 if (refined[index]) {
+                    touchesRefined = true;
                     var key = FineKey(x: cell[0], y: cell[1], z: cell[2]);
 
                     if (fineCells.TryGetValue(key: key, value: out var fine)) {
@@ -718,7 +722,7 @@ internal static class SdfDualContouring {
                 complete &= (vertex >= 0);
             }
 
-            if (complete) {
+            if (complete && touchesRefined) {
                 Emit(around: ring, axis: axis, firstCorner: firstCorner, firstInside: first, secondCorner: secondCorner);
             }
         }

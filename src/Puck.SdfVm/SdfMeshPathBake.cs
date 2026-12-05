@@ -2911,9 +2911,9 @@ public sealed partial class SdfMeshPathBake {
                 values: final.ValueMemory
             );
 
-            var factor = FactorOf(final: final);
+            var (factor, axis) = FactorOf(final: final);
 
-            final.PlannedFine = ((factor >= 2) ? final.Sampled.Plan(factor: factor, regions: final.Regions, thinFactor: ThinSplit(final: final, factor: factor)) : 0L);
+            final.PlannedFine = ((factor >= 2) ? final.Sampled.Plan(factor: factor, referenceAxis: axis, regions: final.Regions, thinFactor: ThinSplit(final: final, factor: factor)) : 0L);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             final.PlanRefusal = exception.Message;
             final.PlannedFine = 0L;
@@ -2987,12 +2987,16 @@ public sealed partial class SdfMeshPathBake {
     // (SdfSampledLattice.Refine's essential cells: a sheet or gap thinner than a cell, two patches in one cell): those lose
     // a feature's whole extent, not a fraction of a cell, so no tier's pixel bound covers them; with no region, only those
     // cells refine.
-    private static int FactorOf(FinalLattice final) {
+    private static (int Split, int Axis) FactorOf(FinalLattice final) {
         var cell = final.Lattice.Cell;
 
-        return ((final.Factor > 0)
-            ? final.Factor
-            : Math.Clamp(value: ((int)MathF.Ceiling(x: (VectorFunctions.MinComponent(value: cell) / MathF.Max(x: final.FineCell, y: final.TierCell)))), min: 2, max: final.MostRefinement));
+        if (final.Factor > 0) {
+            return (final.Factor, VectorFunctions.ComponentAxis(cell, VectorFunctions.MaxComponent(cell)));
+        }
+
+        var shortest = VectorFunctions.MinComponent(cell);
+        var split = Math.Clamp(value: ((int)MathF.Ceiling(x: (shortest / MathF.Max(x: final.FineCell, y: final.TierCell)))), min: 2, max: final.MostRefinement);
+        return (split, VectorFunctions.ComponentAxis(cell, shortest));
     }
 
     // The workspace bytes a final lattice's bake holds at once, per lattice sample and per fine sample: the lattice's
@@ -3023,7 +3027,7 @@ public sealed partial class SdfMeshPathBake {
     // its spacing and factor allow (SdfSampledLattice.FineSampleBound).
     private static long PeakOf(FinalLattice final, long? fineSamples = null) {
         var (x, y, z) = final.Lattice.Dims;
-        var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(factor: ThinSplit(final: final, factor: FactorOf(final: final)), samplesX: x, samplesY: y, samplesZ: z));
+        var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(factor: ThinSplit(final: final, factor: FactorOf(final: final).Split), samplesX: x, samplesY: y, samplesZ: z));
 
         var gapSlots = fineSamples == 0L ? 0L : (final.Sampled?.PlannedGapSlotBytes ?? 0L);
         return checked(((((long)final.Lattice.Samples) + fine) * WorkspaceBytesPerSample) + gapSlots);

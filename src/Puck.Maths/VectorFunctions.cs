@@ -63,6 +63,9 @@ public static class VectorFunctions {
     /// <returns><c>Min(X, Min(Y, Z))</c> by <see cref="MathF.Min(float, float)"/>, which answers NaN when any component
     /// is NaN.</returns>
     public static float MinComponent(Vector3 value) => MathF.Min(x: value.X, y: MathF.Min(x: value.Y, y: value.Z));
+
+    /// <summary>Returns the first axis with the given component value, when the value is a component of the vector.</summary>
+    public static int ComponentAxis(Vector3 value, float component) => value.X == component ? 0 : value.Y == component ? 1 : 2;
     /// <summary>Reduces an angle onto <c>(−π, π]</c>.</summary>
     /// <typeparam name="T">The IEEE 754 floating-point type.</typeparam>
     /// <param name="radians">The angle in radians.</param>
