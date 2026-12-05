@@ -209,12 +209,25 @@ public sealed record WorldViewTransition(float Seconds = 0f, float RenderScale =
 /// seat's body) that, while it reads nonzero, resolves the seat's movement in its body's heading and lets no travel turn
 /// that heading, as a held face under <see cref="WorldSeatFaceFrame.Body"/> does: a body the rules keep facing a locked
 /// target then strafes round it whichever way the camera looks. <see langword="null"/> never does.</param>
+/// <param name="Jump">What a third-person look does when its body jumps: a pose or teleport, or an arrival under a new
+/// authority (a door, a seam or a spawn in another world). Default <see cref="WorldSeatJump.Keep"/>.</param>
 public sealed record WorldSeatViewControl(WorldSeatYawReference YawReference, float MinPitch, float MaxPitch,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldSeatFollow? Follow = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraAutoFirstPerson? AutoFirstPerson = null,
     WorldCameraBoom? Boom = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] WorldSeatFaceFrame FaceFrame = WorldSeatFaceFrame.Camera,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? HeadingFrame = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? HeadingFrame = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] WorldSeatJump Jump = WorldSeatJump.Keep);
+/// <summary>What a seat's third-person look does when the body it frames jumps: is posed or teleported, or arrives under
+/// a new authority. A first-person look always takes the body's new facing, since it is the facing.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(Puck.Abstractions.Documents.StrictEnumConverter<WorldSeatJump>))]
+public enum WorldSeatJump : byte {
+    /// <summary>The camera keeps its place around the body: the look and the eased boom turn by the turn the body was
+    /// seen to take, so a body carried through a turned door is seen as the door's window showed it.</summary>
+    Keep,
+    /// <summary>The camera cuts to behind the body's new heading, keeping its pitch and distance.</summary>
+    Recenter,
+}
 /// <summary>The frame a seat's camera-framed movement resolves in while its body holds a face it cannot stand on (the
 /// <c>HoldingUnwalkable</c> body fact).</summary>
 [System.Text.Json.Serialization.JsonConverter(typeof(Puck.Abstractions.Documents.StrictEnumConverter<WorldSeatFaceFrame>))]

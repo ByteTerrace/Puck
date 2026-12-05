@@ -274,10 +274,12 @@ template cameraFeel() {
 // first person, when enabled, enters after the room behind the head stays under `autoEntryDistance` for
 // `autoEntrySeconds` and leaves once it stays over `autoExitDistance` for `autoExitSeconds`. `clearance` is the
 // preference row's starting value: 0 fade, 1 cutaway. `focus` (`focusFraming(...)`) adds a framing the camera eases
-// toward while the body reads something it holds, leaning to that thing's side.
+// toward while the body reads something it holds, leaning to that thing's side. `jump` is what the camera does when the
+// body is posed, teleported or arrives in another world: "Keep" its place around the body, turning with it as a turned
+// door turns it, or "Recenter" behind it.
 template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0], cutawayCloseTarget = [0, 1.55, 0], eyePoint = [
   0, 1.75, 0.22
-], distance = 4.2, pitch = 0.3, fieldOfView = 0.96, minPitch = -0.5, maxPitch = 1.2, yawReference = "World", clearance = 0, fadeMaxRise = 0.35, cutawayMaxRise = 1.1, eyeRadius = 0.3, surfaceSkin = 0.1, closeTargetStart = 0.6, closeTargetFull = 0.2, fadeStart = 1.25, fadeEnd = 0.45, minimumBoom = 0.35, nearMargin = 0.05, retractionSkin = 0.05, obstructedTargetSkin = 1.1, hideRadius = 0.45, transitionSeconds = 0.5, autoFirstPerson = false, autoEntryDistance = 0.85, autoEntrySeconds = 0.2, autoExitDistance = 1.35, autoExitSeconds = 0.15, wall = null, focus = null, faceFrame = "Body") {
+], distance = 4.2, pitch = 0.3, fieldOfView = 0.96, minPitch = -0.5, maxPitch = 1.2, yawReference = "World", clearance = 0, fadeMaxRise = 0.35, cutawayMaxRise = 1.1, eyeRadius = 0.3, surfaceSkin = 0.1, closeTargetStart = 0.6, closeTargetFull = 0.2, fadeStart = 1.25, fadeEnd = 0.45, minimumBoom = 0.35, nearMargin = 0.05, retractionSkin = 0.05, obstructedTargetSkin = 1.1, hideRadius = 0.45, transitionSeconds = 0.5, autoFirstPerson = false, autoEntryDistance = 0.85, autoEntrySeconds = 0.2, autoExitDistance = 1.35, autoExitSeconds = 0.15, wall = null, focus = null, faceFrame = "Body", jump = "Keep") {
   cameraResponse()
 
   // The framings each clearance case resolves: the ground framing alone, or the ground and the wall framing a blend
@@ -384,6 +386,7 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
       minPitch: minPitch
       yawReference: yawReference
       faceFrame: faceFrame
+      jump: jump
     }
 
     seatRig {

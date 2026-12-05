@@ -7523,6 +7523,7 @@ public static partial class WorldModelShape {
                 M("boom", typeof(global::Puck.World.WorldCameraBoom), typeof(global::Puck.World.WorldSeatViewControl), "Boom", Read | Write, static value => ((global::Puck.World.WorldSeatViewControl)value).Boom),
                 M("faceFrame", typeof(global::Puck.World.WorldSeatFaceFrame), typeof(global::Puck.World.WorldSeatViewControl), "FaceFrame", Read | Write, static value => ((global::Puck.World.WorldSeatViewControl)value).FaceFrame),
                 M("headingFrame", typeof(global::System.Nullable<global::Puck.World.BindableScalar>), typeof(global::Puck.World.WorldSeatViewControl), "HeadingFrame", Read | Write, static value => ((global::Puck.World.WorldSeatViewControl)value).HeadingFrame, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
+                M("jump", typeof(global::Puck.World.WorldSeatJump), typeof(global::Puck.World.WorldSeatViewControl), "Jump", Read | Write, static value => ((global::Puck.World.WorldSeatViewControl)value).Jump),
             ],
             []),
         T(typeof(global::Puck.World.WorldSequence), true, JsonTypeInfoKind.Object, null,
