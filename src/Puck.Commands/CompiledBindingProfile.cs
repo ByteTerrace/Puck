@@ -41,18 +41,14 @@ public sealed class CompiledBindingProfile {
     // One (source, command) binding identity in a group's effective rows — the exact pair InputRouter carries for
     // holds (physical source), toggles ($toggle:<command>), and command chords ($binding:<command>). Both parts match
     // OrdinalIgnoreCase, matching page tables and CommandRegistry.
-    private readonly record struct BoundActionKey(string Source, string Command);
-
-    private sealed class BoundActionKeyComparer : IEqualityComparer<BoundActionKey> {
-        public static readonly BoundActionKeyComparer Instance = new();
-
-        public bool Equals(BoundActionKey x, BoundActionKey y) => (
-            StringComparer.OrdinalIgnoreCase.Equals(x: x.Source, y: y.Source) &&
-            StringComparer.OrdinalIgnoreCase.Equals(x: x.Command, y: y.Command)
+    private readonly record struct BoundActionKey(string Source, string Command) {
+        public bool Equals(BoundActionKey other) => (
+            StringComparer.OrdinalIgnoreCase.Equals(x: Source, y: other.Source) &&
+            StringComparer.OrdinalIgnoreCase.Equals(x: Command, y: other.Command)
         );
-        public int GetHashCode(BoundActionKey obj) => HashCode.Combine(
-            value1: StringComparer.OrdinalIgnoreCase.GetHashCode(obj: obj.Source),
-            value2: StringComparer.OrdinalIgnoreCase.GetHashCode(obj: obj.Command)
+        public override int GetHashCode() => HashCode.Combine(
+            value1: StringComparer.OrdinalIgnoreCase.GetHashCode(obj: Source),
+            value2: StringComparer.OrdinalIgnoreCase.GetHashCode(obj: Command)
         );
     }
 
@@ -384,7 +380,7 @@ public sealed class CompiledBindingProfile {
         var result = new FrozenSet<BoundActionKey>[groupCount];
 
         for (var groupIndex = 0; (groupIndex < groupCount); groupIndex++) {
-            var actions = new HashSet<BoundActionKey>(comparer: BoundActionKeyComparer.Instance);
+            var actions = new HashSet<BoundActionKey>();
 
             foreach (var rowIndex in pageRowsByGroup[groupIndex]) {
                 var row = rows[rowIndex];
@@ -428,7 +424,7 @@ public sealed class CompiledBindingProfile {
                 ));
             }
 
-            result[groupIndex] = actions.ToFrozenSet(comparer: BoundActionKeyComparer.Instance);
+            result[groupIndex] = actions.ToFrozenSet();
         }
 
         return result;
