@@ -44,7 +44,7 @@ public readonly record struct SdfInstanceRange(
     float Detail = 0f
 ) {
     /// <summary>Gets whether the field is intersected with its declared box inside the instance's outer scope.</summary>
-    public bool HasClosingBox { get; init; }
+    public bool HasClosingBox { get; internal init; }
     /// <summary>Gets whether every referenced slot is a rigid delta from authored rest. The mesh bakes those deltas at identity.</summary>
     public bool RestPoseSkin { get; init; }
     /// <summary>Gets whether this instance has its own bake while sharing its motion owner's transform.</summary>

@@ -268,14 +268,19 @@ public sealed partial class SdfMeshPathBake {
         var bracketed = false;
         if (firstBox && (evaluator is not null)) {
             var (low, high) = (tile ?? (group.PlannedLow, group.PlannedHigh));
-            var cellReach = MathF.Max(lattice.Cell.Length(), SdfMeshTier.Cell(group.Tier) * MathF.Sqrt(3f));
-            var numericPad = BoundsPad(lattice, cellReach);
-            var stepScale = (float)(double)evaluator.StepScale;
-            var tapPad = (BoundBandDiagonals * cellReach) / stepScale;
+            // A tier can sample as coarsely as the fewest cells allowed across the group. The stencil's farthest
+            // offset at that spacing also covers every finer region, including the CPU reader's minimum spacing.
+            var widestCell = VectorFunctions.MaxComponent(group.High - group.Low) / (SdfMeshTier.CoarsestSamples - 1);
+            var tapSpacing = SdfMeshCpuField.TapSpacing(SdfMeshBakeTaps.Spacing(new Vector3(widestCell)));
+            var tapReach = SdfMeshBakeTaps.Offsets[0].Length() * tapSpacing;
+            var numericPad = BoundsPad(lattice, lattice.Cell.Length());
+            var stepScale = (double)evaluator.StepScale;
+            var tapPad = (float)(tapReach / stepScale);
 
             if ((stepScale > 0f) && float.IsFinite(tapPad)) {
                 var pad = numericPad + new Vector3(float.BitIncrement(tapPad));
-                sign = BoxSign(evaluator, low - pad, high + pad, numericPad.Length());
+                // Keep the block walk's clearance from zero for the CPU and device readers' arithmetic rounding.
+                sign = BoxSign(evaluator, low - pad, high + pad, BoundBand(lattice));
                 if (tile.HasValue && (sign == SdfBakeBoxSign.MixedOrUndecided) && SdfMeshBakeReport.ReadsSurfaces &&
                     evaluator.TryBoundsBeforeClosingBox(lower: SdfMeshAudit.Fixed(low - pad), upper: SdfMeshAudit.Fixed(high + pad), distance: out var uncapped) &&
                     (SignOf(uncapped, numericPad.Length()) == SdfBakeBoxSign.Solid)) {
@@ -374,6 +379,8 @@ public sealed partial class SdfMeshPathBake {
     private static Vector3 BoundsPad(in SdfMeshBakeRequest lattice, float cellReach) => new(
         value: ((1.0e-5f * (lattice.Origin.Length() + (cellReach * Math.Max(lattice.Dims.X, Math.Max(lattice.Dims.Y, lattice.Dims.Z))))) + (2f / 65536f)));
 
+    private static float BoundBand(in SdfMeshBakeRequest lattice) => (BoundBandDiagonals * lattice.Cell.Length());
+
     // The lattice's blocks, each sampled or skipped with its fill. A box asks the interval reading first, and the affine
     // reading (SdfBoundsReading.Affine) only where the interval leaves it unsettled and is wider than the box's diagonal:
     // a field no steeper than a distance varies by at most that diagonal over the box, so a wider interval is the
@@ -400,7 +407,7 @@ public sealed partial class SdfMeshPathBake {
     private static LatticeBlocks Classify(SdfFieldEvaluator evaluator, in SdfMeshBakeRequest lattice, (long Walks, long Settled) trial, long sampleWork, Func<bool>? helpersIdle, out long walks, out long instructions, out long affineWalks, out long affineSettled, out bool pricedOut) {
         var blocks = new LatticeBlocks(dims: lattice.Dims);
         var (origin, cell) = (lattice.Origin, lattice.Cell);
-        var band = (BoundBandDiagonals * cell.Length());
+        var band = BoundBand(lattice);
         // Past every float position the kernel computes for a sample in the box (origin + index · cell, two roundings).
         var pad = BoundsPad(lattice, cell.Length());
         var size = new Vector3(x: blocks.Size.X, y: blocks.Size.Y, z: blocks.Size.Z);

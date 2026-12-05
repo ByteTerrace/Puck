@@ -214,22 +214,23 @@ public sealed partial class SdfProgramBuilder {
     }
     /// <summary>Closes the currently open instance (see <see cref="BeginInstance"/>/<see cref="BeginInstanceDynamic"/>).</summary>
     /// <exception cref="InvalidOperationException">No instance is open.</exception>
-    public SdfProgramBuilder EndInstance() => EndInstance(hasClosingBox: false);
+    public SdfProgramBuilder EndInstance() => CloseInstance(hasClosingBox: false);
 
     /// <summary>Intersects a static instance's open field scope with its declared box, then closes both.</summary>
     /// <param name="material">The material of the box's faces.</param>
     /// <returns>This builder.</returns>
     public SdfProgramBuilder EndBoxedInstance(int material) {
-        if (m_openInstanceIsDynamic || m_openInstanceBox is not { } box || m_fieldScopes is not { Count: 1 }) {
-            throw new InvalidOperationException(message: "A boxed instance needs a static box and one open field scope.");
+        if (m_openInstanceIsDynamic || m_openInstanceBox is not { } box ||
+            m_fieldScopes is not { Count: 1 } || m_fieldScopes.Peek().Blend != SdfBlendOp.Union) {
+            throw new InvalidOperationException(message: "A boxed instance needs a static box and one open union scope.");
         }
         _ = ResetPoint().Translate(offset: ((box.Low + box.High) * 0.5f)).Box(
             blend: SdfBlendOp.Intersection, halfExtents: ((box.High - box.Low) * 0.5f), material: material, round: 0f
         ).PopField();
-        return EndInstance(hasClosingBox: true);
+        return CloseInstance(hasClosingBox: true);
     }
 
-    private SdfProgramBuilder EndInstance(bool hasClosingBox) {
+    private SdfProgramBuilder CloseInstance(bool hasClosingBox) {
         if (m_openInstanceFirst < 0) {
             throw new InvalidOperationException(message: "EndInstance was called with no open instance (unbalanced Begin/EndInstance).");
         }
