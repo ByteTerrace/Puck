@@ -5150,7 +5150,10 @@ the owner's call.
   after the job system: six sealed bays (calm, rain, snow, sand, ash, embers),
   each a local region, built in order: the shell with calm and rain (blocker
   maps, particle pool, wetness, puddles, runoff); analytic particle quads after
-  the opaque resolve; cover, tracks and snow; wind erosion and sand; shared
+  the opaque resolve. Emissions are events in the authority's event feed and a
+  particle is a pure function of (event, age, index), so every seat derives
+  the same particles and nothing replicates particle state; a pool stays only
+  where particles collide with a changing world; cover, tracks and snow; wind erosion and sand; shared
   recipes with ash and embers; then all six at the frame bar on both backends,
   then the Deck.
 - "Puck Beats HGB" (the owner's goal): a generic construct that learns and
