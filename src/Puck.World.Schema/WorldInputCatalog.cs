@@ -80,19 +80,13 @@ public sealed class WorldInputCatalog {
     /// <summary>The name prefix of the sources an owner's scripted presses contribute through (<see cref="ScriptSources"/>).
     /// A producer's profile cannot register a source under it.</summary>
     public const string ScriptSourcePrefix = "$script:";
-    /// <summary>Builds the sources an input owner's own scripted input (<c>body.press</c> holds and <c>body.fly</c> tapes
-    /// under the owner's principal) contributes through: one for each non-text channel, as
-    /// <see cref="SnapshotSources"/> builds them. Their handles count down from the top of the handle space, so they sit
-    /// beside any profile whose handles count up from zero.</summary>
+    /// <summary>Builds the sources an input owner's own presses (<c>body.press</c> under the owner's principal on the
+    /// body it routes) contribute through: one level source for each binary, unipolar and bipolar channel, whose handle
+    /// is its logical channel. They are compiled apart from the owner's profile and never addressed by a wire handle, so
+    /// no profile handle can meet one.</summary>
     /// <returns>The sources, in logical channel order.</returns>
-    public WorldInputSource[] ScriptSources() {
-        var sources = SnapshotSources(prefix: ScriptSourcePrefix);
-
-        for (var index = 0; (index < sources.Length); index++) {
-            sources[index] = sources[index] with { Handle = ((ushort)(ushort.MaxValue - sources[index].Channel)) };
-        }
-        return sources;
-    }
+    public WorldInputSource[] ScriptSources() => SnapshotSources(prefix: ScriptSourcePrefix)
+        .Where(predicate: source => (source.Kind == WorldInputContributionKind.Level)).ToArray();
     /// <summary>Returns whether a source is one of an owner's scripted-press sources (<see cref="ScriptSources"/>).</summary>
     /// <param name="source">The source.</param>
     /// <returns><see langword="true"/> when its name carries <see cref="ScriptSourcePrefix"/>.</returns>

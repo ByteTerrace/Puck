@@ -30,8 +30,6 @@ public sealed partial class WorldInputRuntime {
         public WorldInputControllerOrigin? Controller;
         // A controller's snapshot producer, publishing its profile stream.
         public readonly SnapshotStream Snapshot = new();
-        // The authority's producer of the owner's own scripted presses, publishing its script stream.
-        public readonly SnapshotStream Script = new();
         // What a world's own producer's last admission read and answered, or null for any other owner.
         public ProgramStanding? Program;
         // Whether the owner has left the runtime: a record kept by body index must not be read through it.
@@ -39,8 +37,8 @@ public sealed partial class WorldInputRuntime {
 
         public readonly Dictionary<string, string> SeatStates = new(comparer: StringComparer.Ordinal);
     }
-    // What the authority publishes one of an owner's streams through from a complete image: a producer resumed from the
-    // stream's accepted state, and the address each of the stream's sources reads in the observed body's channel table.
+    // What the authority publishes a controller's profile through from a complete image: a producer resumed from the
+    // owner's accepted state, and the address each source reads in the observed body's channel table.
     private sealed class SnapshotStream {
         public WorldInputProducer? Producer;
         public WorldChannelTable? Channels;
@@ -262,7 +260,8 @@ public sealed partial class WorldInputRuntime {
             return;
         }
         if (!OwnsBodyMapping(owner: owner)) { return; }
-        m_host.Population.InstallInputMapping(bodyIndex: owner.Body, owner: owner.Input, previous: previous, recompiled: recompiled, reset: reset);
+        m_host.Population.InstallInputMapping(bodyIndex: owner.Body, owner: owner.Input, previous: previous, recompiled: recompiled, reset: reset,
+            scripted: OwnScriptImage(body: owner.Body, target: owner.Input.Mapping.Channels));
         m_host.InputHold.InstallBarrier(owner.Body, owner.Input.Image, owner.Input.Mapping.Channels);
     }
     private bool OwnsBodyMapping(Owner owner) => ((owner.Body >= 0) &&
@@ -336,7 +335,13 @@ public sealed partial class WorldInputRuntime {
         body = -1;
         return false;
     }
-    /// <summary>Resolves a typed body's admitted input owner without selecting an arbitrary co-driver.</summary>
+    /// <summary>Resolves a typed body's admitted input owner without selecting an arbitrary co-driver: its occupant's
+    /// owner, else the one participant owner routing it, else, when no participant routes it, its one live controller
+    /// session. A controller session never displaces a participant, so a script or replay session another actor opens
+    /// on the body leaves the body's owner as it was.</summary>
+    /// <param name="body">The body's population index.</param>
+    /// <param name="principal">The owner, when one is found.</param>
+    /// <returns><see langword="true"/> when exactly one owner answers.</returns>
     public bool TryGetBodyOwner(int body, out Principal principal) {
         principal = default;
         if ((body < 0) || (body >= m_host.Population.Capacity) || (m_host.Body(index: body) is null)) { return false; }
@@ -344,16 +349,19 @@ public sealed partial class WorldInputRuntime {
 
         if (m_owners.TryGetValue(key: own, value: out var admitted) && (admitted.Body == body)) { principal = own; return true; }
         if (!m_bodyOwners.TryGetValue(key: body, value: out var candidates)) { return false; }
-        var found = false;
+        for (var pass = 0; (pass < 2); pass++) {
+            var found = false;
 
-        foreach (var owner in candidates) {
-            if ((owner.Generation != m_host.Population.Generation(index: body)) ||
-                ((owner.Controller is not null) && !m_host.GrantTable.IsLiveSession(principal: owner.Principal))) { continue; }
-            if (found) { principal = default; return false; }
-            principal = owner.Principal;
-            found = true;
+            foreach (var owner in candidates) {
+                if (((owner.Controller is null) != (pass == 0)) || (owner.Generation != m_host.Population.Generation(index: body)) ||
+                    ((owner.Controller is not null) && !m_host.GrantTable.IsLiveSession(principal: owner.Principal))) { continue; }
+                if (found) { principal = default; return false; }
+                principal = owner.Principal;
+                found = true;
+            }
+            if (found) { return true; }
         }
-        return found;
+        return false;
     }
     /// <summary>Records that the authority answered an owner's batch in this tick, taken or refused, whichever check
     /// decides it: the one door <see cref="WorldInputAnswer"/> is written through. The submission door calls it before
@@ -381,7 +389,7 @@ public sealed partial class WorldInputRuntime {
         return TryAdmitSynchronized(batch: in batch, owner: owner, reason: out reason, retime: retime);
     }
 
-    private bool TryAdmitSynchronized(Owner owner, in WorldInputBatch batch, out string reason, bool retime = false, bool alreadyPermitted = false, bool script = false) {
+    private bool TryAdmitSynchronized(Owner owner, in WorldInputBatch batch, out string reason, bool retime = false, bool alreadyPermitted = false) {
         WorldChannelSelection? reach = null;
 
         if (!alreadyPermitted && !Permitted(owner: owner, reach: out reach)) { reason = "input.permission: the owner no longer holds Drive over its route"; return false; }
@@ -404,20 +412,22 @@ public sealed partial class WorldInputRuntime {
         var priorEpoch = owner.Input.Epoch;
         var priorMapping = owner.Input.Mapping;
 
-        if (!batch.Events.IsEmpty) {
-            var crossings = owner.Definition.InputHistory?.Crossings;
-
-            for (var index = 0; (index < owner.Facing.Length); index++) {
-                owner.Facing[index] = (((crossings![index].FacingState is { } state) && (owner.Body >= 0) &&
-                    m_host.Population.TryCandidateInputState(bodyIndex: owner.Body, definition: owner.Definition, name: state, value: out var value)) ? Math.Sign(value: value.Value) : 0);
-            }
-        }
-        var admitted = owner.Input.TryAdmit(batch, Interval, m_intervals.AsSpan(length: m_intervalCount, start: 0), out reason, owner.Facing, retime, script);
+        if (!batch.Events.IsEmpty) { RefreshFacing(owner: owner); }
+        var admitted = owner.Input.TryAdmit(batch, Interval, m_intervals.AsSpan(length: m_intervalCount, start: 0), out reason, owner.Facing, retime);
 
         if (owner.Input.Epoch != priorEpoch) {
             InstallBodyMapping(owner, priorMapping, reset: true);
         }
         return admitted;
+    }
+    // Reads each crossing's authority orientation from the owner's body, as an admission with events judges it.
+    private void RefreshFacing(Owner owner) {
+        var crossings = owner.Definition.InputHistory?.Crossings;
+
+        for (var index = 0; (index < owner.Facing.Length); index++) {
+            owner.Facing[index] = (((crossings![index].FacingState is { } state) && (owner.Body >= 0) &&
+                m_host.Population.TryCandidateInputState(bodyIndex: owner.Body, definition: owner.Definition, name: state, value: out var value)) ? Math.Sign(value: value.Value) : 0);
+        }
     }
     /// <summary>Synchronizes each already-admitted owner after a committed authoritative state change.</summary>
     public bool TrySynchronize(ulong activation, out string reason) {
