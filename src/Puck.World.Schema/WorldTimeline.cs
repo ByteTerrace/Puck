@@ -112,7 +112,7 @@ public static class WorldClocks {
         }
         if (
             FixedTickConversion.TryDurationEngineTicksExact(
-                seconds: ((decimal)seconds),
+                seconds: DecimalSpelling.Of(value: seconds),
                 ticks: out ticks
             ) &&
             (ticks > 0UL)

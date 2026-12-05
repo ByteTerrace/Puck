@@ -54,7 +54,8 @@ let constructionPalette = [
 ]
 
 // A build plate: a slab 10 cm thick on the floor, `columns` by `rows` cells of `pitch` metres, whose top is a lattice
-// socket taking `accepts` at four turns. Its socket is `clear`, so a module that would close onto a body is refused.
+// socket taking `accepts` at four turns. Its socket is `clear`, so a module that would close onto a body or sink into
+// another module is refused.
 template buildPlate(id, columns, rows, pitch = 1, accepts = blockKinds, position = [0, 0, 0], yaw = 0, palette = constructionPalette) {
   let halfX = (0.5 * columns * pitch)
   let halfZ = (0.5 * rows * pitch)

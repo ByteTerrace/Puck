@@ -236,7 +236,7 @@
               "title": "WorldSocketCells"
             },
             "clear": {
-              "description": "Whether the authority refuses a module mounted here that would meet a body.",
+              "description": "Whether the authority refuses a module mounted here that would meet a body or another mounted module other than its parent and its own children.",
               "type": "boolean",
               "default": false
             }

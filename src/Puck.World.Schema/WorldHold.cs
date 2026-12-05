@@ -194,7 +194,7 @@ public static class WorldHoldFactory {
                 ConeCosFar: FixedQ4816.Cos(angle: FixedQ4816.FromDegrees(degrees: cone.Y)),
                 ConeCosNear: FixedQ4816.Cos(angle: FixedQ4816.FromDegrees(degrees: cone.X)),
                 DriveAlignment: FixedQ4816.FromDouble(value: hold.DriveAlignment),
-                DriveDwellTicks: FixedTickConversion.DurationEngineTicks(seconds: ((decimal)hold.DriveSeconds)),
+                DriveDwellTicks: FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: hold.DriveSeconds)),
                 Envelope: CompileEnvelope(envelope: hold.Envelope),
                 Forward: hold.Forward,
                 Gravity: CompileGravity(gravity: hold.Gravity),

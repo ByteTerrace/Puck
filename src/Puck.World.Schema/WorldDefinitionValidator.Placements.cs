@@ -2198,6 +2198,11 @@ public static partial class WorldDefinitionValidator {
         }
         if (!WorldPlacementFrameCompilation.TryValidate(placements: placements, reason: out var parentReason)) {
             errors.Add(item: $"placements: {parentReason}");
+        } else {
+            // A module's material is read through its resolved frame, so only a document whose parent chains resolve.
+            foreach (var overlap in WorldSocketMount.Overlaps(definition: definition)) {
+                errors.Add(item: $"placements: {overlap}.");
+            }
         }
         return ids;
     }
