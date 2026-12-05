@@ -632,9 +632,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// (<see cref="WorldAuthorityEndpoint.TryEntityHeading(int, out float)"/> — never the drawn attitude),
     /// <see cref="ChannelFrame.World"/> not at all), and the stick's <c>player.move</c> or <c>player.move.strafe</c>
     /// sample, camera-framed by those verbs' definition. A <c>player.move</c> stick or a camera-framed channel row
-    /// latches its camera yaw when movement begins (<see cref="SeatController.CameraFrameYaw"/>), while
-    /// <c>player.move.strafe</c> follows the live look yaw every tick so holding forward and turning bends the
-    /// trajectory with the character. Held free look temporarily resolves that stick against authoritative body
+    /// latches its camera yaw when movement begins (<see cref="SeatController.CameraFrameYaw"/>) and turns it only with
+    /// the look the player turns, so a camera following the body never bends the push, while
+    /// <c>player.move.strafe</c> follows the live look yaw every tick. Held free look temporarily resolves that stick against authoritative body
     /// heading instead, fully decoupling camera orbit from locomotion. Each pair is clamped to the
     /// unit disc before its rotation (two full keys are one direction at full speed), the two are summed and clamped
     /// once per axis (the fold's rule). Nothing here writes the body's facing: a kit with
@@ -1281,7 +1281,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             seat.TurnCameraFrame(turn: keptTurn, yawReference: definition.Views.SeatControl.YawReference);
         }
 
-        seat.View.Nudge(
+        seat.TurnLook(
             input: lookRate,
             yawScale: deltaSeconds,
             pitchScale: deltaSeconds,

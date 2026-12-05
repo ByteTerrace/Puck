@@ -12,8 +12,8 @@ public enum SeatMoveBehavior : byte {
     /// <summary>Follows the live camera yaw every tick (held free look selects the body's heading instead), so holding
     /// forward while the look turns bends the path with it.</summary>
     LiveCamera,
-    /// <summary>Latches the camera yaw when the movement begins, so a chase camera swinging round behind a turning body
-    /// does not bend the push it is framing.</summary>
+    /// <summary>Latches the camera yaw when the movement begins and turns it only with the player's own look, so a
+    /// chase camera swinging round behind a turning body does not bend the push it is framing.</summary>
     LatchedCamera,
 }
 /// <summary>One tick-local movement sample and its authored behavior.</summary>
@@ -106,11 +106,34 @@ public sealed class SeatController {
     /// <summary>The seat-lifetime logical view state shared by input, movement, every renderer, and read-back.</summary>
     public WorldSeatViewState View { get; } = new();
 
-    /// <summary>The camera yaw a movement-facing stick or camera-framed channel row is composed against — latched
-    /// when that movement begins and held until it stops. The action-strafe stick deliberately bypasses this latch
-    /// and follows live look yaw. <see langword="null"/> while no latched producer moves. Presentation-side
-    /// composition state, like the camera itself.</summary>
+    /// <summary>The camera yaw a <c>player.move</c> stick or camera-framed channel row is composed against: latched when
+    /// that movement begins and held until it stops, turning only with the look the player turns (<see cref="TurnLook"/>)
+    /// and with a view that kept its place around a turned body (<see cref="TurnCameraFrame"/>), so a camera that
+    /// follows or recenters behind a turning body does not bend the push it frames. The <c>player.move.strafe</c> stick
+    /// bypasses it and follows the live look yaw. <see langword="null"/> while no latched producer moves.
+    /// Presentation-side composition state, like the camera itself.</summary>
     public float? CameraFrameYaw { get; set; }
+    /// <summary>Turns the look by the player's own input (a pointer drag, a look stick or a gyro) and turns a latched
+    /// <see cref="CameraFrameYaw"/> with it, so a held push goes where the player now looks: steering by mouse walks
+    /// the body the way it turns to face.</summary>
+    /// <param name="input">The look direction, +X right and +Y up.</param>
+    /// <param name="yawScale">Radians of yaw per unit of <paramref name="input"/>'s X.</param>
+    /// <param name="pitchScale">Radians of pitch per unit of <paramref name="input"/>'s Y.</param>
+    /// <param name="preference">The seat's camera feel, whose inversions apply.</param>
+    /// <param name="views">The document's view defaults.</param>
+    public void TurnLook(Vector2 input, float yawScale, float pitchScale, WorldSeatCameraFeel preference, WorldViewDefaults views) {
+        var turn = View.Nudge(
+            input: input,
+            pitchScale: pitchScale,
+            preference: preference,
+            views: views,
+            yawScale: yawScale
+        );
+
+        if (CameraFrameYaw is { } latched) {
+            CameraFrameYaw = VectorFunctions.WrapAngle(radians: (latched + turn));
+        }
+    }
     /// <summary>Turns a latched <see cref="CameraFrameYaw"/> with a view that kept its place around a turned body, so a
     /// held push keeps moving the body the same way on screen, under a world-referenced yaw; drops the latch when the
     /// view cut instead, so the next push latches afresh.</summary>
