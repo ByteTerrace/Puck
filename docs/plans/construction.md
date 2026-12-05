@@ -116,10 +116,14 @@ against the engine, and from the engine's own decisions.
   makes for itself: an interval bound on the field's gradient proves where the
   ground is a height function, and only there does it take the grid, with the
   contoured mesh everywhere else, under one material, lighting and contact
-  contract. First measure what share of bake time, triangles and memory the
-  ground takes in the debug world, the valley and the moon; then the research
-  pass weighs it against Valheim-style height edits and Subnautica-style volume
-  edits.
+  contract. The first reading (RTX 4070, D3D12, empty store, quiet): the moon
+  package, almost all of it ground, bakes 780 groups into 50.8 million
+  triangles in 91 s, against the whole debug world's 1,460 groups and 18.7
+  million triangles in 71 s; nearly all the moon's slow-stage time is
+  crossings (140 s summed) and contouring (92 s). In the debug world the ground
+  is one creation (`gallery-grounds`), whose crossings stage alone takes 5.4 s.
+  The research pass weighs this against Valheim-style height edits and
+  Subnautica-style volume edits, with the memory those triangles hold.
 - **What an edit reaches beyond its pages.** The page bound covers geometry,
   not the fields derived from it. In the terrain-to-trail proof, 628 changed
   ground cells changed 551 drainage edges, and a replanned route can move
