@@ -1883,18 +1883,30 @@ public sealed partial class WorldDocument {
                     Host.Output.Narrate(channel: "body.press denied", text: reason);
                     break;
                 }
+                // A live press whose actor is the body's own input owner is that owner's input, held and admitted by the
+                // owner itself (WorldInputRuntime.TryPress); every other press, a scoped replay's recorded one included,
+                // is the body's to hold for its actor.
+                var live = (connectionId != SubmissionEnvelope.ScopedReplayConnectionId);
+
                 if (press.HoldSeconds is { } holdSeconds) {
                     var holdCeiling = FixedQ4816.FromRawBits(value: Host.GrantTable.HoldCeiling(
                         grantee: press.Principal,
                         subject: GrantSubject.Body(index: press.EntityIndex)
                     ));
-                    var outcome = body.PressChannel(
-                        actor: press.Principal,
-                        ordinal: pressOrdinal,
-                        value: press.Value,
-                        holdSeconds: holdSeconds,
-                        authoredMaximum: holdCeiling
-                    );
+                    var outcome = WorldBody.PressHold(authoredMaximum: holdCeiling, holdSeconds: holdSeconds, holdTicks: out var holdTicks);
+
+                    if (!live || (outcome.CapKind == PressHoldCapKind.Ignored) || (holdTicks == 0) ||
+                        !Host.Input.TryPress(actor: press.Principal, body: press.EntityIndex, holdTicks: holdTicks, ordinal: pressOrdinal, value: press.Value)) {
+                        outcome = body.PressChannel(
+                            actor: press.Principal,
+                            ordinal: pressOrdinal,
+                            value: press.Value,
+                            holdSeconds: holdSeconds,
+                            authoredMaximum: holdCeiling
+                        );
+                    } else {
+                        body.WakeIfResting();
+                    }
 
                     // The submit drains synchronously, so body.press's handler can read this back immediately —
                     // the same MotionRefusal/StopOutcome read-back shape — and name a silent grant-budget truncation
@@ -1905,11 +1917,15 @@ public sealed partial class WorldDocument {
                         outcome: outcome
                     );
                 } else {
-                    body.PressChannel(
-                        actor: press.Principal,
-                        ordinal: pressOrdinal,
-                        value: press.Value
-                    );
+                    if (live && Host.Input.TryPress(actor: press.Principal, body: press.EntityIndex, holdTicks: 0, ordinal: pressOrdinal, value: press.Value)) {
+                        body.WakeIfResting();
+                    } else {
+                        body.PressChannel(
+                            actor: press.Principal,
+                            ordinal: pressOrdinal,
+                            value: press.Value
+                        );
+                    }
                     Host.Population.NotePressSuccess(bodyIndex: press.EntityIndex);
                 }
 
@@ -2013,9 +2029,13 @@ public sealed partial class WorldDocument {
                 // The submit drains synchronously (WorldServer.Submit), so body.stop's handler can read this back
                 // through WorldPopulation.LastStopOutcome the instant control returns to it — the same pattern
                 // body.motion's MotionRefusal read-back uses.
+                // The body's own held input, and, when the actor is the body's own input owner, that owner's presses: an
+                // owner's input is ended by the owner alone.
+                var stopped = body.Stop();
+
                 Host.Population.NoteStopOutcome(
                     bodyIndex: command.EntityIndex,
-                    outcome: body.Stop()
+                    outcome: (stopped with { ClearedTimedPresses = (stopped.ClearedTimedPresses + Host.Input.StopPresses(actor: command.Principal, body: command.EntityIndex)) })
                 );
 
                 break;

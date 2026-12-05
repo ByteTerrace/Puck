@@ -15,9 +15,17 @@ public sealed partial record WorldInputOwnerCheckpoint([WireSent] uint Revision,
     [WireSent(Cap = WorldInputCatalog.MaximumLogicalChannels)] bool[] Crossings,
     [WireSent(Cap = WorldInputOwner.MaxClaims)] WorldInputClaim[] Claims,
     [WireSent(Cap = WorldInputHistory.MaxEventCapacity)] WorldInputSwitch[] Switches,
-    [WireSent] WorldInputScriptStream Script = default);
-/// <summary>An owner's script stream beside its profile: the image its scripted presses fold to, the order its events
-/// arrived in, and the highest activation it has admitted. Its sources travel with the owner's registry.</summary>
+    [WireSent] WorldInputScriptStream Script = default,
+    [WireSent(Cap = WorldInputCatalog.MaximumLogicalChannels)] WorldInputScriptPress[]? Presses = null);
+/// <summary>One of an owner's own presses in flight (<see cref="WorldInputOwner.Press"/>).</summary>
+/// <param name="Channel">The logical channel the press holds.</param>
+/// <param name="Level">The raw Q48.16 level it holds.</param>
+/// <param name="Ticks">The engine ticks of admissions it has left; never zero.</param>
+[WireRecord]
+public readonly partial record struct WorldInputScriptPress([WireSent] ushort Channel, [WireSent] long Level, [WireSent] ulong Ticks);
+/// <summary>An owner's script stream beside its profile: the image its presses fold to, the order its events were
+/// admitted in, and the highest activation it has admitted. Its sources travel with the owner's registry and its
+/// presses beside it.</summary>
 /// <param name="Image">The script stream's accepted image.</param>
 /// <param name="Sequence">The last admitted script event sequence.</param>
 /// <param name="LastCapture">The interval the last script event was captured in.</param>
@@ -45,7 +53,16 @@ public sealed partial class WorldInputOwner {
         return new(Revision, Epoch, Mapping.Id, Image, Calibration, LastSwitch, RefusedBatches, m_profile.Sequence, m_eventId,
             m_profile.LastCapture, m_profile.LastOffset, m_step, m_stepEvents, ((WorldInputSourceState[])m_sources.Clone()),
             m_holds.Where(predicate: static hold => (hold.Press != 0)).OrderBy(keySelector: static hold => hold.Channel).ToArray(), history, ((bool[])m_crossingHeld.Clone()), claims.ToArray(), switches,
-            new(m_script.Image, m_script.Sequence, m_script.LastCapture, m_script.LastOffset, m_scriptActivation));
+            new(m_script.Image, m_script.Sequence, m_script.LastCapture, m_script.LastOffset, m_scriptActivation), CapturePresses());
+    }
+    // The presses in flight, in channel order.
+    private WorldInputScriptPress[] CapturePresses() {
+        var presses = new List<WorldInputScriptPress>();
+
+        for (var slot = 0; (slot < m_pressTicks.Length); slot++) {
+            if (m_pressTicks[slot] != 0) { presses.Add(item: new(m_sources[(m_profileCount + slot)].Source.Channel, m_pressLevels[slot], m_pressTicks[slot])); }
+        }
+        return presses.ToArray();
     }
     /// <summary>Gets how many restores this owner has taken in this process. A restore can bring back event identities
     /// that later admissions reuse, so a reader that recognises the owner's state by its identities pairs them with
@@ -104,6 +121,20 @@ public sealed partial class WorldInputOwner {
                 throw new ArgumentException(message: "input checkpoint claim is duplicate or outside retained history", paramName: nameof(checkpoint));
             }
         }
+        var presses = (checkpoint.Presses ?? []);
+        var pressed = new bool[m_pressTicks.Length];
+
+        foreach (var press in presses) {
+            var index = ((press.Channel < m_scriptByChannel.Length) ? m_scriptByChannel[press.Channel] : -1);
+            var shape = ((index < 0) ? ChannelShape.Text : m_catalog.Channels[press.Channel].Shape);
+
+            if ((index < 0) || (press.Ticks == 0) || pressed[(index - m_profileCount)] ||
+                ((shape == ChannelShape.Binary) ? ((press.Level != 0) && (press.Level != FixedQ4816.One.Value)) :
+                    ((press.Level > FixedQ4816.One.Value) || (press.Level < ((shape == ChannelShape.Bipolar) ? -FixedQ4816.One.Value : 0))))) {
+                throw new ArgumentException(message: "input checkpoint press is malformed, duplicate or names no script source", paramName: nameof(checkpoint));
+            }
+            pressed[(index - m_profileCount)] = true;
+        }
         Mapping = mapping;
         Epoch = checkpoint.Epoch;
         m_profile = new StreamState { Image = checkpoint.Image, Sequence = checkpoint.Sequence, LastCapture = checkpoint.LastCapture, LastOffset = checkpoint.LastOffset };
@@ -116,6 +147,16 @@ public sealed partial class WorldInputOwner {
         m_step = checkpoint.Step;
         m_stepEvents = checkpoint.StepEvents;
         checkpoint.Sources.CopyTo(array: m_sources, index: 0);
+        // Script sources never await neutral: the owner knows its own state, so whatever installs them starts them armed.
+        for (var index = m_profileCount; (index < m_sources.Length); index++) { m_sources[index] = m_sources[index] with { AwaitingNeutral = false }; }
+        Array.Clear(array: m_pressTicks);
+        Array.Clear(array: m_pressLevels);
+        foreach (var press in presses) {
+            var slot = (m_scriptByChannel[press.Channel] - m_profileCount);
+
+            m_pressTicks[slot] = press.Ticks;
+            m_pressLevels[slot] = press.Level;
+        }
         checkpoint.Crossings.CopyTo(array: m_crossingHeld, index: 0);
         HoldScratch.CopyTo(array: m_holds, index: 0);
         Array.Clear(array: m_history);
@@ -140,9 +181,9 @@ public sealed partial class WorldInputOwner {
     /// their last write: the full recompute the cache is checked against.</param>
     /// <remarks>What an admission moves (the step's event count, the image, each profile source's level) folds each
     /// time, the sources' fixed registrations as the digest the constructor folded; the retained rings and tables (the
-    /// last switch and the switch ring, holds, history, crossings, claims) and the script stream, which only an event, a
-    /// scripted press starting or ending, an expiry, a switch, a consumption or a restore changes, fold once per such
-    /// write as one digest.</remarks>
+    /// last switch and the switch ring, holds, history, crossings, claims) and the script stream with its presses, which
+    /// only an event, a press, its admission or countdown, an expiry, a switch, a consumption or a restore changes, fold
+    /// once per such write as one digest.</remarks>
     public void AppendStateHash(ref ProbeHash hash, bool recompute = false) {
         hash.Add(value: Revision); hash.Add(value: Epoch); hash.Add(value: Mapping.Id);
         Image.AppendStateHash(hash: ref hash);
@@ -223,6 +264,10 @@ public sealed partial class WorldInputOwner {
             hash.Add(value: m_scriptActivation);
             foreach (var source in ScriptSources) {
                 hash.Add(value: source.RawValue); hash.Add(value: source.Activation); hash.Add(value: ((byte)(source.AwaitingNeutral ? 1 : 0)));
+            }
+            for (var slot = 0; (slot < m_pressTicks.Length); slot++) {
+                hash.Add(value: m_pressTicks[slot]);
+                if (m_pressTicks[slot] != 0) { hash.Add(value: m_pressLevels[slot]); }
             }
         }
         return hash.Value;

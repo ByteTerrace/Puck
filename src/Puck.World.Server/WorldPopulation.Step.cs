@@ -972,7 +972,7 @@ public sealed partial class WorldPopulation {
                     _ = StageProducer(body: body, entry: entry, index: slot, stepTicks: localTicks, work: m_serialWork);
                 }
                 using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickAdmission)) {
-                    body.AdmitProducerObservation(entityIndex: slot, tick: tick);
+                    body.AdmitProducerObservation(entityIndex: slot, stepTicks: localTicks, tick: tick);
                 }
 
                 // A seat never sleeps: it passes no idle floor.

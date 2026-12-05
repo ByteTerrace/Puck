@@ -60,11 +60,11 @@ public sealed partial class WorldInputOwner {
     private int m_stepEvents;
 
     // An owner's input arrives as two streams, each the complete image of its own sources: the profile stream, which its
-    // producer (the host's devices and bindings, or a synthetic producer) sends, and the script stream, which the
-    // authority produces from the owner's own scripted presses. The registry holds the profile's sources first and the
-    // script sources after them (m_profileCount marks the split), and a batch names one stream and contributes only to
-    // its sources. Each stream keeps its own image, event order and steadiness, so neither producer has to know of the
-    // other; the owner's history and holds follow the two images composed (Combined), the one semantic input rules read.
+    // producer (the host's devices and bindings, or a synthetic producer) sends through TryAdmit, and the script stream,
+    // which the owner admits itself from its own presses (TryAdmitScripts). The registry holds the profile's sources
+    // first and the script sources after them (m_profileCount marks the split). Each stream keeps its own image, event
+    // order and steadiness, so neither producer has to know of the other; the owner's history and holds follow the two
+    // images composed (Combined), the one semantic input rules read.
     private struct StreamState {
         public PlayerIntent Image;
         public uint Sequence;
@@ -76,12 +76,23 @@ public sealed partial class WorldInputOwner {
     private readonly int m_profileCount;
     private StreamState m_profile;
     private StreamState m_script;
-    // The highest activation the script stream has admitted. Script activations count up from ScriptActivationBase, a
-    // range no host's activations reach, so consuming one stream's activation never consumes the other's.
+    // The highest activation the script stream has admitted. Script activations count up from ScriptActivationBase, and
+    // the profile door refuses an activation at or above it, so consuming one stream's activation never consumes the other's.
     private ulong m_scriptActivation;
+    // The owner's own presses, one slot per script source: the level each holds and the engine ticks of admissions it
+    // has left. Press, StopPresses, Switch, RequireNeutralSources and Restore are their only writers, and the script
+    // stream is admitted from them alone, so no other actor's input can start or end one.
+    private readonly long[] m_pressLevels;
+    private readonly ulong[] m_pressTicks;
+    // The registry index of each logical channel's script source, or -1: the one lookup a press and a script
+    // contribution take. Script sources are never found by wire handle.
+    private readonly int[] m_scriptByChannel;
+    // The script stream's batch, rebuilt in place by each admission.
+    private readonly WorldInputContribution[] m_scriptContributions;
+    private readonly WorldInputEvent[] m_scriptEvents;
 
-    /// <summary>The first activation the script stream assigns: the top half of the activation space, which a host's
-    /// own counting from one does not reach.</summary>
+    /// <summary>The first activation the script stream assigns: the top half of the activation space. The profile door
+    /// (<see cref="TryAdmit"/>) refuses an activation at or above it.</summary>
     public const ulong ScriptActivationBase = (1UL << 63);
 
     /// <summary>Admits an owner and allocates its bounded storage. Source handles are immutable until a reset/re-admission.</summary>
@@ -91,8 +102,8 @@ public sealed partial class WorldInputOwner {
     /// <param name="sources">The producer's profile: the sources its batches contribute through.</param>
     /// <param name="revision">The profile's revision.</param>
     /// <param name="patterns">The world's authored input patterns, or <see langword="null"/> for none.</param>
-    /// <param name="scripts">Whether the owner also admits its own scripted presses, through the catalog's script
-    /// sources (<see cref="WorldInputCatalog.ScriptSources"/>) appended after the profile.</param>
+    /// <param name="scripts">Whether the owner also admits its own presses, through the catalog's script sources
+    /// (<see cref="WorldInputCatalog.ScriptSources"/>) appended after the profile.</param>
     /// <exception cref="ArgumentException">A profile source claims a script source's name, or the sources are invalid.</exception>
     public WorldInputOwner(WorldInputCatalog catalog, WorldInputMapping mapping, WorldInputHistory policy,
         IReadOnlyList<WorldInputSource> sources, uint revision = 1, IReadOnlyList<WorldInputPattern>? patterns = null, bool scripts = false) {
@@ -111,14 +122,23 @@ public sealed partial class WorldInputOwner {
         m_lateness = Parse(value: policy.MaximumLatenessSeconds);
         m_calibrationLimit = Parse(value: policy.CalibrationLimitSeconds);
         m_profileCount = sources.Count;
-        var registry = (scripts ? [.. sources, .. catalog.ScriptSources()] : sources);
+        // The profile alone is compiled under wire handles; the script sources are compiled apart and found by channel.
+        var profile = catalog.CompileSources(sources: sources, handles: out m_handles);
+        var script = (scripts ? catalog.CompileSources(sources: catalog.ScriptSources(), handles: out _) : []);
 
-        m_sources = catalog.CompileSources(sources: registry, handles: out m_handles);
+        m_sources = [.. profile, .. script];
+        m_scriptByChannel = new int[catalog.Channels.Length];
+        Array.Fill(array: m_scriptByChannel, value: -1);
+        for (var index = 0; (index < script.Length); index++) { m_scriptByChannel[script[index].Source.Channel] = (m_profileCount + index); }
+        m_pressLevels = new long[script.Length];
+        m_pressTicks = new ulong[script.Length];
+        m_scriptContributions = new WorldInputContribution[script.Length];
+        m_scriptEvents = new WorldInputEvent[script.Length];
         m_sourceRegistryDigest = SourceRegistryDigest(sources: m_sources);
-        m_sourceScratch = new WorldInputSourceState[registry.Count];
-        m_seen = new bool[registry.Count];
-        m_reboundActivations = new HashSet<ulong>(capacity: registry.Count);
-        m_reboundSources = new HashSet<string>(capacity: registry.Count, comparer: StringComparer.Ordinal);
+        m_sourceScratch = new WorldInputSourceState[m_sources.Length];
+        m_seen = new bool[m_sources.Length];
+        m_reboundActivations = new HashSet<ulong>(capacity: m_sources.Length);
+        m_reboundSources = new HashSet<string>(capacity: m_sources.Length, comparer: StringComparer.Ordinal);
         m_historyCapacity = catalog.HistoryCapacity(ingressCapacity: policy.EventCapacity);
         m_switchCapacity = policy.EventCapacity;
         m_scratchCapacity = policy.MaximumEventsPerStep;
@@ -174,24 +194,24 @@ public sealed partial class WorldInputOwner {
     /// <summary>Accepted final image of the profile stream: what the owner's producer last sent, the baseline it
     /// reconciles to.</summary>
     public PlayerIntent Image => m_profile.Image;
-    /// <summary>Gets whether the owner admits its own scripted presses (a script stream beside its profile).</summary>
+    /// <summary>Gets whether the owner admits its own presses (a script stream beside its profile).</summary>
     public bool HasScripts => (m_profileCount != m_sources.Length);
     /// <summary>Accepted final image of the script stream; neutral for an owner without one.</summary>
     public PlayerIntent ScriptImage => m_script.Image;
-    /// <summary>Last admitted wire sequence of the script stream.</summary>
-    public uint ScriptSequence => m_script.Sequence;
     /// <summary>The highest activation the script stream has admitted, at least <see cref="ScriptActivationBase"/>; the
-    /// next fresh scripted press takes the one after it.</summary>
+    /// next fresh press takes the one after it.</summary>
     public ulong ScriptActivation => Math.Max(val1: m_scriptActivation, val2: ScriptActivationBase);
-    /// <summary>Gets whether a script source holds a level or awaits neutral: the script stream has input to finish.</summary>
-    /// <remarks>Every write of a script source moves the retained version (they fold into the retained digest), so the
-    /// answer is kept until the version moves.</remarks>
+    /// <summary>Gets whether the script stream has input to admit: a press with time left, or a script source still
+    /// holding a level its next admission releases.</summary>
+    /// <remarks>Every write of a press or a script source moves the retained version (they fold into the retained
+    /// digest), so the answer is kept until the version moves.</remarks>
     public bool ScriptActive {
         get {
             if (m_scriptActiveVersion != m_retainedVersion) {
-                m_scriptActive = false;
+                m_scriptActive = (((ReadOnlySpan<ulong>)m_pressTicks).IndexOfAnyExcept(value: 0UL) >= 0);
                 foreach (var source in ScriptSources) {
-                    if ((source.RawValue != 0) || source.AwaitingNeutral) { m_scriptActive = true; break; }
+                    if (m_scriptActive) { break; }
+                    m_scriptActive = (source.RawValue != 0);
                 }
                 m_scriptActiveVersion = m_retainedVersion;
             }
@@ -200,6 +220,68 @@ public sealed partial class WorldInputOwner {
     }
     private bool m_scriptActive;
     private ulong m_scriptActiveVersion = ulong.MaxValue;
+
+    /// <summary>Presses one of the owner's own channels: its script stream holds <paramref name="level"/> on the channel
+    /// for <paramref name="holdTicks"/> engine ticks of admissions (<see cref="TryAdmitScripts"/>), at least one. A press
+    /// of the level the channel already holds keeps the longer of the two durations; any other replaces the press.</summary>
+    /// <param name="channel">The logical channel.</param>
+    /// <param name="level">The raw Q48.16 level: exactly zero or one for a binary channel, within the channel's range
+    /// otherwise.</param>
+    /// <param name="holdTicks">The engine ticks the press lasts; a value below one admission's duration lasts one
+    /// admission.</param>
+    /// <returns><see langword="true"/> when the owner holds a script source for the channel and took the press.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is outside the channel's shape, or
+    /// <paramref name="holdTicks"/> is zero.</exception>
+    public bool Press(ushort channel, long level, ulong holdTicks) {
+        ArgumentOutOfRangeException.ThrowIfZero(holdTicks);
+        if ((channel >= m_scriptByChannel.Length) || (m_scriptByChannel[channel] < 0)) { return false; }
+        var shape = m_catalog.Channels[channel].Shape;
+
+        if ((shape == ChannelShape.Binary) ? ((level != 0) && (level != FixedQ4816.One.Value)) :
+            ((level > FixedQ4816.One.Value) || (level < ((shape == ChannelShape.Bipolar) ? -FixedQ4816.One.Value : 0)))) {
+            throw new ArgumentOutOfRangeException(paramName: nameof(level));
+        }
+        var slot = (m_scriptByChannel[channel] - m_profileCount);
+
+        TouchRetained();
+        if ((m_pressTicks[slot] > 0) && (m_pressLevels[slot] == level)) {
+            m_pressTicks[slot] = Math.Max(val1: m_pressTicks[slot], val2: holdTicks);
+        } else {
+            m_pressLevels[slot] = level;
+            m_pressTicks[slot] = holdTicks;
+        }
+        return true;
+    }
+    /// <summary>Returns whether one of the owner's own presses holds a level on a channel with time left.</summary>
+    /// <param name="channel">The logical channel.</param>
+    /// <returns><see langword="true"/> when a press holds a nonzero level there.</returns>
+    public bool Presses(ushort channel) {
+        if ((channel >= m_scriptByChannel.Length) || (m_scriptByChannel[channel] < 0)) { return false; }
+        var slot = (m_scriptByChannel[channel] - m_profileCount);
+
+        return ((m_pressTicks[slot] != 0) && (m_pressLevels[slot] != 0));
+    }
+    /// <summary>Ends every press the owner holds; the next admission releases what they held.</summary>
+    /// <returns>How many presses had time left.</returns>
+    public int StopPresses() {
+        var stopped = 0;
+
+        for (var slot = 0; (slot < m_pressTicks.Length); slot++) {
+            if (m_pressTicks[slot] == 0) { continue; }
+            stopped++;
+            m_pressTicks[slot] = 0;
+            m_pressLevels[slot] = 0;
+        }
+        if (stopped != 0) { TouchRetained(); }
+        return stopped;
+    }
+    // Ends the press of one script source, at the boundary that drops its level.
+    private void EndPress(int index) {
+        var slot = (index - m_profileCount);
+
+        m_pressTicks[slot] = 0;
+        m_pressLevels[slot] = 0;
+    }
     /// <summary>Bounded signed calibration in fixed seconds.</summary>
     public FixedQ4816 Calibration { get; private set; }
     /// <summary>Latest committed barrier.</summary>
@@ -223,7 +305,8 @@ public sealed partial class WorldInputOwner {
     /// <summary>Accepted source/rearm state of the script stream; empty for an owner without one.</summary>
     public ReadOnlySpan<WorldInputSourceState> ScriptSources => m_sources.AsSpan(start: m_profileCount);
     // The owner's semantic level on one address of its mapping: the two streams' images composed by the channel's shape
-    // (WorldChannelTable.ComposeHeld, the rule every held overlay composes by). The history and holds follow it.
+    // (WorldChannelTable.ComposeHeld, the rule every held overlay composes by). The history and holds follow it. The
+    // script stream holds only binary, unipolar and bipolar levels, so a relative or text address reads the profile alone.
     private FixedQ4816 Combined(int address) => Compose(address: address, left: m_profile.Image[address], mapping: Mapping, right: m_script.Image[address]);
     private static FixedQ4816 Compose(WorldInputMapping mapping, int address, FixedQ4816 left, FixedQ4816 right) => ((right == FixedQ4816.Zero)
         ? left
@@ -234,6 +317,29 @@ public sealed partial class WorldInputOwner {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, m_count);
         return m_history[((m_head + index) % m_history.Length)];
+    }
+    // Places a record captured at (capture, offset) in the history's time order: there, or at the newest retained
+    // record's capture when that is later, which only the other stream or a boundary writing after the capture can make
+    // it. Every record enters the history at a place this returns, so the ring is ordered by capture time, as the
+    // pattern search and expiry read it. Returns whether the capture moved.
+    private bool Place(ref WorldInputInterval capture, ref FixedQ4816 offset) {
+        if (m_count == 0) { return false; }
+        var newest = m_history[((m_head + m_count - 1) % m_history.Length)];
+
+        if ((capture.EngineStart > newest.Capture.EngineStart) ||
+            ((capture.EngineStart == newest.Capture.EngineStart) && (offset >= newest.Event.Offset))) { return false; }
+        capture = newest.Capture;
+        offset = newest.Event.Offset;
+        return true;
+    }
+    // A boundary's cancellation of one hold, placed in the history's time order at the boundary's interval.
+    private WorldInputRecord Cancellation(WorldInputHold hold, ulong cause, ulong epoch, WorldInputInterval interval) {
+        var capture = interval;
+        var offset = FixedQ4816.Zero;
+
+        _ = Place(capture: ref capture, offset: ref offset);
+        return new(checked(++m_eventId), epoch, new WorldInputEvent(hold.Channel, WorldInputEventKind.Cancel, 0, capture.Tick, offset, 0, cause),
+            capture, interval, hold.Press, Calibration: Calibration);
     }
     /// <summary>Reads the original held press without exposing it as a fresh edge.</summary>
     public bool TryHeld(ushort channel, out WorldInputHold hold) {
@@ -305,7 +411,8 @@ public sealed partial class WorldInputOwner {
         return Math.Max(val1: 0, val2: Math.Min(val1: (m_policy.MaximumEventsPerStep - stepEvents), val2: (m_policy.EventCapacity - m_count)));
     }
 
-    /// <summary>Preflights every source, timestamp and transition before atomically installing levels and history.</summary>
+    /// <summary>Preflights every source, timestamp and transition of the producer's profile batch before atomically
+    /// installing levels and history.</summary>
     /// <param name="batch">The batch to admit.</param>
     /// <param name="admission">The interval that admits the batch.</param>
     /// <param name="captureIntervals">The earlier intervals an event may still claim.</param>
@@ -315,17 +422,95 @@ public sealed partial class WorldInputOwner {
     /// <paramref name="admission"/>, at or after the last event admitted, instead of refusing the batch. A batch from
     /// another process claims times its sender could only estimate, so its authority decides them; a batch stamped in
     /// this process is refused.</param>
-    /// <param name="script">Whether the batch is the owner's script stream (its own scripted presses, which the authority
-    /// produces) rather than its producer's profile stream. Each stream's batch is the complete image of its own sources
-    /// and is checked against its own image and event order; the history records a stream's event only where it moves the
-    /// owner's composed level, so a press the other stream already holds adds no edge.</param>
     /// <returns><see langword="true"/> when the batch was installed.</returns>
-    /// <remarks>The one door every input record enters the owner's history through, but for the cancellations a
-    /// boundary writes (<see cref="Switch"/>).</remarks>
+    /// <remarks>One of the two doors a record enters the owner's history through: this one takes the profile stream,
+    /// <see cref="TryAdmitScripts"/> the owner's own presses, and a boundary (<see cref="Switch"/>) writes only
+    /// cancellations. The batch is checked against the profile's own image and event order; the history records its
+    /// event only where it moves the owner's composed level, so a press the script stream already holds adds no edge.
+    /// An activation at or above <see cref="ScriptActivationBase"/> is refused here, the one place a producer's
+    /// activations enter.</remarks>
     public bool TryAdmit(in WorldInputBatch batch, WorldInputInterval admission, ReadOnlySpan<WorldInputInterval> captureIntervals, out string reason,
-        ReadOnlySpan<int> facing = default, bool retime = false, bool script = false) {
+        ReadOnlySpan<int> facing = default, bool retime = false) {
+        foreach (var contribution in batch.Contributions.Span) {
+            if (contribution.Activation >= ScriptActivationBase) { reason = "input.activation: a producer's activation lies in the script stream's range"; return false; }
+        }
+        foreach (var input in batch.Events.Span) {
+            if (input.Activation >= ScriptActivationBase) { reason = "input.activation: a producer's activation lies in the script stream's range"; return false; }
+        }
+        return TryAdmitCore(batch: in batch, admission: admission, captureIntervals: captureIntervals, reason: out reason, facing: facing, retime: retime, script: false);
+    }
+    /// <summary>Admits the owner's script stream for one interval from its own presses (<see cref="Press"/>), then counts
+    /// their time down by the interval. A press with time left holds its level; one whose time is out releases. On a
+    /// boundary's own tick nothing fresh is admitted, and only a press already held counts down.</summary>
+    /// <param name="admission">The interval that admits the stream: the authority's current one.</param>
+    /// <param name="facing">Each crossing's authority orientation.</param>
+    /// <param name="reason">The named refusal, on failure.</param>
+    /// <returns><see langword="true"/> when the stream was admitted or had nothing to admit.</returns>
+    /// <remarks>Its events are captured at the start of <paramref name="admission"/>, or at the history's newest record
+    /// when that is later (<c>Place</c>). Script sources never await neutral: the owner knows its own state.</remarks>
+    public bool TryAdmitScripts(WorldInputInterval admission, ReadOnlySpan<int> facing, out string reason) {
         reason = string.Empty;
-        if (script && !HasScripts) { reason = "input.sources: the owner admits no scripted presses"; return false; }
+        if (!HasScripts) { return true; }
+        var barrier = ((Epoch > 1) && (LastSwitch.Tick == admission.Tick));
+        var admitted = true;
+
+        if (!barrier) {
+            var batch = PublishScript(admission: admission);
+
+            admitted = TryAdmitCore(batch: in batch, admission: admission, captureIntervals: [], reason: out reason, facing: facing, retime: false, script: true);
+        }
+        var counted = false;
+
+        for (var slot = 0; (slot < m_pressTicks.Length); slot++) {
+            if ((m_pressTicks[slot] == 0) || (barrier && (m_sources[(m_profileCount + slot)].RawValue == 0))) { continue; }
+            m_pressTicks[slot] -= Math.Min(val1: m_pressTicks[slot], val2: admission.EngineDuration);
+            if (m_pressTicks[slot] == 0) { m_pressLevels[slot] = 0; }
+            counted = true;
+        }
+        if (counted) { TouchRetained(); }
+        return admitted;
+    }
+    // Builds the script stream's complete batch for one interval from the owner's presses: each script source's level is
+    // its press's while the press has time left and its channel is live, else zero, and each change of the stream's
+    // quantized level is one event at the start of the interval.
+    private WorldInputBatch PublishScript(WorldInputInterval admission) {
+        var contributions = 0;
+        var events = 0;
+        var sequence = m_script.Sequence;
+        var activation = ScriptActivation;
+        var first = m_profileCount;
+
+        for (var index = first; (index < m_sources.Length); index++) {
+            var prior = m_sources[index];
+            var channel = prior.Source.Channel;
+            var address = Mapping.Address(logicalId: channel);
+            var raw = (((m_pressTicks[(index - first)] > 0) && (address >= 0)) ? m_pressLevels[(index - first)] : 0);
+            // A fresh press takes the next activation; a held level and a release keep the press's own.
+            var origin = (((raw != 0) && (prior.RawValue == 0)) ? (activation = checked((activation + 1))) : prior.Activation);
+
+            m_sourceScratch[index] = new(prior.Source, raw, origin, false);
+            if (raw != 0) { m_scriptContributions[contributions++] = new(prior.Source.Handle, channel, WorldInputContributionKind.Level, raw, origin); }
+        }
+        var image = FoldSources(mapping: Mapping, sources: m_sourceScratch.AsSpan(start: first, length: (m_sources.Length - first)));
+
+        for (var index = first; (index < m_sources.Length); index++) {
+            var address = Mapping.Address(logicalId: m_sources[index].Source.Channel);
+
+            if ((address < 0) || (image[address] == m_script.Image[address])) { continue; }
+            var shape = m_catalog.Channels[m_sources[index].Source.Channel].Shape;
+            var kind = ((shape != ChannelShape.Binary) ? WorldInputEventKind.AxisSample :
+                ((image[address] == FixedQ4816.Zero) ? WorldInputEventKind.Release : WorldInputEventKind.Press));
+
+            m_scriptEvents[events++] = new(m_sources[index].Source.Channel, kind, image[address].Value, admission.Tick, FixedQ4816.Zero,
+                checked(++sequence), m_sourceScratch[index].Activation);
+        }
+        return new(Revision, Epoch, Mapping.Id, admission.Tick, image, m_scriptContributions.AsMemory(length: contributions, start: 0),
+            m_scriptEvents.AsMemory(length: events, start: 0), Mapping.NumericCount);
+    }
+
+    private bool TryAdmitCore(in WorldInputBatch batch, WorldInputInterval admission, ReadOnlySpan<WorldInputInterval> captureIntervals, out string reason,
+        ReadOnlySpan<int> facing, bool retime, bool script) {
+        reason = string.Empty;
         ref var stream = ref (script ? ref m_script : ref m_profile);
         // The other stream's image, which this batch cannot change: what its events compose with.
         var other = (script ? m_profile.Image : m_script.Image);
@@ -375,7 +560,12 @@ public sealed partial class WorldInputOwner {
             m_sourceScratch[index] = m_sources[index] with { RawValue = 0 };
         }
         foreach (var contribution in batch.Contributions.Span) {
-            if (!m_handles.TryGetValue(key: contribution.Handle, value: out var index) || (index < first) || (index >= end) || m_seen[index]) {
+            // A profile source is found by its wire handle, a script source by its channel: neither can name the other's.
+            var index = (script
+                ? ((contribution.Handle < m_scriptByChannel.Length) ? m_scriptByChannel[contribution.Handle] : -1)
+                : (m_handles.TryGetValue(key: contribution.Handle, value: out var handled) ? handled : -1));
+
+            if ((index < first) || (index >= end) || m_seen[index]) {
                 reason = "input.sources: unknown or duplicate source handle";
                 return false;
             }
@@ -436,6 +626,7 @@ public sealed partial class WorldInputOwner {
             if ((input.Sequence <= sequence) || (input.Kind > WorldInputEventKind.Text)) { reason = "input.sequence: duplicate, exhausted or invalid event kind"; return false; }
             var capture = default(WorldInputInterval);
             var found = false;
+            var retimed = false;
 
             if (input.CaptureTick == admission.Tick) { capture = admission; found = true; } else {
                 foreach (var interval in captureIntervals) {
@@ -455,6 +646,7 @@ public sealed partial class WorldInputOwner {
                     Offset = (((sequence != 0) && (lastCapture.EngineStart == admission.EngineStart)) ? lastOffset : default),
                 };
                 found = true;
+                retimed = true;
                 moved++;
             }
             if (!found || (capture.Tick > admission.Tick) || !capture.Contains(offset: input.Offset)) {
@@ -512,6 +704,15 @@ public sealed partial class WorldInputOwner {
                 lastOffset = input.Offset;
                 continue;
             }
+            // The stream's own order is kept on the time it claimed; the history's on the time it is placed at.
+            var claimedCapture = capture;
+            var claimedOffset = input.Offset;
+            var placedOffset = input.Offset;
+
+            if (Place(capture: ref capture, offset: ref placedOffset)) {
+                input = input with { CaptureTick = capture.Tick, Offset = placedOffset };
+                if (!retimed) { moved++; }
+            }
             var record = new WorldInputRecord(id, Epoch, input, capture, admission, holdPress, Calibration: Calibration);
 
             if (!TryStageEvent(admission: admission, count: ref eventCount, prior: stepEvents, reason: out reason, record: record)) { return false; }
@@ -544,8 +745,8 @@ public sealed partial class WorldInputOwner {
                 holdsWritten |= (UInt128.One << address);
             }
             sequence = input.Sequence;
-            lastCapture = capture;
-            lastOffset = input.Offset;
+            lastCapture = claimedCapture;
+            lastOffset = claimedOffset;
         }
         foreach (var channel in Mapping.Live) {
             var address = Mapping.Address(logicalId: channel);
@@ -677,9 +878,8 @@ public sealed partial class WorldInputOwner {
         return true;
     }
 
-    /// <summary>Requires neutral observations from a replaced profile before any source may act in its new meaning. A
-    /// scripted press the replaced owner still held must end before the script stream presses again; one it held nothing
-    /// on presses at once.</summary>
+    /// <summary>Requires neutral observations from a replaced profile before any source may act in its new meaning. The
+    /// replaced owner's own presses end with it, and the script sources start armed.</summary>
     /// <param name="previous">The owner this one replaces.</param>
     public void RequireNeutralSources(WorldInputOwner previous) {
         TouchRetained();
@@ -687,13 +887,8 @@ public sealed partial class WorldInputOwner {
             m_sources[index] = m_sources[index] with { RawValue = 0, AwaitingNeutral = true };
         }
         for (var index = m_profileCount; (index < m_sources.Length); index++) {
-            var name = m_sources[index].Source.Name;
-            var held = false;
-
-            foreach (var prior in previous.ScriptSources) {
-                if (prior.Source.Name == name) { held = ((prior.RawValue != 0) || prior.AwaitingNeutral); break; }
-            }
-            m_sources[index] = m_sources[index] with { RawValue = 0, AwaitingNeutral = held };
+            m_sources[index] = m_sources[index] with { RawValue = 0, AwaitingNeutral = false };
+            EndPress(index: index);
         }
         m_profile.Image = default;
         m_profile.Steady = false;
@@ -770,6 +965,12 @@ public sealed partial class WorldInputOwner {
                 ((source.Source.Kind != WorldInputContributionKind.Level) ||
                     (!m_reboundSources.Contains(item: source.Source.Name) && !m_reboundActivations.Contains(item: source.Activation))));
 
+            if (!keep && (index >= m_profileCount)) {
+                // The owner's own press ends with the level the boundary drops, so its source has nothing to rearm.
+                m_sources[index] = source with { RawValue = 0, AwaitingNeutral = false };
+                EndPress(index: index);
+                continue;
+            }
             if (!keep) {
                 m_sources[index] = source with {
                     RawValue = 0,
@@ -813,8 +1014,10 @@ public sealed partial class WorldInputOwner {
             reset = true;
             for (var index = 0; (index < m_sources.Length); index++) {
                 var source = m_sources[index];
+                var script = (index >= m_profileCount);
 
-                m_sources[index] = source with { RawValue = 0, AwaitingNeutral = (source.AwaitingNeutral || (source.RawValue != 0)) };
+                m_sources[index] = source with { RawValue = 0, AwaitingNeutral = (!script && (source.AwaitingNeutral || (source.RawValue != 0))) };
+                if (script) { EndPress(index: index); }
             }
         }
         var epoch = checked((Epoch + 1));
@@ -823,9 +1026,9 @@ public sealed partial class WorldInputOwner {
         foreach (var hold in m_holds) {
             if ((hold.Press == 0) || ((next.Address(logicalId: hold.Channel) >= 0) && (HoldScratch[next.Address(logicalId: hold.Channel)].Press == hold.Press))) { continue; }
             var cause = (consumedActivations.Contains(value: hold.Origin.Event.Activation) ? hold.Origin.Event.Activation : 0);
-            var input = new WorldInputEvent(hold.Channel, WorldInputEventKind.Cancel, 0, interval.Tick, default, 0, cause);
+            var cancellation = Cancellation(cause: cause, epoch: epoch, hold: hold, interval: interval);
 
-            m_history[((m_head + m_count++) % m_history.Length)] = new(checked(++m_eventId), epoch, input, interval, interval, hold.Press, Calibration: Calibration);
+            m_history[((m_head + m_count++) % m_history.Length)] = cancellation;
         }
         var decisions = new List<WorldInputContinuation>();
 

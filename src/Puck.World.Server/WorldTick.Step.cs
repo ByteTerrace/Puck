@@ -332,6 +332,9 @@ public sealed partial class WorldTick {
 
         Host.Addons?.ApplyContributions(tick: (context.Tick + 1UL));
         Host.Input.RefreshPermissions();
+        // Each owner's own presses, after its producer's input and before any body steps: the one pass that writes a
+        // script stream (WorldInputRuntime.AdmitScripts).
+        Host.Input.AdmitScripts();
         FoldChannelContributions();
         Host.InputHold.Apply(population: Host.Population);
 
