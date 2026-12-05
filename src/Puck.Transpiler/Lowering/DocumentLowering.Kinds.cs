@@ -11,17 +11,19 @@ namespace Puck.Transpiler.Lowering;
 
 // A compile-time number means what the same expression means written where it lands, and a document has one
 // arithmetic: the rule evaluator's (ExpressionArithmetic), run at compile time by the rule compiler's constant folder
-// (RuleCompiler.TryFoldConstant) in the kind of the place. A `let` therefore carries its expression, never a real: a
-// cell's value in a row of kind Int or Fixed folds the expression in that kind, and a rule operand, whose kind the
-// rule compiler decides, receives the expression itself. `7 / 2` is 3 in an Int place and 3.5 in a Fixed one
-// whichever way it is spelled. Every place the document itself reads (a shape's size, a colour, a range bound, an
-// index, a family size) holds a real and keeps the document's real arithmetic; one that needs a whole number refuses
-// a fraction there rather than truncating it, so `floor(length / pitch) + 1` counts real geometry.
+// (RuleCompiler.TryFoldConstant) in the kind of the place. A `let` therefore carries its expression, never a real, and
+// so does an element of a compile-time array or record read through one (`xs[0]`, `look.speed`, a table's
+// `= map(...)` cell): a cell's value in a row of kind Int or Fixed folds the expression in that kind, and a rule
+// operand, whose kind the rule compiler decides, receives the expression itself. `7 / 2` is 3 in an Int place and 3.5
+// in a Fixed one whichever way it is spelled. Every place the document itself reads (a shape's size, a colour, a range
+// bound, an index, a family size) holds a real and keeps the document's real arithmetic; one that needs a whole number
+// refuses a fraction there rather than truncating it, so `floor(length / pitch) + 1` counts real geometry.
 public static partial class DocumentLowering {
     /// <summary>Returns a compile-time number expression as the program of literals it stands for: its operators,
-    /// choices and rule-language calls kept, each <c>let</c> it reads replaced by that let's own program, and every
-    /// other operand (a loop variable, a compile-time function's result, a read through a record) replaced by the
-    /// number it evaluates to. The program has no kind; the place it lands in gives it one.</summary>
+    /// choices and rule-language calls kept, each <c>let</c> it reads and each element it reads through a compile-time
+    /// array or record replaced by that expression's own program, and every other operand (a loop variable, a
+    /// compile-time function's result) replaced by the number it evaluates to. The program has no kind; the place it
+    /// lands in gives it one.</summary>
     /// <param name="expr">The expression.</param>
     /// <param name="scope">The scope the expression is written in.</param>
     /// <returns>The program, or <see langword="null"/> when some operand is not a number.</returns>
@@ -31,7 +33,31 @@ public static partial class DocumentLowering {
 
         return Close(expr: expr, open: new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance), scope: scope);
     }
-    // `open` holds the let expressions being closed, so a let that reads itself is left to the evaluator to refuse.
+    /// <summary>Returns the program a <c>let</c> of arithmetic carries into a place of a kind
+    /// (<see cref="ClosedArithmetic"/>), so the place decides it as it decides the expression written there.</summary>
+    /// <param name="name">The name read, bare or qualified.</param>
+    /// <param name="scope">The scope the name is read in.</param>
+    /// <returns>The program, or <see langword="null"/> when the name is no let, a local shadows it, its read is refused,
+    /// or it stands for one plain number.</returns>
+    public static Syntax.SyntaxNode? CarriedLet(string name, DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(argument: name);
+        ArgumentNullException.ThrowIfNull(argument: scope);
+
+        return ((!scope.Locals.ContainsKey(key: name) && !scope.TryGetRefusedBinding(name: name, refusal: out _) &&
+            scope.TryGetExpression(expression: out var expression, lexical: out _, name: name) && (expression is not null) &&
+            (ClosedArithmetic(expr: new IdentifierExpressionNode(name), scope: scope) is { } closed) && (Syntax.Ungrouped(node: closed) is not Syntax.Literal))
+            ? closed
+            : null);
+    }
+    /// <summary>Returns whether an expression is arithmetic a place of a kind folds rather than reads as one number:
+    /// an operator, a sign, a choice, a name, or a call the rule language spells.</summary>
+    /// <param name="expression">The expression.</param>
+    /// <returns><see langword="true"/> for an arithmetic shape.</returns>
+    public static bool CarriesArithmetic(ExpressionNode expression) =>
+        ((expression is BinaryExpressionNode or UnaryExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
+        ((expression is CallExpressionNode call) && ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name))));
+    // `open` holds the let and element expressions being closed, so one that reads itself is left to the evaluator to
+    // refuse.
     private static Syntax.SyntaxNode? Close(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
         scope.Budget.Step(span: expr.Span);
 
@@ -53,19 +79,26 @@ public static partial class DocumentLowering {
                     ? new Syntax.Ternary(Condition: Grouped(node: condition), WhenFalse: Grouped(node: whenFalse), WhenTrue: Grouped(node: whenTrue))
                     : null);
             // A let is its own expression closed where it was written, never its value read as a real first, so a let
-            // that only an Int place reads (`let q = -7 / 2`) means there what it means in place. What the program
-            // means rests on the let's expression, not only on its value (`7 / 2` and `3.5` read the same), so no
-            // kept evaluation holds it. A let that is no arithmetic (`length(xs)`) is the number it evaluates to.
+            // that only an Int place reads (`let q = -7 / 2`) means there what it means in place, and one whose real
+            // arithmetic has no value (`let bad = 1 / 0`) faults there as the expression written in place does. What
+            // the program means rests on the let's expression, not only on its value (`7 / 2` and `3.5` read the
+            // same), so no kept evaluation holds it. A let that is no arithmetic (`length(xs)`) is the number it
+            // evaluates to.
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
                     if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
                     // Anything but arithmetic is read through the binding, whose value the scope keeps.
-                    var closed = (((bound is BinaryExpressionNode or UnaryExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
-                        ((bound is CallExpressionNode call) && ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name))))
-                        ? Close(expr: bound, open: open, scope: lexical)
-                        : Leaf(value: EvaluateValue(expr: ident, scope: scope)));
+                    var closed = (CarriesArithmetic(expression: bound) ? Close(expr: bound, open: open, scope: lexical) : Leaf(value: EvaluateValue(expr: ident, scope: scope)));
 
                     open.Remove(item: bound);
+                    return closed;
+                }
+            // A read through a compile-time array or record is the element's own expression, closed where it was
+            // written: `xs[0]` with `let xs = [7 / 2]` is `7 / 2`.
+            case IndexExpressionNode or MemberAccessExpressionNode or IdentifierExpressionNode when ((Selected(expr: expr, open: open, scope: scope) is { } element) && open.Add(item: element.Expression)): {
+                    var closed = Close(expr: element.Expression, open: open, scope: element.Scope);
+
+                    open.Remove(item: element.Expression);
                     return closed;
                 }
             // A call the rule language spells is the rule's own function, so a kinded place reads it in its kind.
@@ -83,6 +116,112 @@ public static partial class DocumentLowering {
                 return Leaf(value: EvaluateValue(expr: expr, scope: scope));
         }
     }
+    /// <summary>One element of a compile-time array or record as it is written: its key in the value (an index for an
+    /// array, a member name for a record), its expression and the scope the expression is written in.</summary>
+    /// <param name="Key">The element's key, as the lowered value keys it.</param>
+    /// <param name="Expression">The expression the element is written as.</param>
+    /// <param name="Scope">The scope the expression is written in, with any lambda parameter bound.</param>
+    public readonly record struct WrittenElement(string Key, ExpressionNode Expression, DocumentScope Scope);
+    /// <summary>Returns the elements a compile-time array or record is written as, so a place of a kind folds each
+    /// element's own expression: an array or record literal, a <c>let</c> bound to one, and <c>map(list, item =&gt;
+    /// expression)</c>, whose element is the lambda's body with its parameters bound.</summary>
+    /// <param name="expr">The collection expression.</param>
+    /// <param name="scope">The scope it is written in.</param>
+    /// <returns>The elements in the value's order, or <see langword="null"/> when they are not written one by one (a
+    /// <c>for</c> spread, a record with a <c>$type</c>, any other call's result).</returns>
+    public static IReadOnlyList<WrittenElement>? WrittenElements(ExpressionNode expr, DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(argument: expr);
+        ArgumentNullException.ThrowIfNull(argument: scope);
+
+        return WrittenElements(expr: expr, open: new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance), scope: scope)?.Elements;
+    }
+    private static (bool Array, List<WrittenElement> Elements)? WrittenElements(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
+        switch (expr) {
+            case ArrayExpressionNode array when !array.Elements.Any(predicate: static element => (element is ForExpressionNode)):
+                return (true, [.. array.Elements.Select(selector: (element, index) => new WrittenElement(Expression: element, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: scope))]);
+            case ObjectExpressionNode record when !record.Properties.Any(predicate: static property => (property.Name == "$type")): {
+                    var members = new List<WrittenElement>(capacity: record.Properties.Count);
+
+                    // A member written twice holds its last value, in its first place, as the lowered record does.
+                    foreach (var property in record.Properties) {
+                        var at = members.FindIndex(match: member => (member.Key == property.Name));
+                        var member = new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope);
+
+                        if (at < 0) { members.Add(item: member); } else { members[at] = member; }
+                    }
+                    return (false, members);
+                }
+            case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
+                scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
+                    if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
+                    var elements = WrittenElements(expr: bound, open: open, scope: lexical);
+
+                    open.Remove(item: bound);
+                    return elements;
+                }
+            case CallExpressionNode { Name: "map", Arguments: [{ Name: null } list, { Name: null, Value: LambdaExpressionNode { Parameters.Count: 1 or 2 } lambda }] } when
+                (!scope.Constants.ContainsKey(key: "map") && ((lambda.Parameters.Count == 1) || (lambda.Parameters[0] != lambda.Parameters[1])) &&
+                (EvaluateValue(expr: list.Value, scope: scope) is JsonArray items)): {
+                    var elements = new List<WrittenElement>(capacity: items.Count);
+
+                    for (var index = 0; (index < items.Count); index++) {
+                        var applied = ((lambda.Parameters.Count == 1)
+                            ? scope.WithLocal(name: lambda.Parameters[0], value: items[index])
+                            : scope.WithLocals(first: lambda.Parameters[0], firstValue: items[index], second: lambda.Parameters[1], secondValue: JsonValue.Create(value: ((long)index))));
+
+                        elements.Add(item: new WrittenElement(Expression: lambda.Body, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: applied));
+                    }
+                    return (true, elements);
+                }
+            default:
+                return null;
+        }
+    }
+    // The element a compile-time read selects (`xs[0]`, `look.speed`, `rows[1].y`), as it is written; null when the
+    // collection is not written one by one or the key selects nothing, which the read's evaluation then refuses.
+    private static WrittenElement? Selected(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
+        switch (expr) {
+            case IndexExpressionNode indexed:
+                return ((WrittenElements(expr: indexed.Target, open: open, scope: scope) is { } array)
+                    ? Select(collection: array, key: EvaluateValue(expr: indexed.Index, scope: scope))
+                    : null);
+            case MemberAccessExpressionNode access:
+                return ((WrittenElements(expr: access.Target, open: open, scope: scope) is { } record)
+                    ? Select(collection: record, key: JsonValue.Create(value: access.Member))
+                    : null);
+            // A dotted name whose head is a let holding a collection walks its members (`look.speed`).
+            case IdentifierExpressionNode ident when ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 } path) &&
+                !scope.TryGetExpression(expression: out _, lexical: out _, name: ident.Name)): {
+                    WrittenElement? element = null;
+                    var members = WrittenElements(expr: new IdentifierExpressionNode(path.Head), open: open, scope: scope);
+
+                    foreach (var segment in path.Segments.Skip(count: 1)) {
+                        if ((members is not { } current) || (Select(collection: current, key: JsonValue.Create(value: segment)) is not { } selected)) {
+                            return null;
+                        }
+                        element = selected;
+                        members = WrittenElements(expr: selected.Expression, open: open, scope: selected.Scope);
+                    }
+                    return element;
+                }
+            default:
+                return null;
+        }
+    }
+    // An array is read by a whole index or a component name (`.x` is `[0]`), a record by a member name.
+    private static WrittenElement? Select((bool Array, List<WrittenElement> Elements) collection, JsonNode? key) {
+        int index;
+
+        if ((key is JsonValue text) && text.TryGetValue<string>(value: out var name)) {
+            if (!collection.Array) { return collection.Elements.FindIndex(match: element => (element.Key == name)) is >= 0 and var at ? collection.Elements[at] : null; }
+            if (!TryComponentIndex(index: out index, member: name)) { return null; }
+        } else if (collection.Array && DocumentNumbers.TryInteger(node: key, number: out var whole) && (whole >= 0) && (whole < collection.Elements.Count)) {
+            index = (int)whole;
+        } else {
+            return null;
+        }
+        return ((index < collection.Elements.Count) ? collection.Elements[index] : null);
+    }
     /// <summary>Returns whether a program is made of literals, operators, choices and rule-language calls alone, so it
     /// has one value in each kind (<see cref="ClosedArithmetic"/>).</summary>
     /// <param name="node">The program.</param>
@@ -93,7 +232,7 @@ public static partial class DocumentLowering {
         Syntax.Unary unary => IsClosedArithmetic(node: unary.Operand),
         Syntax.Binary binary => (IsClosedArithmetic(node: binary.Left) && IsClosedArithmetic(node: binary.Right)),
         Syntax.Ternary choice => (IsClosedArithmetic(node: choice.Condition) && IsClosedArithmetic(node: choice.WhenTrue) && IsClosedArithmetic(node: choice.WhenFalse)),
-        Syntax.SourceCall call => (ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name)) &&call.Arguments.All(predicate: static argument => ((argument.Name is null) && IsClosedArithmetic(node: argument.Value)))),
+        Syntax.SourceCall call => (ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name)) && call.Arguments.All(predicate: static argument => ((argument.Name is null) && IsClosedArithmetic(node: argument.Value)))),
         _ => false,
     };
     /// <summary>Lowers a value landing in an Int or a Fixed place: an expression of numbers folds in the place's
@@ -103,7 +242,8 @@ public static partial class DocumentLowering {
     /// <param name="kind">The place's kind, Int or Fixed.</param>
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
     /// <returns>The owned value: an Int as a whole number, a Fixed value as the exact decimal its Q48.16 bits
-    /// encode; <see langword="null"/> after a refusal reported into the scope.</returns>
+    /// encode. After a refusal reported into the scope, the placeholder <see cref="IsRefusedRead"/> recognises, so the
+    /// place writes its kind's zero without refusing the value a second time.</returns>
     public static JsonNode? LowerInKind(ExpressionNode expr, DocumentScope scope, CellKind kind, string? fieldKey = null) {
         ArgumentNullException.ThrowIfNull(argument: expr);
         ArgumentNullException.ThrowIfNull(argument: scope);
@@ -112,7 +252,22 @@ public static partial class DocumentLowering {
         if (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
             return LowerValue(expr: expr, fieldKey: fieldKey, scope: scope);
         }
-        return FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span);
+        return (FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span) ?? RefusedRead());
+    }
+    /// <summary>Returns whether an Int place holds the whole number a value is: true unless the value's expression is
+    /// arithmetic whose Int fold differs from it or has none (<c>floor(-7 / 2)</c> is -4 as a real and -3 in Int,
+    /// <c>0.5 * 4</c> is 2 as a real and no Int at all). A place whose kind is inferred from its value infers Int only
+    /// when this holds, so the kind it infers gives the value it was inferred from.</summary>
+    /// <param name="expr">The expression the value was evaluated from.</param>
+    /// <param name="scope">The scope the expression is written in.</param>
+    /// <param name="whole">The whole number the expression's real arithmetic gives.</param>
+    /// <returns><see langword="true"/> when an Int place holds <paramref name="whole"/>.</returns>
+    public static bool HoldsInInt(ExpressionNode expr, DocumentScope scope, long whole) {
+        ArgumentNullException.ThrowIfNull(argument: expr);
+        ArgumentNullException.ThrowIfNull(argument: scope);
+
+        return (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal) ||
+            (TryFold(kind: CellKind.Int, program: closed, raw: out var raw, refusal: out _, text: out _) && (raw == whole)));
     }
     /// <summary>Folds a program of literals (<see cref="IsClosedArithmetic"/>) to its value in an Int or a Fixed
     /// place, through the rule compiler's constant folder.</summary>
@@ -124,25 +279,33 @@ public static partial class DocumentLowering {
     public static JsonNode? FoldInKind(Syntax.SyntaxNode program, CellKind kind, DocumentScope scope, SourceSpan span) {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: scope);
-        var text = Syntax.PrintSyntax(atom: static _ => "0", syntax: program);
-        string refusal;
 
-        if (!Syntax.TryParse(error: out var error, program: out var parsed, text: text)) {
-            refusal = error;
-        } else if (RuleCompiler.TryFoldConstant(expression: parsed, kind: kind, raw: out var raw, refusal: out refusal)) {
+        if (TryFold(kind: kind, program: program, raw: out var raw, refusal: out var refusal, text: out var text)) {
             return ((kind == CellKind.Fixed)
                 ? DocumentNumberSpelling.ExactNode(number: (raw / 65536m))
                 : JsonValue.Create(value: raw));
         }
+        var place = ((kind == CellKind.Int) ? "an Int" : $"a {StateSpelling.Kind(kind: kind)}");
+
         scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.InvalidValue,
             message: DiagnosticText.Compose(
-                fix: $"Change the expression so it has a value where a {StateSpelling.Kind(kind: kind)} is read, or convert it explicitly (toInt, toFixed)",
-                problem: $"'{text}' lands in a {StateSpelling.Kind(kind: kind)} place, and {refusal}"
+                fix: $"Change the expression so it has a value where {place} is read, or convert it explicitly (toInt, toFixed)",
+                problem: $"'{text}' lands in {place} place, and {refusal}"
             ),
             span: span
         );
         return null;
+    }
+    // The one door every kinded fold of a closed program goes through: the rule compiler's constant folder.
+    private static bool TryFold(Syntax.SyntaxNode program, CellKind kind, out long raw, out string refusal, out string text) {
+        text = Syntax.PrintSyntax(atom: static _ => "0", syntax: program);
+        raw = 0L;
+        if (!Syntax.TryParse(error: out var error, program: out var parsed, text: text)) {
+            refusal = error;
+            return false;
+        }
+        return RuleCompiler.TryFoldConstant(expression: parsed, kind: kind, raw: out raw, refusal: out refusal);
     }
     /// <summary>Returns the number a compile-time value stands for in an operand: a whole number exactly, an authored
     /// decimal exactly, a computed real as its JSON spelling reads back, and a truth value as one or zero.</summary>

@@ -466,7 +466,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         scope = outer;
-        foreach (var (key, value, source) in initial) {
+        foreach (var (key, value, source, sourceScope, ownExpression) in initial) {
             if (key.StartsWith(value: '$')) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.StateDeclarationReservedKey,
@@ -480,8 +480,9 @@ public static partial class WorldDocumentEmitter {
                     context: $"table '{table.Name}' cell '{key}'",
                     expr: source,
                     kind: table.Kind,
-                    scope: scope,
-                    value: value
+                    scope: sourceScope,
+                    // An element written as its own expression lands in the row's kind as the cell written there would.
+                    value: (ownExpression ? KindedValue(expr: source, kind: table.Kind, scope: sourceScope) : value)
                 )),
             });
         }
@@ -537,24 +538,35 @@ public static partial class WorldDocumentEmitter {
 
         return rowObj;
     }
+    // One cell of a table's `= value`: its key and value, and the expression it came from with the scope that
+    // expression is written in. `Written` marks an element written as its own expression (DocumentLowering
+    // .WrittenElements), which a row of a numeric kind folds in that kind; any other cell's source is the whole
+    // initializer, and its value is the one the initializer evaluated to.
+    private readonly record struct InitialCell(string Key, JsonNode? Value, ExpressionNode Source, DocumentScope SourceScope, bool Written);
     // A table's `= value`: an array keys its elements 0, 1, ... in order, and an object keys each member by its name, so
     // a computed object (a `let`, a `with`, a builtin's result) writes its keys as they stand. Any other value is
     // refused where it is written, never dropped.
-    private static List<(string Key, JsonNode? Value, ExpressionNode Source)> InitializerCells(ExpressionNode initializer, string rowName, DocumentScope scope) {
-        var cells = new List<(string Key, JsonNode? Value, ExpressionNode Source)>();
+    private static List<InitialCell> InitializerCells(ExpressionNode initializer, string rowName, DocumentScope scope) {
+        var cells = new List<InitialCell>();
+        var lowered = DocumentLowering.LowerValue(expr: initializer, scope: scope);
+        var elements = (((lowered is JsonArray or JsonObject) && (DocumentLowering.WrittenElements(expr: initializer, scope: scope) is { } traced)) ? traced : null);
 
-        switch (DocumentLowering.LowerValue(expr: initializer, scope: scope)) {
-            case JsonArray elements:
-                for (var index = 0; (index < elements.Count); index++) {
-                    var source = (initializer is ArrayExpressionNode array && index < array.Elements.Count ? array.Elements[index] : initializer);
+        switch (lowered) {
+            case JsonArray values:
+                for (var index = 0; (index < values.Count); index++) {
+                    var key = index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture);
 
-                    cells.Add(item: (index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), elements[index], source));
+                    cells.Add(item: ((elements?.Count == values.Count)
+                        ? new InitialCell(Key: key, Source: elements[index].Expression, SourceScope: elements[index].Scope, Value: values[index], Written: true)
+                        : new InitialCell(Key: key, Source: initializer, SourceScope: scope, Value: values[index], Written: false)));
                 }
 
                 break;
             case JsonObject members:
                 foreach (var (key, value) in members) {
-                    cells.Add(item: (key, value, initializer));
+                    cells.Add(item: ((elements?.FirstOrDefault(predicate: element => (element.Key == key)) is { Expression: not null } element)
+                        ? new InitialCell(Key: key, Source: element.Expression, SourceScope: element.Scope, Value: value, Written: true)
+                        : new InitialCell(Key: key, Source: initializer, SourceScope: scope, Value: value, Written: false)));
                 }
 
                 break;
