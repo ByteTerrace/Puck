@@ -393,7 +393,7 @@ public sealed partial class CodeClosure {
         private void Reached(Module module, TypeDefinitionHandle type, EntityHandle member) {
             (m_shadow ? ShadowReasons : Reasons)[m_current] = m_from[(module, member)];
             _ = Types.Add(item: (module.Name + "!" + module.FullName(handle: type)));
-            if (m_shadow && Marked(module, type)) { _ = BoundaryMembers.Add(m_current); }
+            if (m_shadow && (BoundaryOf(module, type) == Boundary.Marked)) { _ = BoundaryMembers.Add(m_current); }
         }
 
         public SortedDictionary<string, UInt128> Run(IReadOnlyList<(string Assembly, string Type, string? Method)> roots) {
@@ -481,24 +481,27 @@ public sealed partial class CodeClosure {
 
             return ((blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance) && (blob.ReadSignatureTypeCode() is SignatureTypeCode.TypeHandle) ? Resolve(handle: blob.ReadTypeHandle(), module: module) : null);
         }
-        // An explicit stop applies to both walks and to nested types.
-        private bool Stopped(Module module, TypeDefinitionHandle type) {
-            if (m_stopped.TryGetValue((module, type), out var held)) { return held; }
-            var outer = module.Metadata.GetTypeDefinition(type).GetDeclaringType();
-            var stopped = stopTypes.Contains(module.FullName(type))
-                || (!outer.IsNil && Stopped(module, outer));
-            return m_stopped[(module, type)] = stopped;
-        }
+        private enum Boundary { Open, Marked, Stop }
+        private readonly Dictionary<(Module, TypeDefinitionHandle), Boundary> m_boundaries = [];
 
-        // A mark applies to nested types, including generated state machines and closures.
-        private bool Marked(Module module, TypeDefinitionHandle type) {
-            if (m_marked.TryGetValue((module, type), out var held)) { return held; }
-
+        // An explicit stop applies to both walks. Both boundary kinds include nested types.
+        private Boundary BoundaryOf(Module module, TypeDefinitionHandle type) {
+            if (m_boundaries.TryGetValue((module, type), out var held)) { return held; }
             var definition = module.Metadata.GetTypeDefinition(handle: type);
             var outer = definition.GetDeclaringType();
+            var boundary = outer.IsNil ? Boundary.Open : BoundaryOf(module, outer);
 
-            var marked = (!outer.IsNil && Marked(module: module, type: outer)) || HasIdentityBoundary(module, definition.GetCustomAttributes());
-            return m_marked[(module, type)] = marked;
+            if ((boundary == Boundary.Stop) || stopTypes.Contains(module.FullName(type))) { boundary = Boundary.Stop; }
+            else if ((boundary == Boundary.Open) && HasIdentityBoundary(module, definition.GetCustomAttributes())) { boundary = Boundary.Marked; }
+            return m_boundaries[(module, type)] = boundary;
+        }
+
+        private bool Blocked<THandle>(Module module, TypeDefinitionHandle type, THandle handle, Dictionary<(Module, THandle), string> deferred) {
+            var boundary = BoundaryOf(module, type);
+            if (boundary == Boundary.Stop) { return true; }
+            if (m_shadow || (boundary == Boundary.Open)) { return false; }
+            _ = deferred.TryAdd((module, handle), m_current);
+            return true;
         }
 
         private bool HasIdentityBoundary(Module module, CustomAttributeHandleCollection attributes) {
@@ -523,18 +526,9 @@ public sealed partial class CodeClosure {
             }
             return false;
         }
-        // Each type's answer to Stopped, which every call, field and mention the walk follows asks again.
-        private readonly Dictionary<(Module, TypeDefinitionHandle), bool> m_stopped = [];
-        private readonly Dictionary<(Module, TypeDefinitionHandle), bool> m_marked = [];
         private void Enqueue(Module module, MethodDefinitionHandle method, bool root = false) {
             var type = module.Metadata.GetMethodDefinition(method).GetDeclaringType();
-            if (!root) {
-                if (Stopped(module, type)) { return; }
-                if (!m_shadow && Marked(module, type)) {
-                    _ = m_boundaryMethods.TryAdd((module, method), m_current);
-                    return;
-                }
-            }
+            if (!root && Blocked(module, type, method, m_boundaryMethods)) { return; }
             if (m_methodsSeen.Add(item: (module, method))) {
                 m_methods.Enqueue(item: (module, method));
                 m_from[(module, method)] = (root ? "root" : m_current);
@@ -542,11 +536,7 @@ public sealed partial class CodeClosure {
         }
         // A type the closure names: its layout is hashed.
         private void Mention(Module module, TypeDefinitionHandle type) {
-            if (m_quiet || Stopped(module, type)) { return; }
-            if (!m_shadow && Marked(module, type)) {
-                _ = m_boundaryTypes.TryAdd((module, type), m_current);
-                return;
-            }
+            if (m_quiet || Blocked(module, type, type, m_boundaryTypes)) { return; }
             if (m_typesSeen.Add(item: (module, type))) {
                 m_types.Enqueue(item: (module, type));
                 m_from[(module, type)] = m_current;
@@ -565,11 +555,7 @@ public sealed partial class CodeClosure {
         // closure makes are every implementation such a call can reach, and a type that merely derives from the callee's
         // (a job unit another caller posts to the same lane, an evaluator the walk never builds) joins nothing.
         private void Construct(Module module, TypeDefinitionHandle type) {
-            if (Stopped(module, type)) { return; }
-            if (!m_shadow && Marked(module, type)) {
-                _ = m_boundaryConstruction.TryAdd((module, type), m_current);
-                return;
-            }
+            if (Blocked(module, type, type, m_boundaryConstruction)) { return; }
             if (!m_constructed.Add(item: (module, type))) { return; }
 
             var definition = module.Metadata.GetTypeDefinition(handle: type);
@@ -701,7 +687,7 @@ public sealed partial class CodeClosure {
                         var declaring = definition.GetDeclaringType();
 
                         Enqueue(method: resolved.Item2, module: resolved.Item1);
-                        if (Stopped(module: resolved.Item1, type: declaring)) { return name; }
+                        if (BoundaryOf(resolved.Item1, declaring) == Boundary.Stop) { return name; }
                         if ((code == OpCodes.Newobj) || resolved.Item1.Metadata.StringComparer.Equals(handle: definition.Name, value: ".ctor")) { Construct(module: resolved.Item1, type: declaring); }
                         if ((definition.Attributes & MethodAttributes.Static) != 0) { Initialize(module: resolved.Item1, type: declaring); }
                     }
@@ -716,11 +702,12 @@ public sealed partial class CodeClosure {
                         var resolved = fieldModule!.Metadata.GetFieldDefinition(handle: handled);
 
                         var declaring = resolved.GetDeclaringType();
-                        if (Stopped(module: fieldModule, type: declaring)) { return owner; }
+                        var boundary = BoundaryOf(fieldModule, declaring);
+                        if (boundary == Boundary.Stop) { return owner; }
 
                         Mention(module: fieldModule, type: declaring);
                         if ((code == OpCodes.Ldsfld) || (code == OpCodes.Ldsflda) || (code == OpCodes.Stsfld)) { Initialize(module: fieldModule, type: declaring); }
-                        if (m_shadow || Marked(fieldModule, declaring)) { return owner; }
+                        if (m_shadow || (boundary == Boundary.Marked)) { return owner; }
                         _ = m_touched.Add(item: (fieldModule, handled));
 
                         return (owner + FieldData(field: resolved, module: fieldModule));

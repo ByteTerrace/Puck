@@ -49,10 +49,8 @@ public sealed partial class SdfMeshPathBake {
             SchedulePark(group: group, room: room, work: work);
         }
     }
-    private void SchedulePark(Group group, MemoryAccount.Owner room, Action work) => ScheduleStage(group: group, work: () => {
-        room.Dispose();
-        work();
-    });
+    private void SchedulePark(Group group, MemoryAccount.Owner room, Action work) =>
+        ScheduleStage(group: group, work: work, release: room.Dispose);
 
     // Starts a group whose stage the account refused over from its final lattice, in place of failing it. The stage's
     // own workspace is freed here, on the job that ran it (no other job of the group runs), and the group then waits for

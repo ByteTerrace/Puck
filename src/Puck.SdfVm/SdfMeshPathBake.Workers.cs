@@ -7,18 +7,22 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
     // Takes the group's job count before handing off an ordinary stage.
-    private bool ScheduleStage(Group group, Action work, int size = 0) {
-        if (!group.QueueWork()) { return false; }
+    private bool ScheduleStage(Group group, Action work, int size = 0, Action? release = null) {
+        if (!group.QueueWork()) {
+            release?.Invoke();
+            return false;
+        }
         group.EndAwaiting();
-        EnqueueStage(group: group, urgent: false, work: work, size: size);
+        EnqueueStage(group: group, urgent: false, work: work, size: size, release: release);
         return true;
     }
 
     // The bake owns fault handling and refuses retired stages even if the pool ran them. Urgent work runs to release
     // the samples or reservation it owns. The caller has already taken the group's job count.
-    private void EnqueueStage(Group group, Action work, bool urgent, int size = 0) {
+    private void EnqueueStage(Group group, Action work, bool urgent, int size = 0, Action? release = null) {
         void Run() {
             try {
+                release?.Invoke();
                 if (urgent || !group.Retired) { work(); }
             } catch (Exception exception) {
                 if (HostMemoryRefusedException.Of(exception: exception) is { } refused) {
@@ -32,7 +36,7 @@ public sealed partial class SdfMeshPathBake {
                 Refinement.Start();
             }
         }
-        BakeWorkers.Enqueue(group: group, urgent: urgent, work: Run, size: size);
+        BakeWorkers.Enqueue(group: group, urgent: urgent, work: Run, size: size, dropRetired: release is null);
     }
 
     [CodeIdentityBoundary]
@@ -53,7 +57,7 @@ public sealed partial class SdfMeshPathBake {
         private static long ProgressCount;
 
         // Each queued stage with its size: the triangles of a mesh piece it levels (LandPieces), zero for any other stage.
-        private static readonly List<(Group Group, Action Work, int Size)> WorkQueue = [];
+        private static readonly List<(Group Group, Action Work, int Size, bool DropRetired)> WorkQueue = [];
         private static readonly Queue<Action> AnswerQueue = new();
         // The work items taken and not yet finished, under WorkGate: with both queues empty, the pool holds no work when this
         // is zero (Idle).
@@ -83,12 +87,12 @@ public sealed partial class SdfMeshPathBake {
         }
 
         // Queues a bake-owned callback. Urgent callbacks run first and carry their own cleanup.
-        public static void Enqueue(Group group, Action work, bool urgent, int size) {
+        public static void Enqueue(Group group, Action work, bool urgent, int size, bool dropRetired) {
             lock (WorkGate) {
                 if (urgent) {
                     AnswerQueue.Enqueue(item: work);
                 } else {
-                    WorkQueue.Add(item: (group, work, size));
+                    WorkQueue.Add(item: (group, work, size, dropRetired));
                 }
                 StartWorkers();
             }
@@ -252,6 +256,6 @@ public sealed partial class SdfMeshPathBake {
         }
 
         private static void DropRetiredUnderGate() =>
-            _ = WorkQueue.RemoveAll(match: static item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; });
+            _ = WorkQueue.RemoveAll(match: static item => { if (!item.DropRetired || !item.Group.Retired) { return false; } item.Group.EndWork(); return true; });
     }
 }
