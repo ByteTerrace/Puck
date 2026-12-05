@@ -1115,7 +1115,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     bool glassOutput = (passGroup.resolveGlassOutput != 0u);
 
     // The group's glass window slot, claimed while any of its pixels' footprints shows glass; the choice to look is the
-    // dispatch's and the choice to claim the group's, so every lane reaches each barrier.
+    // dispatch's, so every lane reaches each barrier.
     bool glassWindowed = (temporal && glassOutput);
     uint glassTiles = sdfGlassWindowTiles(extent);
     uint glassBase = 0u;
@@ -1146,19 +1146,20 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             }
         }
         GroupMemoryBarrierWithGroupSync();
-        // Read after the barrier, so every lane of the group takes one path: a group near no glass claims nothing.
-        [branch] if (sdfGlassWindowWanted != 0u) {
-            if (lane == 0u) {
-                bool fresh = true;
-                uint tilesAcross = ((extent.x + 7u) / 8u);
+        // Lane 0 claims for the group, and a group near no glass claims nothing; no barrier waits on a branch over the
+        // group's memory.
+        if (lane == 0u) {
+            bool fresh = true;
+            uint tilesAcross = ((extent.x + 7u) / 8u);
 
-                sdfGlassWindowHeld = sdfGlassWindowClaim(((groupId.y * tilesAcross) + groupId.x), glassTiles, passGroup.historyFrames, fresh);
-                sdfGlassWindowFresh = (fresh ? 1u : 0u);
-            }
-            GroupMemoryBarrierWithGroupSync();
-            glassBase = ((sdfGlassWindowHeld != 0u) ? sdfGlassWindowSlotBase(glassTiles, (sdfGlassWindowHeld - 1u)) : 0u);
-            glassFresh = (sdfGlassWindowFresh != 0u);
+            sdfGlassWindowHeld = ((sdfGlassWindowWanted != 0u)
+                ? sdfGlassWindowClaim(((groupId.y * tilesAcross) + groupId.x), glassTiles, passGroup.historyFrames, fresh)
+                : 0u);
+            sdfGlassWindowFresh = (fresh ? 1u : 0u);
         }
+        GroupMemoryBarrierWithGroupSync();
+        glassBase = ((sdfGlassWindowHeld != 0u) ? sdfGlassWindowSlotBase(glassTiles, (sdfGlassWindowHeld - 1u)) : 0u);
+        glassFresh = (sdfGlassWindowFresh != 0u);
     }
     if (all(id.xy < extent)) {
         // The spatial path at this frame's sample grid: the sample of render pixel i lies at i + 0.5 + jitter.
