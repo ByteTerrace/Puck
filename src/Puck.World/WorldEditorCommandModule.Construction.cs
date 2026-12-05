@@ -12,13 +12,13 @@ namespace Puck.World;
 // journals it as every mutation, so world.undo and world.redo take it back and forward. The choosing verbs and build.aim
 // move and read seat-local state only (WorldEditorSeats).
 public sealed partial class WorldEditorCommandModule {
-    private static readonly CommandForms BuildModuleForms = CommandForms.Of(verb: WorldBuildVerbs.Module, "", "next|prev", "<creation>");
+    private static readonly CommandForms BuildModuleForms = CommandForms.Of(verb: WorldBuildVerbs.Module, "[next|prev]", "<creation>");
     private static readonly CommandForms BuildTurnForms = CommandForms.Of(verb: WorldBuildVerbs.Turn, "<steps>");
-    private static readonly CommandForms BuildBrushForms = CommandForms.Of(verb: WorldBuildVerbs.Brush, "", "next|prev", "<brush>");
-    private static readonly CommandForms BuildPlaceForms = CommandForms.Of(verb: WorldBuildVerbs.Place, "", "at <x> <y> <z>");
+    private static readonly CommandForms BuildBrushForms = CommandForms.Of(verb: WorldBuildVerbs.Brush, "[next|prev]", "<brush>");
+    private static readonly CommandForms BuildPlaceForms = CommandForms.Of(verb: WorldBuildVerbs.Place, "[at <x> <y> <z>]");
     private static readonly CommandForms BuildCutForms = CommandForms.Of(verb: WorldBuildVerbs.Cut, "[<brush>]", "[<brush>] at <x> <y> <z>");
     private static readonly CommandForms BuildFillForms = CommandForms.Of(verb: WorldBuildVerbs.Fill, "[<brush>]", "[<brush>] at <x> <y> <z>");
-    private static readonly CommandForms BuildAimForms = CommandForms.Of(verb: WorldBuildVerbs.Aim, "", "at <x> <y> <z>");
+    private static readonly CommandForms BuildAimForms = CommandForms.Of(verb: WorldBuildVerbs.Aim, "[at <x> <y> <z>]");
 
     // How many arguments stand before a trailing `at <x> <y> <z>` clause, or all of them when there is none.
     private static int HeadBeforeAt(in WireArgs args) => (((args.Count >= 4) && args.Is(index: (args.Count - 4), value: "at"))
