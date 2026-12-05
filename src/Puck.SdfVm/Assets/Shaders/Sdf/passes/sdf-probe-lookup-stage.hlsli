@@ -375,7 +375,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
 
     ViewportData view = worldView();
     uint2 dims = worldViewDims(view);
-    int viewMode = (int)round(view.forward.w);
+    int viewMode = sdfViewMode(view);
 #if defined(SDF_GLASS_PROBES_PASS)
     uint2 firstCell = sdfGlassProbeBlockCell(groupId.x);
 #else
