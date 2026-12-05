@@ -403,6 +403,10 @@ public static class WorldSemanticValidator {
             definition = definition with { DocumentDirectory = WorldDocumentPaths.DirectoryOf(documentPath: sourcePath) };
         }
 
+        // A mounted placement is posed by its mount before admission (WorldStateSettlement.SettleBeforeAdmission does it
+        // on every boot), so the document is validated as it boots.
+        definition = WorldSocketMount.PoseMounted(definition: definition);
+
         var errors = new List<WorldValidationFinding>();
         var deferred = new List<WorldValidationFinding>();
         var undeclaredEnums = UndeclaredEnums(definition: definition);

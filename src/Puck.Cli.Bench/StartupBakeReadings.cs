@@ -257,52 +257,63 @@ public sealed record StartupBakeSurface(IReadOnlyList<StartupBakeSurfaceRow> Row
 /// <param name="Managed">The part in the managed heap.</param>
 public sealed record StartupBakeOwner(string Name, string Pool, long Owners, long Owned, long Reserved, long NativeAllocator, long NativeDirect, long Managed);
 
-/// <summary>Who held the host's memory when the native allocator's committed bytes stood highest among the censuses a
-/// bake's sample took: the World's owner census (<c>host.memory names</c>) read once a second or so while the bake ran,
-/// each census carrying the allocator's committed bytes and peak of its own moment, and the one whose committed bytes
-/// were highest kept. The allocator's committed bytes are the peak the bake's memory reading names first
-/// (<see cref="StartupBakeMemory.AllocatorCommittedPeakBytes"/>); the private resident peak is the host bar's and is
-/// carried beside it.</summary>
+/// <summary>One owner name's largest figures over every census a bake's sample took.</summary>
+/// <param name="Name">The owners' name.</param>
+/// <param name="Pool">The pool the owners charge (<c>host</c> or <c>device</c>).</param>
+/// <param name="Owned">The most bytes the name's owners owned in any one census.</param>
+/// <param name="Reserved">The most bytes the name's owners had reserved in any one census.</param>
+public sealed record StartupBakeNamePeak(string Name, string Pool, long Owned, long Reserved);
+
+/// <summary>Who held the host's memory when the account's charge stood highest among the censuses a bake's sample took:
+/// the World's owner census (<c>host.memory names</c>) read once a second or so while the bake ran, each census carrying
+/// the account's live and reserved bytes of its own moment. Admission charges what is held and what is promised, which the
+/// account counts as live plus reserved, so that sum picks the kept census; the allocator's committed bytes cannot pick
+/// it, since on Linux they only grow and stand highest at the last census, after the bake. The allocator's committed bytes
+/// and the private resident peak of the kept moment are carried beside it. A claim about who held memory at any moment of
+/// the bake reads <paramref name="Peaks"/>, the per-name maxima, which the kept census alone can understate.</summary>
 /// <param name="Taken">The censuses read.</param>
 /// <param name="ElapsedMilliseconds">When the kept census was written, from process launch.</param>
-/// <param name="PeakReachedMilliseconds">When the first census showing the allocator's final committed peak was written,
-/// from process launch: the kept census stands within one cadence of it, and the gap says how near.</param>
+/// <param name="AccountBytes">The account's live plus reserved bytes at the kept census, which chose it.</param>
+/// <param name="LiveBytes">The account's live bytes at the kept census.</param>
+/// <param name="ReservedBytes">The account's reserved bytes at the kept census.</param>
 /// <param name="AllocatorCommittedBytes">The allocator's committed bytes at the kept census.</param>
-/// <param name="AllocatorCommittedPeakBytes">The allocator's committed peak the kept census reported.</param>
 /// <param name="PrivateResidentPeakBytes">The host pool's private resident peak the kept census reported.</param>
 /// <param name="HostOwnedBytes">The bytes the kept census's listed host-pool names own.</param>
 /// <param name="OmittedOwnedBytes">The bytes of the names the census left unlisted, of either pool.</param>
 /// <param name="ResidualBytes">The allocator's committed bytes less the owned bytes the census names (listed host names and
 /// omitted names): what no owner charges, which counts allocator slack, since the committed figure counts arenas whole.</param>
-/// <param name="Rows">The listed names, most owned first.</param>
-public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, double? PeakReachedMilliseconds, long AllocatorCommittedBytes, long AllocatorCommittedPeakBytes, long? PrivateResidentPeakBytes, long HostOwnedBytes, long OmittedOwnedBytes, long ResidualBytes, IReadOnlyList<StartupBakeOwner> Rows) {
-    /// <summary>Reads every <c>host.memory names</c> census of a transcript and keeps the one taken when the allocator's
-    /// committed bytes stood highest, the earliest of equals.</summary>
+/// <param name="Rows">The kept census's listed names, most owned first.</param>
+/// <param name="Peaks">Each name listed in any census with its largest owned and its largest reserved bytes (each from
+/// the census that held it most, so the two need not come from one moment), most owned first.</param>
+public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, long AccountBytes, long LiveBytes, long ReservedBytes, long AllocatorCommittedBytes, long? PrivateResidentPeakBytes, long HostOwnedBytes, long OmittedOwnedBytes, long ResidualBytes, IReadOnlyList<StartupBakeOwner> Rows, IReadOnlyList<StartupBakeNamePeak> Peaks) {
+    private const int TopNames = 10;
+
+    /// <summary>Reads every <c>host.memory names</c> census of a transcript and keeps the one taken when the account's live
+    /// plus reserved bytes stood highest, the earliest of equals.</summary>
     /// <param name="lines">The transcript's lines.</param>
     /// <returns>The reading, or <see langword="null"/> when the transcript holds no census.</returns>
     public static StartupBakeCensus? Read(IEnumerable<CliProcessOutputLine> lines) {
         var taken = 0;
         StartupBakeCensus? kept = null;
-        var (peakAt, peakValue) = ((double?)null, 0L);
         string? header = null;
         var headerAt = 0.0;
         List<StartupBakeOwner> rows = [];
         var omitted = 0L;
+        var peaks = new Dictionary<(string Name, string Pool), (long Owned, long Reserved)>();
 
         void Close() {
             if (header is null) { return; }
             taken++;
 
-            var committed = Number(line: header, name: "allocator-stats-committed");
-            var committedPeak = Number(line: header, name: "allocator-stats-committed-peak");
+            foreach (var row in rows) {
+                var (ownedPeak, reservedPeak) = peaks.GetValueOrDefault(key: (row.Name, row.Pool));
 
-            if ((committed is { } now) && (committedPeak is { } peak)) {
-                if (peak > peakValue) { (peakAt, peakValue) = (headerAt, peak); }
-                if ((kept is null) || (now > kept.AllocatorCommittedBytes)) {
-                    var owned = rows.Where(predicate: static row => (row.Pool == "host")).Sum(selector: static row => row.Owned);
+                peaks[(row.Name, row.Pool)] = (Math.Max(val1: ownedPeak, val2: row.Owned), Math.Max(val1: reservedPeak, val2: row.Reserved));
+            }
+            if ((Number(line: header, name: "live") is { } live) && (Number(line: header, name: "reserved") is { } reserved) && (Number(line: header, name: "allocator-stats-committed") is { } committed) && ((kept is null) || ((live + reserved) > kept.AccountBytes))) {
+                var owned = rows.Where(predicate: static row => (row.Pool == "host")).Sum(selector: static row => row.Owned);
 
-                    kept = new(Taken: 0, ElapsedMilliseconds: headerAt, PeakReachedMilliseconds: null, AllocatorCommittedBytes: now, AllocatorCommittedPeakBytes: peak, PrivateResidentPeakBytes: Number(line: header, name: "private-resident-peak"), HostOwnedBytes: owned, OmittedOwnedBytes: omitted, ResidualBytes: (now - owned - omitted), Rows: [.. rows]);
-                }
+                kept = new(Taken: 0, ElapsedMilliseconds: headerAt, AccountBytes: (live + reserved), LiveBytes: live, ReservedBytes: reserved, AllocatorCommittedBytes: committed, PrivateResidentPeakBytes: Number(line: header, name: "private-resident-peak"), HostOwnedBytes: owned, OmittedOwnedBytes: omitted, ResidualBytes: (committed - owned - omitted), Rows: [.. rows], Peaks: []);
             }
             header = null;
         }
@@ -311,9 +322,10 @@ public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, do
         foreach (var line in lines) {
             if (line.Stream != CliProcessOutputStream.Stdout) { continue; }
 
-            var text = line.Line;
+            // The World indents a census's rows by two spaces.
+            var text = line.Line.TrimStart();
 
-            if (text.StartsWith(value: "[host.memory: owners by name ", comparisonType: StringComparison.Ordinal)) {
+            if (text.StartsWith(value: "[host.memory: owners by name ",comparisonType: StringComparison.Ordinal)) {
                 Close();
                 (header, headerAt, omitted) = (text, line.ElapsedMilliseconds, 0L);
                 rows = [];
@@ -340,13 +352,14 @@ public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, do
             }
         }
         Close();
-        return ((kept is null) ? null : (kept with { Taken = taken, PeakReachedMilliseconds = peakAt }));
+        return ((kept is null) ? null : (kept with { Taken = taken, Peaks = [.. peaks.Select(selector: static pair => new StartupBakeNamePeak(Name: pair.Key.Name, Pool: pair.Key.Pool, Owned: pair.Value.Owned, Reserved: pair.Value.Reserved)).OrderByDescending(keySelector: static peak => peak.Owned).ThenBy(keySelector: static peak => peak.Name, comparer: StringComparer.Ordinal)] }));
     }
-    /// <summary>Describes the reading on one line: when it was taken against when the peak was first reached, the figures
-    /// it reconciles and the three owners holding most.</summary>
+    /// <summary>Describes the reading on one line: when it was taken, the account's charge that chose it, the figures it
+    /// reconciles, the three owners holding most in it and the ten names with the largest maxima over every census (owned
+    /// then reserved).</summary>
     /// <returns>The text.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"census {Taken} read, kept at {ElapsedMilliseconds:F0} ms (peak first seen {PeakReachedMilliseconds:F0} ms): committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB = owned {Mebibytes(bytes: HostOwnedBytes + OmittedOwnedBytes)} + residual {Mebibytes(bytes: ResidualBytes)}; top {string.Join(separator: ", ", values: Rows.Take(count: 3).Select(selector: static row => $"{row.Name} {Mebibytes(bytes: row.Owned)} MiB"))}");
+        handler: $"census {Taken} read, kept at {ElapsedMilliseconds:F0} ms: account {Mebibytes(bytes: AccountBytes)} MiB (live {Mebibytes(bytes: LiveBytes)} + reserved {Mebibytes(bytes: ReservedBytes)}), allocator committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB = owned {Mebibytes(bytes: HostOwnedBytes + OmittedOwnedBytes)} + residual {Mebibytes(bytes: ResidualBytes)}; top {string.Join(separator: ", ", values: Rows.Take(count: 3).Select(selector: static row => $"{row.Name} {Mebibytes(bytes: row.Owned)} MiB"))}; name maxima {string.Join(separator: ", ", values: Peaks.Take(count: TopNames).Select(selector: static peak => $"{peak.Name} {Mebibytes(bytes: peak.Owned)}/{Mebibytes(bytes: peak.Reserved)} MiB"))}");
 
     private static long Mebibytes(long bytes) => (bytes >> 20);
 }

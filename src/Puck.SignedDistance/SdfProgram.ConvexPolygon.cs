@@ -6,7 +6,7 @@ public sealed partial class SdfProgram {
     // Writes every convex-polygon profile's vertices into the side table appended after the rigid-leaf plan — two
     // packed (x, y) float-bit vertices per uvec4, an odd final vertex padded with a zero-filled second slot (never
     // read: sdfPolygonVertex/the fixed-point mirror index by the instruction's own patched vertex count).
-    private void PackConvexPolygonProfiles(int[] profileOffsets) {
+    private void PackConvexPolygonProfiles(Span<uint> words, int[] profileOffsets) {
         for (var profileIndex = 0; (profileIndex < m_convexPolygonProfiles.Length); profileIndex++) {
             var vertices = m_convexPolygonProfiles[profileIndex].Vertices;
             var baseVectors = profileOffsets[profileIndex];
@@ -22,7 +22,7 @@ public sealed partial class SdfProgram {
                 WriteVector4(
                     baseIndex: entryBase,
                     w: second.Y,
-                    words: PackedWords,
+                    words: words,
                     x: first.X,
                     y: first.Y,
                     z: second.X
@@ -30,18 +30,14 @@ public sealed partial class SdfProgram {
             }
         }
     }
-    // A linear scan is fine: a program's convex-polygon count is small, and this runs at Build() time, never per query.
-    private static bool TryFindConvexPolygonVertices((int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, int instructionIndex, out Vector2[] vertices) {
-        for (var index = 0; (index < convexPolygonProfiles.Length); index++) {
-            if (convexPolygonProfiles[index].InstructionIndex == instructionIndex) {
-                vertices = convexPolygonProfiles[index].Vertices;
-
-                return true;
-            }
+    // Every program enters through SdfFieldGraph.Admit, which orders profiles by InstructionIndex ascending.
+    internal static bool TryFindConvexPolygonVertices((int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, int instructionIndex, out Vector2[] vertices) {
+        if (TryFindByInstruction(entries: convexPolygonProfiles.AsSpan(), found: out var match, indexOf: static entry => entry.InstructionIndex, instructionIndex: instructionIndex)) {
+            vertices = match.Vertices;
+            return true;
         }
 
         vertices = [];
-
         return false;
     }
 }

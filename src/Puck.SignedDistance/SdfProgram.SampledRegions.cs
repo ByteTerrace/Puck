@@ -68,13 +68,6 @@ public sealed class SdfSampledField {
     /// <summary>Gets the field's current snapshot. Any thread may read it; the publisher replaces it whole.</summary>
     public SdfSampledSnapshot Current => Volatile.Read(location: ref m_current);
 
-    // The excerpt owns a field of its own whose current snapshot is the bake group's sealed input.
-    internal SdfSampledField At(SdfSampledSnapshot snapshot) {
-        var field = (SdfSampledField)MemberwiseClone();
-        field.m_current = snapshot;
-        return field;
-    }
-
     /// <summary>Publishes new voxel values as the field's current snapshot. No program word changes.</summary>
     /// <param name="values">The voxel distances, X fastest.</param>
     /// <returns>The published snapshot.</returns>

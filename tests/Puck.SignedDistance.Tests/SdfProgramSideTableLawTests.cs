@@ -6,9 +6,9 @@ namespace Puck.SignedDistance.Tests;
 public sealed class SdfProgramSideTableLawTests {
     // A sampled instruction names its field by a handle, never its values: no voxel enters the packed words, so a field
     // publishing new values moves no program word, while the program's set and a fresh capture hold the newest snapshot.
-    // Relocation and excerpt rebind the same field.
+    // Relocation rebinds the same field, and a projection reads the captured snapshot without building another program.
     [Fact]
-    public void ASampledFieldsValuesStayOutOfTheProgramWordsThroughPublishingRelocationAndExcerpt() {
+    public void ASampledFieldsValuesStayOutOfTheProgramWordsThroughPublishingRelocationAndProjection() {
         float[] values = [-1, 1, 2, 3, 4, 5, 6, 7];
         var field = new SdfSampledField(dimX: 2, dimY: 2, dimZ: 2, values: values);
         var builder = new SdfProgramBuilder();
@@ -27,8 +27,8 @@ public sealed class SdfProgramSideTableLawTests {
         builder.BeginInstance(Vector3.Zero, 1).ResetPoint().Sphere(1, material).EndInstance();
         builder.AppendEmission(retained);
         var relocated = builder.Build();
-        var excerpt = relocated.Excerpt(Enumerable.Range(0, relocated.Instructions.Count).ToArray());
-        foreach (var program in new[] { original, relocated, excerpt }) {
+        var projected = relocated.Project(rootMode: SdfFieldRootMode.Unculled);
+        foreach (var program in new[] { original, relocated }) {
             var index = Enumerable.Range(0, program.Instructions.Count)
                 .Single(i => program.Instructions[i].Op == SdfOp.ShapeBlend &&
                     (SdfShapeType)program.Instructions[i].Shape == SdfShapeType.SampledRegion);
@@ -37,6 +37,10 @@ public sealed class SdfProgramSideTableLawTests {
             Assert.Same(field, program.SampledFields[handle]);
             Assert.True(program.SideTableValues(index).IsEmpty);
         }
+        var projectedIndex = Enumerable.Range(0, projected.InstructionCount)
+            .Single(i => projected.Instructions[i].Op == SdfOp.ShapeBlend &&
+                (SdfShapeType)projected.Instructions[i].Shape == SdfShapeType.SampledRegion);
+        Assert.True(projected.SideTableValues(projectedIndex).IsEmpty);
 
         var words = original.CopyWords();
         var published = field.Publish(values: [5, 5, 5, 5, 5, 5, 5, 5]);

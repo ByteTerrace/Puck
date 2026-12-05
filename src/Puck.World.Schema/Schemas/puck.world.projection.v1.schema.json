@@ -4463,6 +4463,11 @@
             "$ref": "#/$defs/WorldPlacementScatter",
             "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
             "default": null
+          },
+          "mount": {
+            "$ref": "#/$defs/WorldPlacementMount",
+            "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
+            "default": null
           }
         },
         "required": [
@@ -20113,6 +20118,45 @@
       "additionalProperties": false,
       "title": "WorldPlacementScatter"
     },
+    "WorldPlacementMount": {
+      "description": "A placement\u0027s mount facet: the row is a module attached to a socket of its parent\u0027s creation by a socket of its own (its plug), at one of the parent socket\u0027s cells and one of its turns. The row\u0027s pose is the mount\u0027s, derived in fixed point by TryDerive: a submission names the attachment and never a pose, and the validator refuses a mounted row whose stored pose is not its mount\u0027s.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "socket": {
+          "description": "The parent creation\u0027s socket the row mounts on.",
+          "type": "string"
+        },
+        "plug": {
+          "description": "The row\u0027s own creation\u0027s socket that mates with it.",
+          "type": "string"
+        },
+        "cell": {
+          "description": "The socket\u0027s mounting point, three indices; null for the origin.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "default": null
+        },
+        "turn": {
+          "description": "Which of the socket\u0027s evenly spaced headings the row takes, from zero.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "socket",
+        "plug"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementMount"
+    },
     "WorldSpeakerSourceNone": {
       "description": "No signal is bound \u2014 honest silence (the emitter holds its place; audio.emitters reads the state).",
       "properties": {
@@ -22968,6 +23012,11 @@
         "scatter": {
           "$ref": "#/$defs/WorldPlacementScatter",
           "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+          "default": null
+        },
+        "mount": {
+          "$ref": "#/$defs/WorldPlacementMount",
+          "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
           "default": null
         }
       },
