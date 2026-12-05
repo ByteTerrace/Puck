@@ -405,12 +405,32 @@ strided loop strides `SDF_LIGHT_TILE_LANES` from the lane's index within its
 tile, and the barriers stay group-wide, so four tiles run the builder in
 lockstep and every lane reaches every barrier. The fixed 64-lane spans that
 remain move onto the stride: the probe ring's 36 cells (three turns of 16
-lanes), the tile shares' 64 words (four a lane), the sort's four slots a lane
-(sixteen a lane at 16), the list append (`PUCK_DEFINE_GROUP_APPEND`, already
-per list, taking the slot's list pair). The glass stage, which shares the sort
-and the narrowing, keeps one tile a group. Group memory: four tiles' lists are
-8 KiB beside the window, read from the kernel's `shared` statistic before the
-filter's quarter kernel is specialized. *Checks:* the full-rate filter's
+lanes), the tile shares' 64 words (four a lane). Two pieces do not carry over
+by changing a stride:
+
+- *The list append.* `PUCK_DEFINE_GROUP_APPEND` takes one atomic a wave on the
+  counter its first lane names, which is right only while every lane of a wave
+  appends to the same list. At 16 lanes a tile, a wave of 32 or 64 lanes holds
+  two or four tiles, so its lanes name different counters. The append visits
+  the distinct counters its kept lanes name with a loop every lane stays in,
+  exiting on a wave-uniform value (the form `puckCountDetail` uses), one atomic
+  each and the rank among the lanes of that counter. Where every lane names
+  one counter (64 lanes a tile, or a wave no wider than a tile) it takes one
+  turn.
+- *The sort.* The rank sort holds each lane's entries and ranks in registers,
+  four and four at 64 lanes. At 16 lanes that is sixteen and sixteen, 32
+  registers held through the sort in a kernel whose registers bound its
+  occupancy. The 16-lane form sorts in group memory instead: a bitonic network
+  over the list padded to a power of two, each stage a compare-exchange a pair
+  and a group barrier, run to the stage count of the group's longest list
+  (read once from the four tiles' counts), so the four tiles stay in lockstep
+  and nothing is held across a stage. The skip for a list already in order
+  stays.
+
+The glass stage, which shares the sort and the narrowing, keeps one tile a
+group. Group memory: four tiles' lists are 8 KiB beside the window, read from
+the kernel's `shared` statistic before the filter's quarter kernel is
+specialized. *Checks:* the full-rate filter's
 light-list words (`sdfShadeTileLightsWord`, the shares) are equal bit for bit
 before and after at the spawn (the 64-lane case compiles to the same
 builder); a quarter tile's lists from the 16-lane form equal those the 64-lane
