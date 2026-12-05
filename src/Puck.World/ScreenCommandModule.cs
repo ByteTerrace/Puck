@@ -41,7 +41,7 @@ namespace Puck.World;
 public readonly record struct WorldScreenState(bool Assigned, string? Engine, nint Handle, long FramesStepped,
     long PendingSteps, int MaximumPendingSteps, long BackpressureEvents, string? Fault, WorldMachineCartridge? Cartridge = null,
     string? Content = null);
-internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, WorldServer server, IServerLink link, WorldMachineCatalog machines) : ICommandModule {
+internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, WorldServer server, IServerLink link, WorldDeferredVerbEchoes echoes, WorldMachineCatalog machines) : ICommandModule {
     private const string CameraSourceForm = "<index> camera [color|infrared] [seat N]";
     private const string IndexForm = "<index>";
     private const string PeekForm = "<index> <addr>";
@@ -238,10 +238,14 @@ internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, Worl
             (DeclaredScreen(context, index: index) is { } existing) &&
             (existing.Source is WorldScreenSource.Machine)
         ) {
-            return m_link.Submit(mutation: new WorldMutation.UpsertScreen(
-                Principal: principal,
-                Screen: existing with { Source = new WorldScreenSource.None() }
-            ));
+            return m_link.Submit(
+                echoes: echoes,
+                mutation: new WorldMutation.UpsertScreen(
+                    Principal: principal,
+                    Screen: existing with { Source = new WorldScreenSource.None() }
+                ),
+                verb: "screen.eject"
+            );
         }
 
         var (ok, message) = m_binder.TryEject(index: index);

@@ -92,11 +92,20 @@ public sealed class LoopbackTransport : IServerLink {
             OperationId: decodedId
         );
 
-        console?.Minted(correlationId: envelope.CorrelationId, payload: canonical);
+        // A synchronous submission whose caller supplied a completion owns its own verdict (and CommandRegistry counts
+        // any error it returns once); only buffered payloads and fire-and-forget synchronous submissions count through
+        // the deferred echo table.
+        var trackConsole = ((console is not null) && (WorldDeferredVerbRow.IsBuffered(payload: canonical) || (completion is null)));
+
+        if (trackConsole) {
+            console!.Minted(correlationId: envelope.CorrelationId, payload: canonical);
+        }
         try {
             m_server.Submit(completion: completion, envelope: envelope);
         } finally {
-            console?.Submitted(correlationId: envelope.CorrelationId, payload: canonical);
+            if (trackConsole) {
+                console!.Submitted(correlationId: envelope.CorrelationId, payload: canonical);
+            }
         }
 
         return envelope.CorrelationId;

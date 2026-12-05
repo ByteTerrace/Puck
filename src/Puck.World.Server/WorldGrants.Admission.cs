@@ -919,21 +919,28 @@ public sealed partial class WorldGrants {
     /// <param name="connectionId">The submitting envelope's connection id (see <see cref="WorldEditEcho.ConnectionId"/>);
     /// defaults to the local connection for a direct caller with no originating envelope.</param>
     /// <param name="correlationId">The submitting envelope's correlation id; defaults to none.</param>
-    internal void ApplySessionLever(WorldSessionLever lever, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
+    internal WorldSubmissionResult ApplySessionLever(WorldSessionLever lever, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
         if (Allows(
             principal: principal,
             capability: WorldCapability.Mutate,
             subject: GrantSubject.Section(section: lever.Section)
         ) is { IsAllowed: false } verdict) {
+            var denial = $"{principal.Describe()} cannot mutate section:{lever.Section.ToString().ToLowerInvariant()} ({verdict.DescribeDenial()}) — {lever.Name} lever dropped";
+
             Host.Document.DenyGrantTable(
-                denial: $"{principal.Describe()} cannot mutate section:{lever.Section.ToString().ToLowerInvariant()} ({verdict.DescribeDenial()}) — {lever.Name} lever dropped",
+                denial: denial,
                 connectionId: connectionId,
                 correlationId: correlationId
             );
 
-            return;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.denied",
+                Detail: denial
+            );
         }
 
         Host.Output.DeliverSessionLever(lever: lever);
+
+        return WorldSubmissionResult.Ack.Instance;
     }
 }

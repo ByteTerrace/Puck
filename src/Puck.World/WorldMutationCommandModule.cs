@@ -118,10 +118,14 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     return WorldKitDefaultForms.Refuse();
                 }
 
-                return link.Submit(mutation: new WorldMutation.SetDefaultSeatKit(
-                    Principal: context.Principal,
-                    Name: args[0].ToString()
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.SetDefaultSeatKit(
+                        Principal: context.Principal,
+                        Name: args[0].ToString()
+                    ),
+                    verb: "world.kit.default"
+                );
             }
         );
         yield return Simulation(
@@ -162,11 +166,15 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
 
                 // This verb owns the census figures alone; the spawn policy is world.population.spawn's, and each composes
                 // against the population row at application time, so the two never revert each other.
-                return link.Submit(mutation: new WorldMutation.SetPopulationCensus(
-                    Principal: context.Principal,
-                    SeatActivation: seatActivation,
-                    NetworkPlayers: network
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.SetPopulationCensus(
+                        Principal: context.Principal,
+                        SeatActivation: seatActivation,
+                        NetworkPlayers: network
+                    ),
+                    verb: "world.population.defaults"
+                );
             }
         );
         yield return CommandDefinition.WithWireArgs(
@@ -218,10 +226,14 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     return error;
                 }
 
-                return link.Submit(mutation: new WorldMutation.UpsertGrant(
-                    Principal: context.Principal,
-                    Row: grant
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.UpsertGrant(
+                        Principal: context.Principal,
+                        Row: grant
+                    ),
+                    verb: "world.grant.set"
+                );
             }
         );
         yield return Simulation(
@@ -240,10 +252,14 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     return error;
                 }
 
-                return link.Submit(mutation: new WorldMutation.RemoveGrant(
-                    Principal: context.Principal,
-                    Target: grant
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.RemoveGrant(
+                        Principal: context.Principal,
+                        Target: grant
+                    ),
+                    verb: "world.grant.remove"
+                );
             }
         );
         yield return Simulation(
@@ -751,7 +767,11 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
         } else {
             return WorldAdmissionForms.Refuse(args: in args);
         }
-        return link.Submit(mutation: mutation);
+        return link.Submit(
+            echoes: echoes,
+            mutation: mutation,
+            verb: "world.admission"
+        );
     }
 
 }

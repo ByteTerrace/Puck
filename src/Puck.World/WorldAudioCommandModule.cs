@@ -202,21 +202,19 @@ internal sealed class WorldAudioCommandModule(WorldServer server, IServerLink li
         // from here is the ungated-lever idiom this replaces. Over loopback DeliverSessionLever runs synchronously
         // inside SubmitSessionLever, so the echo below — read only AFTER the submit call returns, not before or
         // independently of it — honestly reports the unchanged volume when the lever was denied.
-        link.SubmitSessionLever(
-            lever: new WorldSessionLever(
+        return link.SubmitSynchronous(
+            onAccepted: () => new CommandResult(Output: string.Create(
+                provider: CultureInfo.InvariantCulture,
+                handler: $"[world.volume: {director.EffectiveMasterVolume:0.###} (session lever; world.save folds into an authored audio.masterGain)]"
+            )),
+            payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(
                 Section: WorldSection.Audio,
                 Name: WorldSessionLevers.MasterVolume,
                 A: volume
-            ),
-            principal: context.Principal
+            )),
+            principal: context.Principal,
+            verb: "world.volume"
         );
-
-        return new CommandResult(Output: string.Create(
-            provider: CultureInfo.InvariantCulture,
-            handler: $"[world.volume: {director.EffectiveMasterVolume:0.###} ({((director.SessionMasterVolume is not null)
-            ? "session lever; world.save folds into an authored audio.masterGain"
-            : "document audio.masterGain — lever refused")})]"
-        ));
     }
 
     /// <inheritdoc/>

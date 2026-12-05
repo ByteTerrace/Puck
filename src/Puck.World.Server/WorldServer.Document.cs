@@ -39,7 +39,7 @@ public sealed partial class WorldServer {
         );
     /// <inheritdoc cref="WorldDocument.ApplyComposition"/>
     public void ApplyComposition(WorldComposition composition, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) =>
-        m_document.ApplyComposition(
+        _ = m_document.ApplyComposition(
             composition: composition,
             connectionId: connectionId,
             correlationId: correlationId,

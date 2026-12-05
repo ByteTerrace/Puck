@@ -165,7 +165,8 @@ public sealed class ConsoleEchoGrammarCommandModuleTests {
             definition: (Fixtures.BuildDocument() with { Groups = groups })
         );
         var registry = new CommandRegistry(modules: [new WorldGroupCommandModule(
-                authority: new FakeConsoleAuthority(instance: row.Instance)
+                authority: new FakeConsoleAuthority(instance: row.Instance),
+                echoes: new WorldDeferredVerbEchoes()
             )]);
 
         var result = registry.Submit(line: "world.groups");
@@ -194,7 +195,8 @@ public sealed class ConsoleEchoGrammarCommandModuleTests {
             definition: Fixtures.BuildDocument()
         );
         var registry = new CommandRegistry(modules: [new WorldGroupCommandModule(
-                authority: new FakeConsoleAuthority(instance: row.Instance)
+                authority: new FakeConsoleAuthority(instance: row.Instance),
+                echoes: new WorldDeferredVerbEchoes()
             )]);
 
         var result = registry.Submit(line: "world.groups");
@@ -211,7 +213,8 @@ public sealed class ConsoleEchoGrammarCommandModuleTests {
             definition: Fixtures.BuildDocument()
         );
         var registry = new CommandRegistry(modules: [new WorldLookCommandModule(
-                authority: new FakeConsoleAuthority(instance: row.Instance)
+                authority: new FakeConsoleAuthority(instance: row.Instance),
+                echoes: new WorldDeferredVerbEchoes()
             )]);
 
         var result = registry.Submit(line: "world.population.spawn disc NaN 5");
