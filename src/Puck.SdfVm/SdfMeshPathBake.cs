@@ -2944,23 +2944,28 @@ public sealed partial class SdfMeshPathBake {
         }
 
         FinalLattice? emptied = null;
+        // A lattice with no fine samples has its surface rows chosen already, and its contour's room is asked for at the
+        // contour's door before they are answered (AwaitContourRoom).
+        var surface = (!empty && (final.Stage == FinalStage.Surface));
 
         using (EnterGate(site: BakeGate.Prepare)) {
             if (!RefinementIsCurrent(group: group, final: final) || !GroupList.Holds(group: group)) { return; }
-            group.Contouring = false;
             if (empty) {
+                group.Contouring = false;
                 group.Outcome = ((refusal is null) ? "no crossed cell in the final lattice" : "lattice refused");
                 emptied = group.Final;
                 group.Final = null;
                 group.Next = null;
                 group.Done = true;
                 group.Mesh = null;
-            } else {
+            } else if (!surface) {
+                group.Contouring = false;
                 final.Answered = 0;
                 group.Next = FinalChunk(final: final, group: group);
             }
         }
         emptied?.Dispose();
+        if (surface) { AwaitContourRoom(group: group, final: final); }
     }
     // The fine cells along each axis a final lattice's coarse cell refines into at most: a union's own factor, or as many
     // as reach FineCell (in the group's units) floored by the group's tier, from two to the lattice's most refinement. A
@@ -3093,14 +3098,32 @@ public sealed partial class SdfMeshPathBake {
         m_accounts.SurfaceWork(column: 0, total: ticks, counts: (group.Surface?.Crossings(points.Span, final.Lattice.Cell.Length()) ?? default));
         _ = Interlocked.Add(location1: ref m_accounts.NearMissed, value: sampled.NearCells.Missed);
         final.Points = points;
-
+        AwaitContourRoom(group: group, final: final);
+    }
+    // The contour's door. Once a lattice's surface rows are chosen its crossings are known, and with them what the contour
+    // will hold (SdfSampledLattice.ContourWorkspaceBytes), which no earlier estimate could count: the group's finishing
+    // reservation grows to cover it before the rows are answered, so the contour, the creases and the material points run
+    // within the group's slot. The group waits at the refinement queue's door for that slot, holding its lattice and no
+    // worker, and the rows are published to the take only once it holds it (PublishSurface). Off any bake's gate.
+    private void AwaitContourRoom(Group group, FinalLattice final) =>
+        Refinement.Enqueue(bake: this, final: final, group: group, peak: checked(group.Memory.Bytes + final.Sampled!.ContourWorkspaceBytes),
+            hold: static _ => { },
+            run: static door => door.Bake.EnqueueStage(group: door.Group, urgent: true, work: () => {
+                try {
+                    door.Bake.PublishSurface(final: door.Final, group: door.Group);
+                } finally {
+                    door.Finish();
+                }
+            }));
+    // Hands a group's chosen surface rows to the take, its contour's room reserved (AwaitContourRoom).
+    private void PublishSurface(Group group, FinalLattice final) {
         using (EnterGate(site: BakeGate.Crossings)) {
             group.Contouring = false;
-            if (!GroupList.Holds(group: group)) { return; }
+            if (!RefinementIsCurrent(group: group, final: final) || !GroupList.Holds(group: group)) { return; }
             final.Answered = 0;
             // A refined lattice whose fine samples left no cell crossed has no surface row to answer: it contours at once
             // (to nothing), since a chunk of no points is no request.
-            if (points.Length == 0) {
+            if (final.Points.Length == 0) {
                 group.Next = null;
                 group.Contouring = true;
                 ScheduleContour(group: group, lattice: final.Sampled!);
@@ -3158,6 +3181,13 @@ public sealed partial class SdfMeshPathBake {
         var diagnostic = (RefinementObserver is null) ? null : lattice.RefinementMap();
         SdfContour? contour = null;
         var started = SdfMeshBakeReport.StageStart.Now();
+        // What the contour holds past what the group held before it, against its estimate (ContourWorkspaceBytes), so the
+        // done line shows how well the contour's door sized it.
+        var crossings = lattice.CrossingEdgeCount;
+        var estimate = lattice.ContourWorkspaceBytes;
+
+        _ = group.Memory.TakeHeldPeak();
+        var before = group.Memory.Bytes;
 
         try {
             contour = lattice.Contour(helpersIdle: BakeWorkers.HelpersIdle, products: group.ContourProducts, diagnostic: diagnostic);
@@ -3165,6 +3195,7 @@ public sealed partial class SdfMeshPathBake {
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
         }
+        m_accounts.Contoured(crossings: crossings, estimate: estimate, held: (group.Memory.TakeHeldPeak() - before));
         var ticks = Account(detail: new(Count: contour?.QuadCount, Factor: lattice.Refinement, Measured: lattice.MeasuredCells), group: group, since: started, stage: BakeStage.Contour);
         m_accounts.SurfaceWork(column: 1, total: ticks, counts: ((contour is null) ? default : (group.Surface?.Quads(contour, lattice.ContourCell.Length()) ?? default)));
 
@@ -4346,8 +4377,6 @@ public sealed partial class SdfMeshPathBake {
             get => Volatile.Read(location: ref m_retired);
             set { Volatile.Write(location: ref m_retired, value: value); Settle(); if (value) { EndRefinement(); Memory.Classify(category: MemoryCategory.Retirement); EndShare(); } TryRelease(); }
         }
-        // The part of the group owner's overrun (MemoryAccount.Owner.Overrun) already put down to a stage (Account).
-        public long OverrunAccounted;
         // Whether the group holds the refinement reservation the queue's door gave it (RefinementsHeld counts them), from
         // that door until it is done or retired.
         private int m_holdsRefinement;

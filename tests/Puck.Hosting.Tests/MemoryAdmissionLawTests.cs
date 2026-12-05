@@ -247,7 +247,7 @@ public sealed class MemoryAdmissionLawTests {
         MemoryAdmissionReading Host() => account.ReadAdmission(pool: PhysicalMemory.Host);
 
         Assert.True(condition: small.TryReserve(peak: (10L * Mebibyte)));
-        Assert.Equal(expected: ((long?)(2L * Gibibyte), "4MiB:51/51,16MiB:11/12,64MiB:3/3,256MiB:1/1,1024MiB:1/1,progress:free"), actual: (Host().AuthoringBudget, Host().AuthoringSlots));
+        Assert.Equal(expected: ((long?)(2L * Gibibyte), "4MiB:51/51,16MiB:11/12,64MiB:3/3,256MiB:1/1,1024MiB:1/1,4096MiB:0/0,progress:free"), actual: (Host().AuthoringBudget, Host().AuthoringSlots));
         Assert.Equal(expected: (16L * Mebibyte), actual: Host().AuthoringPromised);
         Assert.True(condition: large.TryReserve(peak: (600L * Mebibyte)));
         // The one 1 GiB slot is held, and only finishing work takes the progress slot: a second large job waits.
@@ -256,7 +256,7 @@ public sealed class MemoryAdmissionLawTests {
         // A plan known, the large job narrows and moves down to the 256 MiB slot, and the waiting job's turn comes.
         Assert.True(condition: large.TryReserve(peak: (200L * Mebibyte)));
         Assert.True(condition: waiting.TryReserve(peak: (600L * Mebibyte)));
-        Assert.Equal(expected: "4MiB:51/51,16MiB:11/12,64MiB:3/3,256MiB:0/1,1024MiB:0/1,progress:free", actual: Host().AuthoringSlots);
+        Assert.Equal(expected: "4MiB:51/51,16MiB:11/12,64MiB:3/3,256MiB:0/1,1024MiB:0/1,4096MiB:0/0,progress:free", actual: Host().AuthoringSlots);
         foreach (var owner in new[] { small, large, waiting }) { owner.ReleaseReservation(); }
         Assert.Equal(expected: (0L, 1L), actual: (Host().AuthoringPromised, Host().Carvings));
     }
@@ -272,8 +272,17 @@ public sealed class MemoryAdmissionLawTests {
         Assert.True(condition: jobs[4].TryReserve(peak: (900L * Mebibyte)));
         // No 256 MiB or 1 GiB slot is free: three free 64 MiB slots and four 16 MiB ones merge into one.
         Assert.True(condition: jobs[5].TryReserve(peak: (250L * Mebibyte)));
-        Assert.Equal(expected: "4MiB:51/51,16MiB:8/8,64MiB:0/4,256MiB:0/1,1024MiB:0/1,progress:free", actual: account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringSlots);
+        Assert.Equal(expected: "4MiB:51/51,16MiB:8/8,64MiB:0/4,256MiB:0/1,1024MiB:0/1,4096MiB:0/0,progress:free", actual: account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringSlots);
         foreach (var job in jobs) { job.Dispose(); }
+    }
+    // A job too large for every carved class takes a 4 GiB slot merged from free ones, which no carving makes.
+    [Fact]
+    public void AJobPastTheCarvedClassesMergesALargerSlot() {
+        var account = PoolAccount(free: static () => (12L * Gibibyte));
+        using var large = Authoring(account: account, name: "large");
+
+        Assert.True(condition: large.TryReserve(peak: (3L * Gibibyte)));
+        Assert.Equal(expected: "4MiB:460/460,16MiB:115/115,64MiB:8/8,256MiB:0/0,1024MiB:0/0,4096MiB:0/1,progress:free", actual: account.ReadAdmission(pool: PhysicalMemory.Host).AuthoringSlots);
     }
     // Finishing work takes the progress slot when no ordinary slot holds it, so it never waits on admissions that wait on
     // it; nothing else takes that slot, and a take of it is counted.
@@ -292,7 +301,7 @@ public sealed class MemoryAdmissionLawTests {
         var host = account.ReadAdmission(pool: PhysicalMemory.Host);
 
         // The finishing job gave its 16 MiB slot back as it took the progress slot.
-        Assert.Equal(expected: (1L, "4MiB:51/51,16MiB:12/12,64MiB:3/3,256MiB:1/1,1024MiB:0/1,progress:held"), actual: (host.Alone, host.AuthoringSlots));
+        Assert.Equal(expected: (1L, "4MiB:51/51,16MiB:12/12,64MiB:3/3,256MiB:1/1,1024MiB:0/1,4096MiB:0/0,progress:held"), actual: (host.Alone, host.AuthoringSlots));
         finishing.ReleaseReservation();
         Assert.True(condition: other.TryReserve(finishing: true, peak: (900L * Mebibyte)));
     }

@@ -333,7 +333,7 @@ internal static class SdfMeshBakeReport {
             SurfaceSearched = SurfaceWalks = SurfaceLongest = SurfacePulledWalks = SurfaceUnpulledWalks = 0;
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
             ReadbackWaits = RefinementWaits = CopyWaits = Deferrals = AdmissionWaitTicks = 0;
-            lock (m_overrunGate) { (m_overrunBytes, m_overrunStages, m_worstOverrun) = (0L, 0L, default); }
+            lock (m_overrunGate) { (m_overrunStages, m_worstOverrun, m_contourCrossings, m_contourHeld, m_contourWorst) = (0L, default, 0L, 0L, default); }
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
             Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = Samples = Taps = Discarded = Returned = RefinedCells = FineThin = FinePatches = FineRegion = FineGap = CutEdges = Softened = Merged = Loaded = 0;
@@ -386,27 +386,46 @@ internal static class SdfMeshBakeReport {
             FrameGateWaitsSlow += ((waited > (Stopwatch.Frequency / 1000)) ? 1 : 0);
         }
         private readonly Lock m_overrunGate = new();
-        private long m_overrunBytes;
         private long m_overrunStages;
         private (long Bytes, int Selector, Stage Stage) m_worstOverrun;
 
-        /// <summary>Counts what a group's stage charged past the group's slot of the authoring pool, keeping the stage
-        /// that charged most.</summary>
-        /// <param name="bytes">The bytes charged past the slot during the stage; nothing is counted when zero or less.</param>
+        /// <summary>Counts a group's stage that held more than the group's slot of the authoring pool, keeping the stage
+        /// that held most past it.</summary>
+        /// <param name="bytes">The most bytes the group held past its slot during the stage; nothing is counted when zero
+        /// or less.</param>
         /// <param name="selector">The group's selector.</param>
         /// <param name="stage">The stage.</param>
         public void Overran(long bytes, int selector, Stage stage) {
             if (bytes <= 0L) { return; }
             lock (m_overrunGate) {
-                m_overrunBytes += bytes;
                 m_overrunStages++;
                 if (bytes > m_worstOverrun.Bytes) { m_worstOverrun = (bytes, selector, stage); }
             }
         }
-        // The overrun as a done-line field: its bytes, the stages that made it, and the worst of them.
+        // The contours' crossings, the bytes each held past what its group held before it, summed, and the contour that held
+        // most past its estimate (SdfSampledLattice.ContourWorkspaceBytes): its crossings, bytes and estimate.
+        private long m_contourCrossings;
+        private long m_contourHeld;
+        private (long Past, long Crossings, long Held, long Estimate) m_contourWorst;
+
+        /// <summary>Counts a contour: what it held past what its group held before it, against its estimate.</summary>
+        /// <param name="crossings">The lattice's crossing edges.</param>
+        /// <param name="estimate">The bytes the contour's door reserved for it.</param>
+        /// <param name="held">The most bytes the contour held at once past what its group held before it.</param>
+        public void Contoured(int crossings, long estimate, long held) {
+            lock (m_overrunGate) {
+                m_contourCrossings += crossings;
+                m_contourHeld += Math.Max(val1: 0L, val2: held);
+                if ((held - estimate) > m_contourWorst.Past) { m_contourWorst = ((held - estimate), crossings, held, estimate); }
+            }
+        }
+        // The overrun as a done-line field: the stages that held past their slot and the one that held most past it, then
+        // the contours' bytes a crossing against the estimate and the one most past it.
         private string DescribeOverrun() {
             lock (m_overrunGate) {
-                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"overrun=[bytes:{m_overrunBytes},stages:{m_overrunStages}{((m_worstOverrun.Bytes > 0L) ? $",worst:group-{m_worstOverrun.Selector}/{m_worstOverrun.Stage.ToString().ToLowerInvariant()}/{m_worstOverrun.Bytes}" : string.Empty)}]");
+                var perCrossing = ((m_contourCrossings > 0L) ? (m_contourHeld / m_contourCrossings) : 0L);
+
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"overrun=[stages:{m_overrunStages}{((m_worstOverrun.Bytes > 0L) ? $",worst:group-{m_worstOverrun.Selector}/{m_worstOverrun.Stage.ToString().ToLowerInvariant()}/{m_worstOverrun.Bytes}" : string.Empty)}] contour-held=[per-crossing:{perCrossing},estimate:{Puck.SignedDistance.Baking.SdfSampledLattice.ContourBytesPerCrossing}{((m_contourWorst.Past > 0L) ? $",most-past:{m_contourWorst.Past}/crossings:{m_contourWorst.Crossings}/held:{m_contourWorst.Held}/estimate:{m_contourWorst.Estimate}" : string.Empty)}]");
             }
         }
         /// <summary>Adds a stage that began on the calling thread to its account: the wall time and the thread's work since

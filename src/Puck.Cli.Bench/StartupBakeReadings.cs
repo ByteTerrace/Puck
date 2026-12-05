@@ -6,8 +6,8 @@ namespace Puck.Cli.Bench;
 /// <summary>The host memory a cold bake left and the most it held, read from the World's own <c>host.memory</c> answer
 /// after the bake settled and from the bakes' done lines; the World keeps one account, and this reads it.</summary>
 /// <param name="Refusals">The host pool's admission refusals over the process's life, which holds the bake.</param>
-/// <param name="Overrun">The bytes authoring work charged past its slots in the host pool's authoring pool: the error in
-/// the bake's own estimates.</param>
+/// <param name="Overrun">The most bytes authoring work held past its slots of the host pool's authoring pool at once: the
+/// error in the bake's own estimates.</param>
 /// <param name="AdmissionWaitSeconds">The time the bakes' workers waited for admission, summed over every done line.</param>
 /// <param name="Deferrals">The bake work admission deferred, summed over every done line.</param>
 /// <param name="AllocatorCommittedBytes">The native allocator's committed bytes as its own statistics count them: a

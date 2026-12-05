@@ -93,9 +93,9 @@ public readonly record struct MemoryRowReading(string Name, PhysicalMemory Pool,
 /// account's life: finishing work given the authoring pool's progress slot
 /// (<see cref="MemoryAccount.Owner.TryReserve(long, bool)"/>), and a play store read admitted while no other owner held a
 /// promise (<see cref="MemoryAccount.Owner.TryReserveWithin"/>); host memory only.</param>
-/// <param name="Overrun">The bytes authoring owners charged past their reservations over the account's life, each
-/// granted (<see cref="MemoryAccount.Owner.TryAcquire"/>): the error in the reservations' estimates; host memory
-/// only.</param>
+/// <param name="Overrun">The most bytes authoring owners have held past their reservations at once, summed over the
+/// owners, over the account's life: what the reservations' estimates missed, every byte of it granted
+/// (<see cref="MemoryAccount.Owner.TryAcquire"/>); host memory only.</param>
 /// <param name="OverLimitBytes">The bytes admitted past the limit, over the account's life, for storage that cannot
 /// give way.</param>
 /// <param name="OverLimitGrants">The allocations admitted past the limit over the account's life.</param>
@@ -110,6 +110,10 @@ public readonly record struct MemoryRowReading(string Name, PhysicalMemory Pool,
 public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, long Held, long Peak, long Promised, long Retired, long Alone, long Overrun, long OverLimitBytes, long OverLimitGrants, long Refusals, long DeviceRefusals, long PressureTrims, long Floor, IReadOnlyList<long> ClassHeld, IReadOnlyList<long> ClassPromised) {
     /// <summary>Gets the owner of the most recent refusal in this pool.</summary>
     public string? LastRefusedOwner { get; init; }
+    /// <summary>Gets the pool's refusals over the account's life by owner name and the door that refused them, as
+    /// <c>owner/door</c> (<c>reserve</c>: a reservation past the room; <c>cache</c>: a cache's charge past it;
+    /// <c>past-bar</c>: storage that gives way past the authored bar), most first.</summary>
+    public IReadOnlyList<(string Owner, long Refusals)> RefusedBy { get; init; } = [];
     /// <summary>Gets how many times each cause marked pressure over the account's life, for every pool together, as
     /// <c>cause:count</c> pairs joined by commas: play refused under the host bar while play's caches held bytes
     /// (<c>play-refused</c>), storage admitted past a limit (<c>past-limit</c>), a pool's excess over its limit growing
@@ -121,8 +125,8 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// asked: work that waits for room, nothing done without, so they are not <see cref="Refusals"/>; host memory
     /// only.</summary>
     public long AuthoringWaits { get; init; }
-    /// <summary>Gets the charges authoring owners made past their reservations over the account's life, whose bytes are
-    /// <see cref="Overrun"/>; host memory only.</summary>
+    /// <summary>Gets the charges authoring owners made past their reservations over the account's life; host memory
+    /// only.</summary>
     public long OverrunCharges { get; init; }
     /// <summary>Gets the budget the authoring pool was last carved from, in bytes: the OS's free memory at the carving,
     /// with what the account's owners held then, less the margin and what the host pool held and had promised; or

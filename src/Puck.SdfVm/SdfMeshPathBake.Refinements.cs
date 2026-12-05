@@ -16,14 +16,20 @@ public sealed partial class SdfMeshPathBake {
     // refused head stays queued and the caller carries on. Workers never wait on the account anywhere else either: the
     // pool's threads are marked so the account's one waiting door answers at once (MemoryAccount.NeverWaitOnThisThread).
     //
-    // Invariant: the queue always moves. A finishing reservation may take the pool's progress slot, which nothing else
-    // takes and which holds the largest finishing job: while any finishing job holds a slot it will end and give the slot
-    // back, and while none does, the progress slot is free for the head. So no admission is ever forced.
+    // The same door admits a group's contour (AwaitContourRoom): once its surface rows are chosen its crossings are known,
+    // and the group's finishing reservation grows to cover what the contour will hold before the rows are answered.
+    //
+    // Invariant: the queue always moves. Every entry holds a slot it took earlier (its sampling slot, or its finishing
+    // slot growing for its contour), so the door asks every entry in order and starts each one whose peak it can reserve,
+    // leaving a refused entry in its place: an entry waiting behind a refused head may hold the very slot the head waits
+    // for. A finishing reservation may take the pool's progress slot, which nothing else takes, and an entry holding it
+    // is always granted (it holds the largest class): so while the progress slot is free the first refused entry takes
+    // it, and while an entry holds it that entry runs. No admission is ever forced.
     //
     // The queue is one for every bake in the process, served by its bake's weight (SdfMeshPathBake.Weight) and then in
-    // arrival order, and a refused head holds its place: the slot the pool gives back goes to it before any refinement
-    // queued behind it, so a large refinement never starves behind a stream of small ones of its own weight, and the
-    // residencies' bakes draw on one pool in one order, the world the player sees first. A refined group's answers need
+    // arrival order, so the residencies' bakes draw on one pool in one order, the world the player sees first. A large
+    // entry refused while smaller ones behind it start does not starve: no group is admitted while any entry waits, so
+    // the entries that start finish and give their slots back, and none takes their place. A refined group's answers need
     // nothing of the door's: its bake holds its readback window from before the group was admitted until its last answer
     // ends (PromiseReadback, GroupTally).
     [Puck.Abstractions.CodeIdentityBoundary]
@@ -97,27 +103,32 @@ public sealed partial class SdfMeshPathBake {
             List<Refinement>? started = null;
 
             lock (Gate) {
-                while (Queue.Count > 0) {
-                    var next = Queue[0];
+                var at = 0;
+
+                while (at < Queue.Count) {
+                    var next = Queue[at];
                     var group = next.Group;
 
                     if (!RefinementIsCurrent(group: group, final: next.Final)) {
-                        Queue.RemoveAt(index: 0);
+                        Queue.RemoveAt(index: at);
                         (dropped ??= []).Add(item: next);
                         continue;
                     }
 
                     var peak = next.Peak;
 
+                    // A refused entry stays in its place and the door asks the next: every entry holds a slot it took
+                    // earlier, so one waiting behind a refused head could hold the very slot the head waits for.
                     if (!group.Memory.TryReserve(finishing: true, peak: peak)) {
                         if (!next.m_reported) {
                             next.m_reported = true;
                             _ = Interlocked.Increment(location: ref next.Bake.m_accounts.RefinementWaits);
                             SdfMeshBakeReport.RefinementDeferred(account: next.Bake.HostAccount, peak: peak, refining: RefiningCount, residency: next.Bake.Residency, selector: group.Selector, waiting: Queue.Count);
                         }
-                        break;
+                        at++;
+                        continue;
                     }
-                    Queue.RemoveAt(index: 0);
+                    Queue.RemoveAt(index: at);
                     RefiningCount++;
                     next.m_hold(group);
                     next.Started = true;

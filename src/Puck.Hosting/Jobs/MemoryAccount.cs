@@ -199,6 +199,8 @@ public sealed class MemoryAccount {
     // The reservations admitted because nothing else could make progress (MemoryAdmissionReading.Alone), the authoring
     // bytes charged past their owners' slots, and the authoring reservations deferred, over the account's life.
     private long m_aloneAdmissions;
+    // Under m_gate: the bytes authoring owners hold past their reservations now, summed, and the most they have at once.
+    private long m_overrunStanding;
     private long m_overrun;
     private long m_overrunCharges;
     private long m_authoringWaits;
@@ -1021,11 +1023,15 @@ public sealed class MemoryAccount {
         return (m_lowMemory ? Math.Min(val1: 0L, val2: room) : room);
     }
 
-    /// <summary>The size classes of the authoring pool's slots: five, each four times the last
-    /// (<see cref="SlotBytesOf"/>).</summary>
-    public const int SlotClasses = 5;
+    /// <summary>The size classes of the authoring pool's slots: six, each four times the last
+    /// (<see cref="SlotBytesOf"/>). A carving splits its budget across the first five (<see cref="CarvedClasses"/>); a
+    /// slot of the largest exists only where free slots merge into it, for a job too large for any carved class.</summary>
+    public const int SlotClasses = 6;
+    /// <summary>The classes a carving splits its budget across, each keeping at least one slot: 4 MiB to 1 GiB.</summary>
+    public const int CarvedClasses = 5;
     /// <summary>Returns the bytes a slot of the authoring pool holds in a size class: 4 MiB in the smallest, four times
-    /// as many in each class after it, 1 GiB in the largest, which the pool's progress slot also holds.</summary>
+    /// as many in each class after it, 4 GiB in the largest. The pool's progress slot holds the largest carved class's
+    /// (<see cref="ProgressBytes"/>).</summary>
     /// <param name="sizeClass">The class, from zero to <see cref="SlotClasses"/> less one.</param>
     /// <returns>The bytes.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="sizeClass"/> is outside the classes.</exception>
@@ -1034,8 +1040,10 @@ public sealed class MemoryAccount {
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: sizeClass, other: SlotClasses);
         return ((4L << 20) << (2 * sizeClass));
     }
-    // The bytes the least carving holds: one slot of each class and the progress slot.
-    private static long LeastCarving => (((4L << 20) * 341L) + SlotBytesOf(sizeClass: (SlotClasses - 1)));
+    /// <summary>The bytes the authoring pool's progress slot holds: 1 GiB, the largest carved class's.</summary>
+    public static long ProgressBytes => SlotBytesOf(sizeClass: (CarvedClasses - 1));
+    // The bytes the least carving holds: one slot of each carved class and the progress slot.
+    private static long LeastCarving => (((4L << 20) * 341L) + ProgressBytes);
     // The smallest class whose slot holds a peak; the largest for a peak past every class, whose job overruns its slot.
     private static int ClassOf(long peak) {
         var sizeClass = 0;
@@ -1074,12 +1082,13 @@ public sealed class MemoryAccount {
             if (m_poolCarved || (m_slotsHeld != 0)) { return; }
 
             var budget = Math.Max(val1: 0L, val2: AuthoringRoomLocked());
-            var share = (Math.Max(val1: 0L, val2: (budget - SlotBytesOf(sizeClass: (SlotClasses - 1)))) / SlotClasses);
+            var share = (Math.Max(val1: 0L, val2: (budget - ProgressBytes)) / CarvedClasses);
 
-            // Every class keeps one slot whatever the budget, so a job of any size that is not finishing work (a sampling
-            // job, a bake's readback window) always has a slot to wait for, as finishing work has the progress slot.
+            // Every carved class keeps one slot whatever the budget, so a job of any size that is not finishing work (a
+            // sampling job, a bake's readback window) always has a slot to wait for, as finishing work has the progress
+            // slot. The largest class starts empty: its slots are merged from free ones (TakeClassLocked).
             for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) {
-                m_slots[sizeClass] = ((int)Math.Clamp(value: (share / SlotBytesOf(sizeClass: sizeClass)), min: 1L, max: int.MaxValue));
+                m_slots[sizeClass] = ((sizeClass < CarvedClasses) ? ((int)Math.Clamp(value: (share / SlotBytesOf(sizeClass: sizeClass)), min: 1L, max: int.MaxValue)) : 0);
                 m_slotsFree[sizeClass] = m_slots[sizeClass];
             }
             m_progressFree = true;
@@ -1261,7 +1270,7 @@ public sealed class MemoryAccount {
     // Authoring storage apart from play that is refused here asks play for nothing (Refused, `trimsPlay`).
     private bool AdmitPastLimit(PhysicalMemory pool, string taker, long bytes, bool givesWay, bool promise = false, bool trimsPlay = true) {
         if (givesWay) {
-            Refused(owner: taker, pool: pool, trimsPlay: trimsPlay);
+            Refused(door: "past-bar", owner: taker, pool: pool, trimsPlay: trimsPlay);
 
             return false;
         }
@@ -1421,6 +1430,10 @@ public sealed class MemoryAccount {
             AuthoringOnPlayBar = (host && m_authoringOnPlayBar),
             AuthoringPromised = (host ? AuthoringPromised : 0L),
             LastRefusedOwner = state.LastRefusedOwner,
+            RefusedBy = [.. state.RefusedBy
+                .OrderByDescending(keySelector: static refused => refused.Value)
+                .ThenBy(keySelector: static refused => refused.Key, comparer: StringComparer.Ordinal)
+                .Select(selector: static refused => (refused.Key, refused.Value))],
             PressureMarks = string.Join(separator: ',', values: PressureCauses.Select(selector: (cause, index) => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{cause}:{m_pressureMarks[index]}"))),
             AuthoringWaits = (host ? m_authoringWaits : 0L),
             OverrunCharges = (host ? m_overrunCharges : 0L),
@@ -1449,10 +1462,16 @@ public sealed class MemoryAccount {
     // refused for the machine's room never does: play's caches during a bake hold the bake's own output (the meshes it
     // just published, the irradiance scene's retained geometry), whose release the next read restores at once, so a
     // trim for authoring's sake undoes the bake's work in progress rather than giving it room.
-    private void Refused(PhysicalMemory pool, string owner, bool trimsPlay) {
+    // Under m_gate: counts a refusal against its pool and against the owner and the door that refused it: a reservation
+    // past the room (reserve), a cache's charge past it (cache), or storage that gives way past the authored bar
+    // (past-bar).
+    private void Refused(PhysicalMemory pool, string owner, string door, bool trimsPlay) {
         var state = m_pools[(int)pool];
+        var key = string.Concat(str0: owner, str1: "/", str2: door);
+
         state.Refusals++;
         state.LastRefusedOwner = owner;
+        state.RefusedBy[key] = (state.RefusedBy.GetValueOrDefault(key: key) + 1L);
         if (trimsPlay && pool == PhysicalMemory.Host && m_hostBar is not null && (m_ownerHeld[OwnerIndexOf(allowance: MemoryAllowance.Play, memoryClass: MemoryClass.Cached)] > 0L)) {
             Press(cause: PlayRefused);
         }
@@ -1589,6 +1608,8 @@ public sealed class MemoryAccount {
         public long StepDowns;
         // The over-limit grants and bytes by the family or owner that took them.
         public Dictionary<string, (long Grants, long Bytes)> OverLimitBy { get; } = new(comparer: StringComparer.Ordinal);
+        // The refusals by owner name and door (Refused), as owner/door.
+        public Dictionary<string, long> RefusedBy { get; } = new(comparer: StringComparer.Ordinal);
 
         // Counts an over-limit grant of bytes to the family or owner that took it.
         public void GrantOverLimit(string taker, long bytes) {
@@ -1707,14 +1728,28 @@ public sealed class MemoryAccount {
         // Under the account's lock: sets the reserved peak, moving the account's and the class's promises with it.
         private void SetPeak(long peak) {
             var before = Promise;
+            var excess = Excess;
 
             m_reservationPeak = peak;
 
             var change = (Promise - before);
 
             MovePromise(change: change);
+            MoveExcess(before: excess);
             Track();
             if (change < 0L) { m_account.SignalRoom(); }
+        }
+        // The bytes an authoring owner holds past its reservation; zero for every other owner.
+        private long Excess => ((m_allowance == MemoryAllowance.Authoring) ? Math.Max(val1: 0L, val2: (m_bytes - m_reservationPeak)) : 0L);
+        // Under the account's lock: the one place an authoring owner's bytes past its reservation move the account's
+        // standing overrun and its peak, and the owner's own high-water (TakeOverrunPeak).
+        private void MoveExcess(long before) {
+            var excess = Excess;
+
+            if (excess == before) { return; }
+            m_account.m_overrunStanding += (excess - before);
+            m_account.m_overrun = Math.Max(val1: m_account.m_overrun, val2: m_account.m_overrunStanding);
+            m_excessPeak = Math.Max(val1: m_excessPeak, val2: excess);
         }
         // Under the account's lock: the one place an admitted owner's promise moves the account's, its class's and its
         // allowance's promises.
@@ -1788,21 +1823,41 @@ public sealed class MemoryAccount {
         // The class of the authoring pool's slot the owner holds (SlotClasses for the progress slot), or -1 for none.
         // Under the account's lock.
         internal int Slot = -1;
-        private long m_overrun;
+        // Under the account's lock: the most bytes the owner held past its reservation since TakeOverrunPeak last read it,
+        // and the most it held since TakeHeldPeak last read it.
+        private long m_excessPeak;
+        private long m_spanPeak;
 
-        /// <summary>Gets the bytes this owner has charged past its reservation over its life, which the account grants
-        /// an authoring owner and counts (<see cref="MemoryAdmissionReading.Overrun"/>): the error in its job's estimate.
-        /// A caller that reads it before and after a stage names the stage the error belongs to.</summary>
-        public long Overrun {
-            get {
-                lock (m_account.m_gate) { return m_overrun; }
+        /// <summary>Returns the most bytes this owner's storage has held at once since the last call, and starts the next
+        /// span from what it holds now: a caller that takes it before and after a step measures the step's own peak.</summary>
+        /// <returns>The bytes.</returns>
+        public long TakeHeldPeak() {
+            lock (m_account.m_gate) {
+                var peak = m_spanPeak;
+
+                m_spanPeak = m_bytes;
+                return peak;
+            }
+        }
+
+        /// <summary>Returns the most bytes this authoring owner has held past its reservation at once since the last call,
+        /// and starts the next span from what it holds past it now: the error in its job's estimate, which the account
+        /// grants and counts (<see cref="MemoryAdmissionReading.Overrun"/>). A caller that takes it as each stage ends
+        /// names the stage the error belongs to.</summary>
+        /// <returns>The bytes; zero for an owner that is not authoring's.</returns>
+        public long TakeOverrunPeak() {
+            lock (m_account.m_gate) {
+                var peak = m_excessPeak;
+
+                m_excessPeak = Excess;
+                return peak;
             }
         }
         // Under the account's lock: sets the owner's reservation to the slot it now holds, or none.
         internal void HoldSlot(int slot) {
             Slot = slot;
             m_refusedPeak = -1L;
-            SetPeak(peak: ((slot < 0) ? 0L : SlotBytesOf(sizeClass: Math.Min(val1: slot, val2: (SlotClasses - 1)))));
+            SetPeak(peak: ((slot < 0) ? 0L : ((slot == SlotClasses) ? ProgressBytes : SlotBytesOf(sizeClass: slot))));
         }
         // Under the account lock. Repeat requests for the same refused peak are a single wait. An authoring reservation
         // refused is work that waits, nothing done without, so it counts as a wait (MemoryAdmissionReading.AuthoringWaits)
@@ -1813,7 +1868,7 @@ public sealed class MemoryAccount {
                     m_account.m_authoringWaits++;
                     m_account.m_pools[((int)PhysicalMemory.Host)].LastRefusedOwner = Name;
                 } else {
-                    m_account.Refused(owner: Name, pool: PhysicalMemory.Host, trimsPlay: true);
+                    m_account.Refused(door: "reserve", owner: Name, pool: PhysicalMemory.Host, trimsPlay: true);
                 }
                 m_refusedPeak = peak;
             }
@@ -1900,9 +1955,7 @@ public sealed class MemoryAccount {
 
                 if (m_allowance == MemoryAllowance.Authoring) {
                     if (extra > 0L) {
-                        m_account.m_overrun += extra;
                         m_account.m_overrunCharges++;
-                        m_overrun += extra;
                         // A player's build holds authoring to the play bar: past it, the charge marks pressure as storage
                         // that cannot give way does, and is still granted.
                         if (!m_account.Apart(allowance: m_allowance) && !m_account.FitsHostBar(extra: extra, pool: PhysicalMemory.Host)) { m_account.Press(cause: PastLimit); }
@@ -1911,7 +1964,7 @@ public sealed class MemoryAccount {
                     return true;
                 }
                 if ((EffectiveClass == MemoryClass.Cached) && !m_account.Fits(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host)) {
-                    m_account.Refused(owner: Name, pool: PhysicalMemory.Host, trimsPlay: false);
+                    m_account.Refused(door: "cache", owner: Name, pool: PhysicalMemory.Host, trimsPlay: false);
                     return false;
                 }
                 // Past the bar a charge that gives way is refused; play storage that cannot give way is admitted and
@@ -1966,10 +2019,13 @@ public sealed class MemoryAccount {
                 if ((next < 0) || (row < 0)) { throw new InvalidOperationException(message: $"Memory owner {Name} released more {backing} bytes than it owns."); }
 
                 var promise = Promise;
+                var excess = Excess;
 
                 m_bytes = next;
+                MoveExcess(before: excess);
                 m_rows[((int)backing)] = row;
                 m_ownedPeak = Math.Max(val1: m_ownedPeak, val2: next);
+                m_spanPeak = Math.Max(val1: m_spanPeak, val2: next);
                 if (bytes < 0L) { m_account.SignalRoom(); }
                 switch (m_kind) {
                     case OwnerKind.Segment:
