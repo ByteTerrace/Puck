@@ -120,16 +120,16 @@ internal static unsafe partial class WaylandClient {
         return wl_proxy_marshal_array_flags(proxy: proxy, opcode: opcode, @interface: @interface, version: version, flags: flags, args: slots);
     }
 
-    // A request whose one argument is the new object it creates (get_registry, create_surface, get_toplevel,
-    // get_touch): the new proxy, at its parent's version.
-    private static nint Create(nint parent, uint opcode, nint @interface) => Send(
-        proxy: parent,
-        opcode: opcode,
-        @interface: @interface,
-        version: wl_proxy_get_version(proxy: parent),
-        flags: 0,
-        0
-    );
+    // A request whose first argument is the new object it creates (get_registry, get_touch, lock_pointer and the
+    // rest), followed by the request's other arguments: the new proxy, at its parent's version.
+    private static nint Create(nint parent, uint opcode, nint @interface, params ReadOnlySpan<nint> arguments) {
+        var slots = stackalloc nint[1 + arguments.Length];
+
+        slots[0] = 0;
+        arguments.CopyTo(destination: new Span<nint>(pointer: (slots + 1), length: arguments.Length));
+
+        return wl_proxy_marshal_array_flags(proxy: parent, opcode: opcode, @interface: @interface, version: wl_proxy_get_version(proxy: parent), flags: 0, args: slots);
+    }
     public static nint GetRegistry(nint display) => Create(@interface: RegistryInterface, opcode: WlDisplayGetRegistryOpcode, parent: display);
     public static nint Bind(nint registry, uint name, nint interfacePointer, uint version) {
         var interfaceName = Marshal.ReadIntPtr(
@@ -152,15 +152,7 @@ internal static unsafe partial class WaylandClient {
         );
     }
     public static nint CreateSurface(nint compositor) => Create(@interface: SurfaceInterface, opcode: WlCompositorCreateSurfaceOpcode, parent: compositor);
-    public static nint GetXdgSurface(nint wmBase, nint surface) => Send(
-        proxy: wmBase,
-        opcode: XdgWmBaseGetXdgSurfaceOpcode,
-        @interface: XdgSurfaceInterface,
-        version: wl_proxy_get_version(proxy: wmBase),
-        flags: 0,
-        0,
-        surface
-    );
+    public static nint GetXdgSurface(nint wmBase, nint surface) => Create(parent: wmBase, opcode: XdgWmBaseGetXdgSurfaceOpcode, @interface: XdgSurfaceInterface, surface);
     public static nint GetToplevel(nint xdgSurface) => Create(@interface: XdgToplevelInterface, opcode: XdgSurfaceGetToplevelOpcode, parent: xdgSurface);
     public static void SetToplevelTitle(nint toplevel, nint titleUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetTitleOpcode, titleUtf8);
     public static void SetToplevelAppId(nint toplevel, nint appIdUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetAppIdOpcode, appIdUtf8);
@@ -306,39 +298,20 @@ internal static unsafe partial class WaylandClient {
     // to hide the cursor.
     public static void HideCursor(nint pointer, uint serial) => Request(proxy: pointer, opcode: WlPointerSetCursorOpcode, (nint)serial, 0, 0, 0);
     // zwp_relative_pointer_manager_v1.get_relative_pointer (no): the relative motion of a wl_pointer.
-    public static nint GetRelativePointer(nint manager, nint pointer) => Send(
-        proxy: manager,
-        opcode: RelativePointerManagerGetRelativePointerOpcode,
-        @interface: RelativePointerInterface,
-        version: wl_proxy_get_version(proxy: manager),
-        flags: 0,
-        0,
-        pointer
-    );
+    public static nint GetRelativePointer(nint manager, nint pointer) => Create(parent: manager, opcode: RelativePointerManagerGetRelativePointerOpcode, @interface: RelativePointerInterface, pointer);
     // zwp_pointer_constraints_v1.lock_pointer (noo?ou): a oneshot lock of the pointer on the surface, over the whole
     // surface (a null region).
-    public static nint LockPointer(nint constraints, nint surface, nint pointer) => Send(
-        proxy: constraints,
+    public static nint LockPointer(nint constraints, nint surface, nint pointer) => Create(
+        parent: constraints,
         opcode: PointerConstraintsLockPointerOpcode,
         @interface: LockedPointerInterface,
-        version: wl_proxy_get_version(proxy: constraints),
-        flags: 0,
-        0,
         surface,
         pointer,
         0,
         (nint)PointerConstraintsLifetimeOneshot
     );
     // wp_cursor_shape_manager_v1.get_pointer (no): the shape device of a wl_pointer.
-    public static nint GetCursorShapeDevice(nint manager, nint pointer) => Send(
-        proxy: manager,
-        opcode: CursorShapeManagerGetPointerOpcode,
-        @interface: CursorShapeDeviceInterface,
-        version: wl_proxy_get_version(proxy: manager),
-        flags: 0,
-        0,
-        pointer
-    );
+    public static nint GetCursorShapeDevice(nint manager, nint pointer) => Create(parent: manager, opcode: CursorShapeManagerGetPointerOpcode, @interface: CursorShapeDeviceInterface, pointer);
     // wp_cursor_shape_device_v1.set_shape (uu): the cursor shape for the enter whose serial it names.
     public static void SetCursorShape(nint device, uint serial, uint shape) => Request(proxy: device, opcode: CursorShapeDeviceSetShapeOpcode, (nint)serial, (nint)shape);
     // The destructor request, opcode 0, of the extension interfaces this file builds (each one's first request).
