@@ -2492,6 +2492,23 @@ and the pixel-pass gap at locked clocks.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.
+- [high] **`DirectXHeapArena.Trim` races `FreeAll`.** The arena subscribes
+  `Trim` to `GpuDeviceMemoryWork.TrimRequested` (`DirectXHeapArena.cs:75`), which is
+  raised on whatever thread notices pressure, while `FreeAll`
+  (`DirectXHeapArena.cs:210`) runs on the releasing thread during a device
+  release. Neither takes the device's `ReleaseGate` or a shared lock, so a trim
+  can free heaps the release is freeing. Trim under a hold, or unsubscribe and
+  drain before `FreeAll`.
+- [medium] **Destroys and uses after a device release are outside the creation
+  gate.** The gate covers creations only. An object destroyed or used after its
+  device is released, such as the `GpuImageLeases` background disposer
+  (`GpuImageLeases.cs:67`, `DisposeLater`) or a `vkDestroy*` reaching an object
+  whose device is gone, is not ordered against the release. Decide whether
+  destruction holds the device, or the release drains every disposer first.
+- [low] **Naming outside a creation is unheld.** `DirectXGpuObjectNaming`
+  (`SetName`, `DirectXGpuObjectNaming.cs:38`) and Vulkan's
+  `vkSetDebugUtilsObjectNameEXT` (`VulkanDeviceCommands.cs:604`) run under a
+  hold only when they are called inside a creation.
 - [high] **One screen row of the main view is unwritten at some window
   sizes**: at 1600 by 900 on D3D12 a one-pixel row near y 488 reads no hit
   (`world.view.pick primary 0.3 0.5433`). Suspect a dispatch or tile cover
