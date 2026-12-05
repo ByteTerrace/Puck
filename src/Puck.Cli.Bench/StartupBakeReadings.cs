@@ -91,12 +91,27 @@ public sealed record StartupBakeMemory(
 /// <param name="Samples">The samples its lattices hold.</param>
 /// <param name="Operations">The operations its lattices walk, each with its share of the walks in percent.</param>
 /// <param name="Lattices">The lattices the job holds.</param>
-/// <param name="Work">The work the job's batch was priced by (the lattices' samples times the group's whole instruction count).</param>
+/// <param name="Work">The work the job's batch was priced by, in instruction walks (each lattice's walks times its walk's
+/// setup and masked instructions).</param>
 /// <param name="MaskedInstructions">The instructions the lattices' instance masks leave visible, summed over the lattices:
 /// their selected instances' and world segments' instructions, or <see langword="null"/> from a build that does not write it.</param>
 /// <param name="MaskedWork">The masked instructions weighted by each lattice's samples and taps.</param>
 /// <param name="PricedFromPrior">Whether the estimate came from the rate's prior.</param>
-public sealed record StartupBakeJob(string ResidencyId, double EstimateMilliseconds, double? GpuMilliseconds, double? Ratio, long Samples, string Operations, int Lattices, long Work, long? MaskedInstructions, long? MaskedWork, bool PricedFromPrior);
+public sealed record StartupBakeJob(string ResidencyId, double EstimateMilliseconds, double? GpuMilliseconds, double? Ratio, long Samples, string Operations, int Lattices, long Work, long? MaskedInstructions, long? MaskedWork, bool PricedFromPrior) {
+    /// <summary>Gets which way the estimate missed: <c>under</c> where the job measured longer than estimated,
+    /// <c>over</c> where shorter, or <see langword="null"/> with no ratio.</summary>
+    public string? Missed => Ratio switch {
+        > 1.0 => "under",
+        < 1.0 and > 0.0 => "over",
+        _ => null,
+    };
+    /// <summary>Gets the factor the estimate missed by, at least one whichever way, or <see langword="null"/> with no
+    /// ratio.</summary>
+    public double? Factor => ((Ratio is > 0.0 and var ratio) ? Math.Max(val1: ratio, val2: (1.0 / ratio)) : null);
+    /// <summary>Gets whether the job was estimated under the least estimate a miss is ranked from
+    /// (<see cref="Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds"/>).</summary>
+    public bool Tiny => (EstimateMilliseconds < (Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds * 1e3));
+}
 
 /// <summary>How far a bake's GPU job estimates landed from what the jobs measured: the ratio of measured to estimated
 /// time over the jobs priced by a measured rate (a job priced from the rate's prior says nothing about the rate), and
@@ -107,10 +122,15 @@ public sealed record StartupBakeJob(string ResidencyId, double EstimateMilliseco
 /// <param name="P50">The median ratio, or <see langword="null"/> when no job counts.</param>
 /// <param name="P90">The 90th-percentile ratio.</param>
 /// <param name="P99">The 99th-percentile ratio.</param>
-/// <param name="Max">The largest ratio.</param>
-/// <param name="Worst">The counted jobs furthest from their estimates by the ratio's logarithm, furthest first.</param>
+/// <param name="Max">The largest ratio among the counted jobs not <see cref="StartupBakeJob.Tiny"/>.</param>
+/// <param name="Worst">The counted jobs not <see cref="StartupBakeJob.Tiny"/> furthest from their estimates by the
+/// ratio's logarithm, furthest first, each marked over or under (<see cref="StartupBakeJob.Missed"/>).</param>
+/// <param name="Tiny">The counted jobs estimated under <see cref="Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds"/>, which the
+/// percentiles count but <paramref name="Max"/> and <paramref name="Worst"/> leave out.</param>
+/// <param name="TinyFloorMilliseconds">The least GPU time a tiny job measured: what a dispatch costs however little it
+/// holds, or <see langword="null"/> with none.</param>
 /// <param name="All">Every answered job, with its masked instruction count, for fitting a price to the jobs.</param>
-public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFromPrior, double? P50, double? P90, double? P99, double? Max, IReadOnlyList<StartupBakeJob> Worst, IReadOnlyList<StartupBakeJob> All) {
+public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFromPrior, double? P50, double? P90, double? P99, double? Max, IReadOnlyList<StartupBakeJob> Worst, int Tiny, double? TinyFloorMilliseconds, IReadOnlyList<StartupBakeJob> All) {
     // The jobs a reading names.
     private const int WorstJobs = 5;
 
@@ -150,23 +170,28 @@ public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFrom
         var counted = measured.Where(predicate: static job => !job.PricedFromPrior).ToArray();
         var ratios = counted.Select(selector: static job => job.Ratio!.Value).Where(predicate: static ratio => (ratio > 0.0)).Order().ToArray();
         double? At(double fraction) => ((ratios.Length == 0) ? null : OrderStatistics.Quantile(ascending: ratios, fraction: fraction));
+        var ranked = counted.Where(predicate: static job => (job.Ratio > 0.0) && !job.Tiny).ToArray();
+        var tiny = counted.Where(predicate: static job => (job.Ratio > 0.0) && job.Tiny).ToArray();
 
         return new(
             All: all,
             Jobs: all.Count,
-            Max: ((ratios.Length == 0) ? null : ratios[^1]),
+            Max: ((ranked.Length == 0) ? null : ranked.Max(selector: static job => job.Ratio!.Value)),
             Measured: measured.Length,
             P50: At(fraction: 0.5),
             P90: At(fraction: 0.9),
             P99: At(fraction: 0.99),
             PricedFromPrior: (measured.Length - counted.Length),
-            Worst: [.. counted.Where(predicate: static job => (job.Ratio > 0.0)).OrderByDescending(keySelector: static job => Math.Abs(value: Math.Log(d: job.Ratio!.Value))).Take(count: WorstJobs)]
+            Tiny: tiny.Length,
+            TinyFloorMilliseconds: ((tiny.Length == 0) ? null : tiny.Min(selector: static job => job.GpuMilliseconds)),
+            Worst: [.. ranked.OrderByDescending(keySelector: static job => job.Factor!.Value).Take(count: WorstJobs)]
         );
     }
-    /// <summary>Describes the reading on one line: the ratio's percentiles and the jobs they cover.</summary>
+    /// <summary>Describes the reading on one line: the ratio's percentiles and the jobs they cover, the furthest misses
+    /// each marked over or under, and the tiny jobs apart.</summary>
     /// <returns>The text.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"gpu/estimate p50 {Text(value: P50)} p90 {Text(value: P90)} p99 {Text(value: P99)} max {Text(value: Max)} over {(Measured - PricedFromPrior)} jobs ({Jobs} answered, {PricedFromPrior} priced from the prior)");
+        handler: $"gpu/estimate p50 {Text(value: P50)} p90 {Text(value: P90)} p99 {Text(value: P99)} max {Text(value: Max)} over {(Measured - PricedFromPrior)} jobs ({Jobs} answered, {PricedFromPrior} priced from the prior); worst [{string.Join(separator: ", ", values: Worst.Select(selector: static job => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Text(value: job.Factor)}x {job.Missed}")))}]; {Tiny} tiny (estimated under {(Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds * 1e3):0.###} ms) measured at least {Text(value: TinyFloorMilliseconds)} ms");
 
     private static string Text(double? value) => ((value is { } known) ? known.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "?");
 }

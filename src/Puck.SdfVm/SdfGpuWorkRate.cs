@@ -3,7 +3,7 @@ using Puck.Maths;
 namespace Puck.SdfVm;
 
 /// <summary>
-/// The measured GPU time a kind of background job costs for its units (rays, probes, field evaluations), learned from
+/// The measured GPU time a kind of background job costs for what it holds (rays, probes, field evaluations), learned from
 /// the timestamps of the kind's completed jobs (<see cref="SdfGpuWorkReadback.GpuSeconds"/>): what a client of the
 /// background GPU work (<see cref="SdfGpuWork"/>) charges a job before its timestamps measure it, and how many units it
 /// puts in one job so that the job fits one frame's allowance (<see cref="SdfGpuWorkBudget.FrameAllowanceSeconds"/>).
@@ -11,14 +11,21 @@ namespace Puck.SdfVm;
 /// <see cref="Fall"/> of the gap a measurement and rises to a higher one at once, so a kind whose units vary in cost (a
 /// probe ray toward one sun or toward eighty lamps) is sized for its costly jobs until cheaper ones have run for a
 /// while.</para>
-/// <para>A rate that follows the mean (<c>rise</c> below one: a kind whose jobs each mix units of many costs, a bake
-/// batch of several groups' lattices, a relight of probes near and far from lamps) fits a job's time as a fixed part a job
-/// plus a part a unit, by least squares over its measurements (<see cref="DecayedLineFit"/>), each older one weighed down
-/// by <see cref="Fall"/>. A job's
-/// fixed part (its dispatches, barriers and copies) is otherwise charged to its units: a kind whose jobs range from a few
-/// units to millions then prices its large jobs at many times their measured time, and the budget holds them for room
-/// they never use. The part a unit is never taken below half the measured time a unit over all the measurements
-/// (their sums' ratio), so jobs that happen to measure alike whatever their size are not cut without bound.</para>
+/// <para>A rate that follows the mean (<c>rise</c> below one, or the multivariate constructor: a kind whose jobs each mix
+/// units of many costs, a bake batch of several groups' lattices, a relight of probes near and far from lamps) fits a
+/// job's time as a fixed part a job plus a part for each feature the job holds (its units, or the bake's taps and the
+/// instructions they walk), by an outlier-resistant least-squares fit over its latest <see cref="Window"/> measurements,
+/// each older one weighed down by <see cref="Fall"/> and each weighed by the reciprocal of its square, so the fit
+/// minimises each job's relative error rather than letting the longest jobs decide it
+/// (<see cref="RobustDecayedRegression"/>). A job's fixed part (its dispatches, barriers and copies) is otherwise charged
+/// to its units: a kind whose jobs range from a few units to millions then prices its large jobs at many times their
+/// measured time, and the budget holds them for room they never use. Where the measurements cannot tell the features
+/// apart, the fit keeps the prior's coefficients along that direction.</para>
+/// <para>A job is sized in units of its last feature (<see cref="UnitsWithin"/>): a job's units are that feature plus
+/// each other feature times what one of it costs in units (<see cref="Exchange"/>), so a scalar allowance sizes a job of
+/// several features. The part a unit is never taken below half the measured time a unit over all the measurements
+/// while the fit does not know it, so jobs that happen to measure alike whatever their size are not cut without
+/// bound.</para>
 /// <para>Reads and measurements may come from different threads (a coordinator sizing a job, the recording thread
 /// answering one); both take the rate's gate.</para>
 /// </summary>
@@ -26,19 +33,33 @@ public sealed class SdfGpuWorkRate {
     /// <summary>The share of the gap to a lower measurement the rate falls by with each measurement, and the weight a
     /// mean-following rate's measurements lose with each later one.</summary>
     public const double Fall = 0.125;
+    /// <summary>The measurements a mean-following rate's fit holds: 64, past which a measurement's weight is under
+    /// two ten-thousandths of the newest's.</summary>
+    public const int Window = 64;
 
     private readonly Lock m_gate = new();
     private readonly double m_rise;
-    // The fit: seconds = m_fixed + (units * m_perUnit). A rate that rises at once keeps m_fixed at zero.
+    // A mean-following rate's fit, over one a job and then its features; null for a rate that rises at once.
+    private readonly RobustDecayedRegression? m_fit;
+    // The most units one of a feature other than the unit's may cost (Exchange): the unit's coefficient is held to at
+    // least each other feature's over it.
+    private readonly double m_mostExchange;
+    // The fit: seconds = m_fixed + (units * m_perUnit), a job's units its last feature plus each other feature times its
+    // exchange. A rate that rises at once keeps m_fixed at zero and has no other feature.
     private double m_fixed;
     private double m_perUnit;
-    // A mean-following rate's line through its measurements, seconds over units.
-    private DecayedLineFit m_fit = new(keep: (1.0 - Fall));
+    private readonly double[] m_exchange;
+    // A mean-following rate's measured seconds and units, each older measurement weighed down by Fall: the floor of the
+    // part a unit is half their ratio.
+    private double m_sumSeconds;
+    private double m_sumUnits;
+    private double m_sumWeight;
     // The units of the latest measurement a mean-following rate fit, and whether its fit then left the part a unit
-    // unknown: its measurements did not spread enough in units to tell it from a job's fixed part (DecayedLineFit.TryLine),
-    // or the line's slope fell under the floor the part a unit is held to, so the floor, not a measurement, priced it.
+    // unknown: its measurements did not tell its features apart (RobustDecayedRegression.Trusted), or the fit priced the
+    // unit under the floor the part a unit is held to, so the floor, not a measurement, priced it.
     private long m_lastUnits;
     private bool m_exploring;
+    private bool m_measured;
 
     /// <summary>Initializes a new instance of the <see cref="SdfGpuWorkRate"/> class at a prior rate, which the first
     /// measurement replaces.</summary>
@@ -54,13 +75,41 @@ public sealed class SdfGpuWorkRate {
         if (!((rise > 0.0) && (rise <= 1.0))) { throw new ArgumentOutOfRangeException(paramName: nameof(rise), actualValue: rise, message: "A rate rises by a share above zero and at most one."); }
         m_perUnit = priorSecondsPerUnit;
         m_rise = rise;
+        m_exchange = [];
+        m_mostExchange = 1.0;
+        if (rise < 1.0) { m_fit = new(capacity: Window, keep: (1.0 - Fall), prior: [0.0, priorSecondsPerUnit]); }
+    }
+    /// <summary>Initializes a new instance of the <see cref="SdfGpuWorkRate"/> class that follows the mean of jobs of
+    /// several features, sized in units of the last (<see cref="Exchange"/>).</summary>
+    /// <param name="priorSecondsPerJob">The GPU time, in seconds, a job is assumed to cost whatever it holds before any
+    /// job of the kind has been measured; at or above zero.</param>
+    /// <param name="priorSecondsPerFeature">The GPU time, in seconds, one of each feature is assumed to cost before any
+    /// job has been measured, one to <see cref="RobustDecayedRegression.MostFeatures"/> less one of them, each at or
+    /// above zero and the last positive: the last is the unit a job is sized in.</param>
+    /// <param name="mostExchange">The most units one of another feature may cost, at least one, so a fit that prices the
+    /// unit at nearly nothing still sizes a job by its other features.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A prior is negative or not finite, the last is not positive, the
+    /// features are none or too many, or <paramref name="mostExchange"/> is under one.</exception>
+    public SdfGpuWorkRate(double priorSecondsPerJob, ReadOnlySpan<double> priorSecondsPerFeature, double mostExchange) {
+        if (priorSecondsPerFeature.IsEmpty || (priorSecondsPerFeature.Length >= RobustDecayedRegression.MostFeatures)) {
+            throw new ArgumentOutOfRangeException(paramName: nameof(priorSecondsPerFeature), actualValue: priorSecondsPerFeature.Length, message: $"A rate holds one to {RobustDecayedRegression.MostFeatures - 1} features.");
+        }
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value: priorSecondsPerFeature[^1]);
+        if (!(mostExchange >= 1.0)) { throw new ArgumentOutOfRangeException(paramName: nameof(mostExchange), actualValue: mostExchange, message: "A feature costs at most one unit or more."); }
+
+        double[] prior = [priorSecondsPerJob, .. priorSecondsPerFeature];
+
+        m_fit = new(capacity: Window, keep: (1.0 - Fall), prior: prior);
+        m_rise = Fall;
+        m_mostExchange = mostExchange;
+        m_exchange = new double[priorSecondsPerFeature.Length - 1];
+        lock (m_gate) { Read(); }
     }
 
     /// <summary>Gets whether a completed job has been measured since the prior.</summary>
     public bool Measured {
-        get { lock (m_gate) { return (m_fit.Weight > 0.0) || m_measured; } }
+        get { lock (m_gate) { return m_measured; } }
     }
-    private bool m_measured;
     /// <summary>Gets the GPU time, in seconds, one more unit is estimated to cost.</summary>
     public double SecondsPerUnit {
         get { lock (m_gate) { return m_perUnit; } }
@@ -69,6 +118,14 @@ public sealed class SdfGpuWorkRate {
     /// once.</summary>
     public double SecondsPerJob {
         get { lock (m_gate) { return m_fixed; } }
+    }
+    /// <summary>Returns the units one of a feature other than the last costs: what a job's units count it at beside the
+    /// last feature's own, at most the constructor's <c>mostExchange</c>.</summary>
+    /// <param name="feature">The feature, from zero to one less than the last.</param>
+    /// <returns>The units.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="feature"/> is not a feature before the last.</exception>
+    public double Exchange(int feature) {
+        lock (m_gate) { return m_exchange[feature]; }
     }
 
     /// <summary>Returns the GPU time, in seconds, a job of <paramref name="units"/> units is estimated to take: zero for a
@@ -98,13 +155,13 @@ public sealed class SdfGpuWorkRate {
         return ((units >= bound) ? bound : Math.Max(val1: least, val2: (double.IsNaN(d: units) ? 1L : (long)units)));
     }
     /// <summary>Returns the fewest units a job is sized to (<see cref="UnitsWithin"/>), at most <paramref name="most"/>:
-    /// one, except for a mean-following rate whose fit does not know the part a unit. That is a rate whose measurements are
-    /// all of one size, which cannot tell a job's fixed part from its part a unit and so charges the whole time to the
-    /// units, or one whose line's slope falls under the floor of half the measured time a unit, so the floor prices the
-    /// unit. Its next job holds at least twice the units of the latest one measured, so the measurements reach the sizes
-    /// that show the part a unit. Without that floor such a rate keeps its jobs as small as the ones it measured: a job
-    /// whose fixed part fills the span (a bake window's dispatch, mask and copy under a millisecond's allowance) prices
-    /// one more unit at about that whole part, sizes the next job at a unit or two, and measures the same again.</summary>
+    /// one, except for a mean-following rate whose fit does not know the part a unit. That is a rate whose measurements
+    /// cannot tell a job's fixed part from its units (all of one size, say), or one whose fit prices the unit under the
+    /// floor of half the measured time a unit, so the floor prices it. Its next job holds at least twice the units of the
+    /// latest one measured, so the measurements reach the sizes that show the part a unit. Without that floor such a rate
+    /// keeps its jobs as small as the ones it measured: a job whose fixed part fills the span (a bake window's dispatch,
+    /// mask and copy under a millisecond's allowance) prices one more unit at about that whole part, sizes the next job at
+    /// a unit or two, and measures the same again.</summary>
     /// <param name="most">The most units a job holds, at least one.</param>
     /// <returns>The units.</returns>
     public long LeastUnits(long most) {
@@ -112,47 +169,108 @@ public sealed class SdfGpuWorkRate {
     }
     // LeastUnits, under the gate.
     private long LeastUnitsLocked(long bound) {
-        if ((m_rise >= 1.0) || !m_exploring || (m_lastUnits <= 0L)) { return 1L; }
+        if ((m_fit is null) || !m_exploring || (m_lastUnits <= 0L)) { return 1L; }
         return Math.Min(val1: bound, val2: ((m_lastUnits > (long.MaxValue / 2L)) ? long.MaxValue : (2L * m_lastUnits)));
     }
-    /// <summary>Folds a completed job's measured GPU time into the rate.</summary>
+    /// <summary>Folds a completed job's measured GPU time into a rate of one feature, its units.</summary>
     /// <param name="units">The job's units; a job of none measures nothing.</param>
     /// <param name="seconds">The job's measured GPU time, in seconds.</param>
-    /// <param name="estimate">The submitted estimate, or infinity to keep the normal decay. A job that took more
-    /// than twice both its submitted and current estimates restarts the fit at that reading.</param>
-    public void Observe(long units, double seconds, double estimate = double.PositiveInfinity) {
+    /// <exception cref="InvalidOperationException">The rate fits several features.</exception>
+    public void Observe(long units, double seconds) {
+        if (m_exchange.Length != 0) { throw new InvalidOperationException(message: "A rate of several features is measured by its features."); }
+        Observe(features: [units], seconds: seconds, units: units);
+    }
+    /// <summary>Folds a completed job's measured GPU time into the rate.</summary>
+    /// <param name="features">What the job held, one value a feature the rate was made with; one for a rate of one
+    /// feature, which is its units.</param>
+    /// <param name="units">The job's units as it was sized (<see cref="UnitsWithin"/>); a job of none measures nothing.</param>
+    /// <param name="seconds">The job's measured GPU time, in seconds.</param>
+    /// <exception cref="ArgumentException"><paramref name="features"/> does not hold one value a feature.</exception>
+    public void Observe(ReadOnlySpan<double> features, long units, double seconds) {
+        if (features.Length != (m_exchange.Length + 1)) { throw new ArgumentException(message: $"A job of this rate holds {m_exchange.Length + 1} features, not {features.Length}.", paramName: nameof(features)); }
         if ((units <= 0) || !(seconds > 0.0) || !double.IsFinite(d: seconds)) { return; }
         lock (m_gate) {
-            if (m_rise < 1.0) {
-                if (seconds > 2.0 * Math.Max(estimate, m_fixed + units * m_perUnit)) {
-                    m_fit = new(keep: m_fit.Keep);
-                }
-                Fit(units: units, seconds: seconds);
+            var earlier = m_measured;
+
+            m_measured = true;
+            if (m_fit is null) {
+                var measured = (seconds / units);
+                var share = ((measured >= m_perUnit) ? m_rise : Fall);
+
+                m_perUnit = (earlier ? (m_perUnit + ((measured - m_perUnit) * share)) : measured);
                 return;
             }
 
-            var measured = (seconds / units);
-            var share = ((measured >= m_perUnit) ? m_rise : Fall);
+            Span<double> row = stackalloc double[features.Length + 1];
 
-            m_perUnit = (m_measured ? (m_perUnit + ((measured - m_perUnit) * share)) : measured);
-            m_measured = true;
+            row[0] = 1.0;
+            features.CopyTo(destination: row[1..]);
+            m_fit.Add(features: row, weight: (1.0 / (seconds * seconds)), y: seconds);
+            m_sumSeconds = ((m_sumSeconds * m_fit.Keep) + seconds);
+            m_sumUnits = ((m_sumUnits * m_fit.Keep) + units);
+            m_sumWeight = ((m_sumWeight * m_fit.Keep) + 1.0);
+            m_lastUnits = units;
+            Read();
         }
     }
-    // Folds a measurement into a mean-following rate's line and reads its fixed and per-unit parts again. Under the gate.
-    private void Fit(long units, double seconds) {
-        m_fit.Add(x: units, y: seconds);
+    /// <summary>Returns a mean-following rate's measurements (<see cref="RobustDecayedRegression.WriteTo"/>), so a later
+    /// run of the same kind starts from them (<see cref="TryWarm"/>).</summary>
+    /// <returns>The measurements' bytes: none for a rate that rises at once or has measured nothing.</returns>
+    public byte[] Persist() {
+        lock (m_gate) {
+            if ((m_fit is null) || (m_fit.Count == 0)) { return []; }
 
-        var ratio = (m_fit.SumY / m_fit.SumX);
-        // Jobs of nearly one size cannot tell a job's part from its units': the whole time goes to the units.
-        var line = m_fit.TryLine(intercept: out _, slope: out var slope);
-        var perUnit = (line ? slope : ratio);
-        // Half the measured time a unit over every measurement is the floor of the part a unit.
-        var floor = (0.5 * ratio);
+            var bytes = new byte[m_fit.PersistedBytes];
 
-        // Where no measurement priced the unit, the next job is sized larger (LeastUnits).
-        m_exploring = (!line || (slope < floor));
-        m_lastUnits = units;
-        m_perUnit = Math.Max(val1: perUnit, val2: floor);
-        m_fixed = Math.Max(val1: 0.0, val2: ((m_fit.SumY - (m_perUnit * m_fit.SumX)) / m_fit.Weight));
+            _ = m_fit.WriteTo(destination: bytes);
+            return bytes;
+        }
+    }
+    /// <summary>Starts a mean-following rate from measurements an earlier run wrote (<see cref="Persist"/>), as if it had
+    /// measured them, ahead of any it measures itself; bytes that are not such measurements change nothing, and the rate
+    /// starts from its prior.</summary>
+    /// <param name="source">The bytes.</param>
+    /// <returns><see langword="true"/> when the measurements were read.</returns>
+    public bool TryWarm(ReadOnlySpan<byte> source) {
+        lock (m_gate) {
+            if ((m_fit is null) || (m_fit.Count != 0) || !m_fit.TryReadFrom(source: source) || (m_fit.Count == 0)) { return false; }
+            m_measured = true;
+            Read();
+            return true;
+        }
+    }
+    /// <summary>Describes a mean-following rate's fit: its seconds a job and a unit, each other feature's exchange, the
+    /// measurements it holds and whether it tells its features apart.</summary>
+    /// <returns>One line of comma-separated fields.</returns>
+    public string Describe() {
+        lock (m_gate) {
+            var exchange = string.Join(separator: '/', values: m_exchange.Select(selector: static value => value.ToString(format: "G4", provider: System.Globalization.CultureInfo.InvariantCulture)));
+
+            return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"job:{(m_fixed * 1e3):0.0000}ms,unit:{m_perUnit:G4}s,exchange:{((exchange.Length == 0) ? "none" : exchange)},held:{(m_fit?.Count ?? 0)},pivot:{(m_fit?.PivotRatio ?? 0.0):G3},{(m_exploring ? "exploring" : "trusted")}");
+        }
+    }
+
+    // Reads a mean-following rate's fixed part, part a unit and exchanges from its fit. Under the gate.
+    private void Read() {
+        var fit = m_fit!;
+        var coefficients = fit.Coefficients;
+        var unit = coefficients[^1];
+        var perUnit = unit;
+
+        for (var feature = 1; (feature < (coefficients.Length - 1)); feature++) { perUnit = Math.Max(val1: perUnit, val2: (coefficients[feature] / m_mostExchange)); }
+
+        // Half the measured time a unit over every measurement is the floor of the part a unit while the fit leaves it
+        // unknown; the floor prices the unit where it is higher, and the next job is sized larger (LeastUnits).
+        var floor = ((m_sumUnits > 0.0) ? (0.5 * (m_sumSeconds / m_sumUnits)) : 0.0);
+
+        m_exploring = (m_measured && (!fit.Trusted || (unit < floor)));
+        m_fixed = coefficients[0];
+        if ((m_exploring || !(perUnit > 0.0)) && (floor > perUnit)) {
+            perUnit = floor;
+            m_fixed = Math.Max(val1: 0.0, val2: ((m_sumSeconds - (perUnit * m_sumUnits)) / m_sumWeight));
+        }
+        // A fit with no unit priced at all keeps the prior's, so a job is never sized without bound.
+        m_perUnit = ((perUnit > 0.0) ? perUnit : fit.Prior[^1]);
+        for (var feature = 0; (feature < m_exchange.Length); feature++) { m_exchange[feature] = (coefficients[feature + 1] / m_perUnit); }
     }
 }

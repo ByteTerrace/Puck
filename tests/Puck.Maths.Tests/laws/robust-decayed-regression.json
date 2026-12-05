@@ -1,0 +1,84 @@
+[
+  {
+    "Id": "robust-decayed-regression.vs-dense-solver",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": ".ctor" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Add" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Coefficients" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Sample" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "ResidualSpread" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "RobustDecayedRegression over 200 seeded fits of one to three features, a constant first, with keeps from one half to one, capacities of 8 to 63, 4 to 83 samples of noisy linear data with true coefficients some zero and some negative, a tenth of the samples carrying a gross error, each at its own weight",
+        "Against": "an independent dense solver: from the fit's own samples, coefficients and settled residual spread the oracle recomputes each sample's Huber weight (its residual scaled by the square root of its own weight, against 1.345 times the spread) and builds the whole weighted design matrix (each row by the square root of its decay, own and Huber weights) with one ridge row a feature toward the prior; it solves that over the features the fit kept above zero by Householder QR, which never forms the normal equations the fit solves, and checks the Karush-Kuhn-Tucker sign of the gradient on the features the fit held at zero. Coefficients agree to a millionth of the largest, the reweighting settling each Huber weight to a billionth",
+        "Shared": "",
+        "Citation": "P. J. Huber, Robust Estimation of a Location Parameter, Annals of Mathematical Statistics 35 (1964); C. L. Lawson and R. J. Hanson, Solving Least Squares Problems (1974), chapter 23, for the conditions of the nonnegative problem",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "robust-decayed-regression.outlier-recovery",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Trusted" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "PivotRatio" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "RobustDecayedRegression over sixty exact samples of y = 2 + 3a + 0.5b, every tenth replaced by a thousand times its value",
+        "Against": "the true coefficients to a thousandth, where the dense oracle's plain least squares over the same samples misses the second by more than a tenth; and the dense-solver check of the fit at its own Huber weights",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "robust-decayed-regression.collinear-prior",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Predict" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Prior" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "RobustDecayedRegression over samples whose third feature is always twice the second, over no samples, and over samples whose second feature is always zero",
+        "Against": "values worked by hand: the collinear fit is not trusted, predicts every sample, and splits c1 + 2 c2 = 9 as the prior's pull weighed by each feature's own square puts it, at c1 = 4 and c2 = 2.5; a fit of no samples is its prior and untrusted; a feature no sample holds keeps its prior coefficient",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  },
+  {
+    "Id": "robust-decayed-regression.decay-and-persistence",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "WriteTo" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "TryReadFrom" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "PersistedBytes" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Clear" },
+      { "Type": "Puck.Maths.RobustDecayedRegression", "Name": "Count" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "RobustDecayedRegression kept at one half over thirty samples of y = x then thirty of y = 3x; its samples written and read back; a damaged and a mismatched persisted form; a full fit; and its refusals",
+        "Against": "the documented outcomes: the newer slope 3 to a millionth; a read-back fit whose coefficients equal the written one's bit for bit; a mismatched or non-finite form read as nothing; the oldest sample dropped past capacity; ArgumentOutOfRangeException or ArgumentException for each refused prior, keep, capacity, sample and weight; a cleared fit at its prior",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]

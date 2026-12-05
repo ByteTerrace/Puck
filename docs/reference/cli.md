@@ -3615,7 +3615,11 @@ and records what the bake cost the host, per sample and as `bake.*` metrics:
 - from the bake's `[sdf.mesh-bake] job` lines, the ratio of each GPU job's
   measured time to its estimate: p50, p90, p99 and max over the jobs a measured
   rate priced, leaving out jobs priced from the rate's prior, with the jobs
-  furthest off and the operations their lattices walk. Every answered job
+  furthest off by the ratio's logarithm, each marked `over` or `under`, and the
+  operations their lattices walk. A job estimated under a microsecond
+  (`SdfGpuWork.LeastEstimateSeconds`) sets neither the max nor the worst list:
+  those jobs are counted apart as `tiny`, with the least time one of them
+  measured, which is about what a dispatch costs however little it holds. Every answered job
   is kept in the sample with its lattices, work, samples, and the instructions
   its lattices' instance masks leave visible (`masked-instructions`, summed over
   the lattices, and `masked-work`, weighted by each lattice's samples and taps),
