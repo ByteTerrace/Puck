@@ -20,6 +20,16 @@ namespace Puck.Memory;
 /// (<c>page_commit_on_demand</c>) rather than whole, so a thread holding one block of a size class holds that block's
 /// pages and not the 512 KiB or 4 MiB page mimalloc sets aside for the class.
 /// </para>
+/// <para>
+/// What mimalloc counts as committed is a commit figure, never a resident one. On Windows a purge decommits
+/// (<c>VirtualFree</c> with <c>MEM_DECOMMIT</c>) and the count falls. On Linux an arena is committed whole as it is
+/// reserved, since the system overcommits (<c>arena_eager_commit</c>'s default of 2, <c>src/arena.c</c>), and a purge is
+/// <c>madvise(MADV_DONTNEED)</c>, which gives the pages back at once but leaves the range mapped and committed, so
+/// mimalloc reports <c>needs_recommit</c> false (<c>_mi_prim_decommit</c>, <c>src/prim/unix/prim.c</c>, in a release
+/// build) and does not lower its count (<c>mi_os_decommit_ex</c>, <c>src/os.c</c>): there the count is the arenas
+/// reserved, whatever they hold. Memory the process holds is read from its resident pages, by a walk of its address
+/// space through <see cref="Owns"/>.
+/// </para>
 /// </summary>
 public sealed partial class MimallocAllocator : IAllocator, IAllocatorStatistics {
     private const string LibraryName = "mimalloc";
@@ -90,24 +100,36 @@ public sealed partial class MimallocAllocator : IAllocator, IAllocatorStatistics
     private static unsafe partial byte* mi_stats_get_json(nuint size, byte* buffer);
 
     /// <inheritdoc/>
-    public unsafe (long Committed, long Reserved) ReadStatistics() {
-        // v3's process-wide JSON avoids pinning the versioned mi_stats_t ABI. The returned block belongs to mimalloc.
+    public unsafe AllocatorStatistics ReadStatistics() {
+        // v3's process-wide JSON avoids pinning the versioned mi_stats_t ABI. The returned block belongs to mimalloc. Its
+        // committed and reserved counts are the subprocess's, which every thread adds to atomically as it commits.
         var json = mi_stats_get_json(buffer: null, size: 0);
 
         if (json is null) { return default; }
         try {
             using var document = JsonDocument.Parse(Marshal.PtrToStringUTF8(ptr: ((nint)json))!);
+            var committed = document.RootElement.GetProperty(propertyName: "committed");
 
-            return (document.RootElement.GetProperty(propertyName: "committed").GetProperty(propertyName: "current").GetInt64(), document.RootElement.GetProperty(propertyName: "reserved").GetProperty(propertyName: "current").GetInt64());
+            return new(
+                Committed: committed.GetProperty(propertyName: "current").GetInt64(),
+                CommittedPeak: committed.GetProperty(propertyName: "peak").GetInt64(),
+                Reserved: document.RootElement.GetProperty(propertyName: "reserved").GetProperty(propertyName: "current").GetInt64()
+            );
         } finally { mi_free(p: json); }
     }
     /// <inheritdoc/>
     public void Collect() => Loader.mi_collect(force: true);
     /// <inheritdoc/>
-    /// <remarks>An unforced <c>mi_collect</c> on the calling thread: mimalloc frees the thread's emptied pages to its
-    /// arenas, which only the owning thread can do, and the owner thread's periodic collection decommits them once their
-    /// purge delay passes.</remarks>
-    public void ReturnThreadPages() => Loader.mi_collect(force: false);
+    /// <remarks><c>mi_collect</c> on the calling thread, which reaches that thread's heap alone (<c>src/theap.c</c>,
+    /// <c>mi_collect</c>). Unsettled it is unforced: mimalloc frees the thread's emptied pages to its arenas, which only
+    /// the owning thread can do, and the owner thread's periodic collection decommits them once their purge delay
+    /// passes. An unforced collection keeps a page the thread retired, the last page of a size class held for the
+    /// class's next allocation, until that many collections have passed (<c>_mi_theap_collect_retired</c> counts a
+    /// retired page's <c>retire_expire</c> down by one a call, from 16 for a small page and 4 for a larger one,
+    /// <c>src/page.c</c>), so a worker that collects once and waits keeps them. Settled it is forced: every empty page,
+    /// retired ones included, goes back, and every arena range waiting for its purge delay is purged at once
+    /// (<c>mi_theap_collect_ex</c> with <c>MI_FORCE</c>).</remarks>
+    public void ReturnThreadPages(bool settled) => Loader.mi_collect(force: settled);
     /// <inheritdoc/>
     /// <remarks>mimalloc answers for an address inside one of its pages; an arena's own header at its base reads
     /// false.</remarks>

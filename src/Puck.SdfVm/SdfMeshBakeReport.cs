@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
@@ -594,6 +595,104 @@ internal static class SdfMeshBakeReport {
         var provenance = Puck.Hosting.ReadingProvenance.Since(from: (Stopwatch.GetTimestamp() - ((long)(seconds * Stopwatch.Frequency))), settled: Puck.Hosting.SettledEnds.NotApplicable, timing: true);
 
         Say(output: output, line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} timing=[{provenance.Quiet!.Stamp}] seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + $" provenance=[{provenance}]"));
+    }
+    /// <summary>Writes the line for one answered GPU job of a bake: the GPU time the background work charged it before it
+    /// ran (its estimate, <see cref="SdfGpuWorkReadback"/>), the time its timestamps measured, whether the estimate came
+    /// from the rate's prior because no job of the kind had been measured yet, and the operations its lattices' fields
+    /// walk, each by its share of the job's walks (an operation's instructions times the walks the lattices take: a sample
+    /// each, more for a gradient or a search). <c>puck bench startup --bake</c> reads these lines.</summary>
+    /// <param name="residencyId">The bake's own identifier.</param>
+    /// <param name="batch">The job's lattices.</param>
+    /// <param name="program">The program the job sampled.</param>
+    /// <param name="estimate">The GPU time the job was charged before it ran, in seconds.</param>
+    /// <param name="gpu">The GPU time its timestamps measured, in seconds, or <see langword="null"/> where they measured
+    /// none (a queue without timestamps, a reading the budget clamped).</param>
+    /// <param name="pricedFromPrior">Whether the estimate came from the rate's prior.</param>
+    public static void Job(string residencyId, SdfMeshBakeBatch batch, SignedDistance.SdfProgram program, double estimate, double? gpu, bool pricedFromPrior) {
+        if (Output is not { } output) { return; }
+
+        var ratio = (((gpu is { } measured) && (estimate > 0.0)) ? (measured / estimate) : (double?)null);
+
+        Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] job residency-id={residencyId} lattices={batch.Lattices.Length} samples={batch.Samples} work={batch.GpuWork} estimate-ms={(estimate * 1e3):0.0000} gpu-ms={((gpu is { } seconds) ? (seconds * 1e3).ToString(format: "0.0000", provider: CultureInfo.InvariantCulture) : "none")} priced={(pricedFromPrior ? "prior" : "measured")} ratio={((ratio is { } value) ? value.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "none")} ops=[{OperationMix(batch: batch, program: program)}]"));
+    }
+
+    // The operations a job's lattices walk, most walks first: each operation's share of the job's walks, the first
+    // MixedMost named and the rest summed as other. A shape names its type, since one shape's distance costs many
+    // another's.
+    private static string OperationMix(SdfMeshBakeBatch batch, SignedDistance.SdfProgram program) {
+        var walks = new Dictionary<(SignedDistance.SdfOp Op, int Shape), long>();
+        var total = 0L;
+
+        foreach (var lattice in batch.Lattices) {
+            var weight = (((long)lattice.Samples) * lattice.GpuTapsPerSample);
+
+            foreach (var (operation, count) in OperationsOf(program: program, lattice: in lattice)) {
+                walks[operation] = (walks.GetValueOrDefault(key: operation) + (count * weight));
+                total += (count * weight);
+            }
+        }
+        if (total == 0L) { return string.Empty; }
+
+        var ordered = walks.OrderByDescending(keySelector: static entry => entry.Value).ToArray();
+        var named = ordered.Take(count: MixedMost).Select(selector: entry => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{OperationName(operation: entry.Key)}:{((100.0 * entry.Value) / total):0.0}"));
+        var rest = ordered.Skip(count: MixedMost).Sum(selector: static entry => entry.Value);
+
+        return string.Join(separator: ',', values: ((rest > 0L) ? named.Append(element: string.Create(provider: CultureInfo.InvariantCulture, handler: $"other:{((100.0 * rest) / total):0.0}")) : named));
+    }
+
+    // The operations a job line names before it sums the rest.
+    private const int MixedMost = 8;
+
+    private static string OperationName((SignedDistance.SdfOp Op, int Shape) operation) =>
+        ((operation.Op == SignedDistance.SdfOp.ShapeBlend) ? $"shape-{(SignedDistance.SdfShapeType)operation.Shape}" : operation.Op.ToString());
+
+    // Each program's lattice fields by selector and selection, counted once. A lattice walks the field its group sealed
+    // (SdfMeshBakeGroup.Seal's FieldInstructions): the world selector's, the instructions no instance owns; a slot's, its
+    // active dynamic instances'; any other, its selected instances'.
+    private static readonly CodeDerivedTable<SignedDistance.SdfProgram, ConcurrentDictionary<(int Selector, SdfMeshBakeSelection Selection), Dictionary<(SignedDistance.SdfOp Op, int Shape), long>>> Fields = new();
+
+    private static Dictionary<(SignedDistance.SdfOp Op, int Shape), long> OperationsOf(SignedDistance.SdfProgram program, in SdfMeshBakeRequest lattice) =>
+        Fields.GetValue(key: program, derive: static _ => new()).GetOrAdd(key: (lattice.Selector, lattice.Selection), valueFactory: static (field, program) => CountOperations(program: program, selector: field.Selector, selection: field.Selection), factoryArgument: program);
+
+    private static Dictionary<(SignedDistance.SdfOp Op, int Shape), long> CountOperations(SignedDistance.SdfProgram program, int selector, SdfMeshBakeSelection selection) {
+        var instructions = program.Instructions;
+        var instances = program.Instances;
+        var counts = new Dictionary<(SignedDistance.SdfOp Op, int Shape), long>();
+
+        void Add(int first, int end) {
+            for (var index = first; (index < end); index++) {
+                var instruction = instructions[index];
+                var key = (instruction.Op, ((instruction.Op == SignedDistance.SdfOp.ShapeBlend) ? ((int)instruction.Shape) : -1));
+
+                counts[key] = (counts.GetValueOrDefault(key: key) + 1L);
+            }
+        }
+
+        if (selector == SdfMeshBakeGroup.WorldSelector) {
+            var owned = new bool[instructions.Count];
+
+            foreach (var instance in instances) { owned.AsSpan(start: instance.First, length: (instance.End - instance.First)).Fill(value: true); }
+            var start = 0;
+
+            for (var index = 0; (index <= owned.Length); index++) {
+                if ((index == owned.Length) || owned[index]) {
+                    Add(end: index, first: start);
+                    start = (index + 1);
+                }
+            }
+            return counts;
+        }
+        if (selector >= 0) {
+            foreach (var instance in instances) {
+                if (instance.Active && instance.IsDynamic && (instance.Slot == selector)) { Add(end: instance.End, first: instance.First); }
+            }
+        }
+        for (var run = 0; (run < selection.RunCount); run++) {
+            var (first, count) = selection.RunAt(index: run);
+
+            for (var instance = first; (instance < (first + count)); instance++) { Add(end: instances[instance].End, first: instances[instance].First); }
+        }
+        return counts;
     }
     /// <summary>Writes the line for a stage that held one group's worker past <see cref="SlowStageSeconds"/>, so the
     /// bake's long poles can be found; a faster stage writes nothing.</summary>

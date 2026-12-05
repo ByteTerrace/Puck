@@ -333,7 +333,8 @@ public static partial class HostMemory {
     /// uncached apart, and how much of each kind is in the working set, read with <c>VirtualQuery</c> and
     /// <c>QueryWorkingSetEx</c> over the whole address space; on Linux <c>/proc/self/smaps_rollup</c>'s resident anonymous
     /// memory and swap as the private bytes and its other resident bytes as the mapped ones, since Linux commits anonymous
-    /// memory as it is touched. The walk reads the address space as each region is reached while the process runs on, so
+    /// memory as it is touched, and, given the allocator, <c>/proc/self/smaps</c> for the mappings its pages lie in. The
+    /// walk reads the address space as each region is reached while the process runs on, so
     /// regions that change during it are read at different instants. It costs a system call per region (thousands) and one
     /// per quarter gibibyte committed, so it is taken on request, never per frame.</summary>
     /// <param name="allocatorOwns">Whether the engine's native allocator manages an address (its arenas), which names
@@ -429,6 +430,7 @@ public static partial class HostMemory {
                 return new(ImageBytes: 0, MappedBytes: Math.Max(val1: 0, val2: (rss - anonymous)), PrivateBytes: (anonymous + swap), PrivateCommitted: false, Regions: 0) {
                     MappedResident = Math.Max(val1: 0, val2: (rss - anonymous)),
                     PrivateResident = anonymous,
+                    AllocatorResident = ((allocatorOwns is null) ? null : AllocatorResidentOnLinux(allocatorOwns: allocatorOwns)),
                 };
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 return null;
@@ -436,6 +438,44 @@ public static partial class HostMemory {
         }
 
         return null;
+    }
+
+    // The span between the addresses a walk asks the allocator about inside a mapping: mimalloc's arena slice
+    // (MI_ARENA_SLICE_SIZE, 64 KiB on a 64-bit build), the finest unit it hands pages out in, so a mapping holding any of
+    // its pages answers at one of them.
+    private const long AllocatorProbeStride = (64L << 10);
+
+    // The resident bytes of the private anonymous mappings the allocator's pages lie in, from /proc/self/smaps: each
+    // writable private anonymous mapping with resident pages is asked about at every AllocatorProbeStride until one
+    // address answers, and counted whole if one does. The kernel merges adjacent anonymous mappings of one protection,
+    // so an arena merged with a neighbour counts the neighbour's resident pages too.
+    private static long AllocatorResidentOnLinux(Func<nint, bool> allocatorOwns) {
+        var resident = 0L;
+        var (start, end, anonymous) = (0L, 0L, false);
+
+        foreach (var line in File.ReadLines(path: "/proc/self/smaps")) {
+            var parts = line.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ');
+
+            if (parts.Length == 0) { continue; }
+            if (!parts[0].EndsWith(value: ':')) {
+                // A mapping's header: "start-end perms offset device inode [path]".
+                var range = parts[0].Split(separator: '-');
+
+                anonymous = ((parts.Length >= 5) && (range.Length == 2) && (parts[1].Length == 4) && (parts[1][0] == 'r') && (parts[1][1] == 'w') && (parts[1][3] == 'p') && (parts[4] == "0")
+                    && long.TryParse(provider: CultureInfo.InvariantCulture, result: out start, s: range[0], style: NumberStyles.AllowHexSpecifier)
+                    && long.TryParse(provider: CultureInfo.InvariantCulture, result: out end, s: range[1], style: NumberStyles.AllowHexSpecifier));
+                continue;
+            }
+            if (!anonymous || (parts[0] != "Rss:") || (parts.Length < 2) || !long.TryParse(provider: CultureInfo.InvariantCulture, result: out var kilobytes, s: parts[1], style: NumberStyles.None) || (kilobytes == 0L)) { continue; }
+            for (var address = ((start + (AllocatorProbeStride - 1L)) & ~(AllocatorProbeStride - 1L)); (address < end); address += AllocatorProbeStride) {
+                if (allocatorOwns(arg: ((nint)address))) {
+                    resident += (kilobytes * 1024L);
+                    break;
+                }
+            }
+        }
+
+        return resident;
     }
 }
 /// <summary>One walk of a process's address space (<see cref="HostMemory.WalkProcess"/>), in bytes.</summary>
@@ -478,9 +518,12 @@ public sealed record ProcessMemoryWalk(long PrivateBytes, long MappedBytes, long
     /// <summary>Gets the process's NT heaps summed, or <see langword="null"/> where the platform has none.</summary>
     public NativeHeapReading? NativeHeaps { get; init; }
     /// <summary>Gets the committed private bytes of the allocations the engine's native allocator manages, read from its
-    /// arenas' pages, or <see langword="null"/> when the walk was given no allocator or the platform cannot tell.</summary>
+    /// arenas' pages, or <see langword="null"/> when the walk was given no allocator or the platform cannot tell (Linux,
+    /// which commits anonymous memory as it is touched).</summary>
     public long? AllocatorCommitted { get; init; }
-    /// <summary>Gets how much of <see cref="AllocatorCommitted"/> is in the working set, or <see langword="null"/>.</summary>
+    /// <summary>Gets the resident bytes of the allocations the engine's native allocator manages: on Windows the working-set
+    /// pages of its arenas' committed regions; on Linux the resident pages of the private anonymous mappings its pages lie
+    /// in, from <c>/proc/self/smaps</c>. <see langword="null"/> when the walk was given no allocator.</summary>
     public long? AllocatorResident { get; init; }
 }
 /// <summary>One private allocation of a process walk, in bytes: the regions sharing one allocation base.</summary>

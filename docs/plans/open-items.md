@@ -389,7 +389,7 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 (`SdfWorldShadows.AnchorKeptUploads`), the 12-byte mesh vertex
 (`SdfMeshVertexGrid`), no pooled array on the large-object heap
 (`RentedArrays.MaxPooledBytes`), and idle workers returning their heap pages
-(`MemoryAccount.ReturnThreadMemory`). Still open:
+(`MemoryAccount.WaitIdle`). Still open:
 - Glass sums sized for every tile where only glass tiles are written (about
   250 MB) and the 8-phase history window at 100 bytes a pixel, both the resolve
   lane's storage.
@@ -2084,11 +2084,10 @@ beside it.
   large-object bytes.
 - [medium] **Read the native allocator's slack on the 2060's route.**
   `MimallocAllocator` purges, commits by use and returns idle workers' pages
-  (`MemoryAccount.ReturnThreadMemory`); whether that is enough is unread.
-  Check: committed native memory tracks the named owners within a stated
-  slack (`host.memory`'s native row and residual). If live blocks pin empty
-  pages, give mesh payloads and the irradiance volume their own heap. Read the
-  bar on resident pages, not private bytes.
+  (`MemoryAccount.WaitIdle`); whether that is enough is unread.
+  Check: the resident native-allocator row tracks the named owners within a
+  stated slack (`host.memory`'s native row and residual). If live blocks pin
+  empty pages, give mesh payloads and the irradiance volume their own heap.
 - [high] Measure the session-residency fix on the 4070: a cold debug-world
   boot built 55 residencies and the device pool held 15.5 GB. Boot sessions
   cannot share the boot world's residency because `sheddingCards` withholds

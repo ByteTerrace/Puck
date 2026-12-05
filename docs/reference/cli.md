@@ -3601,6 +3601,17 @@ It requires a windowed sample and its fresh cache and records
 `/metrics/cold-bake/median` in milliseconds. Boot, shutdown, the readiness barrier,
 frame capture and lighting convergence are outside that interval. Use it through
 `puck measure request` for a cold-bake wall-time comparison in the quiet window.
+Once the bakes settle, a `--bake` sample also asks `host.memory` and records what
+the bake cost the host, per sample and as `bake.*` metrics:
+
+- the host pool's refusals and forced jobs, and the admission wait and deferrals
+  summed over the bakes' done lines;
+- the native allocator's committed bytes, now and at their peak, against the
+  process's private resident bytes, now and at their peak;
+- from the bake's `[sdf.mesh-bake] job` lines, the ratio of each GPU job's
+  measured time to its estimate: p50, p90, p99 and max over the jobs a measured
+  rate priced, leaving out jobs priced from the rate's prior, with the jobs
+  furthest off and the operations their lattices walk.
 The default windowed run uses 1280×720. Each sample receives a new persistence
 directory, requests `world.status`, waits one tick, requests a frame capture,
 and checks `wire.errors`. Console readiness is the observed status response;

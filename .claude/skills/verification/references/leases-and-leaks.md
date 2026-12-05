@@ -184,13 +184,15 @@ lead:
    whole into every Direct3D 12 process and touches most of it at device
    creation, so a few hundred megabytes to a gigabyte of a windowed World's
    mapped working set is that file's clean pages.
-8. Name the native and runtime rows before chasing them. mimalloc keeps a heap and its statistics per thread, so its
-   own committed figure trails its arenas by gigabytes and a thread's freed pages go back only on that thread:
-   `host.memory`'s `allocator-arenas` reads the arenas by their pages (an arena whose pages are all free still reads
-   as unnamed private memory in `private-largest`, a 1 GiB reservation without `,allocator`), `nt-heaps` names
+8. Name the native and runtime rows before chasing them. The host rows are resident bytes. mimalloc's own committed
+   figure (`allocator-stats-committed`) is a commit count, never what it holds: on Linux it commits each arena whole
+   and keeps counting what it gave back, so it reads gigabytes above the resident row there. `host.memory`'s
+   `allocator-arenas` reads the arenas by their pages (on Windows an arena whose pages are all free still reads as
+   unnamed private memory in `private-largest`, a 1 GiB reservation without `,allocator`), `nt-heaps` names
    HeapAlloc's share of runtime-and-driver, and `host.memory names` sums the thousands of small owners (one per
-   published mesh payload) that `owners` never lists. A worker that allocates native workspace returns its heap's
-   free pages as it goes idle (`MemoryAccount.ReturnThreadMemory`).
+   published mesh payload) that `owners` never lists. A thread's freed pages go back only on that thread: a worker
+   returns its heap's free pages as it goes idle and everything its heap keeps once it has sat idle half a second
+   (`MemoryAccount.WaitIdle`), and a `BoundedWorkQueue` runner returns them as it leaves.
 9. Attribute managed holders by walking the heap, not by a sampled dump:
    `dotnet-gcdump report` samples a multi-GB heap and its per-type totals do
    not add up to it. A scratch ClrMD program (`Microsoft.Diagnostics.Runtime`
