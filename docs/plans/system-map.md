@@ -232,7 +232,8 @@ list what looked like a duplicate and is not worth merging.
 - **Derives:** a frame allowance the background jobs must fit
   (`SdfGpuWorkBudget`). Turns are weighed by each residency's share of the
   display's pixels (`SdfGpuWorkBudget.WeightOf`). A learned time per unit comes
-  from each kind's timestamps (`SdfGpuWorkRate`).
+  from each kind's timestamps (`SdfGpuWorkRate`); the bake's rate is a fit over
+  several features (`RobustDecayedRegression`), the other kinds' a line.
 - **Answers:** what a job will cost, and whether it fits before the next frame.
 
 ### Disclosure and windows
@@ -531,13 +532,24 @@ not:
   upload estimates (154×) have no instruction count and show the same kind of
   error.
 
-- **Home:** the one multivariate cost estimator ([the wave](wave.md#items))
-  fits the price as a fixed cost a dispatch plus each lattice's work as
-  the walk runs it: the instructions the lattice's visible instances and world
-  segments hold, not the group's whole count, which the bake can count when it
-  builds the lattice's instance mask. Per-opcode weights come after, only if the
-  remaining error needs them. The per-job log and its percentiles, now in
-  `bench startup --bake`'s report, judge each step.
+- **Home:** the one multivariate cost estimator. `RobustDecayedRegression` in
+  `Puck.Maths` is a decayed, Huber-weighted, nonnegative least-squares fit with
+  a prior; `SdfGpuWorkRate` fits the bake on it with three features: one a
+  dispatch, the lattices' taps, and their taps times the instructions each
+  lattice's instance mask leaves (`SdfMeshBakeGroup.FieldInstructions`, now the
+  mask's selection rather than the group's whole count). The fitted cost a tap
+  becomes the price's setup (`BakePrice.Setup`), and the samples persist in the
+  mesh store as a warm prior for the next run, keyed by the bake kernel.
+  Replayed offline over the Steam Machine's run above (whose log has no masked
+  count, so the whole count stands in for it), the miss factor (the larger of
+  measured over estimate and its inverse) falls from p50 1.86, p90 9.3, p99 52
+  and max 5,234 to 1.44, 4.6, 40 and 476, and the fixed cost it learns, about
+  0.076 ms a dispatch, is the measured floor of the jobs priced at about zero
+  (0.062 to 0.067 ms). The bake report ranks the worst jobs by that factor,
+  marks each over or under, and counts jobs estimated under a microsecond apart
+  with their measured floor. Per-opcode weights come after, only if the
+  remaining error needs them; probes, uploads and host admission move onto the
+  fit next.
 
 **The memory door and the GPU budget: looks alike.** One admits a lattice into
 host memory, and the other admits a job into the frame's GPU time. The owner's
@@ -729,10 +741,10 @@ this map.
 
 Each item is a request to the lead.
 
-- **Which jobs make the 5,600× bake error.** Log each job's estimate, measured
-  seconds, whether its rate had been measured, and its lattices' opcode mix over
-  a cold bake of the debug world (the code rules out the static count; see
-  [the bake's price](#the-bakes-price-and-what-the-gpu-measures)).
+- **The fitted bake price on a cold bake.** Run 1's replay above lacks the
+  masked count; a cold bake with it judges the fit by the bench's estimate
+  percentiles, admission wait and refusals
+  ([the bake's price](#the-bakes-price-and-what-the-gpu-measures)).
 - **Which owners hold the cold bake's `SdfInstruction[]` and `RigidLeafPlan[]`.**
   Read `host.memory owners` at the peak of a cold bake on the Steam Machine.
   It decides item 2.
