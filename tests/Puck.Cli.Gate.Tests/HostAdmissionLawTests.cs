@@ -1299,6 +1299,9 @@ public sealed class HostAdmissionLawTests {
 
         Observed(directory.RootPath, clock, HostStartKind.WindowedWorld, id: 1, privateGb: 12, workingSetGb: 9, privateResidentGb: 8, marked: windowed);
         Observed(directory.RootPath, clock, HostStartKind.WindowedWorld, id: 2, privateGb: 22, workingSetGb: 17, privateResidentGb: 15, marked: windowed.Cold);
+        for (var id = 5; (id < 10); id++) {
+            Observed(directory.RootPath, clock, HostStartKind.WindowedWorld, id: id, privateGb: 18, workingSetGb: 16, privateResidentGb: 14, marked: windowed.Cold);
+        }
         Observed(directory.RootPath, clock, HostStartKind.WindowedWorld, id: 3, privateGb: 14, workingSetGb: 10, privateResidentGb: 9, marked: (windowed with { Device = "vulkan" }));
         // An unmarked World is judged by its kind alone.
         Observed(directory.RootPath, clock, HostStartKind.WindowedWorld, id: 4, privateGb: 12, workingSetGb: 9, privateResidentGb: 8);
@@ -1328,9 +1331,7 @@ public sealed class HostAdmissionLawTests {
         var cold = new HostStartTracker(directory.RootPath).Judge(reading: reading, kind: new HostStartProfile(HostStartKind.WindowedWorld).Cold, thresholds: Desk, clock: new GateClock(), reserve: false);
 
         Assert.Equal(expected: (true, true, 8.0, "WindowedWorld"), actual: (warm.CommitCovered, warm.PhysicalCovered, warm.ResidentOwnGb, warm.Profile!.Value.Name));
-        // The cold 15 GB does not fit the 10 GB free memory leaves above the floor even with nothing else running, so it is
-        // judged by the lesser of it and the desk's cold fallback (0.7 of 20 GB), which does not fit either.
-        Assert.Equal(expected: (true, false, 14.0, "WindowedWorld.cold"), actual: (cold.CommitCovered, cold.PhysicalCovered, Math.Round(cold.ResidentOwnGb, 6), cold.Profile!.Value.Name));
+        Assert.Equal(expected: (true, false, 15.0, "WindowedWorld.cold"), actual: (cold.CommitCovered, cold.PhysicalCovered, cold.ResidentOwnGb, cold.Profile!.Value.Name));
     }
     // Before a profile has an observation, a cold windowed World is expected to peak at the cold bake's figure, and a running
     // start still growing is expected to reach the peak of the profile its launch marked.

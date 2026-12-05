@@ -34,7 +34,7 @@ public static class StartupBenchmarks {
         var samples = CliOptions.Count(defaultValue: 3, description: "Fresh processes measured per world, 1 to 100.", maximum: 100, minimum: 1, name: "--samples");
         var timeout = CliOptions.OptionalCount<int>(description: $"Seconds one sample may take before it is abandoned, 1 to {MaxTimeoutSeconds} (default {DefaultStartupTimeoutSeconds}, or {DefaultBakeTimeoutSeconds} with --bake).", maximum: MaxTimeoutSeconds, minimum: 1, name: "--timeout-seconds");
         var headless = new Option<bool>("--headless") { Description = "Measure console readiness only; default launches the windowed renderer and requires a completed PNG capture." };
-        var bake = new Option<bool>("--bake") { Description = "Measure from the first mesh-bake start through completion of every residency reported by world.residency, using a fresh cache, --paused --lockstep to pin authority and display clocks. This is not an ordinary windowed cold boot." };
+        var bake = new Option<bool>("--bake") { Description = "Time the bake events before world.wait bakes reports settled. Uses a fresh cache and paused lockstep scheduling." };
         var backend = WorldLaunch.BackendOption(description: "Graphics backend for the windowed sample: auto, directx or vulkan.");
         var width = CliOptions.Count(defaultValue: 1280, description: "Window width in pixels for the rendered capture, 1 to 16384.", maximum: 16384, minimum: 1, name: "--width");
         var height = CliOptions.Count(defaultValue: 720, description: "Window height in pixels for the rendered capture, 1 to 16384.", maximum: 16384, minimum: 1, name: "--height");
@@ -45,7 +45,7 @@ public static class StartupBenchmarks {
             (parse.GetValue(argument: worlds) ?? []), parse.GetValue(option: artifact), parse.GetValue(option: output),
             parse.GetValue(option: samples), parse.GetValue(option: timeout), parse.GetValue(option: headless), parse.GetValue(option: width), parse.GetValue(option: height), parse.GetValue(option: cache),
             parse.GetValue(option: json), sampleHost, parse.GetValue(option: bake), parse.GetValue(option: backend)));
-        command.Detail(detail: "Writes report.json (puck.bench.v1) in a unique run directory under --output after every sample: the World build's identity (version with its commit, SHA-256 of its engine assemblies), the host load sampled during the run, and the metric `startup` (console readiness headless, the completed capture windowed, in ms), or `cold-bake` with --bake, as median, p10 and p90. --bake uses --paused --lockstep to pin authority and display clocks, rather than measuring an ordinary windowed cold boot. It times the first bake start through completion of every residency world.residency reports after world.wait bakes, matched by residency identity; missing completions fail the sample. Boot, shutdown and lighting convergence are outside the interval. Once the bakes settle a --bake sample asks host.memory and records, per sample and as bake.* metrics, the host pool's refusals and forced jobs, the bakes' summed admission wait, the native allocator's committed bytes now and at their peak against the process's private resident bytes now and at their peak, and, from the bake's per-job lines, the ratio of each GPU job's measured to estimated time (p50, p90, p99, max over the jobs a measured rate priced) with the jobs furthest off and their operation mix. `puck measure` reads /metrics/startup/median or /metrics/cold-bake/median. Exit 0 when every sample passed, 1 when one failed, 2 for invalid arguments.");
+        command.Detail(detail: "Writes report.json (puck.bench.v1) in a unique run directory under --output after every sample: the World build's identity (version with its commit, SHA-256 of its engine assemblies), the host load sampled during the run, and the metric `startup` (console readiness headless, the completed capture windowed, in ms), or `cold-bake` with --bake, as median, p10 and p90. --bake uses --paused --lockstep to pin authority and display clocks, rather than measuring an ordinary windowed cold boot. It uses world.wait bakes for the settled verdict and times the recorded bake endpoints before that release. The later residency census is diagnostic. Boot, shutdown and lighting convergence are outside the interval. Once the bakes settle a --bake sample asks host.memory and records, per sample and as bake.* metrics, the host pool's refusals and forced jobs, the bakes' summed admission wait, the native allocator's committed bytes now and at their peak against the process's private resident bytes now and at their peak, and, from the bake's per-job lines, the ratio of each GPU job's measured to estimated time (p50, p90, p99, max over the jobs a measured rate priced) with the jobs furthest off and their operation mix. `puck measure` reads /metrics/startup/median or /metrics/cold-bake/median. Exit 0 when every sample passed, 1 when one failed, 2 for invalid arguments.");
         return command;
     }
 
@@ -207,8 +207,7 @@ public static class StartupBenchmarks {
                     from: mark,
                     accept: static line =>
                         ((line.Stream == CliProcessOutputStream.Stderr) &&
-                            line.Text.StartsWith(value: "[bakes:", comparisonType: StringComparison.Ordinal) &&
-                            line.Text.Contains(value: Puck.World.WorldReadinessLines.ReleasedBy, comparisonType: StringComparison.Ordinal)) ||
+                            Puck.World.WorldReadinessLines.IsBakeWaitAnswer(line: line.Text)) ||
                         ((line.Stream == CliProcessOutputStream.Stdout) &&
                             line.Text.StartsWith(value: "[world.wait: refused", comparisonType: StringComparison.Ordinal)),
                     timeout: remaining
@@ -235,7 +234,7 @@ public static class StartupBenchmarks {
                         : null);
 
                     if (verdict is null) { timedOut = !world.HasExited; }
-                    else { _ = world.Send(line: "quit"); }
+                    else { _ = world.Quit(); }
                 }
             }
         }
@@ -358,7 +357,7 @@ public static class StartupBenchmarks {
     }
 }
 public sealed record StartupSample(string World, int Sample, double? ConsoleMilliseconds, double? CaptureMilliseconds, int? ExitCode, string? Error) {
-    /// <summary>Gets the first bake start through completion of every reported residency under paused lockstep scheduling,
+    /// <summary>Gets the interval between bake endpoints before the wait releases under paused lockstep scheduling,
     /// in milliseconds. Authority and presentation clocks are pinned; this is not ordinary windowed startup.</summary>
     public double? BakeMilliseconds { get; init; }
     /// <summary>Gets each reported residency's identity and observed bake endpoints, relative to process launch.</summary>

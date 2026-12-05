@@ -121,14 +121,14 @@ public static partial class IterationBenchmarks {
             revert();
             _ = world.Send(line: "world.reload");
             if (!Loop(world: world, figures: figures, lines: lines, name: "revert", number: 3, progress: progress, sample: sample, timeout: timeout)) { return false; }
-            _ = world.Send(line: "quit");
+            _ = world.Quit();
             _ = world.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60));
         }
         using (var launch = WorldLaunch.Admit(request: restart))
         using (var world = launch.Start(logDirectory: Path.GetDirectoryName(path: restart.StateDirectory!)!)) {
             var settled = Loop(world: world, figures: figures, lines: lines, name: "restart", number: 1, progress: progress, sample: sample, timeout: timeout);
 
-            _ = world.Send(line: "quit");
+            _ = world.Quit();
             _ = world.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60));
             return settled;
         }
