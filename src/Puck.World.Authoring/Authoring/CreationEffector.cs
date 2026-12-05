@@ -104,14 +104,20 @@ public sealed record CreationPlantDocument(
 /// <see cref="Distance"/> from that hold, it steps there, travelling over <see cref="Seconds"/> along an arc that
 /// rises <see cref="Height"/> against the target's probe direction. Effectors whose plants name the same driver step
 /// one at a time, so a pair of feet turning in place, or settling into a stance after a stop, takes alternate steps
-/// instead of sliding. Presentation-only, as every effector is.
+/// instead of sliding. With <see cref="Stride"/> the same step also cuts a moving stance short: while the driver runs, a
+/// tip latched in its window whose target now resolves more than that far from its hold (the body turned over it, or
+/// outran it) steps there and latches again, so a quick turn steps round instead of crossing the legs.
+/// Presentation-only, as every effector is.
 /// </summary>
 /// <param name="Distance">The drift that starts a step, in creation units (world units at the body's scale of one,
 /// multiplied by its scale), in (0, <see cref="MaxDistance"/>].</param>
 /// <param name="Seconds">The step's duration, seconds, in (0, <see cref="MaxSeconds"/>].</param>
 /// <param name="Height">The arc's peak lift, in creation units as <paramref name="Distance"/> is, in
 /// [0, <see cref="MaxHeight"/>].</param>
-public sealed record CreationReplantDocument(float Distance, float Seconds, float Height) {
+/// <param name="Stride">The drift that starts a step while the driver runs, in creation units as
+/// <paramref name="Distance"/> is, in (0, <see cref="MaxDistance"/>]; longer than the slip an ordinary stride leaves.
+/// Omitted (<see langword="null"/>), a moving stance holds its point for its whole window.</param>
+public sealed record CreationReplantDocument(float Distance, float Seconds, float Height, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Stride = null) {
     /// <summary>The largest <see cref="Distance"/>, world units.</summary>
     public const float MaxDistance = 2f;
     /// <summary>The largest <see cref="Height"/>, world units.</summary>

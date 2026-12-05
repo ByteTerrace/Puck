@@ -74,7 +74,29 @@ public sealed record MotionSheetLayout(int Width, int Height, int CellWidth, int
 /// <param name="Width">The width, in pixels.</param>
 /// <param name="Height">The height, in pixels.</param>
 /// <param name="Rgba">The pixels, four bytes each, rows top to bottom.</param>
-public sealed record MotionImage(int Width, int Height, byte[] Rgba);
+public sealed record MotionImage(int Width, int Height, byte[] Rgba) {
+    /// <summary>Fills a rectangle with one colour, clipped to the image.</summary>
+    /// <param name="color">The colour, four RGBA bytes.</param>
+    /// <param name="left">The rectangle's left edge, in pixels.</param>
+    /// <param name="top">The rectangle's top edge, in pixels.</param>
+    /// <param name="width">The rectangle's width, in pixels.</param>
+    /// <param name="height">The rectangle's height, in pixels.</param>
+    public void Fill(byte[] color, int left, int top, int width, int height) {
+        for (var y = Math.Max(val1: 0, val2: top); (y < Math.Min(val1: Height, val2: (top + height))); y++) {
+            for (var x = Math.Max(val1: 0, val2: left); (x < Math.Min(val1: Width, val2: (left + width))); x++) {
+                color.CopyTo(array: Rgba, index: (((y * Width) + x) * 4));
+            }
+        }
+    }
+    /// <summary>Draws text in the bitmap font.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="left">The text's left edge, in pixels.</param>
+    /// <param name="top">The text's top edge, in pixels.</param>
+    /// <param name="scale">The pixels each font pixel covers, across and down.</param>
+    /// <param name="color">The colour, four RGBA bytes.</param>
+    public void DrawText(string text, int left, int top, int scale, byte[] color) =>
+        BitmapFont.Draw(color: color, height: Height, left: left, rgba: Rgba, scale: scale, text: text, top: top, width: Width);
+}
 /// <summary>How two same-sized images differ.</summary>
 /// <param name="Count">The pixels where any channel differs.</param>
 /// <param name="Max">The largest difference of any channel, from 0 to 255.</param>
@@ -174,18 +196,18 @@ public static class MotionSheets {
     public static MotionImage Compose(MotionSheetLayout layout, IReadOnlyList<IReadOnlyList<MotionImage>> frames, IReadOnlyList<IReadOnlyList<string>> labels) {
         var sheet = new MotionImage(Height: layout.Height, Rgba: new byte[((layout.Width * layout.Height) * 4)], Width: layout.Width);
 
-        Fill(image: sheet, color: SheetBackground, height: layout.Height, left: 0, top: 0, width: layout.Width);
+        sheet.Fill(color: SheetBackground, height: layout.Height, left: 0, top: 0, width: layout.Width);
 
         foreach (var cell in layout.Cells) {
             var image = frames[cell.Frame][cell.Camera];
 
-            Fill(image: sheet, color: LabelBackground, height: layout.LabelHeight, left: cell.X, top: cell.LabelY, width: layout.CellWidth);
+            sheet.Fill(color: LabelBackground, height: layout.LabelHeight, left: cell.X, top: cell.LabelY, width: layout.CellWidth);
             var label = labels[cell.Frame][cell.Camera].Split(separator: '\n');
 
-            DrawText(color: LabelText, image: sheet, left: (cell.X + 4), scale: LabelScale, text: label[0], top: (cell.LabelY + 3));
+            sheet.DrawText(color: LabelText, left: (cell.X + 4), scale: LabelScale, text: label[0], top: (cell.LabelY + 3));
 
             if (label.Length > 1) {
-                DrawText(color: LabelText, image: sheet, left: (cell.X + 4), scale: 1, text: label[1], top: (((cell.LabelY + 3) + (BitmapFont.GlyphSize * LabelScale)) + 3));
+                sheet.DrawText(color: LabelText, left: (cell.X + 4), scale: 1, text: label[1], top: (((cell.LabelY + 3) + (BitmapFont.GlyphSize * LabelScale)) + 3));
             }
 
             for (var row = 0; ((row < image.Height) && (row < layout.CellHeight)); row++) {
@@ -218,14 +240,4 @@ public static class MotionSheets {
         provider: CultureInfo.InvariantCulture,
         handler: $"{(camera.StartsWith(comparisonType: StringComparison.Ordinal, value: "motion-") ? camera["motion-".Length..] : camera)} t+{offset} tick {tick}"
     );
-
-    private static void Fill(MotionImage image, byte[] color, int left, int top, int width, int height) {
-        for (var row = top; (row < (top + height)); row++) {
-            for (var column = left; (column < (left + width)); column++) {
-                Buffer.BlockCopy(count: 4, dst: image.Rgba, dstOffset: (((row * image.Width) + column) * 4), src: color, srcOffset: 0);
-            }
-        }
-    }
-    private static void DrawText(MotionImage image, string text, int left, int top, int scale, byte[] color) =>
-        BitmapFont.Draw(color: color, height: image.Height, left: left, rgba: image.Rgba, scale: scale, text: text, top: top, width: image.Width);
 }

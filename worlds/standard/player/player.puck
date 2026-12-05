@@ -109,6 +109,13 @@ function formSpeed(form) = first(
   { value: form.speed }
 )
 function restoring(hold, restore) = ((restore == null) ? hold : (hold with { restore: restore }))
+// The walk's facing, with the turn-around a form's actions grant.
+function formFacing(form) = first(
+  form.actions,
+  a => (a.turnAround != null),
+  a => walkerMotion.facing with { turnAround: a.turnAround },
+  walkerMotion.facing
+)
 
 // The kit a form wears: its capsule standing `height` tall from the ground on spheres of `radius`, the standard walk
 // with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them),
@@ -128,6 +135,7 @@ template playerKit(form, bodyContact = "Solid") {
           [restoring(groundHold, formRestore(form)), restoring(fallHold, formRestore(form))]
         )
         shaping: concat(flatMap(form.actions, a => a.shaping), walkerMotion.shaping)
+        facing: formFacing(form)
         speed: formSpeed(form)
         stepHeight: form.stepHeight
         groundSnap: form.snap

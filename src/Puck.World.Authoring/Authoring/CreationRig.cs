@@ -113,9 +113,13 @@ public enum CreationRigGateTokenKind : byte {
 /// <param name="Read">The state read a <see cref="CreationRigGateTokenKind.State"/> token tests, else
 /// <see langword="null"/>.</param>
 public readonly record struct CreationRigGateToken(CreationRigGateTokenKind Kind, string Name, CreationRigRead? Read);
+/// <summary>One curve a driver's weight reads: the earlier driver whose phase is its X and the curve row.</summary>
+/// <param name="Driver">The earlier driver's index, or -1 when none answers.</param>
+/// <param name="Curve">The curve row.</param>
+public readonly record struct CreationRigCurveRead(int Driver, CreationRigRead Curve);
 /// <summary>One driver as its rig plays it: the authored row, what it reads and the earlier drivers it rides.</summary>
 public sealed class CreationRigDriver {
-    internal CreationRigDriver(int index, CreationDriverDocument document, CreationRigRead? signal, IReadOnlyList<CreationRigGateToken> gate, int source, int cadenceBy, int weightBy, CreationRigRead? cadenceCurve, CreationRigRead? weightCurve, CreationRigRead? lead) {
+    internal CreationRigDriver(int index, CreationDriverDocument document, CreationRigRead? signal, IReadOnlyList<CreationRigGateToken> gate, int source, CreationRigCurveRead[] cadenceBy, CreationRigCurveRead[] weightBy, CreationRigRead? lead) {
         Index = index;
         Document = document;
         Signal = signal;
@@ -124,8 +128,6 @@ public sealed class CreationRigDriver {
         Source = source;
         CadenceBy = cadenceBy;
         WeightBy = weightBy;
-        CadenceCurve = cadenceCurve;
-        WeightCurve = weightCurve;
     }
 
     /// <summary>Gets the driver's position in <see cref="CreationDocument.Drivers"/>.</summary>
@@ -143,14 +145,12 @@ public sealed class CreationRigDriver {
     public IReadOnlyList<CreationRigGateToken> Gate { get; }
     /// <summary>Gets the earlier driver a <c>driver.&lt;name&gt;</c> signal rides, or -1.</summary>
     public int Source { get; }
-    /// <summary>Gets the earlier driver <see cref="CreationDriverDocument.CadenceBy"/> reads, or -1.</summary>
-    public int CadenceBy { get; }
-    /// <summary>Gets the earlier driver <see cref="CreationDriverDocument.WeightBy"/> reads, or -1.</summary>
-    public int WeightBy { get; }
-    /// <summary>Gets the curve row <see cref="CreationDriverDocument.CadenceBy"/> reads, else <see langword="null"/>.</summary>
-    public CreationRigRead? CadenceCurve { get; }
-    /// <summary>Gets the curve row <see cref="CreationDriverDocument.WeightBy"/> reads, else <see langword="null"/>.</summary>
-    public CreationRigRead? WeightCurve { get; }
+    /// <summary>Gets the curves <see cref="CreationDriverDocument.CadenceBy"/> multiplies, in authored order; empty for
+    /// none.</summary>
+    public IReadOnlyList<CreationRigCurveRead> CadenceBy { get; }
+    /// <summary>Gets the curves <see cref="CreationDriverDocument.WeightBy"/> multiplies, in authored order; empty for
+    /// none.</summary>
+    public IReadOnlyList<CreationRigCurveRead> WeightBy { get; }
     /// <summary>Gets whether the driver replaces (<see cref="CreationDriverDocument.ModeReplace"/>): it scales every driver
     /// declared before it by one minus its weight on the shapes of its <see cref="Mask"/>.</summary>
     public bool Replaces => (Document.Mode is CreationDriverDocument.ModeReplace);
@@ -522,6 +522,12 @@ public sealed class CreationRig {
 
         for (var index = 0; (index < driverRows.Count); index++) { _ = driverIndices.TryAdd(key: driverRows[index].Name, value: index); }
 
+        CreationRigCurveRead[] CurveReads(IReadOnlyList<CreationDriverCurveDocument>? curves, int index) => ((curves is { Count: > 0 })
+            ? curves.Select(selector: curve => new CreationRigCurveRead(
+                Curve: reads.Curve(name: curve.Curve),
+                Driver: DriverBefore(name: curve.Driver, before: index)
+            )).ToArray()
+            : []);
         int DriverBefore(string? name, int before) => (((name is not null) && driverIndices.TryGetValue(key: name, value: out var found) && (found < before)) ? found : -1);
 
         var drivers = new CreationRigDriver[driverRows.Count];
@@ -544,16 +550,14 @@ public sealed class CreationRig {
             }
 
             drivers[index] = new CreationRigDriver(
-                cadenceBy: DriverBefore(name: row.CadenceBy?.Driver, before: index),
-                cadenceCurve: ((row.CadenceBy is { } cadence) ? reads.Curve(name: cadence.Curve) : null),
+                cadenceBy: CurveReads(curves: row.CadenceBy, index: index),
                 document: row,
                 gate: CompileGate(gate: row.When, reads: reads),
                 index: index,
                 lead: lead,
                 signal: signal,
                 source: source,
-                weightBy: DriverBefore(name: row.WeightBy?.Driver, before: index),
-                weightCurve: ((row.WeightBy is { } weight) ? reads.Curve(name: weight.Curve) : null)
+                weightBy: CurveReads(curves: row.WeightBy, index: index)
             );
         }
 

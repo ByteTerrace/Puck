@@ -427,14 +427,15 @@ public sealed record WorldRelativeChannel([property: DocumentText("a relative ch
 /// document, not two modes.</summary>
 [JsonConverter(typeof(StrictEnumConverter<ChannelFrame>))]
 public enum ChannelFrame : byte {
-    /// <summary>Raw world axes — what the sim reads; the kit's own <c>MoveFrame</c>/<c>FacingSnap</c> decide the rest.</summary>
+    /// <summary>Raw world axes — what the sim reads; the kit's own <c>MoveFrame</c>/<c>Facing</c> decide the rest.</summary>
     World,
     /// <summary>Relative to the seat's camera yaw — latched the tick movement begins, so the camera may orbit
-    /// mid-run without steering — and the body's HEADING turns to the way it moves (the seat composes the direction
-    /// into the FaceX/FaceZ roles) — the third-person scheme.</summary>
+    /// mid-run without steering — the third-person scheme: a kit with a <see cref="WorldFacing"/> turns the body to
+    /// the way it moves.</summary>
     Camera,
-    /// <summary>Relative to the body's own heading, which the Turn role steers and movement never turns — the
-    /// keyboard scheme: strafe sidesteps (the drawn attitude angling toward the travel under the kit's facing snap,
-    /// the heading intact), turn turns, the camera is its own control.</summary>
+    /// <summary>Relative to the body's own heading, which the Turn role steers — the keyboard scheme: strafe
+    /// sidesteps, turn turns, the camera is its own control. A kit that turns to its travel
+    /// (<see cref="WorldFacing"/>) would chase its own sidestep round a circle under it, so such a kit walks under
+    /// another frame.</summary>
     Heading,
 }

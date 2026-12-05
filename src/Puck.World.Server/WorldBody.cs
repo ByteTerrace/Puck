@@ -253,8 +253,6 @@ public sealed partial class WorldBody {
     private FixedRateAccumulator m_driveResidualAccumulator = new(ticksPerSecond: EngineTicksPerSecond);
     private static readonly FixedQ4816 MaxActionHoldSecondsFixed = FixedQ4816.FromInteger(value: 60L);
     private static readonly FixedQ4816 NegativeOne = -FixedQ4816.One;
-    // Above the yaw round-trip error of FromAxisAngle -> FixedQuaternion.Yaw, below any facing a snap can leave (radians).
-    private static readonly FixedQ4816 FacingAdoptEpsilon = FixedQ4816.FromDouble(value: 0.001);
 
     // Kit-authored (WorldTurn.MaxPitch); see FixedTurn.
     private FixedQ4816 MaxDrivePitch => m_tuning.Turn.MaxPitch;

@@ -37,6 +37,20 @@ public readonly record struct FixedBodyShaping(
     FixedMotionDynamics? Dynamics,
     FixedQ4816 TurnScale
 );
+/// <summary>The fixed-point compilation of a <see cref="WorldFacing"/>.</summary>
+/// <param name="Rate">How fast the heading turns toward the travel, radians per second; zero turns it at once.</param>
+/// <param name="AtOnceBelow">The planar speed, world units per second, below which it turns at once.</param>
+/// <param name="TurnAround">The turn-around, or <see langword="null"/> for none.</param>
+public readonly record struct FixedFacing(FixedQ4816 Rate, FixedQ4816 AtOnceBelow, FixedTurnAround? TurnAround = null);
+/// <summary>The fixed-point compilation of a <see cref="WorldTurnAround"/>.</summary>
+/// <param name="TimerSlot">The ordinal of the body timer register the move runs on.</param>
+/// <param name="Beyond">The angle, radians, between push and heading past which a push turns the body round.</param>
+/// <param name="Above">The planar speed, world units per second before the body's speed factor, at or above which it
+/// does.</param>
+/// <param name="SkidTicks">How long the body brakes holding its heading, engine ticks.</param>
+/// <param name="PivotTicks">How long the heading takes to swing to the push, engine ticks: the timer's span after the
+/// skid.</param>
+public readonly record struct FixedTurnAround(int TimerSlot, FixedQ4816 Beyond, FixedQ4816 Above, ulong SkidTicks, ulong PivotTicks);
 /// <summary>Each input reads unity (0), admitted size (-1), or the body counter at index minus one.</summary>
 public readonly record struct MotionFactorInputs(int Speed, int Launch, int Gravity, int Caps, int Medium, int Reach);
 /// <summary>The one-time fixed-point compilation of an authored grounded motion row. Runtime simulation reads only
@@ -56,7 +70,7 @@ public readonly record struct FixedMotionTuning(
     CompiledGate[] HoldGates,
     CompiledGate[] HoldRestoreGates,
     MotionMoveFrame MoveFrame,
-    bool FacingSnap,
+    FixedFacing? Facing,
     FixedUpTurnRates UpTurn,
     FixedObstructionLatch Obstruction,
     FixedQ4816 GroundSnap,

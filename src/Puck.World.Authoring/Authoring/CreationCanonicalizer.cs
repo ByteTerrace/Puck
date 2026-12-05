@@ -417,22 +417,22 @@ public static partial class CreationCanonicalizer {
                     ));
                 }
             }
-            if (driver.CadenceBy is { } cadenceBy) {
+            for (var curve = 0; (curve < (driver.CadenceBy?.Count ?? 0)); curve++) {
                 ValidateDriverCurve(
-                    curve: cadenceBy,
+                    curve: driver.CadenceBy![curve],
                     drivers: drivers,
                     errors: errors,
                     index: i,
-                    path: $"drivers[{i}].cadenceBy"
+                    path: $"drivers[{i}].cadenceBy[{curve}]"
                 );
             }
-            if (driver.WeightBy is { } weightBy) {
+            for (var curve = 0; (curve < (driver.WeightBy?.Count ?? 0)); curve++) {
                 ValidateDriverCurve(
-                    curve: weightBy,
+                    curve: driver.WeightBy![curve],
                     drivers: drivers,
                     errors: errors,
                     index: i,
-                    path: $"drivers[{i}].weightBy"
+                    path: $"drivers[{i}].weightBy[{curve}]"
                 );
             }
             ValidateBlendSeconds(blendIn: driver.BlendInSeconds, blendOut: driver.BlendOutSeconds, errors: errors, path: $"drivers[{i}]");
@@ -464,6 +464,16 @@ public static partial class CreationCanonicalizer {
                     errors.Add(item: new(Message: "leadSeconds bounds a guess, and this driver names no lead.", Path: $"drivers[{i}].leadSeconds"));
                 } else if (!float.IsFinite(f: leadSeconds) || (leadSeconds <= 0f)) {
                     errors.Add(item: new(Message: "leadSeconds must be finite and positive.", Path: $"drivers[{i}].leadSeconds"));
+                }
+            }
+            if (driver.Limit is { } limit) {
+                if (!float.IsFinite(f: limit) || (limit <= 0f)) {
+                    errors.Add(item: new(Message: "limit must be finite and positive.", Path: $"drivers[{i}].limit"));
+                } else if (CreationDriverDocument.Integrates(signal: driver.Signal) || CreationDriverDocument.TryDriverSignal(name: out _, signal: driver.Signal)) {
+                    errors.Add(item: new(
+                        Message: $"limit cannot bound the signal '{driver.Signal}': its phase is a running cycle, not a level.",
+                        Path: $"drivers[{i}].limit"
+                    ));
                 }
             }
             if (driver.Mode is not (null or CreationDriverDocument.ModeAdd or CreationDriverDocument.ModeReplace)) {
@@ -910,6 +920,9 @@ public static partial class CreationCanonicalizer {
             }
             if (!float.IsFinite(f: replant.Height) || (replant.Height < 0f) || (replant.Height > CreationReplantDocument.MaxHeight)) {
                 errors.Add(item: new(Message: $"height must be finite and in [0, {CreationReplantDocument.MaxHeight}].", Path: $"{path}.replant.height"));
+            }
+            if ((replant.Stride is { } stride) && (!float.IsFinite(f: stride) || (stride <= 0f) || (stride > CreationReplantDocument.MaxDistance))) {
+                errors.Add(item: new(Message: $"stride must be finite and in (0, {CreationReplantDocument.MaxDistance}].", Path: $"{path}.replant.stride"));
             }
         }
         RequireDeclaredDriver(document: document, errors: errors, name: plant.Driver, path: $"{path}.driver");

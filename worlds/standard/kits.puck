@@ -101,12 +101,20 @@ let stillMotion = {
 
 // A walking body's motion: it stands on the ground and falls off it, walks at 4 m/s and runs at twice that while the run
 // channel is held, steps up a kerb, and turns towards where it is driven. An avatar derives its own pace from it.
+//
+// It faces where it goes: its heading swings toward its push at 10 rad/s (a quarter turn in about 0.16 s), so a change
+// of direction reads as a quick turn rather than a slide, and from below 0.5 m/s it faces its push at once, as a body
+// starting from standing does. An aim or a lock-on outranks it, and then the body strafes. A player form that grants a
+// turn-around (player/actions.puck's `turnAroundAction`) skids and pivots through a reversal instead.
 let walkerMotion = {
   factors: relativeMotion
   upTurn: contactTurn
   obstruction: contactLatch
   embedEscape: embeddedEscape
-  facingSnap: false
+  facing {
+    rate: 10
+    atOnceBelow: 0.5
+  }
   groundSnap: 0.3
   holds [groundHold, fallHold]
   moveFrame: World
@@ -142,7 +150,7 @@ template pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, roll
       bodyContact: Solid
       bodyMotionProgram: "walk"
       collider: collider
-      motion: stillMotion with { facingSnap: true, holds [airHold] }
+      motion: stillMotion with { facing {}, holds [airHold] }
       name: name
       rigid {
         angularDamping: 0.05
@@ -202,7 +210,7 @@ template heldKit(name) {
     {
       bodyContact: Overlap
       bodyMotionProgram: "walk"
-      motion: stillMotion with { facingSnap: true }
+      motion: stillMotion with { facing {} }
       name: name
     }
   ]

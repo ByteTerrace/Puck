@@ -49,6 +49,26 @@ public readonly record struct WorldPoseCarry(Quaternion Rotation, Vector3 Transl
             ) * scale))
         );
     }
+    /// <summary>Returns the carry a rigid support moves a rider by: a turn of <paramref name="yawRadians"/> about world
+    /// up that takes the rider's point <paramref name="before"/> to <paramref name="after"/>.</summary>
+    /// <param name="before">The rider's point before the support moved, world units.</param>
+    /// <param name="after">The same point after it moved, world units.</param>
+    /// <param name="yawRadians">The support's turn about world up, radians.</param>
+    /// <returns>The carry.</returns>
+    public static WorldPoseCarry AboutUp(Vector3 before, Vector3 after, float yawRadians) {
+        var rotation = Quaternion.CreateFromAxisAngle(
+            angle: yawRadians,
+            axis: Vector3.UnitY
+        );
+
+        return new WorldPoseCarry(
+            Rotation: rotation,
+            Translation: (after - Vector3.Transform(
+                rotation: rotation,
+                value: before
+            ))
+        );
+    }
     /// <summary>Carries a world-space attitude.</summary>
     /// <param name="attitude">The attitude.</param>
     /// <returns>The carried attitude.</returns>
@@ -84,8 +104,9 @@ public readonly record struct WorldPoseCarry(Quaternion Rotation, Vector3 Transl
 /// generation, and a slot past it has never crossed.</remarks>
 /// <param name="capacity">The number of entity indices tracked before the table first grows.</param>
 public sealed class WorldPoseCarries(int capacity) {
-    // A consumer further behind than this many crossings re-seeds instead, as it would after a teleport.
-    private const int Depth = 4;
+    // A consumer further behind than this many carries re-seeds instead, as it would after a teleport. A body riding a
+    // moving support carries once a tick, so the depth covers a consumer packed several ticks apart.
+    private const int Depth = 16;
 
     // Each entity's crossing count and its last Depth carries, by crossing count modulo Depth; a history is null until
     // its first crossing. Record writes the history before it publishes the count, so a reader that sees a count past

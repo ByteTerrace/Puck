@@ -251,7 +251,7 @@ public static class CreationClipCompiler {
             }
         }
         if ((source < 0) || (WrapSpan(drivers: drivers, index: source) is not { } span)) { return null; }
-        if (float.IsNaN(f: span) || (row.Cadence.Reference is not null) || (row.CadenceBy is not null)) { return float.NaN; }
+        if (float.IsNaN(f: span) || (row.Cadence.Reference is not null) || (row.CadenceBy is { Count: > 0 })) { return float.NaN; }
 
         var scaled = (MathF.Abs(x: row.Cadence.Value) * span);
 

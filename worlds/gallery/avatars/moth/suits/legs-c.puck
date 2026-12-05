@@ -203,8 +203,8 @@ template legsCShapes(hasHeelJets = true) {
     shape Prism $"thighArmor-{side}" {
       id: base + 10
       lift: "Revolve"
-      position: mirrorX(isRight, [-0.128, 0.91, 0.002])
-      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], 5.5)))
+      position: mirrorX(isRight, [(suitThighAt(0.91) + 0.011), 0.91, 0.002])
+      rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], (suitThighLean - 1.6))))
       scale [0.12, 0.226, 0]
       material: matPlainIvory
       group: grpThighArmor(isRight)
@@ -223,7 +223,7 @@ template legsCShapes(hasHeelJets = true) {
 
     shape Superellipsoid $"thighBackCurve-{side}" {
       id: base + 16
-      position: mirrorX(isRight, [-0.138, 0.918, 0.05])
+      position: mirrorX(isRight, [suitThighAt(0.918), 0.918, 0.05])
       scale [0.09, 0.17, 0.088]
       material: matPlainIvory
       blend: "SmoothUnion"
@@ -235,7 +235,7 @@ template legsCShapes(hasHeelJets = true) {
 
     shape Superellipsoid $"thighFrontCurve-{side}" {
       id: base + 17
-      position: mirrorX(isRight, [-0.138, 0.91, -0.044])
+      position: mirrorX(isRight, [suitThighAt(0.91), 0.91, -0.044])
       scale [0.09, 0.162, 0.084]
       material: matPlainIvory
       blend: "SmoothUnion"
@@ -247,7 +247,7 @@ template legsCShapes(hasHeelJets = true) {
 
     shape Superellipsoid $"thighKneeNotch-{side}" {
       id: base + 11
-      position: mirrorX(isRight, [-0.168, 0.686, -0.062])
+      position: mirrorX(isRight, [suitThighAt(0.686), 0.686, -0.062])
       scale [0.08, 0.074, 0.09]
       material: matCharcoal
       blend: "CubicSmoothSubtraction"
@@ -260,7 +260,7 @@ template legsCShapes(hasHeelJets = true) {
     // ---- Group: grpThighVent (blind louver pockets — NEVER punch through to reveal cream thigh!) ----
     shape Prism $"thighVent-{side}" {
       id: base + 12
-      position: mirrorX(isRight, [-0.22, 0.895, -0.026])
+      position: mirrorX(isRight, [(suitThighAt(0.895) - 0.079), 0.895, -0.026])
       rotation: compose(
         suitHalfTurn,
         mirrorRotation(isRight, rotate([0, 1, 0], 54)),
@@ -284,7 +284,7 @@ template legsCShapes(hasHeelJets = true) {
     for (slot, k) in [{ name: "Top", y: 0.916 }, { name: "Bot", y: 0.874 }] {
       shape Box $"thighVentSlot{slot.name}-{side}" {
         id: base + 13 + k
-        position: mirrorX(isRight, [-0.254, slot.y, -0.051])
+        position: mirrorX(isRight, [(suitThighAt(0.895) - 0.113), slot.y, -0.051])
         rotation: compose(
           suitHalfTurn,
           mirrorRotation(isRight, rotate([0, 1, 0], 54)),
@@ -304,7 +304,7 @@ template legsCShapes(hasHeelJets = true) {
     if hasHeelJets {
       shape Prism $"bootJetClearance-{side}" {
         id: base + 60
-        position: mirrorX(isRight, [-0.21, 0.1, 0.122])
+        position: mirrorX(isRight, [suitLegLine,0.1, 0.122])
         rotation: legsCHeelNozzleTurn
         scale [0.096, 0.048, 0.09]
         material: matCharcoal
@@ -320,7 +320,7 @@ template legsCShapes(hasHeelJets = true) {
 
       shape Prism $"heelHousing-{side}" {
         id: base + 61
-        position: mirrorX(isRight, [-0.21, 0.1, 0.11])
+        position: mirrorX(isRight, [suitLegLine,0.1, 0.11])
         rotation: legsCHeelNozzleTurn
         scale [0.092, 0.046, 0.048]
         material: matSteel
@@ -335,7 +335,7 @@ template legsCShapes(hasHeelJets = true) {
 
       shape Prism $"heelBore-{side}" {
         id: base + 62
-        position: mirrorX(isRight, [-0.21, 0.096, 0.13])
+        position: mirrorX(isRight, [suitLegLine,0.096, 0.13])
         rotation: legsCHeelNozzleTurn
         scale [0.072, 0.028, 0.04]
         material: matPupil
@@ -352,7 +352,7 @@ template legsCShapes(hasHeelJets = true) {
       // Centre both plates on the tilted bore. The light seats through the floor and the core seats into the light.
       shape Prism $"heelLight-{side}" {
         id: base + 63
-        position: mirrorX(isRight, [-0.21, 0.0863, 0.0912])
+        position: mirrorX(isRight, [suitLegLine,0.0863, 0.0912])
         rotation: legsCHeelNozzleTurn
         scale [0.052, 0.016, 0.011]
         material: matBootCyan
@@ -366,7 +366,7 @@ template legsCShapes(hasHeelJets = true) {
 
       shape Prism $"heelCore-{side}" {
         id: base + 64
-        position: mirrorX(isRight, [-0.21, 0.0888, 0.101])
+        position: mirrorX(isRight, [suitLegLine,0.0888, 0.101])
         rotation: legsCHeelNozzleTurn
         scale [0.036, 0.0085, 0.008]
         material: matBootGlow

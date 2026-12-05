@@ -134,7 +134,7 @@ template patienceDeck() {
     {
       bodyContact: Overlap
       bodyMotionProgram: "cardSlab"
-      motion: stillMotion with { facingSnap: true, turn: stillTurn with { maxPitch: 1.5707 } }
+      motion: stillMotion with { facing {}, turn: stillTurn with { maxPitch: 1.5707 } }
       name: "cardSlab"
     }
   ]

@@ -6,12 +6,15 @@ using Puck.World.Protocol;
 
 namespace Puck.World.Client;
 
-/// <summary>How a routed movement sample affects body facing.</summary>
+/// <summary>Which camera yaw a routed movement sample is framed by. Neither writes the body's facing: a kit that faces its
+/// travel turns the body in the simulation, and an aim or a lock outranks it there.</summary>
 public enum SeatMoveBehavior : byte {
-    /// <summary>Preserves body heading and follows the live camera unless held free look selects body heading.</summary>
-    Strafe,
-    /// <summary>Latches camera yaw for the movement and faces the body along its travel.</summary>
-    FaceTravel,
+    /// <summary>Follows the live camera yaw every tick (held free look selects the body's heading instead), so holding
+    /// forward while the look turns bends the path with it.</summary>
+    LiveCamera,
+    /// <summary>Latches the camera yaw when the movement begins, so a chase camera swinging round behind a turning body
+    /// does not bend the push it is framing.</summary>
+    LatchedCamera,
 }
 /// <summary>One tick-local movement sample and its authored behavior.</summary>
 /// <param name="Value">The quantized movement pair, with positive Y forward and positive X right.</param>

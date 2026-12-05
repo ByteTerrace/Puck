@@ -6921,6 +6921,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].motion.shaping[].when[compareValue].right{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].motion.shaping[].when[timerElapsed].state` | `WorldPredicate.TimerElapsed.State` | a per-body slot name |
 | `kits.rows[].motion.shaping[].when[held].channel` | `WorldPredicate.Held.Channel` | logical input channels |
+| `kits.rows[].motion.facing.turnAround.timer` | `WorldTurnAround.Timer` | a per-body slot name |
 | `kits.rows[].motion.holds[].name` | `WorldHold.Name` | a hold name, local to its kit |
 | `kits.rows[].motion.holds[].release` | `WorldHold.Release` | logical input channels |
 | `kits.rows[].motion.holds[].spend.state` | `WorldHoldSpend.State` | a per-body slot name |
