@@ -182,10 +182,39 @@ public static partial class HostMemory {
     private static readonly Lazy<nint> LowMemoryNotification = new(valueFactory: static () => (OperatingSystem.IsWindows() ? CreateMemoryResourceNotification(notificationType: 0) : 0));
 
     /// <summary>Returns whether the operating system says its available physical memory is running low: on Windows the
-    /// system-wide low-memory resource notification, which every process sees at once. Work that can wait gives its room
-    /// back while it stands. Linux publishes no such signal, and reads as not low.</summary>
-    /// <returns>Whether the signal is set.</returns>
-    public static bool LowMemorySignaled() => ((LowMemoryNotification.Value != 0) && QueryMemoryResourceNotification(handle: LowMemoryNotification.Value, state: out var low) && low);
+    /// system-wide low-memory resource notification, which every process sees at once; on Linux the kernel's pressure stall
+    /// information (<c>/proc/pressure/memory</c>, the kernel's <c>psi</c> documentation): the <c>some</c> line's
+    /// <c>avg10</c>, the share of the last ten seconds in which some task stalled for memory, at or over
+    /// <see cref="PressureStallPercent"/>. Work that can wait gives its room back while it stands.</summary>
+    /// <returns>Whether the signal is set; false where the system publishes none.</returns>
+    public static bool LowMemorySignaled() {
+        if (OperatingSystem.IsLinux()) { return (MemoryStallPercent() >= PressureStallPercent); }
+
+        return ((LowMemoryNotification.Value != 0) && QueryMemoryResourceNotification(handle: LowMemoryNotification.Value, state: out var low) && low);
+    }
+
+    /// <summary>The share of the last ten seconds, in percent, in which some task stalled for memory that
+    /// <see cref="LowMemorySignaled"/> reads as low on Linux.</summary>
+    public const double PressureStallPercent = 10d;
+
+    // The some line's avg10 of /proc/pressure/memory ("some avg10=0.00 avg60=0.00 avg300=0.00 total=0"), in percent; zero
+    // when the file is absent (no PSI in the kernel) or unreadable.
+    private static double MemoryStallPercent(string path = "/proc/pressure/memory") {
+        try {
+            foreach (var line in File.ReadLines(path: path)) {
+                if (!line.StartsWith(value: "some ", comparisonType: StringComparison.Ordinal)) { continue; }
+                foreach (var field in line.Split(separator: ' ')) {
+                    if (field.StartsWith(value: "avg10=", comparisonType: StringComparison.Ordinal)) {
+                        return (double.TryParse(s: field.AsSpan(start: 6), style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var percent) ? percent : 0d);
+                    }
+                }
+            }
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+            return 0d;
+        }
+
+        return 0d;
+    }
     /// <summary>Returns the physical memory the machine has installed and the operating system can use, in bytes: on
     /// Windows the memory status's total physical bytes, on Linux <c>/proc/meminfo</c>'s <c>MemTotal</c>. Firmware and
     /// device reservations make it slightly less than the nominal size.</summary>

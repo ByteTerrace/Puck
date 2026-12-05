@@ -223,11 +223,18 @@ public static class MeshCommand {
         // A posed mesh is no longer in the lattice's frame, so no map reads its cells.
         SdfRefinementMap? RefinementOf(SdfMeshBakeGroup group) => ((MemberPoses(group: group).Count == 0) ? byGeometry.GetValueOrDefault(key: group.Sealed) : null);
 
+        // Only a report that reads a group's mesh and field again keeps them past its own audit line.
+        var keepMeshes = (request.History || request.FieldLevels || (request.Images is not null));
+        var selectedSet = selected.ToHashSet();
+
         _ = Parallel.For(fromInclusive: 0, toExclusive: groups.Count, body: ordinal => {
             var group = groups[ordinal];
 
-            if (!selected.Contains(value: group)) { return; }
-            results[ordinal] = Audit(baked: baked, group: group, options: options, owner: scene.Owner(group: group), poses: MemberPoses(group: group), refinement: RefinementOf(group: group), scene: scene, store: store, identity: identity) with { Operands = Operands(group: group) };
+            if (!selectedSet.Contains(item: group)) { return; }
+            results[ordinal] = (Audit(baked: baked, group: group, options: options, owner: scene.Owner(group: group), poses: MemberPoses(group: group), refinement: RefinementOf(group: group), scene: scene, store: store, identity: identity) with { Operands = Operands(group: group) }).Sealed(keep: keepMeshes);
+            if ((baked is not null) && !keepMeshes) {
+                lock (baked) { _ = baked.Remove(key: group.Selector); }
+            }
         });
         MeshCpuBake.AppendWork(heading: "audit", output: work, window: window);
 
@@ -408,7 +415,9 @@ public static class MeshCommand {
         }
 
         if (baked is not null) {
-            var own = baked.GetValueOrDefault(key: group.Selector);
+            SdfMesh? own;
+
+            lock (baked) { own = baked.GetValueOrDefault(key: group.Selector); }
 
             if ((own is not null) && (poses.Count > 0)) { own = SdfMeshSkin.Pose(mesh: own, poses: poses); }
 
@@ -460,7 +469,7 @@ public static class MeshCommand {
             return;
         }
 
-        output.Append(value: MeshAuditLines.Heading(boxCentre: ((outcome.Mesh is { } mesh) ? new VectorText(decimals: 3, padded: true, value: outcome.ToWorld(arg: ((mesh.PositionLow + mesh.PositionHigh) * 0.5f))).ToString() : null), cell: Millimetres(metres: report.Cell), label: outcome.Label, ordinal: ordinal, report: report)).Append(value: '\n');
+        output.Append(value: MeshAuditLines.Heading(boxCentre: outcome.BoxCentre, cell: Millimetres(metres: report.Cell), label: outcome.Label, ordinal: ordinal, report: report)).Append(value: '\n');
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  off surface (mm): vertex {Statistic(statistic: report.VertexError, scale: 1000f)} | centroid {Statistic(statistic: report.CentroidError, scale: 1000f)} | midpoint {Statistic(statistic: report.MidpointError, scale: 1000f)}\n");
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  normal (deg): face {Statistic(statistic: report.NormalError, scale: 1f)} | shading {Statistic(statistic: report.ShadingError, scale: 1f)} | rough {Statistic(statistic: report.RoughError, scale: 1f)}\n");
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  field slope deficit: {Statistic(statistic: report.SlopeDeficit, scale: 1f)}{((report.LooseShapes.Count == 0) ? string.Empty : $"; loose near {string.Join(separator: ", ", values: report.LooseShapes.Select(selector: static shape => $"{shape.Name} {shape.Count}"))}")}\n");
@@ -481,16 +490,7 @@ public static class MeshCommand {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  cpu taps: {taps.Tapped} of {taps.Samples} gradient samples took four taps where the exact walk met an op it has no dual of, {taps.Widened} of them {(SdfMeshCpuField.ResolutionSpacing * 1.0e6f):0} um out where the lattice's lie as close as {(taps.Narrowest * 1.0e6f):0} um; crease normals near them are not the device's\n");
         }
         if (outcome.Operands.Length > 0) { output.Append(value: outcome.Operands).Append(value: '\n'); }
-        if (outcome.Mesh is { } levelled) {
-            var bakeCell = levelled.BakeCell;
-            output.Append(provider: CultureInfo.InvariantCulture, handler: $"  contour grid (mm): {Millimetres(bakeCell.X)} × {Millimetres(bakeCell.Y)} × {Millimetres(bakeCell.Z)}\n");
-            output.Append(value: MeshAuditLines.LevelsLine(mesh: levelled)).Append(value: '\n');
-        }
-        if (outcome.Mesh is { } skin) {
-            var influences = SdfMeshSkin.Audit(mesh: skin);
-
-            output.Append(CultureInfo.InvariantCulture, $"  skin: {influences.Root} root vertices, {influences.Member} rigid member vertices, {influences.Blended} blend-zone vertices, {influences.SplitPlaces} places with split tuples\n");
-        }
+        output.Append(value: outcome.MeshLines);
         for (var rank = 0; (rank < Math.Min(val1: top, val2: report.Clusters.Count)); rank++) {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  cluster {(rank + 1)}: {Describe(cluster: report.Clusters[rank], outcome: outcome)}\n");
         }
@@ -711,6 +711,31 @@ public static class MeshCommand {
     // A group's audit: its report, or why there is none, with its label, the map from its frame to world space, and the
     // mesh and fields it was measured with.
     private sealed record Outcome(string Label, string? Refusal, SdfMeshAuditReport? Report, bool Stored, Func<Vector3, Vector3> ToWorld, RestBody? Owner, SdfMesh? Mesh, SdfFieldEvaluator? Field) {
+        // The mesh's centre in world space and the lines its levels and skin print: read off the mesh once, so the mesh and
+        // its field can be released after the audit when no later report reads them (Sealed).
+        public string? BoxCentre { get; init; }
+        public string MeshLines { get; init; } = string.Empty;
+
+        // The outcome with its mesh's text taken, and its mesh and field dropped unless keep says a later report reads them.
+        public Outcome Sealed(bool keep) {
+            var lines = new StringBuilder();
+
+            if (Mesh is { } mesh) {
+                var bakeCell = mesh.BakeCell;
+                var influences = SdfMeshSkin.Audit(mesh: mesh);
+
+                lines.Append(provider: CultureInfo.InvariantCulture, handler: $"  contour grid (mm): {Millimetres(bakeCell.X)} × {Millimetres(bakeCell.Y)} × {Millimetres(bakeCell.Z)}\n");
+                lines.Append(value: MeshAuditLines.LevelsLine(mesh: mesh)).Append(value: '\n');
+                lines.Append(CultureInfo.InvariantCulture, $"  skin: {influences.Root} root vertices, {influences.Member} rigid member vertices, {influences.Blended} blend-zone vertices, {influences.SplitPlaces} places with split tuples\n");
+            }
+
+            return this with {
+                BoxCentre = ((Mesh is { } box) ? new VectorText(decimals: 3, padded: true, value: ToWorld(arg: ((box.PositionLow + box.PositionHigh) * 0.5f))).ToString() : null),
+                Field = (keep ? Field : null),
+                Mesh = (keep ? Mesh : null),
+                MeshLines = lines.ToString(),
+            };
+        }
         // The operands the group reads, each slot offset and its snapped pose in the group's frame; empty for none.
         public string Operands { get; init; } = string.Empty;
     }
