@@ -1133,7 +1133,9 @@ members in the same order (rule 4).
 
 **The state a member keeps follows the same set.** A row keyed by the bodies
 players hold declares no cell and no capacity: the rule that sweeps `$players`
-reads `row[$each] ?? <resting value>` and writes `row[$each]`, and the write mints
+reads `row[$each] ?? <resting value>` (a cell read on the left of `??` reads a cell
+the row does not hold as absent, so the resting value stands until the first
+write, where every other read takes it as 0) and writes `row[$each]`, and the write mints
 the body's cell, for a number and for a text alike (`ArenaEffectHost.ApplyCell`
 reaches `StateArena.TryWriteOrMint` for a text and `TryWriteLiveOrMint` for a
 number, both minting through one arm), growing the row when it is full. A row seeded for a count of
