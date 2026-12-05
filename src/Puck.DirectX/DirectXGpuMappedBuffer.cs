@@ -62,7 +62,9 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
 
     private nint m_resource;
     private ulong m_mapped;
-    private ulong m_fenceValue;
+    // The release fence's next value, advanced only by a signal that reached the queue (DirectXCommandCalls.SignalNext),
+    // so every value below it is one the queue will set.
+    private ulong m_nextFenceValue = 1UL;
     private bool m_disposed;
 
     private DirectXGpuMappedBuffer(DirectXDeviceContext context, nint resource, ulong sizeBytes, string family) {
@@ -231,15 +233,16 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
     /// <inheritdoc/>
     public void Dispose() {
         if (m_disposed) { return; }
-        m_disposed = true;
         // A queued update may still name the resource and its tiles' heaps: the release waits for it on the fence. A removed
         // device runs nothing further, so its tiles go back with it, and a loss's teardown disposes the buffer through here.
+        // Any other failure propagates with the buffer still undisposed, so nothing is freed while the queue may use it.
         try {
-            if ((m_returning.Count > 0) && (DirectXSharedFence.ReadCompletedValue(fence: ((ID3D12Fence*)m_fence)) < m_fenceValue)) {
+            if ((m_returning.Count > 0) && (DirectXSharedFence.ReadCompletedValue(fence: ((ID3D12Fence*)m_fence)) < (m_nextFenceValue - 1UL))) {
                 WaitForFence();
             }
-        } catch (Exception exception) when (exception is DeviceLostException or System.Runtime.InteropServices.COMException) {
+        } catch (DeviceLostException) {
         }
+        m_disposed = true;
         if (m_resource != 0) {
             // The one release door every buffer passes, so a clear descriptor keyed by the resource goes with it. The
             // resource is reserved, not placed or committed, so the door counts nothing for it.
@@ -257,7 +260,7 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         m_mapped = 0UL;
     }
 
-    // Blocks until the fence reaches the last value signalled, through the one fence wait (DirectXCommandCalls.Wait, so a
+    // Blocks until the fence reaches the last value queued, through the one fence wait (DirectXCommandCalls.Wait, so a
     // removal ends it and a stall is logged). The event is the wait's alone and lives only as long as it.
     private void WaitForFence() {
         var fenceEvent = PInvoke.CreateEvent(
@@ -279,7 +282,7 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
                 calls: DirectXDeviceCommandCalls.Of(deviceContext: m_context),
                 fence: ((ID3D12Fence*)m_fence),
                 fenceEvent: fenceEvent,
-                value: m_fenceValue
+                value: (m_nextFenceValue - 1UL)
             );
         } finally {
             _ = PInvoke.CloseHandle(hObject: fenceEvent);
@@ -306,8 +309,11 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
             if (m_chunks[chunk] is not null) { continue; }
             calls.UpdateTileMappings(firstTile: (((uint)chunk) * ChunkTiles), heap: null, heapFirstTile: 0U, queue: queue, resource: ((ID3D12Resource*)m_resource), tileCount: TilesOf(chunk: chunk));
         }
-        DirectXCommandCalls.Signal(calls: calls, fence: ((ID3D12Fence*)m_fence), queue: queue, value: ++m_fenceValue);
-        foreach (var (_, tiles) in revoked) { m_returning.Enqueue(item: (m_fenceValue, tiles)); }
+        // A refused signal hands out no value and returns no tile: the runs stay out of their heap, since nothing proves
+        // when the queue stops mapping them.
+        var value = DirectXCommandCalls.SignalNext(calls: calls, fence: ((ID3D12Fence*)m_fence), next: ref m_nextFenceValue, queue: queue);
+
+        foreach (var (_, tiles) in revoked) { m_returning.Enqueue(item: (value, tiles)); }
         ReturnCompleted();
     }
     // Returns the released tile runs whose update the queue has executed. A removed device's fence reads UINT64_MAX: its
