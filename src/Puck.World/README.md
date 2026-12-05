@@ -274,7 +274,9 @@ frames ([Direct3D 12](../../docs/rendering/directx.md#validation),
 `--backend directx`) creates the Direct3D 12 device on WARP, the software
 rasterizer, so a machine whose GPU another job holds, or one with none, boots the
 same frames on the CPU, slowly; its bake keys meshes by the same identity as a
-hardware bake. `--capture-tool pix|renderdoc`
+hardware bake. A development build runs it on the redistributed WARP in its `WARP/`
+folder, and the boot log's `[d3d12] warp` line names the one that loaded
+([the runtime](../../docs/rendering/directx.md#the-runtime)). `--capture-tool pix|renderdoc`
 loads a GPU capture tool into the process before the device exists (PIX for
 Direct3D 12 only, RenderDoc for either backend) and names the device's objects,
 so `gpu.capture` can capture chosen frames

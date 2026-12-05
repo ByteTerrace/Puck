@@ -2466,22 +2466,21 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
-- [medium] **Load the D3D12 Agility SDK.** Puck creates its D3D12 device on
-  the operating system's runtime, which refuses a redistributed WARP: NuGet
-  `Microsoft.Direct3D.WARP` 1.0.23 and 1.65535.23-preview, placed beside the
-  executable, both fail `D3D12CreateDevice` with `0x887A0004`
-  (`DXGI_ERROR_UNSUPPORTED`). A redistributed WARP loads only under an Agility
-  SDK `D3D12Core`. Create the device through
-  `D3D12GetInterface(CLSID_D3D12SDKConfiguration)` and
-  `ID3D12SDKConfiguration1::CreateDeviceFactory(version, path)` in
-  `DirectXDeviceContext`; that needs no executable exports, which a .NET
-  apphost cannot carry. Ship the binaries as a vendor package under
-  [vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries). It
-  buys a current WARP for software and CI runs, and newer D3D12 features on
-  every machine. The system's WARP never finishes compiling the mesh bake's
-  value kernel (its JIT's dead-code pass is quadratic in loop-nested size);
-  if that still holds once the field walk is one loop, this is how WARP is
-  unblocked.
+- [medium] **WARP 1.0.23 removes its device in the rules lab** (`0x887A0005`,
+  no page fault, no debug-layer message) right after `sdf-world-views-shade` is
+  created, and again after the recovery, so `--software-gpu` boots recover
+  their way through it. Find the dispatch WARP faults on (a capture or the
+  breadcrumbs of the frame after that pipeline lands) and fix the kernel or
+  hand WARP's defect to [upstream bugs](../upstream/README.md). The system's
+  WARP never finishes compiling the mesh bake's value kernel; WARP 1.0.23
+  compiles it in about 2 s, so this loss is what stands between a software
+  device and a baked lab.
+- [low] **Feature queries under the Agility runtime**: its debug layer warns on
+  every `ID3D12Device::CheckFeatureSupport` that
+  `ID3D12Device16::CheckFeatureSupport1` supersedes it, about 75 lines a boot
+  under `--debug-layers`. Ask through `CheckFeatureSupport1` with the loaded
+  core's SDK version (`DirectXRuntime`) where the device has `ID3D12Device16`;
+  its vtable slot is a silent invariant, read from the SDK's `d3d12.h`.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.

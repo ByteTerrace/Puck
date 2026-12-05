@@ -38,14 +38,17 @@ public static partial class HostThreads {
     /// <param name="threadClass">What the thread does, by how soon the frame needs it.</param>
     /// <param name="isBackground">Whether the thread keeps the process alive: <see langword="true"/> lets the process end
     /// while it runs.</param>
+    /// <param name="stackBytes">The bytes of address space the thread's stack reserves, or zero for the process's
+    /// default; the host commits only the pages the thread touches.</param>
     /// <returns>The thread, not yet started.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="start"/> or <paramref name="name"/> is
     /// <see langword="null"/>.</exception>
-    public static Thread Create(ThreadStart start, string name, HostThreadClass threadClass, bool isBackground = true) {
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stackBytes"/> is negative.</exception>
+    public static Thread Create(ThreadStart start, string name, HostThreadClass threadClass, bool isBackground = true, int stackBytes = 0) {
         ArgumentNullException.ThrowIfNull(argument: start);
         ArgumentNullException.ThrowIfNull(argument: name);
 
-        var thread = new Thread(start: () => {
+        var thread = new Thread(maxStackSize: stackBytes, start: () => {
             ApplyToCurrent(threadClass: threadClass);
             // The runtime's events name a thread by its operating-system id; the registry names it back (CollectorWatch).
             Puck.Abstractions.Counting.RuntimeEvents.NameCurrentThread(name: name);
@@ -74,6 +77,45 @@ public static partial class HostThreads {
 
         thread.Start();
         return thread;
+    }
+    /// <summary>Runs work on a new thread whose stack reserves <paramref name="stackBytes"/>, and waits for it on the
+    /// calling thread: for native code that recurses deeper than a pool thread's stack holds, such as a driver compiling a
+    /// large shader on the thread that asked for its pipeline. The new thread takes the calling thread's place for the
+    /// call's length, so it runs in the <see cref="HostThreadClass.Normal"/> class.</summary>
+    /// <typeparam name="TState">What the work reads, passed through so the work can be a static method.</typeparam>
+    /// <typeparam name="TResult">What the work returns.</typeparam>
+    /// <param name="state">The state passed to <paramref name="work"/>.</param>
+    /// <param name="work">The work.</param>
+    /// <param name="stackBytes">The bytes of address space the thread's stack reserves.</param>
+    /// <param name="name">The thread's name, as debuggers and the host's thread lists show it.</param>
+    /// <returns>What <paramref name="work"/> returned.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="work"/> or <paramref name="name"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stackBytes"/> is negative.</exception>
+    /// <remarks>An exception <paramref name="work"/> throws is rethrown on the calling thread with its original stack
+    /// trace.</remarks>
+    public static TResult RunOnStack<TState, TResult>(TState state, Func<TState, TResult> work, int stackBytes, string name) {
+        ArgumentNullException.ThrowIfNull(argument: work);
+
+        TResult result = default!;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+        var thread = Create(
+            name: name,
+            stackBytes: stackBytes,
+            start: () => {
+                try {
+                    result = work(arg: state);
+                } catch (Exception exception) {
+                    failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: exception);
+                }
+            },
+            threadClass: HostThreadClass.Normal
+        );
+
+        thread.Start();
+        thread.Join();
+        failure?.Throw();
+        return result;
     }
 
     /// <summary>Returns the .NET priority a class maps to, which Windows applies.</summary>

@@ -316,7 +316,7 @@ puck bundle create <directory> <commit>
 puck bundle verify <directory> <commit>
 puck world prepare <primary-world> --output <directory>
 puck world federate <world>@<ip:port> <world>@<ip:port>... --output <directory>
-puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
+puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--direct3d-agility] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
 puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout-seconds <seconds>]
@@ -407,7 +407,9 @@ extensions, or the engine's own, provide that sign-in, selected as a booting Wor
 selects it. A player of the build then joins with
 `--connect <host:port> --authentication-config-file world-authentication.json`. The verb then builds `Puck.World` in Release
 with SPIR-V under the build lease and publishes it self-contained for this
-machine's runtime; publishes the stub and the installer (`Puck.Launcher.Setup`)
+machine's runtime, without the Direct3D 12 Agility SDK unless `--direct3d-agility`
+opts the build into it and its licence duties ([vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries));
+publishes the stub and the installer (`Puck.Launcher.Setup`)
 self-contained, one file each, into `launcher/`; and ships only the packages the entry
 reads. The argument is a package folder (its manifest names the entry) or a `.puck`
 source or `.world.json` document inside one. The verb composes the entry's worlds

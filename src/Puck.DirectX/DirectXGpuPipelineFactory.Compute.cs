@@ -238,9 +238,14 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
             );
         }
 
-        device->CreateComputePipelineState(
-            pDesc: in psoDesc,
-            ppPipelineState: out ID3D12PipelineState* pso
+        var iid = ID3D12PipelineState.IID_Guid;
+        void* pso = null;
+
+        DirectXPipelineCompiles.CreateCompute(
+            description: &psoDesc,
+            device: device,
+            iid: &iid,
+            pipeline: &pso
         );
 
         return ((nint)pso);

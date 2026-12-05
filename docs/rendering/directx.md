@@ -234,9 +234,12 @@ folder for `--debug-layers`. Root signatures are serialized by the device's own
 runtime (`ID3D12DeviceConfiguration::SerializeVersionedRootSignature`, falling
 back to `D3D12SerializeRootSignature` on a runtime whose devices lack it), so a
 process on the Agility runtime never loads the system's `D3D12Core.dll`.
-Feature queries need nothing extra: the shader model query asks from 6.15 down,
-so a newer runtime reports its newest model (6.10 under the Agility runtime on
-WARP 1.0.23).
+Feature queries go through `ID3D12Device::CheckFeatureSupport` on both
+runtimes, and the shader model query asks from 6.15 down, so a newer runtime
+reports its newest model (6.10 under the Agility runtime on WARP 1.0.23). The
+Agility runtime's debug layer warns on every such query that
+`ID3D12Device16::CheckFeatureSupport1` supersedes it; the answers are the
+same, since only that newer call clamps them to an SDK version.
 
 A software device runs on the redistributed WARP when a development build put
 one in the `WARP` folder beside the executable. Neither runtime looks there by
@@ -483,6 +486,14 @@ another adapter or driver, or a corrupt one, is refused, reported on standard
 error as `[pipeline-cache] discarded <path>: <reason>`, and the library starts
 empty. A device without `ID3D12Device1`, or a library the runtime cannot create
 at all, creates its pipelines uncached. A hit is a successful library load.
+
+A creation the library cannot answer reaches the driver, which compiles the
+pipeline's shaders on the calling thread with recursion that grows with the
+shader. WARP's compiler takes about 1.9 MB of stack for `sdf-glass`, more than
+a .NET thread-pool thread's 1.5 MB, and a stack overflow ends the process. So
+every such creation runs on a thread of its own that reserves 64 MB of stack
+(`DirectXPipelineCompiles`, through `HostThreads.RunOnStack`), and the
+creating thread waits for it. A library hit runs no thread.
 
 The file's location, the shared-root write, and the per-backend counts are the
 same as on Vulkan, and so is retention: Direct3D 12 keeps its eight most
