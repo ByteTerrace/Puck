@@ -119,6 +119,28 @@ needs them.
 
   The moon's 50.8 million triangles are the opening evidence; the research
   pass decides the split before the lattice is rebuilt.
+
+  Construction is built so that it makes the engine faster for worlds that
+  never dig, because each mechanism it needs answers a question today's
+  systems answer badly or several times. Each expectation is measured before
+  it is claimed:
+  - **Refusing tiles proven solid or empty** is needed so edits re-mesh only
+    real surface; it also cuts the cold bake of every world.
+  - **One change record** (a box, the dirty pages, the certificate change) is
+    what an edit needs. It is also what the frame leap's per-draw moved bit
+    answers each frame (`SdfMovedTransforms`), what an author's edit needs
+    instead of a whole install (`WorldInstallKind.Full`), and what lighting
+    (`ChangedBoxes`), the distant shadow map (`StaticDrawRevision`) and
+    navigation (`TryDifference`) each answer for themselves today. It is one
+    "what changed" answer at two granularities, a draw per frame and a box per
+    edit, built once for both leaps. Built for edits, it makes moving bodies,
+    author edits and the relight cheaper too.
+  - **Height grids** are needed so a dig shows in a frame. They also hold
+    ground in a fraction of the contoured triangles' memory, morph exactly
+    between levels, and give the far product and the lighting trace a cheaper
+    floor.
+  - **Interval derivatives** certify height tiles, and the same primitive gives
+    field programs their safe steps.
 - **What does work cost, and what memory is held? (the bake's admission,
   RTX 2060 then lead).** One measured answer replaces the guesses:
   - the allocator decommits what the bake frees, and the physical pool reads
