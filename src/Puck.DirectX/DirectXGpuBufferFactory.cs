@@ -101,7 +101,9 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
         try {
             mapped = DirectXCommandCalls.Map(
                 calls: new DirectXDeviceCommandCalls(device: Device),
-                resource: buffer
+                family: name.MemoryFamily(),
+                resource: buffer,
+                sizeBytes: sizeBytes
             );
         } catch {
             DirectXDeviceMemory.CountReleased(
@@ -159,7 +161,9 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
         try {
             mapped = DirectXCommandCalls.Map(
                 calls: new DirectXDeviceCommandCalls(device: Device),
-                resource: buffer
+                family: name.MemoryFamily(),
+                resource: buffer,
+                sizeBytes: sizeBytes
             );
         } catch {
             DirectXDeviceMemory.CountReleased(

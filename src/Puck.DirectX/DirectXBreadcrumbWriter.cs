@@ -61,7 +61,9 @@ public sealed unsafe class DirectXBreadcrumbWriter : IGpuBreadcrumbWriter {
         try {
             var mapped = DirectXCommandCalls.Map(
                 calls: new DirectXDeviceCommandCalls(device: device),
-                resource: buffer
+                family: GpuQueueBreadcrumbs.BufferName.MemoryFamily(),
+                resource: buffer,
+                sizeBytes: GpuQueueBreadcrumbs.SizeBytes
             );
 
             // Zero means "nothing yet"; a readback heap's first contents are not promised.

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Memory;
 
 namespace Puck.Hosting;
 
@@ -116,19 +117,54 @@ public static partial class HostMemory {
     /// device-memory mirror, a collector's or allocator's committed reserve) and mapped files and images, whose clean pages
     /// the system shares between processes and reclaims under pressure (NVIDIA's Direct3D 12 shader disk cache is about a
     /// gibibyte of a windowed World's working set). On Linux it is <c>/proc/&lt;pid&gt;/status</c>'s <c>RssAnon</c> plus
-    /// <c>RssShmem</c>: shared memory is swap-backed, not a clean file page. The host memory account's bar
-    /// (<see cref="Jobs.MemoryAccount.SetHostBar"/>) and the tools' admission of a start both read it.</summary>
+    /// <c>RssShmem</c>: shared memory is swap-backed, not a clean file page. What a process holds as its own
+    /// (<see cref="HeldBytes"/>) adds the sections it maps on Windows.</summary>
     /// <param name="processId">The process to inspect.</param>
     /// <returns>The bytes, or <see langword="null"/> when they cannot be read (the process exited, belongs to another user,
     /// the system predates the counter, or the host is neither Windows nor Linux).</returns>
     public static long? PrivateResidentBytes(int processId) {
-        if (OperatingSystem.IsLinux()) {
-            var status = ((processId == Environment.ProcessId)
-                ? "/proc/self/status"
-                : $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/status");
+        if (OperatingSystem.IsLinux()) { return LinuxResidentBytes(processId: processId); }
 
-            return ((MemInfoBytes(field: "RssAnon:"u8, path: status) is { } anonymous) ? (anonymous + (MemInfoBytes(field: "RssShmem:"u8, path: status) ?? 0L)) : null);
-        }
+        return ((Counters(processId: processId) is { } counters) ? Saturated(bytes: counters.PrivateWorkingSetSize) : null);
+    }
+    /// <summary>Reads how much physical memory a process holds as its own: its private resident bytes
+    /// (<see cref="PrivateResidentBytes"/>) and the resident pages of the sections the paging file backs that it maps,
+    /// which the system cannot drop without writing them out either. A graphics driver's host views of a device's memory
+    /// are such sections on some drivers, so a private working set alone leaves them out. On Windows the sections' part
+    /// is at most both the commit of the sections the process maps
+    /// (<c>PROCESS_MEMORY_COUNTERS_EX2.SharedCommitUsage</c>) and the part of its working set that is not private, which
+    /// also holds its images and mapped files; on Linux <see cref="PrivateResidentBytes"/> already counts shared memory.
+    /// The host memory account's bar (<see cref="Jobs.MemoryAccount.SetHostBar"/>) and the tools' admission of a start
+    /// read it.</summary>
+    /// <param name="processId">The process to inspect.</param>
+    /// <returns>The bytes, or <see langword="null"/> when they cannot be read (the process exited, belongs to another user,
+    /// the system predates the counter, or the host is neither Windows nor Linux).</returns>
+    public static long? HeldBytes(int processId) {
+        if (OperatingSystem.IsLinux()) { return LinuxResidentBytes(processId: processId); }
+        if (Counters(processId: processId) is not { } counters) { return null; }
+
+        var privateResident = Saturated(bytes: counters.PrivateWorkingSetSize);
+        var shareable = Math.Max(val1: 0L, val2: (Saturated(bytes: counters.WorkingSetSize) - privateResident));
+
+        return (privateResident + Math.Min(val1: shareable, val2: ((long)Math.Min(val1: counters.SharedCommitUsage, val2: long.MaxValue))));
+    }
+    /// <summary>Reads the commit of the sections the paging file backs that a process maps
+    /// (<c>PROCESS_MEMORY_COUNTERS_EX2.SharedCommitUsage</c>), resident or not.</summary>
+    /// <param name="processId">The process to inspect.</param>
+    /// <returns>The bytes, or <see langword="null"/> when they cannot be read or the host is not Windows.</returns>
+    public static long? SharedCommitBytes(int processId) => ((Counters(processId: processId) is { } counters) ? ((long)Math.Min(val1: counters.SharedCommitUsage, val2: long.MaxValue)) : null);
+
+    private static long Saturated(nuint bytes) => ((long)Math.Min(val1: ((ulong)bytes), val2: ((ulong)long.MaxValue)));
+    // /proc/<pid>/status's RssAnon plus RssShmem, or null when it cannot be read.
+    private static long? LinuxResidentBytes(int processId) {
+        var status = ((processId == Environment.ProcessId)
+            ? "/proc/self/status"
+            : $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/status");
+
+        return ((MemInfoBytes(field: "RssAnon:"u8, path: status) is { } anonymous) ? (anonymous + (MemInfoBytes(field: "RssShmem:"u8, path: status) ?? 0L)) : null);
+    }
+    // A Windows process's memory counters, or null off Windows or when they cannot be read.
+    private static ProcessMemoryCountersEx2? Counters(int processId) {
         if (!OperatingSystem.IsWindows()) {
             return null;
         }
@@ -142,9 +178,7 @@ public static partial class HostMemory {
         try {
             var counters = new ProcessMemoryCountersEx2 { Size = ((uint)Marshal.SizeOf<ProcessMemoryCountersEx2>()) };
 
-            return (GetProcessMemoryInfo(counters: ref counters, process: process, size: counters.Size)
-                ? ((long)Math.Min(val1: ((ulong)counters.PrivateWorkingSetSize), val2: ((ulong)long.MaxValue)))
-                : null);
+            return (GetProcessMemoryInfo(counters: ref counters, process: process, size: counters.Size) ? counters : null);
         } finally {
             _ = CloseHandle(handle: process);
         }
@@ -290,6 +324,8 @@ public static partial class HostMemory {
     // write-combined. Ordinary heaps, stacks and the collector's regions carry neither.
     private const uint PageNoCache = 0x200;
     private const uint PageWriteCombine = 0x400;
+    // PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE and PAGE_EXECUTE_WRITECOPY.
+    private const uint PageExecuteAny = 0xF0;
 
     [StructLayout(layoutKind: LayoutKind.Sequential)]
     private struct WorkingSetExInformation {
@@ -302,15 +338,28 @@ public static partial class HostMemory {
     [LibraryImport(libraryName: "kernel32.dll", EntryPoint = "K32QueryWorkingSetEx")]
     [return: MarshalAs(unmanagedType: UnmanagedType.Bool)]
     private static unsafe partial bool QueryWorkingSetEx(nint process, WorkingSetExInformation* buffer, uint length);
+    [LibraryImport(libraryName: "kernel32.dll", EntryPoint = "K32GetMappedFileNameW")]
+    private static unsafe partial uint GetMappedFileName(nint process, nint address, char* name, uint size);
 
     // The pages QueryWorkingSetEx answers in one call: a quarter of a gibibyte of address space, in a 1 MiB buffer.
     private const int ResidencyBatch = 65536;
+    // PSAPI_WORKING_SET_EX_BLOCK: bit 0 Valid (the page is in the working set), bits 1 to 3 ShareCount (the processes
+    // whose working sets hold it, at most seven) and bit 22 Locked (locked in memory, as a graphics driver locks the host
+    // pages a device reads or writes).
+    private const nuint PageValid = 1;
+    private const int ShareCountShift = 1;
+    private const nuint ShareCountMask = 7;
+    private const nuint PageLocked = (((nuint)1) << 22);
 
-    // How many bytes of a committed region are in the process's working set, asked of QueryWorkingSetEx a batch of pages
-    // at a time; null once the system refuses the query, so a reading never passes a guess for a count.
-    private static unsafe long? ResidentBytes(nint start, long length, WorkingSetExInformation* batch, long pageSize) {
+    // A committed region's bytes in the process's working set, and of them the bytes locked there and the bytes another
+    // process's working set holds too.
+    private readonly record struct PageCounts(long Resident, long Locked, long Shared);
+
+    // Reads a committed region's pages from QueryWorkingSetEx a batch at a time; null once the system refuses the query, so
+    // a reading never passes a guess for a count.
+    private static unsafe PageCounts? Pages(nint start, long length, WorkingSetExInformation* batch, long pageSize) {
         var pages = (length / pageSize);
-        var resident = 0L;
+        long resident = 0, locked = 0, shared = 0;
 
         for (var first = 0L; (first < pages); first += ResidencyBatch) {
             var count = ((int)Math.Min(val1: ResidencyBatch, val2: (pages - first)));
@@ -320,18 +369,67 @@ public static partial class HostMemory {
             }
             if (!QueryWorkingSetEx(buffer: batch, length: ((uint)(count * sizeof(WorkingSetExInformation))), process: -1)) { return null; }
             for (var index = 0; (index < count); index++) {
-                // Bit 0 is Valid: the page is in the working set.
-                if ((batch[index].VirtualAttributes & 1) != 0) { resident += pageSize; }
+                var attributes = batch[index].VirtualAttributes;
+
+                if ((attributes & PageValid) == 0) { continue; }
+                resident += pageSize;
+                if ((attributes & PageLocked) != 0) { locked += pageSize; }
+                if (((attributes >> ShareCountShift) & ShareCountMask) > 1) { shared += pageSize; }
             }
         }
 
-        return resident;
+        return new PageCounts(Locked: locked, Resident: resident, Shared: shared);
+    }
+    // The file a view maps, as its last segments of the system's device path (a directory, a file), or null for a view of
+    // a section the paging file backs.
+    private static unsafe string? MappedFile(nint address) {
+        const int Capacity = 1024;
+        var name = stackalloc char[Capacity];
+        var length = ((int)GetMappedFileName(address: address, name: name, process: -1, size: Capacity));
+
+        return ((length == 0) ? null : TrailingSegments(path: new string(value: name, startIndex: 0, length: length), count: 3));
+    }
+    // A path's last segments, joined by slashes: enough to name the program or cache that owns a file without the user's
+    // directories before it.
+    private static string TrailingSegments(string path, int count) {
+        var segments = path.Split(separator: '\\', options: StringSplitOptions.RemoveEmptyEntries);
+
+        return string.Join(separator: '/', value: segments, startIndex: Math.Max(val1: 0, val2: (segments.Length - count)), count: Math.Min(val1: count, val2: segments.Length));
+    }
+    // The name of the engine's view (HostMappedViews) lying in an allocation's address range, or null where none does: the
+    // view holding the most bytes, marked with a trailing plus where views of several names share the allocation.
+    private static string? OwnerOf(HostMappedView[] views, nint start, long reserved) {
+        var low = 0;
+        var high = views.Length;
+
+        while (low < high) {
+            var middle = ((low + high) >>> 1);
+
+            if (views[middle].Address < start) { low = (middle + 1); } else { high = middle; }
+        }
+
+        var end = (start + ((nint)reserved));
+        string? owner = null;
+        var largest = -1L;
+        var several = false;
+
+        for (var index = low; ((index < views.Length) && (views[index].Address < end)); index++) {
+            var view = views[index];
+
+            several |= ((owner is not null) && !string.Equals(a: owner, b: view.Name, comparisonType: StringComparison.Ordinal));
+            if (view.Bytes > largest) { (owner, largest) = (view.Name, view.Bytes); }
+        }
+
+        return ((owner is null) ? null : (several ? (owner + "+") : owner));
     }
 
     /// <summary>Walks this process's address space and sums its memory by kind: on Windows every committed region's bytes
     /// by its type (private, a mapped section, an image), with the private regions a driver mapped write-combined or
     /// uncached apart, and how much of each kind is in the working set, read with <c>VirtualQuery</c> and
-    /// <c>QueryWorkingSetEx</c> over the whole address space; on Linux <c>/proc/self/smaps_rollup</c>'s resident anonymous
+    /// <c>QueryWorkingSetEx</c> over the whole address space; each mapped view by what it holds (a file, named by
+    /// <c>GetMappedFileNameW</c>, or a section the paging file backs, by its protection), with its pages locked in memory
+    /// and those another process holds too; and each allocation or view holding a view the engine's backends mapped
+    /// (<see cref="HostMappedViews"/>) by that view's name; on Linux <c>/proc/self/smaps_rollup</c>'s resident anonymous
     /// memory and swap as the private bytes and its other resident bytes as the mapped ones, since Linux commits anonymous
     /// memory as it is touched, and, given the allocator, <c>/proc/self/smaps</c> for the mappings its pages lie in. The
     /// walk reads the address space as each region is reached while the process runs on, so
@@ -349,29 +447,40 @@ public static partial class HostMemory {
             var size = ((nuint)Marshal.SizeOf<MemoryBasicInformation>());
             var pageSize = ((long)Environment.SystemPageSize);
             var batch = ((WorkingSetExInformation*)NativeMemory.Alloc(byteCount: ((nuint)(ResidencyBatch * sizeof(WorkingSetExInformation)))));
-            // The ordinary private memory (not a driver's view) of each allocation, which VirtualQuery reads as consecutive
-            // regions sharing an allocation base, and the address range each reserves.
+            // The private memory of each allocation, which VirtualQuery reads as consecutive regions sharing an allocation
+            // base, and the address range each reserves; and each mapped view alike.
             var allocations = new List<PrivateAllocation>();
             var current = default(PrivateAllocation);
+            var views = new List<MappedView>();
+            var view = default(MappedView);
 
             try {
                 while (VirtualQuery(address: address, buffer: out var region, length: size) != 0) {
                     regions++;
                     if ((region.Type == MemPrivate) && (region.State != MemFree)) {
                         if (current.Base != region.AllocationBase) {
-                            if (current.Committed > 0) { allocations.Add(item: current); }
+                            if ((current.Committed + current.DriverCommitted) > 0) { allocations.Add(item: current); }
                             current = new PrivateAllocation(Base: region.AllocationBase, Committed: 0, Reserved: 0, Resident: 0);
                         }
                         current = (current with { Reserved = (current.Reserved + ((long)region.RegionSize)) });
                     }
+                    if ((region.Type == MemMapped) && (region.State != MemFree)) {
+                        if (view.Base != region.AllocationBase) {
+                            if (view.Committed > 0) { views.Add(item: view); }
+                            view = new MappedView(Base: region.AllocationBase);
+                        }
+                        view = (view with { Reserved = (view.Reserved + ((long)region.RegionSize)) });
+                    }
                     if (region.State == MemCommit) {
                         var bytes = ((long)region.RegionSize);
-                        var resident = ResidentBytes(batch: batch, length: bytes, pageSize: pageSize, start: region.BaseAddress);
+                        var pages = Pages(batch: batch, length: bytes, pageSize: pageSize, start: region.BaseAddress);
+                        var resident = pages?.Resident;
 
                         switch (region.Type) {
                             case MemPrivate when ((region.Protect & (PageNoCache | PageWriteCombine)) != 0):
                                 driverBytes += bytes;
                                 driverResident += resident;
+                                current = (current with { DriverCommitted = (current.DriverCommitted + bytes), DriverResident = (current.DriverResident + (resident ?? 0L)) });
                                 break;
                             case MemPrivate:
                                 privateBytes += bytes;
@@ -384,7 +493,18 @@ public static partial class HostMemory {
                                     Resident = (current.Resident + (resident ?? 0L)),
                                 });
                                 break;
-                            case MemMapped: mappedBytes += bytes; mappedResident += resident; break;
+                            case MemMapped:
+                                mappedBytes += bytes;
+                                mappedResident += resident;
+                                view = (view with {
+                                    Committed = (view.Committed + bytes),
+                                    Executable = (view.Executable || ((region.Protect & PageExecuteAny) != 0)),
+                                    Graphics = (view.Graphics || ((region.Protect & (PageNoCache | PageWriteCombine)) != 0)),
+                                    Locked = (view.Locked + (pages?.Locked ?? 0L)),
+                                    Resident = (view.Resident + (resident ?? 0L)),
+                                    Shared = (view.Shared + (pages?.Shared ?? 0L)),
+                                });
+                                break;
                             case MemImage: imageBytes += bytes; imageResident += resident; break;
                         }
                     }
@@ -394,10 +514,23 @@ public static partial class HostMemory {
                     if (next <= address) { break; }
                     address = next;
                 }
-                if (current.Committed > 0) { allocations.Add(item: current); }
+                if ((current.Committed + current.DriverCommitted) > 0) { allocations.Add(item: current); }
+                if (view.Committed > 0) { views.Add(item: view); }
             } finally {
                 NativeMemory.Free(ptr: batch);
             }
+
+            // Each allocation and view is named by the engine's view in it, and each view by the file it maps.
+            var listed = HostMappedViews.Read();
+
+            for (var index = 0; (index < allocations.Count); index++) {
+                allocations[index] = (allocations[index] with { Owner = OwnerOf(reserved: allocations[index].Reserved, start: allocations[index].Base, views: listed) });
+            }
+            for (var index = 0; (index < views.Count); index++) {
+                views[index] = (views[index] with { File = MappedFile(address: views[index].Base), Owner = OwnerOf(reserved: views[index].Reserved, start: views[index].Base, views: listed) });
+            }
+
+            var ordinary = allocations.Where(predicate: static allocation => (allocation.Committed > 0)).ToArray();
 
             return new(ImageBytes: imageBytes, MappedBytes: mappedBytes, PrivateBytes: (privateBytes + driverBytes), PrivateCommitted: true, Regions: regions) {
                 DriverMappedBytes = driverBytes,
@@ -405,11 +538,15 @@ public static partial class HostMemory {
                 ImageResident = imageResident,
                 MappedResident = mappedResident,
                 PrivateResident = (privateResident + driverResident),
-                PrivateBySize = PrivateSizeClass.Of(allocations: allocations),
-                LargestPrivate = [.. allocations.OrderByDescending(keySelector: static allocation => allocation.Resident).Take(count: LargestPrivateCount)],
+                PrivateBySize = PrivateSizeClass.Of(allocations: ordinary),
+                LargestPrivate = [.. ordinary.OrderByDescending(keySelector: static allocation => allocation.Resident).Take(count: LargestPrivateCount)],
                 NativeHeaps = ReadNativeHeaps(),
-                AllocatorCommitted = ((allocatorOwns is null) ? null : allocations.Where(predicate: static allocation => allocation.Allocator).Sum(selector: static allocation => allocation.Committed)),
-                AllocatorResident = ((allocatorOwns is null) ? null : allocations.Where(predicate: static allocation => allocation.Allocator).Sum(selector: static allocation => allocation.Resident)),
+                AllocatorCommitted = ((allocatorOwns is null) ? null : ordinary.Where(predicate: static allocation => allocation.Allocator).Sum(selector: static allocation => allocation.Committed)),
+                AllocatorResident = ((allocatorOwns is null) ? null : ordinary.Where(predicate: static allocation => allocation.Allocator).Sum(selector: static allocation => allocation.Resident)),
+                MappedByKind = MappedKindReading.Of(views: views),
+                LargestMapped = [.. views.OrderByDescending(keySelector: static each => each.Resident).Take(count: LargestPrivateCount)],
+                MappedDirectories = MappedDirectoryReading.Of(count: LargestPrivateCount, views: views),
+                Owned = OwnedViewReading.Of(allocations: allocations, views: views),
             };
         }
         if (OperatingSystem.IsLinux()) {
@@ -525,6 +662,37 @@ public sealed record ProcessMemoryWalk(long PrivateBytes, long MappedBytes, long
     /// pages of its arenas' committed regions; on Linux the resident pages of the private anonymous mappings its pages lie
     /// in, from <c>/proc/self/smaps</c>. <see langword="null"/> when the walk was given no allocator.</summary>
     public long? AllocatorResident { get; init; }
+    /// <summary>Gets the mapped views summed by what they hold (<see cref="MappedViewKind"/>), the kinds holding any.
+    /// Empty where the platform cannot tell (Linux).</summary>
+    public IReadOnlyList<MappedKindReading> MappedByKind { get; init; } = [];
+    /// <summary>Gets the mapped views holding the most resident bytes, most first. Empty where the platform cannot tell
+    /// (Linux).</summary>
+    public IReadOnlyList<MappedView> LargestMapped { get; init; } = [];
+    /// <summary>Gets the mapped files summed by the directory each lies in, most resident first. Empty where the platform
+    /// cannot tell (Linux).</summary>
+    public IReadOnlyList<MappedDirectoryReading> MappedDirectories { get; init; } = [];
+    /// <summary>Gets the allocations and views holding a view the engine's backends mapped
+    /// (<see cref="HostMappedViews"/>), summed by the view's name and the kind of memory they lie in, most resident first:
+    /// the part of the walk a device ledger already charges. Empty where the platform cannot tell (Linux).</summary>
+    public IReadOnlyList<OwnedViewReading> Owned { get; init; } = [];
+
+    /// <summary>Gets the resident bytes of the walk's mapped views no engine backend mapped: sections and files the
+    /// runtime, the drivers and other libraries map, which no owner charges; <see langword="null"/> when the system refused
+    /// the query.</summary>
+    public long? MappedUnownedResident => (MappedResident - OwnedResidentIn(memory: HostViewMemory.Mapped));
+    /// <summary>Gets the resident bytes of the walk's ordinary private allocations (not a driver's write-combined or
+    /// uncached view) holding a view an engine backend mapped, such as a cached readback heap: device blocks a ledger
+    /// already charges.</summary>
+    public long OwnedPrivateResident => OwnedResidentIn(memory: HostViewMemory.Private);
+
+    private long OwnedResidentIn(HostViewMemory memory) {
+        var resident = 0L;
+
+        foreach (var each in Owned) {
+            if (each.Memory == memory) { resident += each.Resident; }
+        }
+        return resident;
+    }
 }
 /// <summary>One private allocation of a process walk, in bytes: the regions sharing one allocation base.</summary>
 /// <param name="Base">The allocation's base address.</param>
@@ -534,6 +702,157 @@ public sealed record ProcessMemoryWalk(long PrivateBytes, long MappedBytes, long
 public readonly record struct PrivateAllocation(nint Base, long Reserved, long Committed, long Resident) {
     /// <summary>Gets whether the engine's native allocator manages the allocation (one of its arenas).</summary>
     public bool Allocator { get; init; }
+    /// <summary>Gets its committed bytes a driver mapped write-combined or uncached.</summary>
+    public long DriverCommitted { get; init; }
+    /// <summary>Gets how much of <see cref="DriverCommitted"/> is in the working set.</summary>
+    public long DriverResident { get; init; }
+    /// <summary>Gets the name of the engine's mapped view lying in it (<see cref="HostMappedViews"/>), with a trailing
+    /// plus where views of several names do; <see langword="null"/> where none does.</summary>
+    public string? Owner { get; init; }
+}
+/// <summary>What a mapped view of a process walk holds.</summary>
+public enum MappedViewKind {
+    /// <summary>A file's contents: a cache, a database or a library's data the system can drop and read again.</summary>
+    File,
+    /// <summary>A section the paging file backs, mapped write-combined or uncached: a graphics driver's host view of
+    /// memory a device reads or writes.</summary>
+    Graphics,
+    /// <summary>A section the paging file backs, mapped executable: code a runtime writes through a second view and runs
+    /// through this one.</summary>
+    Executable,
+    /// <summary>Any other section the paging file backs: shared memory, which the system writes out before it reuses a
+    /// page.</summary>
+    Section,
+}
+/// <summary>Which kind of a walk's memory an engine view lies in.</summary>
+public enum HostViewMemory {
+    /// <summary>Ordinary private memory, cached as the heaps are.</summary>
+    Private,
+    /// <summary>Private memory a driver mapped write-combined or uncached.</summary>
+    DriverMapped,
+    /// <summary>A mapped view of a section.</summary>
+    Mapped,
+}
+/// <summary>One mapped view of a process walk, in bytes: the regions sharing one allocation base.</summary>
+/// <param name="Base">The view's base address.</param>
+public readonly record struct MappedView(nint Base) {
+    /// <summary>Gets the address range it reserves, committed or not.</summary>
+    public long Reserved { get; init; }
+    /// <summary>Gets its committed bytes.</summary>
+    public long Committed { get; init; }
+    /// <summary>Gets how much of <see cref="Committed"/> is in the working set.</summary>
+    public long Resident { get; init; }
+    /// <summary>Gets how much of <see cref="Resident"/> is locked in memory, as a graphics driver locks the pages a device
+    /// reads or writes.</summary>
+    public long Locked { get; init; }
+    /// <summary>Gets how much of <see cref="Resident"/> another process's working set holds too.</summary>
+    public long Shared { get; init; }
+    /// <summary>Gets whether a committed region of it is mapped write-combined or uncached.</summary>
+    public bool Graphics { get; init; }
+    /// <summary>Gets whether a committed region of it is mapped executable.</summary>
+    public bool Executable { get; init; }
+    /// <summary>Gets the file it maps, as the last segments of its path, or <see langword="null"/> for a section the paging
+    /// file backs.</summary>
+    public string? File { get; init; }
+    /// <summary>Gets the name of the engine's mapped view lying in it (<see cref="HostMappedViews"/>), with a trailing plus
+    /// where views of several names do; <see langword="null"/> where none does.</summary>
+    public string? Owner { get; init; }
+    /// <summary>Gets what it holds: a file, else a graphics view, else executable code, else a section.</summary>
+    public MappedViewKind Kind => ((File is not null)
+        ? MappedViewKind.File
+        : (Graphics ? MappedViewKind.Graphics : (Executable ? MappedViewKind.Executable : MappedViewKind.Section)));
+}
+/// <summary>A walk's mapped views of one kind summed, in bytes.</summary>
+/// <param name="Kind">What they hold.</param>
+/// <param name="Views">The views.</param>
+/// <param name="Committed">Their committed bytes.</param>
+/// <param name="Resident">How much of <paramref name="Committed"/> is in the working set.</param>
+/// <param name="Locked">How much of <paramref name="Resident"/> is locked in memory.</param>
+/// <param name="Shared">How much of <paramref name="Resident"/> another process's working set holds too.</param>
+/// <param name="Owned">How much of <paramref name="Resident"/> lies in views holding one the engine's backends
+/// mapped.</param>
+public readonly record struct MappedKindReading(MappedViewKind Kind, int Views, long Committed, long Resident, long Locked, long Shared, long Owned) {
+    /// <summary>Sums views by kind.</summary>
+    /// <param name="views">The views.</param>
+    /// <returns>The kinds holding any view, in the order <see cref="MappedViewKind"/> declares them.</returns>
+    public static IReadOnlyList<MappedKindReading> Of(IReadOnlyList<MappedView> views) {
+        var kinds = new MappedKindReading[(((int)MappedViewKind.Section) + 1)];
+
+        for (var index = 0; (index < kinds.Length); index++) { kinds[index] = new MappedKindReading(Committed: 0, Kind: ((MappedViewKind)index), Locked: 0, Owned: 0, Resident: 0, Shared: 0, Views: 0); }
+        foreach (var view in views) {
+            var held = kinds[((int)view.Kind)];
+
+            kinds[((int)view.Kind)] = (held with {
+                Committed = (held.Committed + view.Committed),
+                Locked = (held.Locked + view.Locked),
+                Owned = (held.Owned + ((view.Owner is null) ? 0L : view.Resident)),
+                Resident = (held.Resident + view.Resident),
+                Shared = (held.Shared + view.Shared),
+                Views = (held.Views + 1),
+            });
+        }
+
+        return [.. kinds.Where(predicate: static each => (each.Views > 0))];
+    }
+}
+/// <summary>A walk's views of the files in one directory summed, in bytes.</summary>
+/// <param name="Directory">The directory, as the last segments of its path.</param>
+/// <param name="Views">The views.</param>
+/// <param name="Committed">Their committed bytes.</param>
+/// <param name="Resident">How much of <paramref name="Committed"/> is in the working set.</param>
+public readonly record struct MappedDirectoryReading(string Directory, int Views, long Committed, long Resident) {
+    /// <summary>Sums the views of files by the directory each file lies in.</summary>
+    /// <param name="views">The views; those of no file are passed over.</param>
+    /// <param name="count">The most directories to return.</param>
+    /// <returns>The directories holding the most resident bytes, most first.</returns>
+    public static IReadOnlyList<MappedDirectoryReading> Of(IReadOnlyList<MappedView> views, int count) {
+        var directories = new Dictionary<string, MappedDirectoryReading>(comparer: StringComparer.OrdinalIgnoreCase);
+
+        foreach (var view in views) {
+            if (view.File is not { } file) { continue; }
+
+            var slash = file.LastIndexOf(value: '/');
+            var directory = ((slash < 0) ? "." : file[..slash]);
+            var held = directories.GetValueOrDefault(key: directory, defaultValue: new MappedDirectoryReading(Committed: 0, Directory: directory, Resident: 0, Views: 0));
+
+            directories[directory] = (held with { Committed = (held.Committed + view.Committed), Resident = (held.Resident + view.Resident), Views = (held.Views + 1) });
+        }
+
+        return [.. directories.Values.OrderByDescending(keySelector: static each => each.Resident).Take(count: count)];
+    }
+}
+/// <summary>A walk's allocations or views holding the engine's views of one name, in one kind of memory, summed, in
+/// bytes.</summary>
+/// <param name="Name">The views' name (<see cref="HostMappedViews"/>): a memory family, with a trailing plus where
+/// views of several names share an allocation.</param>
+/// <param name="Memory">The kind of memory they lie in.</param>
+/// <param name="Allocations">The allocations or views.</param>
+/// <param name="Committed">Their committed bytes of that kind.</param>
+/// <param name="Resident">How much of <paramref name="Committed"/> is in the working set.</param>
+public readonly record struct OwnedViewReading(string Name, HostViewMemory Memory, int Allocations, long Committed, long Resident) {
+    /// <summary>Sums the allocations and views a walk named by the engine's views in them.</summary>
+    /// <param name="allocations">The private allocations; their ordinary and driver-mapped parts are summed apart.</param>
+    /// <param name="views">The mapped views.</param>
+    /// <returns>The sums, most resident first.</returns>
+    public static IReadOnlyList<OwnedViewReading> Of(IReadOnlyList<PrivateAllocation> allocations, IReadOnlyList<MappedView> views) {
+        var owned = new Dictionary<(string, HostViewMemory), OwnedViewReading>();
+
+        void Add(string? name, HostViewMemory memory, long committed, long resident) {
+            if ((name is null) || (committed == 0L)) { return; }
+
+            var held = owned.GetValueOrDefault(key: (name, memory), defaultValue: new OwnedViewReading(Allocations: 0, Committed: 0, Memory: memory, Name: name, Resident: 0));
+
+            owned[(name, memory)] = (held with { Allocations = (held.Allocations + 1), Committed = (held.Committed + committed), Resident = (held.Resident + resident) });
+        }
+
+        foreach (var allocation in allocations) {
+            Add(committed: allocation.Committed, memory: HostViewMemory.Private, name: allocation.Owner, resident: allocation.Resident);
+            Add(committed: allocation.DriverCommitted, memory: HostViewMemory.DriverMapped, name: allocation.Owner, resident: allocation.DriverResident);
+        }
+        foreach (var view in views) { Add(committed: view.Committed, memory: HostViewMemory.Mapped, name: view.Owner, resident: view.Resident); }
+
+        return [.. owned.Values.OrderByDescending(keySelector: static each => each.Resident)];
+    }
 }
 /// <summary>The private allocations of one reservation-size class, in bytes.</summary>
 /// <param name="ReservedAtMost">The largest reservation the class holds: a power of four, or <see cref="long.MaxValue"/>
