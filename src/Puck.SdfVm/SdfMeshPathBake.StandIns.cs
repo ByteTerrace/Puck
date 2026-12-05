@@ -120,16 +120,19 @@ public sealed partial class SdfMeshPathBake {
     }
     // Whether every listed group of a template's instances shows what a settled bake of it shows (ShowsProduct), or,
     // unsettled, draws anything at all or found no surface: what a copy may stand in on.
-    private bool RangeShown(SdfMeshTemplateRange range, bool settled) {
-        for (var instance = range.FirstInstance; (instance < (range.FirstInstance + range.InstanceCount)); instance++) {
-            for (var at = m_groups.FirstOf(dynamic: false, key: instance); (at >= 0); at = m_groups.NextOf(index: at)) {
+    private bool RangeShown(SdfMeshTemplateRange range, bool settled) =>
+        FirstUnshown(first: range.FirstInstance, count: range.InstanceCount, dynamic: false, settled: settled) is null;
+
+    private Group? FirstUnshown(int first, int count, bool dynamic, bool settled) {
+        for (var key = first; (key < (first + count)); key++) {
+            for (var at = m_groups.FirstOf(dynamic: dynamic, key: key); (at >= 0); at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
                 if (group.Retired || (settled ? ShowsProduct(group: group) : ((group.Shown is not null) || group.EmptyResult))) { continue; }
-                return false;
+                return group;
             }
         }
-        return true;
+        return null;
     }
     // Whether a group draws its own product, the tier its demand asks or one a retier since chose, or finished with no
     // surface: not nothing, not a replaced group's mesh it draws while its own bakes or waits ahead (DrawsOwn), and not

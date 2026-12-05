@@ -3800,7 +3800,6 @@ public sealed partial class SdfMeshPathBake {
         m_allResident = false;
         // A group of the same shape still waiting to bake takes this rung at the next frame (TakeLandedRungs).
         if (mesh is not null) { m_landedRungs.Add(item: (group.Shape, group.Tier)); }
-        _ = m_retiredGroups.RemoveAll(match: static retired => retired.Released);
     }
     // Finishes the followers of the leaders done since it last ran (Follow), then records the bake's wall time once every
     // group is done and no floor owes its first detail, and reports it: the done line of the work its accounts opened

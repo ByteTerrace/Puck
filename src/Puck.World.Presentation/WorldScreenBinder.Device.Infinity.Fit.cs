@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Puck.Abstractions.Presentation;
 using Puck.SdfVm;
 using Puck.SignedDistance;
@@ -6,6 +7,27 @@ using Puck.World.Client;
 namespace Puck.World;
 
 public sealed partial class WorldScreenBinder {
+    [SideTable(reason: "live view bindings bounded by the lifetime of their presenter or routed scene")]
+    private readonly ConditionalWeakTable<object, SharedInfinityScreens> m_infinityScreenMaps = new();
+
+    // Recording reads an immutable map. Later sky fits can change their own window lists while a view is recording.
+    private sealed class SharedInfinityScreens {
+        private (int View, WorldNestedScreens<SessionFeed> Screens)[] m_published = [];
+        private readonly List<(int View, WorldNestedScreens<SessionFeed> Screens)> m_building = [];
+
+        public void Begin() => m_building.Clear();
+        public void Add(int view, WorldNestedScreens<SessionFeed> screens) => m_building.Add((view, screens));
+        public void Publish() {
+            if (!m_building.SequenceEqual(m_published)) { Volatile.Write(ref m_published, m_building.ToArray()); }
+        }
+        public WorldNestedScreens<SessionFeed>? Read(int view) {
+            foreach (var entry in Volatile.Read(ref m_published)) {
+                if (entry.View == view) { return entry.Screens; }
+            }
+            return null;
+        }
+    }
+
     private static QualityTier InfinityTier(SdfSky sky) => sky.Quality switch {
         SdfSkyTier.High => QualityTier.High,
         SdfSkyTier.Medium => QualityTier.Medium,
@@ -32,23 +54,22 @@ public sealed partial class WorldScreenBinder {
         BeginInfinityConsumers(target: m_homeFilms);
         foreach (var feed in m_feeds) {
             if (!feed.Home || !m_homeViewIndices.TryGetValue(key: feed.RegistrationName, value: out var index) || (((uint)index) >= ((uint)views.Count))) { continue; }
-            var nested = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName);
-
-            FitInfinity(nested, null, feed.RegistrationName, m_homeFilms, views, index, sky,
-                ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth)),
-                ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight)));
-            FitNestedCameraSkies(feed.Nested, nested, null, m_homeFilms, views, sky);
+            FitFeedSky(feed, m_homeFilms, views, index, sky);
         }
         EndInfinityConsumers(target: m_homeFilms);
+        var screens = m_infinityScreenMaps.GetValue(presenter, static _ => new());
+        screens.Begin();
         foreach (var entry in InfinityEntries()) {
             if (!ReferenceEquals(entry.Endpoint, endpoint)) { continue; }
             entry.HostIndices.Clear();
             foreach (var index in entry.Indices.Values) {
                 entry.HostIndices[index] = views.Count;
+                if (entry.Screens is { } level) { screens.Add(view: views.Count, screens: level); }
                 views.Add(entry.Views[index]);
             }
-            FilmSharedInfinity(entry, views, sky);
+            FilmSharedInfinity(entry, views, sky, screens);
         }
+        screens.Publish();
     }
     private void FitSessionSky(SessionFeed feed, List<SdfViewSnapshot> views, SdfSky sky, uint width, uint height) {
         BeginInfinityConsumers(target: feed);
@@ -76,20 +97,31 @@ public sealed partial class WorldScreenBinder {
         foreach (var feed in m_feeds) {
             if ((feed.Route.Window is not { } window) || !ReferenceEquals(objA: window.Scene, objB: scene)
                 || (((uint)window.Index) >= ((uint)views.Count))) { continue; }
-            var nested = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName);
-
-            FitInfinity(nested, null, feed.RegistrationName, scene, views, window.Index, sky,
-                ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth)),
-                ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight)));
-            FitNestedCameraSkies(feed.Nested, nested, null, scene, views, sky);
+            FitFeedSky(feed, scene, views, window.Index, sky);
         }
         FitNestedCameraSkies(m_routedScreens.GetValueOrDefault(key: scene), root, null, scene, views, sky);
+        var screens = m_infinityScreenMaps.GetValue(scene, static _ => new());
+        screens.Begin();
         foreach (var entry in InfinityEntries()) {
             if (entry.Endpoint is not null && ReferenceEquals(entry.Endpoint, scene.Endpoint) && entry.Windows.Count != 0) {
-                FilmSharedInfinity(entry, views, sky);
+                if (entry.Screens is { } level) {
+                    foreach (var window in entry.Windows.Values) {
+                        if (window.Index >= 0) { screens.Add(view: window.Index, screens: level); }
+                    }
+                }
+                FilmSharedInfinity(entry, views, sky, screens);
             }
         }
+        screens.Publish();
         EndInfinityConsumers(target: scene);
+    }
+    private void FitFeedSky(SessionFeed feed, object target, List<SdfViewSnapshot> views, int index, SdfSky sky) {
+        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName);
+
+        FitInfinity(root, null, feed.RegistrationName, target, views, index, sky,
+            ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth)),
+            ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight)));
+        FitNestedCameraSkies(feed.Nested, root, null, target, views, sky);
     }
     private void FilmInfinity(InfinityEntry entry, List<SdfViewSnapshot> views, SdfSky sky, uint width, uint height) {
         entry.Tier = InfinityTier(sky: sky);
@@ -285,24 +317,21 @@ public sealed partial class WorldScreenBinder {
         }
     }
 
-    private void FilmSharedInfinity(InfinityEntry entry, List<SdfViewSnapshot> views, SdfSky sky) {
+    private void FilmSharedInfinity(InfinityEntry entry, List<SdfViewSnapshot> views, SdfSky sky, SharedInfinityScreens screens) {
         if (entry.Screens is not { } level) { return; }
         BeginInfinityConsumers(target: entry);
         m_nestedFilms.Begin(target: entry);
+        var first = views.Count;
         FilmLevel(level: level, mirror: entry.Mirror, target: entry, views: views);
+        for (var index = first; index < views.Count; index++) { screens.Add(view: index, screens: level); }
         FitNestedCameraSkies(level, entry.Root, entry.Planned.Name, entry, views, sky);
         m_nestedFilms.End(target: entry);
         EndInfinityConsumers(target: entry, publish: false);
     }
 
     private WorldNestedScreens<SessionFeed>? SharedInfinityScreensOf(WorldRoutedScene? scene, int view) {
-        foreach (var entry in InfinityEntries()) {
-            if (entry.Endpoint is null || entry.Screens is not { } level) { continue; }
-            if (!ReferenceEquals(entry.Endpoint, scene is null ? Observations.BootEndpoint : scene.Endpoint)) { continue; }
-            var reads = scene is null ? entry.HostIndices.ContainsValue(view) : entry.Windows.Values.Any(window => window.Index == view);
-            if (reads || m_nestedFilms.LevelAt(index: view, target: entry) is not null) { return level; }
-        }
-        return null;
+        var target = (object?)scene ?? Presenter;
+        return target is not null && m_infinityScreenMaps.TryGetValue(target, out var screens) ? screens.Read(view) : null;
     }
     private void SetInfinityViews() {
         foreach (var root in m_infinityRoots.Values) {

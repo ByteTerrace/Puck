@@ -1970,17 +1970,17 @@ tier, no residency of the world it shows. Only a miss derives it (`SdfFarProduct
 and places from the same plan, so the name it is kept under is the one the next boot reads. One derivation of the
 name serves both, so no second path can drift from it.
 
-**A miss derives it from what a residency draws at the far tier.** The product reads every group at its far tier
+**A miss derives it from the residency's CPU products at the far tier.** The product reads each required group at its far tier
 (`SdfMeshTier.Far`: the coarser of the group's floor and the rung under half the product's cell, its coarsest rung
 where its box stays under the product's least size). While a product is derived, its source's bake demands that tier
 of every static, opaque, undisplaced group beside what its views demand (`SdfMeshPathBake.FarDemand`), and the product
-is taken once that tier has landed or the detail has settled against it (`SdfMeshPathBake.FarTierLanded`): a world's
+is taken once its groups have CPU results (`SdfMeshPathBake.FarReadiness`). A world's
 residency demand is the union of its views' and its far viewers', and a far viewer's never asks more than the far
 tier, which costs about what the world's floors do. Every residency of a world plans its bake at the world's own far
 distance (`SdfFrame.PlanDistance`), whatever depth its views march to: a sky layer's frame ends its march at the
 layer's `farDistance` and keeps the world's plan, so the residency a miss derives from holds the groups the name
-plans, and `SdfFarProduct.Take` hands over no bake planned at another distance. The derivation places each group's drawn mesh by the group's
-selector (`SdfMeshPathBake.DescribeShown`) at the plan's placements. A product is therefore derived once per store,
+plans, and `SdfFarProduct.Take` checks the bake's plan distance. The derivation places each group's CPU mesh by its
+selector (`SdfMeshPathBake.DescribeFarMeshes`) at the plan's placements. A product is therefore derived once per store,
 a shipped cache set carries it as it carries any mesh, and the log line of each product says `stored` or `derived`,
 with a `missed` line naming the key the store lacked. The stored product is a library mesh: native storage under the
 account, whose planes are let go while no view draws it. The derivation's tables are native and charged to one

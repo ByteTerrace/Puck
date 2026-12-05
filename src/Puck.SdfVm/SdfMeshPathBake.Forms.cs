@@ -233,7 +233,7 @@ public sealed partial class SdfMeshPathBake {
             var range = m_forms[index];
 
             if (!range.Named || range.Form.Drawn) { continue; }
-            if (FirstUnshown(range: range) is not { } group) {
+            if (FirstUnshown(first: range.FirstSlot, count: range.SlotCount, dynamic: true, settled: true) is not { } group) {
                 // Every group shows its product, so a piece of some shown mesh has not landed in the region yet.
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((listed == 0) ? " forms-held-on=[" : ",")}slots{range.FirstSlot}+{range.SlotCount}/landing");
                 listed++;
@@ -250,14 +250,4 @@ public sealed partial class SdfMeshPathBake {
         if (listed > 0) { _ = line.Append(value: ']'); }
     }
     // The first group riding a form's slots that does not show what a settled bake of it shows, or null.
-    private Group? FirstUnshown(SdfMeshFormRange range) {
-        for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
-            for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
-                var group = m_groups[at];
-
-                if (!group.Retired && !ShowsProduct(group: group)) { return group; }
-            }
-        }
-        return null;
-    }
 }

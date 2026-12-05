@@ -89,10 +89,10 @@ public sealed partial class SdfWorldTables {
     public SdfProductReadiness MeshReadiness {
         get {
             if (m_disposed) { return new(SdfProductMilestone.Requested, SdfProductOutcome.Failed); }
-            if (m_drawsShed > 0 || MeshRegionRefused > 0) { return new(SdfProductMilestone.CpuResult, SdfProductOutcome.Refused); }
             if (MeshesLanding || m_meshLandedSinceStaging) { return new(SdfProductMilestone.DevicePlacement, SdfProductOutcome.Pending); }
-            if (DrawsAwaitMeshes || m_meshPublicationOwed) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
-            if (m_uploads == 0 || !MeshPublicationComplete) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
+            if (m_meshPublicationOwed || m_uploads == 0 || !MeshPublicationComplete) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
+            if (m_drawsShed > 0 || MeshRegionRefused > 0) { return new(SdfProductMilestone.CpuResult, SdfProductOutcome.Refused); }
+            if (DrawsAwaitMeshes) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
             return new(SdfProductMilestone.RowsPublished, m_meshDrawCount == 0 ? SdfProductOutcome.Empty : SdfProductOutcome.Ready);
         }
     }

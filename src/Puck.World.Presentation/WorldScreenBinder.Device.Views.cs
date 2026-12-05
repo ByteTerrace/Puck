@@ -55,10 +55,10 @@ public sealed partial class WorldScreenBinder {
     /// <summary>Queues one device kernel reload. Every presentation residency follows the installed batches.</summary>
     /// <param name="compiler">The compiler a carried kernel source compiles with.</param>
     /// <param name="tree">The kernel tree to read, or <see langword="null"/> for the deployed tree.</param>
-    /// <returns>One when the owner accepted the request, zero when it is still processing one.</returns>
+    /// <returns>Whether the reload owner accepted the request.</returns>
     /// <exception cref="ArgumentException">The directory path is invalid.</exception>
-    public int RequestShaderReload(ShaderCompiler compiler, string? tree) {
-        return ViewHost?.RequestShaderReload(compiler: compiler, tree: tree) == true ? 1 : 0;
+    public bool RequestShaderReload(ShaderCompiler compiler, string? tree) {
+        return ViewHost?.RequestShaderReload(compiler: compiler, tree: tree) == true;
     }
     // Every residency rendering now, the world's own first.
     private IEnumerable<SdfWorldResidency> Residencies() {

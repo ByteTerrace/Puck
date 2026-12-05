@@ -4,7 +4,6 @@ using Puck.Commands;
 using Puck.SdfVm;
 using Puck.SdfVm.Views;
 using Puck.World.Client;
-using Puck.World.Protocol;
 
 namespace Puck.World;
 
@@ -331,8 +330,8 @@ public sealed partial class WorldScreenBinder {
     private SdfWorldResidency? InfinityResidencyOf(InfinityEntry entry) {
         if (entry.Endpoint is not null) {
             if (ReferenceEquals(entry.Endpoint, Observations.BootEndpoint)) { return ViewHost; }
-            return ViewHost is { } host && entry.Windows.Values.FirstOrDefault(static window => window.Index >= 0) is { } window
-                ? RoutedResidencyOf(host: host, scene: window.Scene)
+            return ViewHost is { } viewHost && entry.Windows.Values.FirstOrDefault(static window => window.Index >= 0) is { } window
+                ? RoutedResidencyOf(host: viewHost, scene: window.Scene)
                 : null;
         }
         if (entry.Residency is { } held) { return held; }

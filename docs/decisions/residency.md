@@ -54,17 +54,14 @@ fallback. A pair in one world carries a body through in place
 [a portal is a plane](engine-design.md#a-portal-is-a-plane-a-body-passes-through)),
 and a door onto another world adds the crossing transaction.
 
-Across worlds the node exists: the world, whose routed residency
-(`routed$<digest>`) lives while a session or seat shows it. Its work is ordered
-by the mapped demand of the windows onto it, and it is staged by that demand,
-so it is resident before its glass comes into view without a render of a view
-nobody sees. Arriving means its bake is pending or its region still owes the
-baked meshes' words or their upload (`SdfWorldResidency.MeshesArriving`), not
-only that its bake is pending. Until staging by demand is built, an unseen
-window onto an arriving world still renders at the least share
-(`WorldPortalVisibility.ArrivalShare`, `WorldViewGraphHost.ReserveArrivals`);
-[the streaming and memory plan](../plans/streaming-and-memory.md)
-holds what replaces it. Within one world there is no node, and that is the gap.
+Across worlds the node is the delivered scene. Seats, windows and full-scene
+skies that may read the same authority scene join its residency on the device.
+Each output keeps its own view and delivery proof. The scene publishes mapped
+display demand, and preparation can advance a bake and its uploads before a
+view needs to render. The view graph can also reserve a minimum-size arrival
+image for a reachable window. The
+[streaming and memory plan](../plans/streaming-and-memory.md) covers the move
+from whole-world residency to authored areas.
 
 Making every room a world would turn each doorway into a reserve-and-commit
 transfer, stop physics and rules at every door, and give every room its own

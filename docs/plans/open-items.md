@@ -1913,7 +1913,7 @@ says how one is reproduced and profiled.
   so authors split objects into prototypes; every text run bakes as its own
   group; one non-union blend makes the whole creation one scope; folds are
   cheaper than copies but cannot swing, slide, carry panels or always collide.
-- [medium · unconfirmed] `SdfWorldResidency.ReconcileGlyphAtlas` swaps the
+- [medium · unconfirmed] `SdfWorldTables.ReconcileGlyphAtlas` swaps the
   atlas texture apart from the program naming its identity
   (`SdfProgram.GlyphAtlas`), so a bake between could store old pixels under the
   new key. Confirm the order inside `SdfWorldResidency.Prepare`, else bind both
