@@ -5,9 +5,8 @@ namespace Puck.Cli;
 
 /// <summary>
 /// Serializes every MSBuild run the CLI starts in one checkout. Builds of a checkout share its <c>bin</c> and
-/// <c>obj</c> directories (the World build store publishes from them, as a <c>dotnet build</c> leaves them), and two
-/// MSBuild processes writing one project's outputs at once leave a half-written reference assembly that the other
-/// fails to read (<c>CS0009</c>). <see cref="CliProcess"/> takes this lock around each <c>dotnet build</c>,
+/// <c>obj</c> directories (the World build store publishes from them, as a <c>dotnet build</c> leaves them).
+/// <see cref="CliProcess"/> takes this lock around each <c>dotnet build</c>,
 /// <c>publish</c>, <c>pack</c>, <c>restore</c> or <c>msbuild</c> child it starts, so no caller can start one without it:
 /// a World store build, a canary or law build, and a hand build run through <c>puck lease build --</c> all queue on the
 /// same lock file, <c>obj/puck-build.lock</c> at the checkout's root. The lock is the innermost one a run takes: it is

@@ -1773,10 +1773,9 @@ assembly changed), so a boot runs precompiled code rather than compiling every
 method it calls. Every MSBuild run the CLI starts in a checkout (`dotnet build`,
 `publish`, `pack`, `restore` or `msbuild`, whichever verb starts it) first takes
 that checkout's `obj/puck-build.lock` (`CliCheckoutBuildLock`) and holds it
-until the run exits, so two builds never write one checkout's outputs at once;
-a run that waits says so on standard error. A `dotnet build` started by hand
-takes no lock: run it through `puck lease build -- dotnet build …` when a tool
-may build the same checkout meanwhile. A World started from the checkout's
+until the run exits. A run that waits says so on standard error. Follow the
+[checkout build rules](../development/contributing.md#build-output-and-hard-links)
+for a hand build. A World started from the checkout's
 `bin` (`dotnet run`) holds those assemblies open, so a store build of the same
 checkout fails while it runs. A run that finds another run building the same key waits for that build
 and uses it. The progress line
