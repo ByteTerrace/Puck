@@ -7,7 +7,8 @@ namespace Puck.World.Transpiler.Tests;
 
 /// <summary>Constant folding has one home, the rule compiler: a constant expression lowers to the same compiled rule
 /// whether a <c>.puck</c> source or a JSON document spells it, and costs what the literal of its value costs. The
-/// transpiler substitutes a value only where every numeric kind agrees on it (RuleCompiler.FoldKindFree), and
+/// transpiler substitutes a value only where no destination's kind could read it otherwise
+/// (RuleCompiler.TryFoldContextFree), and
 /// CompiledValueSource.FromExpression turns a program that folded to one constant, or that is one plain read, into
 /// that literal or that read.</summary>
 public class ConstantFoldLawTests {
@@ -373,7 +374,7 @@ public class ConstantFoldLawTests {
             """).Diagnostics.Where(predicate: static diagnostic => (diagnostic.Severity == Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error)).Select(selector: static error => error.Span.Line)];
 
         Assert.Empty(collection: Errors(body: "slot count = 0"));
-        Assert.Equal(expected: [9], actual: Errors(body: "table t capacity(twice) = [1]").Distinct());
+        Assert.Equal(expected: [9], actual: Errors(body: "table t capacity(twice) = [1]"));
         Assert.Equal(expected: [9], actual: Errors(body: "slot n: Int = twice"));
     }
     // What a document compiles to where a rule writes `expression`: refused, a fault (null), or the raw value.

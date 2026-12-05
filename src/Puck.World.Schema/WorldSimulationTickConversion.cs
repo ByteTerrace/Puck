@@ -54,7 +54,7 @@ public static class WorldSimulationTickConversion {
     /// or the rounded tick count exceeds the 64-bit tick carrier.</exception>
     public static ulong DurationTicks(float seconds, uint ratePerSecond) => FixedTickConversion.DurationTicks(
         ratePerSecond: ratePerSecond,
-        seconds: ((decimal)seconds)
+        seconds: DecimalSpelling.Of(value: seconds)
     );
     /// <summary>The inverse of <see cref="DurationTicks(float, uint)"/> — the number of seconds a whole
     /// simulation-tick count spells, for round-tripping an authored value on save/read-back. Exact whenever

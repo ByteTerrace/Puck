@@ -347,7 +347,7 @@ public static class BindingWheelGeometry {
             ? ulong.MaxValue
             : FixedTickConversion.DurationTicks(
                 ratePerSecond: ticksPerSecond,
-                seconds: ((decimal)seconds)
+                seconds: DecimalSpelling.Of(value: seconds)
             )
         );
     }
