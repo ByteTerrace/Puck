@@ -49,7 +49,7 @@ public static partial class FrameBenchmarks {
     ];
 
     // Everything a window needs of the run that owns it.
-    private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, bool AllPasses, Func<string, bool, string> Ask, Action<string, double> Add, List<KeyValuePair<string, string>> Rows, Action<string> Print);
+    private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, bool AllPasses, string[] ConsoleSettings, Func<string, bool, string> Ask, Action<string, double> Add, List<KeyValuePair<string, string>> Rows, Action<string> Print);
 
     private static IEnumerable<string> WindowMetricNames(string stop) =>
         [.. FrameFields.Select(field => $"{stop}.window.frames.{field}"), $"{stop}.window.frames.over", $"{stop}.window.frames.missed", $"{stop}.window.steps.shed"];
@@ -67,6 +67,10 @@ public static partial class FrameBenchmarks {
         foreach (var line in run.Tour.Prelude ?? []) {
             if (line.TrimStart().StartsWith("world.lockstep ", StringComparison.Ordinal)) { continue; }
             _ = Lenient(run, line);
+        }
+        foreach (var line in run.ConsoleSettings) {
+            if (run.Headless) { _ = Lenient(run, line); }
+            else { _ = run.Ask(line, false); }
         }
     }
 

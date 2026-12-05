@@ -68,6 +68,7 @@ public static partial class BenchmarkCommand {
         public readonly Option<int?> At = CliOptions.OptionalCount<int>("--at", "The tick the run is armed at: its first chapter's first line lands at this tick, or four ticks after the boot when that is later. Omitted starts four ticks after the boot.", 1);
         public readonly Option<int> Loops = CliOptions.Count("--loops", $"Play the route this many times from one boot, each loop from the state the one before left (1..{MaxLoops}, default 1). Reported as cold (the first), warm (the second) and steady (the rest).", 1, 1, MaxLoops);
         public readonly Option<string> Profile = new("--profile") { DefaultValueFactory = _ => "auto", Description = "The device profile the run plays under, applied before the first chapter (`world.device-profile`): a name of the world's render.devices, auto (the one matching the adapter, the default) or none. Its quality table, memory bars and frame bar are the run's conditions, and the report names them." };
+        public readonly Option<string[]> ConsoleSettings = new("--setting") { Description = "Console line applied after world.device-profile before settling (repeatable), e.g. 'world.shadows low'. Recorded in conditions so comparisons never mix unlike settings." };
         public readonly Option<bool> Uncapped = new("--uncapped") { Description = "Boot with the present mode that does not wait for the display (immediate), for a throughput trend; never a frame bar. The report says it ran uncapped and a comparison refuses to set it beside a paced run." };
         public readonly Option<double?> Budget = CliOptions.Amount("--budget", "The host work, in milliseconds, past which an iteration is over (default the period of the device profile's frame bar, else 16.667).", 0.1);
         public readonly Option<int> Timeout = CliOptions.Count("--timeout-seconds", $"Each run's wall-time limit (1..7200, default {DefaultTimeoutSeconds}): a run that passes it ends itself and keeps a partial report, and a route whose navigation is still baking after as long reports it never started and fails the verb. The verb waits a further {BudgetGraceSeconds} s for the boot and collection.", 1, DefaultTimeoutSeconds, 7200);
@@ -82,8 +83,22 @@ public static partial class BenchmarkCommand {
         public Command Command { get; }
 
         public RunOptions() => Command = new Command(Verb, "Play routes through a world in real time on fresh Worlds, on each backend and topology, and report every chapter's frame statistics, frame-thread parts, GPU passes, counted work, memory census and the machine's conditions; compare with an earlier report.") {
-            World, Route, Chapter, Backends, Headless, Remote, Authentication, Bundle, Jitter, JitterSeed, Seats, At, Loops, Profile, Uncapped, Budget, Timeout, Width, Height, Cache, Artifact, Output, Against, All, Json,
+            World, Route, Chapter, Backends, Headless, Remote, Authentication, Bundle, Jitter, JitterSeed, Seats, At, Loops, Profile, ConsoleSettings, Uncapped, Budget, Timeout, Width, Height, Cache, Artifact, Output, Against, All, Json,
         };
+    }
+
+    /// <summary>Validates and trims repeatable <c>--setting</c> console lines so each entry is a single nonempty command.</summary>
+    internal static string[] ValidateConsoleSettings(string[]? values) {
+        if (values is not { Length: > 0 }) { return []; }
+        var normalized = new string[values.Length];
+        for (var i = 0; (i < values.Length); i++) {
+            var line = values[i];
+            if (string.IsNullOrWhiteSpace(line) || line.Contains('\n') || line.Contains('\r')) {
+                throw new ArgumentException("each --setting must be one nonempty single-line console command.");
+            }
+            normalized[i] = line.Trim();
+        }
+        return normalized;
     }
 
     /// <summary>Names a route leg or chapter in a benchmark metric key: lower-cased ASCII alphanumeric runs joined by
@@ -304,6 +319,12 @@ public static partial class BenchmarkCommand {
         }
         if ((parse.GetValue(options.Width) is null) != (parse.GetValue(options.Height) is null)) {
             return CliExit.Refuse(Verb, "--width", "name both --width and --height, or neither for the device profile's frame bar.");
+        }
+
+        try {
+            _ = ValidateConsoleSettings(parse.GetValue(options.ConsoleSettings));
+        } catch (ArgumentException exception) {
+            return CliExit.Refuse(Verb, "--setting", exception.Message);
         }
 
         var world = Path.GetFullPath(path: parse.GetValue(options.World)!);
@@ -543,6 +564,14 @@ public static partial class BenchmarkCommand {
                 throw new InvalidOperationException($"the World refused the device profile: {profile.Output}");
             }
             print($"{Verb}: {profile.Output}\n");
+            foreach (var setting in ValidateConsoleSettings(parse.GetValue(options.ConsoleSettings))) {
+                var applied = live.Run(setting, 60);
+
+                if (!applied.Ok) {
+                    throw new InvalidOperationException($"the World refused --setting '{setting}': {applied.Output}");
+                }
+                print($"{Verb}: setting {setting}: {applied.Output}\n");
+            }
             if (connect is not null) {
                 WaitForRemote(authority: authority, budget: budget, clientLog: Path.Combine(directory, "stderr.log"), live: live, print: print, seats: leg.Seats);
             }
@@ -860,6 +889,9 @@ public static partial class BenchmarkCommand {
             conditions["jitterMilliseconds"] = jitterMs;
             conditions["jitterSeed"] = parse.GetValue(options.JitterSeed);
         }
+        if (ValidateConsoleSettings(parse.GetValue(options.ConsoleSettings)) is { Length: > 0 } consoleSettings) {
+            conditions["settings"] = new JsonArray([.. consoleSettings.Select(static line => JsonValue.Create(line))]);
+        }
 
         return conditions;
     }
@@ -951,6 +983,9 @@ public static partial class BenchmarkCommand {
         if (parse.GetValue(options.Jitter) is var jitterMs and > 0) {
             settings["jitterMilliseconds"] = jitterMs.ToString(CultureInfo.InvariantCulture);
             settings["jitterSeed"] = parse.GetValue(options.JitterSeed).ToString(CultureInfo.InvariantCulture);
+        }
+        if (ValidateConsoleSettings(parse.GetValue(options.ConsoleSettings)) is { Length: > 0 } consoleSettings) {
+            settings["settings"] = string.Join("; ", consoleSettings);
         }
 
         return settings;
