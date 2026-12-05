@@ -2,8 +2,22 @@
 
 [The skill](../SKILL.md) routes here.
 
-The lead's job is throughput of landed, correct code; a process defect the owner has to point out is
-a lead failure. Measure what the owner cares about, not machine load alone:
+The lead's job is the engine's long-term health, delivered as landed, correct code. Throughput that
+patches one area again and again is the failure this audit exists to catch. A process defect the
+owner has to point out is a lead failure.
+
+**Area churn, first, at every session start and every landing window.** Count the non-merge commits
+in the last three weeks that touch each area's code (one `git log --since='3 weeks ago' --no-merges`
+per area, over the paths [the system map](../../../../docs/plans/system-map.md) gives it). An area
+that moved more than about twenty times, or that took a fix adding a mechanism (a threshold, margin,
+floor, retry, fallback or force path) without deleting one, is a hard wall: it gets the one owner
+and the replacement in [the skill's rule](../SKILL.md#no-bad-loops) at once, before anything else is
+briefed in it, and a cross-family findings-only audit of the whole area as the replacement's first
+input. As a case: bake and host memory took 102 commits in three weeks, spread over three machines
+and six lanes, before the owner had to order the redesign, and one Codex audit then mapped every
+fight in the area in a single pass.
+
+Then measure throughput, not machine load alone:
 
 - time from a lane's last commit to its landing on the integration branch;
 - lane slots not implementing right now;
