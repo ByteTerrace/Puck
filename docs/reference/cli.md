@@ -3639,9 +3639,11 @@ and records what the bake cost the host, per sample and as `bake.*` metrics:
   rigid leaves a program build holds are charged to it as managed bytes while
   the build runs;
 - the collapse's work counters (`sdf.collapse`, from `world.counters sdf.collapse`
-  once the bakes settle) as `bake.collapse-*`: runs, kept, passes, priced, quiet,
-  tried, taken, listed and measured, and `bake.collapse-dropped`, runs less kept,
-  the levels that paid their passes and were then dropped under the kept share.
+  once the bakes settle) as `bake.collapse-*`: runs, kept, stopped, passes,
+  dropped-passes, priced, quiet, tried, taken, listed and measured, and
+  `bake.collapse-dropped`, runs less kept, the levels not kept under the kept
+  share. `stopped` counts those of them a pass's projection stopped early, and
+  `dropped-passes` the passes the levels not kept paid.
 The default windowed run uses 1280×720. Each sample receives a new persistence
 directory, requests `world.status`, waits one tick, requests a frame capture,
 and checks `wire.errors`. Console readiness is the observed status response;
@@ -4116,7 +4118,8 @@ these lines alone, with no bake.
   are reported as `closed`. A group whose field the evaluator refuses is named
   as such. A stored-mesh audit has no record of the discarded air surfaces.
   Its header line counts the collapse's work over every mesh it levelled
-  (`SdfMeshCollapse.ProcessWork`: levels run and kept, passes, places priced,
+  (`SdfMeshCollapse.ProcessWork`: levels run, kept and stopped early, passes
+  and those of levels not kept, places priced,
   collapses tried and taken), which is how a change to the levels is costed in
   bake work.
 - `--tier <n>` plans every group at that detail tier (`SdfMeshTier`: tier

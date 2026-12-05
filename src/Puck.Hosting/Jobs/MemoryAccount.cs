@@ -292,14 +292,10 @@ public sealed class MemoryAccount {
 
     /// <summary>Requests that cache owners detach idle claims. Active consumer claims are unaffected.</summary>
     public event Action? TrimRequested;
-    /// <summary>Raised by a reclaim (<see cref="Reclaims"/>) after the runtime's collection, outside the account's
-    /// lock: the host's native allocator gives its unused pages back here.</summary>
-    public event Action? ReclaimRequested;
-    /// <summary>Raised on the calling thread by <see cref="ReturnThreadMemory"/> and <see cref="WaitIdle"/>: the host's
-    /// native allocator gives back the free pages the calling thread's own heap holds, which no other thread's
-    /// collection reaches. The argument is whether the thread has settled idle, so the allocator gives back the pages
-    /// it keeps for the thread's next allocation as well (<c>IAllocatorStatistics.ReturnThreadPages</c>).</summary>
-    public event Action<bool>? ThreadMemoryReturnRequested;
+    // The process's native allocator (ProcessAllocator.Current) as one that can give pages back, read at each call so a
+    // host that installs its own (the platform's mimalloc, a guard around it) is the one asked; none for the system heap.
+    // The account asks it for every host, so a World and an offline bake give a bake's freed workspace back alike.
+    private static IAllocatorStatistics? ReturningAllocator => (ProcessAllocator.Current as IAllocatorStatistics);
     /// <summary>Gets the shortest time between two returns of one thread's free native memory
     /// (<see cref="ReturnThreadMemory"/>), and how long a worker waits idle before it counts as settled
     /// (<see cref="WaitIdle"/>), in <see cref="Stopwatch"/> ticks.</summary>
@@ -319,7 +315,7 @@ public sealed class MemoryAccount {
 
         if ((ThreadReturnedAt != 0L) && ((now - ThreadReturnedAt) < ThreadReturnInterval)) { return; }
         ThreadReturnedAt = now;
-        ThreadMemoryReturnRequested?.Invoke(obj: false);
+        ReturningAllocator?.ReturnThreadPages(settled: false);
     }
     /// <summary>Waits as an idle worker for its own queue, giving back the native memory the calling thread holds: an
     /// unforced return as it goes idle (<see cref="ReturnThreadMemory"/>, skipped within
@@ -340,7 +336,7 @@ public sealed class MemoryAccount {
         ReturnThreadMemory();
         if (wait(arg1: state, arg2: ThreadSettleTime)) { return true; }
         ThreadReturnedAt = Stopwatch.GetTimestamp();
-        ThreadMemoryReturnRequested?.Invoke(obj: true);
+        ReturningAllocator?.ReturnThreadPages(settled: true);
         return wait(arg1: state, arg2: Timeout.InfiniteTimeSpan);
     }
 
@@ -356,7 +352,7 @@ public sealed class MemoryAccount {
 
     /// <summary>Gets how many times authoring work that found the machine without room made the process give back what
     /// it holds and no longer uses: the collector's dead and uncommitted heap and the native allocator's unused pages
-    /// (<see cref="ReclaimRequested"/>). Play's caches are not asked: what they hold during a bake is the bake's own
+    /// (<see cref="IAllocatorStatistics.Collect"/>). Play's caches are not asked: what they hold during a bake is the bake's own
     /// output, which the next read would restore.</summary>
     public long Reclaims => Interlocked.Read(location: ref m_reclaims);
 
@@ -383,7 +379,7 @@ public sealed class MemoryAccount {
         Volatile.Write(location: ref m_reclaimCollections, value: GC.CollectionCount(generation: GC.MaxGeneration));
         Volatile.Write(location: ref m_reclaimOutstanding, value: 1);
         m_reclaim();
-        ReclaimRequested?.Invoke();
+        ReturningAllocator?.Collect();
         // The reading taken before the reclaim says nothing of the room it made.
         Volatile.Write(location: ref m_availableAt, value: 0L);
         RefreshAvailable();

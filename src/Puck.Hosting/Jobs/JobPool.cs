@@ -104,10 +104,19 @@ public sealed class JobPool : IDisposable {
     /// <exception cref="ArgumentNullException"><paramref name="body"/> is <see langword="null"/>.</exception>
     /// <exception cref="ObjectDisposedException">The pool has been disposed.</exception>
     /// <remarks>A partition that throws does not stop the others: every partition runs, and then the exception of the
-    /// lowest-numbered partition that threw is rethrown here, on the calling thread.</remarks>
+    /// lowest-numbered partition that threw is rethrown here, on the calling thread.
+    /// <para>It never returns while a partition runs, however long that takes: a partition works on its caller's state
+    /// (a command list a render records, a buffer a tick fills), and a partition cannot be stopped, so a caller that went
+    /// on would clean up or reuse that state under it. A join that outlasts <see cref="WaitDeadline.SynchronousBudget"/>
+    /// names the partitions still held and waits again (a GPU-validated device records that slowly).</para></remarks>
     public void Fork(JobClass jobClass, int partitions, IJobPartitions body) {
         var fork = default(ForkOperation);
-        HostWaits.ThrowIfPending((Fork(jobClass, partitions, body, ref fork, WaitDeadline.Synchronous()) == WaitOutcome.DeadlinePassed) ? JoinWait : null);
+        var outcome = Fork(jobClass, partitions, body, ref fork, WaitDeadline.Synchronous());
+
+        while (outcome == WaitOutcome.DeadlinePassed) {
+            EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine($"[jobs: a {jobClass} fork has waited {WaitDeadline.SynchronousBudget.TotalSeconds:0} s more for partitions {DescribeHeldPartitions(jobClass: jobClass)}; waiting on]");
+            outcome = Join(fork: ref fork, deadline: WaitDeadline.Synchronous());
+        }
     }
 
     /// <summary>Starts a fork or resumes its join. Keep the operation and all partition inputs until it settles. A join

@@ -247,7 +247,9 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         // Every intact PushField..PopField scope carries source's baked PopField.Data1.Y clamp (≤ 1-Lipschitz), so a
         // projection composed at the root solely from intact scopes (or locally clamped shapes) with maximum-Lipschitz
         // blends and no root reliefs is certified 1-Lipschitz even when another part of source lowered source.StepScale.
-        var scopesIntact = (source.ScopesIntact && (poses is null));
+        // Binding poses keeps the certificate: the substitution below replaces the only dynamic-slot op, TransformDynamic,
+        // with a Translate and a normalized Rotate, or drops it (the identity), and an isometry changes no scope's slope.
+        var scopesIntact = source.ScopesIntact;
         var rootStepScaleUnit = scopesIntact;
         var expectedSourceIndex = -1;
 
