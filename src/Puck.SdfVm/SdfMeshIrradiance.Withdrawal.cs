@@ -28,8 +28,9 @@ namespace Puck.SdfVm;
 //   (WindowsStand), so the staging after StartEra lays the volume out afresh, with empty caches, whatever its windows did;
 // - the device's feedback table is made for one era too: a relight of another era retires it through the tables'
 //   retirement, after the views and jobs that read it, and makes a new one (SdfMeshProbeGpuWork.TryTake);
-// - every result in flight is dropped on landing unless its era still stands: a relight batch or a reading by its
-//   geometry, which StartEra advances (Stands, KeepsGpuPublication), and a camera sample by its era (ReadCameraSample),
+// - every result in flight is dropped on landing unless its era still stands: a relight batch by its publication, which
+//   StartEra moves (Accept, KeepsGpuCommit), a reading by its geometry, which StartEra advances (KeepsGpuPublication),
+//   and a camera sample by its era (ReadCameraSample),
 //   and StartEra drops the camera samples the volume holds and every reader holds (CameraSampleReach).
 public sealed partial class SdfMeshIrradiance {
     // The union of the labels of the openings the captures since the latest withdrawal lit from; public while none did.
@@ -117,6 +118,7 @@ public sealed partial class SdfMeshIrradiance {
     // first epoch, below which nothing stands. The probes are traced and relit again, once an era.
     private void StartEra(int era) {
         m_era = era;
+        m_publication++;
         Unpublish();
         AdvanceGeometry();
         DropCameraSamples();

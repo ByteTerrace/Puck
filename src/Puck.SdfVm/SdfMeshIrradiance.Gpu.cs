@@ -130,19 +130,18 @@ public sealed partial class SdfMeshIrradiance {
         public int Compare((uint Slot, (int Level, (int X, int Y, int Z) Cell) Key) x, (uint Slot, (int Level, (int X, int Y, int Z) Cell) Key) y) => y.Slot.CompareTo(x.Slot);
     }
 
-    // A fresh slot the trace writes a placed probe's hits into; the probe's relight adopts it (AdoptGpuHits).
+    // A fresh slot the trace writes a placed probe's hits into; the probe's acceptance adopts it (AdoptGpuHits).
     private uint AllocateGpuHits(Layout layout, (int X, int Y, int Z)[] lows) {
         if (m_hitSlots.FreeCount == 0) { TrimGpuHits(layout: layout, lows: lows, force: true); }
         return ((uint)m_hitSlots.Allocate(count: 1));
     }
 
-    // Makes a placed probe's fresh slot its cell's owner under a new token, freeing the slot the cell owned before.
-    private (uint Slot, ulong Token) AdoptGpuHits(Candidate candidate, uint slot) {
+    // Makes an accepted trace's fresh slot its cell's owner under the token its relight stamped into the slot, freeing the
+    // slot the cell owned before. Only Accept calls it, under the gate.
+    private void AdoptGpuHits(Candidate candidate, uint slot, ulong token) {
         var key = (candidate.Level, candidate.Cell);
         if (m_hitOwners.TryGetValue(key, out var previous) && previous.Slot != slot) { m_hitSlots.Free(start: previous.Slot); }
-        var owner = (slot, checked(++m_hitToken));
-        m_hitOwners[key] = owner;
-        return owner;
+        m_hitOwners[key] = (slot, token);
     }
 
     // Frees each fresh slot a batch placed whose relight never adopted it (a dropped or cancelled batch).
@@ -265,7 +264,7 @@ public sealed partial class SdfMeshIrradiance {
         }
         var selected = GpuTrace!.Select(snapshot.Scene, origins.AsMemory(0, selections),
             input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity,
-            geometry: snapshot.Geometry, window: snapshot.WindowVersion, answer: GpuAnswer);
+            publication: snapshot.Publication, answer: GpuAnswer);
         for (var i = 0; i < selections; i++) {
             var index = indices[i];
             candidates[index] = candidates[index] with { Trace = selected[i] != 0, ValidateHits = false };
@@ -373,9 +372,9 @@ public sealed partial class SdfMeshIrradiance {
             row[0] = (probe.Invalid ? 0u : 1u) | 8u | (probe.ClearsCorrection ? SdfMeshProbeRelight.ClearCorrectionFlag : 0u) | ((uint)probe.Blend << SdfMeshProbeRelight.HistoryShift) | (probe.Draws << SdfMeshProbeRelight.DrawShift);
             if (candidate.Trace) {
                 // The trace already wrote this probe's hits into its fresh device slot (PlaceBatch); the relight's cache
-                // pass stamps the slot with the new token before anything reads it.
-                var owner = AdoptGpuHits(candidate, probe.GpuSlot);
-                probe = probe with { GpuSlot = owner.Slot, GpuToken = owner.Token };
+                // pass stamps the slot with a new token before anything reads it. The cell's owner stays the slot it held
+                // until Accept takes this one.
+                probe = probe with { GpuToken = checked(++m_hitToken) };
                 probes[i] = probe;
                 row[0] |= 4;
             }
@@ -413,22 +412,23 @@ public sealed partial class SdfMeshIrradiance {
         }
         int volumeWords;
         lock (m_gate) {
-            if (!Stands(in snapshot)) { return false; }
+            if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) { return false; }
+            // A cell a window move has already left commits nothing: its slot is another cell's (Accept refuses it too).
             for (var i = 0; i < count; i++) {
                 var candidate = candidates[first + i];
-                destinations[i] = probes[i].Geometry == 0 ? -1 : VolumeSlot(candidate.Level, candidate.Cell);
+                destinations[i] = ((probes[i].Geometry == 0) || !InWindow(level: candidate.Level, cell: candidate.Cell)) ? -1 : VolumeSlot(candidate.Level, candidate.Cell);
             }
             volumeWords = m_volume.Length;
         }
         var service = (batch.Service = GpuTrace!);
         batch.Call = service.Relight(snapshot.Scene, origins.AsMemory(0, count), input.AsMemory(0, inputWords), lightingRows,
             volumeWords, GpuHitCapacity, rays: relightRays.AsMemory(0, count), destinations: destinations.AsMemory(0, count),
-            geometry: snapshot.Geometry, window: snapshot.WindowVersion, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer,
-            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows), era: EraOf(epoch: lighting.Epoch));
+            publication: snapshot.Publication, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer,
+            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows), era: batch.Era);
         return true;
     }
-    // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer: false when the snapshot no longer stands
-    // as the batch lands; throws where a job of it did not run.
+    // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer: false when what it wrote into no longer
+    // stands (PublicationStands) as the batch lands; throws where a job of it did not run.
     private bool EndRelightGpu(BatchState batch) {
         var call = batch.Call!;
         ref readonly var snapshot = ref batch.Snapshot;
@@ -439,7 +439,7 @@ public sealed partial class SdfMeshIrradiance {
         var (probes, lights) = (batch.Results, batch.Lights!);
 
         lock (m_gate) {
-            if (!Stands(in snapshot)) { return false; }
+            if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) { return false; }
             m_gpuVolume = m_volume;
             if (m_republishOwed) { m_republishOwed = false; }
         }

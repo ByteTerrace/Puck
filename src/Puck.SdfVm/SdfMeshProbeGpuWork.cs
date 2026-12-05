@@ -74,8 +74,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // the one door a query is admitted through: a relight of another size or era retires the table (the relayout below)
     // and its own first relight makes a new one, which no view or job has read, so the clear that relight records needs
     // no ordering after earlier reads; a camera sample or record read of another size or era is cancelled. A relight's
-    // era is its lighting's, and the jobs a past era began carry a geometry StartEra has advanced past, so they are
-    // cancelled before they reach the comparison (KeepsGpuPublication): the table never moves back to an era.
+    // era is its lighting's, and the jobs a past era began carry a publication StartEra has advanced past, so they are
+    // cancelled before they reach the comparison (KeepsGpuCommit, KeepsGpuPublication): the table never moves back to an era.
     private GpuRegion? m_feedback;
     private bool m_feedbackClearOwed;
     private int m_feedbackEra;
@@ -211,14 +211,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // RelightRaysWithinShare. Every job of the batch reads the feedback volume as it stood before the batch, since only
     // the batch's last job commits, after every relight of the batch, so a probe's bounce does not depend on how the batch
     // was cut. That job is cancelled, and the call's Answer throws, when an earlier job of the batch did not run or the
-    // publication (`geometry`, `window`) no longer stands as it is taken.
+    // volume's publication (`publication`, SdfMeshIrradiance.KeepsGpuCommit) no longer stands as it is taken. A window
+    // move or a new geometry cancels nothing: the volume accepts what the commit wrote cell by cell (SdfMeshIrradiance.Accept).
     // Begins the batch's call into `rows` (Begin), which Answer waits out: each probe's SdfMeshProbeRelight.ResultWords
     // words, the probes in order. The arrays the memories view stay the caller's, unchanged, until Answer returns or throws;
     // the coordinator may begin later calls, a later batch's relight among them, before it.
     // The batch's commit converts its probes' traced-light lists into occluded-light masks under `lightTables`
     // (RecordLights).
     internal Call Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, Vector4[] lighting,
-        int volumeWords, uint hitCapacity, ReadOnlyMemory<long> rays, ReadOnlyMemory<int> destinations, int geometry, int window,
+        int volumeWords, uint hitCapacity, ReadOnlyMemory<long> rays, ReadOnlyMemory<int> destinations, int publication,
         OwnedBuffer<uint> rows, Answers answer, SdfMeshProbeLightTables lightTables, int era) {
         var batch = new RelightBatch(Probes: origins.Length);
 
@@ -235,7 +236,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             return new Job(scene.Acquire(), origins[start..end]) {
                 Input = input.Slice(start: (start * SdfMeshProbeRelight.InputWords), length: ((end - start) * SdfMeshProbeRelight.InputWords)),
                 Lighting = lighting, VolumeWords = volumeWords, HitCapacity = hitCapacity, Rays = taken,
-                Batch = batch, Commits = last, Destinations = (last ? destinations : default), CacheInput = (last ? input : default), Geometry = geometry, Window = window,
+                Batch = batch, Commits = last, Destinations = (last ? destinations : default), CacheInput = (last ? input : default), Publication = publication,
                 LightTables = (last ? lightTables : null), Era = era,
             };
         });
@@ -251,7 +252,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // job a frame waits on. The rate is read again for every job, so a job measured costlier than its estimate shortens
     // the ones submitted after it, and the tests left are shared evenly among the jobs left, since a short last job would
     // measure its fixed cost as a high rate.
-    internal ReadOnlySpan<uint> Select(SdfMeshIrradianceScene scene, Memory<Vector4> centers, ReadOnlyMemory<uint> metadata, Vector4[] changes, uint hitCapacity, int geometry, int window, Answers answer) {
+    internal ReadOnlySpan<uint> Select(SdfMeshIrradianceScene scene, Memory<Vector4> centers, ReadOnlyMemory<uint> metadata, Vector4[] changes, uint hitCapacity, int publication, Answers answer) {
         // Each remembered change, oldest first, as SdfMeshIrradiance.SelectionRows packs it: its geometry and the rays'
         // walks of it a probe older than it pays, one a hierarchy level, summed with every later change's.
         var count = (int)changes[1].X;
@@ -283,7 +284,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             left -= tests;
             return new Job(scene.Acquire(), centers.Slice(start: start, length: count)) {
                 Input = metadata.Slice(start: (start * SdfMeshProbeRelight.SelectionInputWords), length: (count * SdfMeshProbeRelight.SelectionInputWords)),
-                Lighting = changes, Selection = true, HitCapacity = hitCapacity, Tests = tests, Geometry = geometry, Window = window,
+                Lighting = changes, Selection = true, HitCapacity = hitCapacity, Tests = tests, Publication = publication,
             };
         });
     }
@@ -545,7 +546,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (m_sceneStore?.Carrying ?? false) { return Refused(reason: "scene-carry"); }
             if (TryTakeStructures(allowance: (allowance with { Seconds = Math.Min(val1: allowance.Seconds, val2: FrameAllowanceSeconds) }), job: out job, estimatedSeconds: out estimatedSeconds, tables: tables)) { return true; }
             if (!m_pending.TryPeek(out var pending)) { return Refused(reason: "none"); }
-            if (!((pending.Batch is not null || pending.Selection || pending.CameraSample || pending.RecordSlots is not null) ? m_volume.KeepsGpuPublication(pending.Scene, pending.Geometry, pending.Window) : m_volume.KeepsGpuScene(pending.Scene)) ||
+            if (!((pending.Batch is not null || pending.Selection) ? m_volume.KeepsGpuCommit(pending.Scene, pending.Publication) :
+                    (pending.CameraSample || pending.RecordSlots is not null) ? m_volume.KeepsGpuPublication(pending.Scene, pending.Geometry, pending.Window) : m_volume.KeepsGpuScene(pending.Scene)) ||
                 ((pending.CameraSample || pending.RecordSlots is not null) && !HoldsFeedbackOf(query: pending)) ||
                 (pending.Commits && pending.Batch!.Failed)) {
                 m_pending.Dequeue();
@@ -1348,8 +1350,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         public long TakenFrame;
         // The coordinator call the job is a part of (Begin); null for a query submitted alone.
         public Call? Call;
+        // The volume's geometry and windows a camera sample or record read was asked under, and the publication a relight
+        // or selection was (SdfMeshIrradiance.KeepsGpuCommit).
         public int Geometry;
         public int Window;
+        public int Publication;
         // The serial TryTake admitted the job under (zero before), and the top level its kernel's ray-query variant traces,
         // or null for the software walk.
         public long Serial;
