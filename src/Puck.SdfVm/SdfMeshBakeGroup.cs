@@ -779,8 +779,11 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     // taken from the program it was planned from. The tier is asked of the planner here, with the box and members set,
     // and held to the rungs that change the mesh; every sealed geometry holds one.
     private void Seal(SdfProgram program, Func<SdfMeshBakeGroup, int>? tier, IReadOnlyList<DynamicTransform> transforms) {
-        FieldInstructions = IsWorld ? program.WorldInstructionCount : program.SlotInstructionCount(Selector);
-        if (!IsWorld && Selector < 0) {
+        // The instructions the bake kernel's instance mask leaves its lattices to walk: the world segments for the world
+        // group, the selected instances' (Selection, the group's own) for any other, never another instance riding the
+        // slot. The take prices a lattice by them (SdfMeshPathBake.BakePrice) and the job line reports them.
+        FieldInstructions = (IsWorld ? program.WorldInstructionCount : 0);
+        if (!IsWorld) {
             foreach (var index in m_instances) {
                 var instance = program.Instances[index];
                 FieldInstructions += instance.End - instance.First;

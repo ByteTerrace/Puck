@@ -83,6 +83,10 @@ public static class SdfMeshCollapse {
     public static readonly WorkKind Kept = new(name: "sdf.collapse.kept", unit: "levels", workClass: WorkClass.Pacing);
     /// <summary>Counts the collapse's passes, each of which prices every place that may move.</summary>
     public static readonly WorkKind Passes = new(name: "sdf.collapse.passes", unit: "passes", workClass: WorkClass.Pacing);
+    /// <summary>Counts the passes of the levels a mesh did not keep (<see cref="KeptShare"/>), a part of
+    /// <see cref="Passes"/>: a level runs every pass before its kept share is known. Its collapses stand for the next
+    /// level, which continues from them.</summary>
+    public static readonly WorkKind DroppedPasses = new(name: "sdf.collapse.dropped-passes", unit: "passes", workClass: WorkClass.Pacing);
     /// <summary>Counts the places those passes priced.</summary>
     public static readonly WorkKind Priced = new(name: "sdf.collapse.priced", unit: "places", workClass: WorkClass.Pacing);
     /// <summary>Counts the collapses tried: an edge measured against every bound a level holds, refused or taken.</summary>
@@ -97,7 +101,7 @@ public static class SdfMeshCollapse {
     /// <summary>Counts the surface samples the collapses tried measured against their laid-out triangles.</summary>
     public static readonly WorkKind Measured = new(name: "sdf.collapse.measured", unit: "samples", workClass: WorkClass.Pacing);
     /// <summary>Gets the collapse's work, process-wide: what building every baked mesh's levels costs, counted, never timed.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Passes, Priced, Quiet, Tried, Taken, Listed, Measured]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Passes, DroppedPasses, Priced, Quiet, Tried, Taken, Listed, Measured]);
 
     /// <summary>Returns a mesh with its coarser levels of detail.</summary>
     /// <param name="mesh">The merged mesh.</param>
@@ -161,10 +165,12 @@ public static class SdfMeshCollapse {
             // Past the clustered runs the seams the clusters share move too: those levels are drawn whole.
             if ((clusterOf is not null) && (level == ClusteredRuns)) { collapser.ReleaseSeams(); }
 
+            var passed = collapser.PassesRun;
             var made = collapser.Run(kept: kept, level: level);
 
             ProcessWork.Count(kind: Runs);
             if (made is null) {
+                ProcessWork.Add(amount: (collapser.PassesRun - passed), kind: DroppedPasses);
                 continue;
             }
             ProcessWork.Count(kind: Kept);
@@ -988,6 +994,8 @@ public static class SdfMeshCollapse {
         // Collapses until no pass takes enough within the level's bounds, then returns the level the alive triangles make,
         // or null, with no plane laid out, when they are more than KeptShare of `kept`, the triangles of the level before.
         // Levels run in order, each from the state the finer one left: the budget a refusal is keyed by is the level plus one.
+        // The passes run so far, every level's.
+        public int PassesRun => m_pass;
         public SdfMeshLevel? Run(int kept, int level) {
             var error = m_errors[level];
             var cosine = m_cosines[level];

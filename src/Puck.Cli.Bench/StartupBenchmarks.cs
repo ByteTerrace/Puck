@@ -93,7 +93,7 @@ public static class StartupBenchmarks {
                     World = worlds[index],
                 };
                 var input = "world.status\n" + (bake
-                    ? $"world.wait bakes {Math.Clamp(timeout - 5, 1, 600)}\nworld.residency\nhost.memory\n"
+                    ? string.Concat(Enumerable.Repeat(CensusStep, Math.Max(1, (Math.Clamp(timeout - 5, 1, 600) / CensusWaitSeconds)))) + "world.residency\nhost.memory\nworld.counters sdf.collapse\n"
                     : headless ? "" : $"world.wait 1\nworld.screenshot {JsonSerializer.Serialize(capture, StartupJsonContext.Default.String)}\n") + "wire.errors\n";
                 StartupSample row;
 
@@ -116,6 +116,8 @@ public static class StartupBenchmarks {
                             BakeEstimates = StartupBakeEstimates.Read(lines: result.OutputLines),
                             BakeMemory = StartupBakeMemory.Read(lines: result.OutputLines),
                             BakeSurface = StartupBakeSurface.Read(lines: result.OutputLines),
+                            BakeCensus = StartupBakeCensus.Read(lines: result.OutputLines),
+                            BakeCollapse = StartupBakeCollapse.Read(lines: result.OutputLines),
                         };
                     }
                 } catch (Exception exception) when ((exception is Win32Exception or IOException or InvalidOperationException or TimeoutException)) {
@@ -123,7 +125,7 @@ public static class StartupBenchmarks {
                 }
                 rows.Add(item: row);
                 progress.WriteLine(value: ((row.Error is null)
-                    ? (bake ? $"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: cold bake {row.BakeMilliseconds:F1} ms; {row.BakeMemory?.Describe() ?? "no host.memory answer"}; {row.BakeEstimates?.Describe() ?? "no job lines"}" :$"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: console {row.ConsoleMilliseconds:F1} ms, capture {row.CaptureMilliseconds:F1} ms")
+                    ? (bake ? $"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: cold bake {row.BakeMilliseconds:F1} ms; {row.BakeMemory?.Describe() ?? "no host.memory answer"}; {row.BakeEstimates?.Describe() ?? "no job lines"}; {row.BakeCensus?.Describe() ?? "no owner census"}; {row.BakeCollapse?.Describe() ?? "no collapse counters"}" :$"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: console {row.ConsoleMilliseconds:F1} ms, capture {row.CaptureMilliseconds:F1} ms")
                     : $"FAIL {CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: {row.Error}"));
                 if (row.BakeSurface is { } surfaces) {
                     foreach (var line in surfaces.Describe()) { progress.WriteLine(line); }
@@ -156,6 +158,12 @@ public static class StartupBenchmarks {
         return new(world, sample, ready?.ElapsedMilliseconds, frame?.ElapsedMilliseconds, result.ExitCode, error);
     }
 
+    // A bake sample alternates a bounded wait on the bakes with one owner census, so the census is read through the bake rather
+    // than after it: the wait holds only this session's lines, and the World's own work, the bake's workers included, runs on.
+    // A wait that settles answers at once, so the steps left once the bakes settle cost the World nothing.
+    private const int CensusWaitSeconds = 2;
+    private const string CensusStep = "world.wait bakes 2\nhost.memory names 40\n";
+
     private static bool IsCaptureCompletion(CliProcessOutputLine line, string capture) =>
         ((line.Stream == CliProcessOutputStream.Stderr) &&
         line.Line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[capture] ") &&
@@ -164,6 +172,7 @@ public static class StartupBenchmarks {
     // The bake's host memory and estimate figures as metrics, each over the samples that read it: what puck measure
     // compares across builds beside the bake's time.
     private static IEnumerable<KeyValuePair<string, BenchMetric>> BakeMetrics(IReadOnlyList<StartupSample> rows) {
+        static double? Count(StartupBakeCollapse? collapse, string name) => ((collapse is not null) && collapse.Counts.TryGetValue(key: name, value: out var value) ? value : null);
         static double? Mebibytes(long? bytes) => ((bytes is { } value) ? (value / (double)(1L << 20)) : null);
         (string Name, string Unit, Func<StartupSample, double?> Read)[] figures = [
             ("bake.admission-wait", "s", static row => row.BakeMemory?.AdmissionWaitSeconds),
@@ -173,6 +182,20 @@ public static class StartupBenchmarks {
             ("bake.allocator-committed-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedPeakBytes)),
             ("bake.private-resident", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.PrivateResidentBytes)),
             ("bake.private-resident-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.PrivateResidentPeakBytes)),
+            ("bake.census-committed", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.AllocatorCommittedBytes)),
+            ("bake.census-owned", "MiB", static row => Mebibytes(bytes: (row.BakeCensus is { } census) ? (census.HostOwnedBytes + census.OmittedOwnedBytes) : null)),
+            ("bake.census-residual", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.ResidualBytes)),
+            ("bake.census-age", "ms", static row => ((row.BakeCensus is { PeakReachedMilliseconds: { } reached } census) ? (census.ElapsedMilliseconds - reached) : null)),
+            ("bake.collapse-runs", "levels", static row => Count(row.BakeCollapse, "runs")),
+            ("bake.collapse-kept", "levels", static row => Count(row.BakeCollapse, "kept")),
+            ("bake.collapse-dropped", "levels", static row => row.BakeCollapse?.Dropped),
+            ("bake.collapse-passes", "passes", static row => Count(row.BakeCollapse, "passes")),
+            ("bake.collapse-priced", "places", static row => Count(row.BakeCollapse, "priced")),
+            ("bake.collapse-quiet", "places", static row => Count(row.BakeCollapse, "quiet")),
+            ("bake.collapse-tried", "edges", static row => Count(row.BakeCollapse, "tried")),
+            ("bake.collapse-taken", "edges", static row => Count(row.BakeCollapse, "taken")),
+            ("bake.collapse-listed", "samples", static row => Count(row.BakeCollapse, "listed")),
+            ("bake.collapse-measured", "samples", static row => Count(row.BakeCollapse, "measured")),
             ("bake.estimate-ratio.p50", "ratio", static row => row.BakeEstimates?.P50),
             ("bake.estimate-ratio.p90", "ratio", static row => row.BakeEstimates?.P90),
             ("bake.estimate-ratio.p99", "ratio", static row => row.BakeEstimates?.P99),
@@ -207,6 +230,12 @@ public sealed record StartupSample(string World, int Sample, double? ConsoleMill
     /// when no job line was written.</summary>
     public StartupBakeEstimates? BakeEstimates { get; init; }
     public StartupBakeSurface? BakeSurface { get; init; }
+    /// <summary>Gets who held the host's memory when the native allocator's committed bytes stood highest among the owner
+    /// censuses the sample read during the bake, or <see langword="null"/> without a bake or a census.</summary>
+    public StartupBakeCensus? BakeCensus { get; init; }
+    /// <summary>Gets the collapse's work counters (<c>sdf.collapse</c>) the World answered once the bakes settled, or
+    /// <see langword="null"/> without a bake or an answer.</summary>
+    public StartupBakeCollapse? BakeCollapse { get; init; }
 }
 
 [JsonSerializable(typeof(string))]

@@ -244,6 +244,8 @@ public sealed partial class SdfProgram {
         // The bounds analysis runs FIRST: the segment directory's length is part of the packed layout below.
         var (shapeBounds, segments) = AnalyzeBounds(instructionOwners: instructionOwners, ranges: ranges);
         var rigidPlan = CompileRigidPlan(segments: segments);
+        // The plan's leaves are managed and live to the end of this constructor; the owner of the program's storage holds them.
+        using var rigidCharge = m_storage.ChargeTransient(bytes: (((long)rigidPlan.Leaves.Capacity) * System.Runtime.CompilerServices.Unsafe.SizeOf<RigidLeafPlan>()));
         var partPrograms = CompilePartPrograms();
 
         var instructionCount = InstructionRows.Length;
