@@ -17072,7 +17072,7 @@ export type WorldSocket = {
    */
   cells?: WorldSocketCells | null;
   /**
-   * Whether the authority refuses a module mounted here that would meet a body.
+   * Whether the authority refuses a module mounted here that would meet a body or another mounted module other than its parent and its own children.
    */
   clear?: boolean;
 };

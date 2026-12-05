@@ -121,7 +121,7 @@ public static class WorldBuildTargets {
                 var distance = Vector3.Distance(value1: point, value2: at);
                 var reach = (MathF.Max(x: 1f, y: VectorFunctions.MaxComponent(value: pitch)) * frame.Scale);
 
-                if ((distance > reach) || (distance >= nearest) || (WorldSocketMount.HolderOf(cell: cell, parent: row.Id, placements: definition.Placements, socket: socket.Name) is not null)) { continue; }
+                if ((distance > reach) || (distance >= nearest) || (WorldSocketMount.HolderOf(cell: cell, definition: definition, parent: row.Id, socket: socket.Name) is not null)) { continue; }
 
                 nearest = distance;
                 found = true;
