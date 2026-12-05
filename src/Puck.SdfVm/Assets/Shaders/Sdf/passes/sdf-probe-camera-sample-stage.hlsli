@@ -31,7 +31,8 @@ float3 cameraSampleNormal(uint axis) {
 void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     sdfProbeLightingSetup();
     float4 origin = sdfProbeOrigins[group.x];
-    uint cache = group.x * (1 + 2 * SDF_PROBE_HIT_COUNT);
+    // A job holds a cut of the sample's origins: its first origin's cache slot is its one input word.
+    uint cache = (sdfProbeInput[0] + group.x) * (1 + 2 * SDF_PROBE_HIT_COUNT);
     if (lane == 0 && origin.w != 0) { sdfProbeCacheRW[cache] = 0; }
     cameraSampleWeight[lane] = 0;
     cameraSampleBack[lane] = 0;

@@ -42,6 +42,7 @@ public sealed partial class SdfMeshIrradiance {
         int[] rows;
         ReferenceRevision[] cuts;
         Vector4[] origins;
+        long[] rays;
         Vector4[] lighting;
         int words;
         uint[] result;
@@ -104,9 +105,11 @@ public sealed partial class SdfMeshIrradiance {
             gpu = client;
             words = m_volume.Length;
             origins = new Vector4[positions.Length];
+            rays = new long[positions.Length];
             for (var i = 0; i < origins.Length; i++) {
                 var reuse = sameClient && sameScene && key.Item1 == m_gpuCameraSampleKey.Geometry && i < m_gpuCameraSampleAsked.Length && positions[i] == m_gpuCameraSampleAsked[i];
                 origins[i] = new(positions[i], reuse ? 0 : 1);
+                rays[i] = SdfMeshProbeGpuWork.CameraSampleRays(probes: AnsweredByProbes(position: positions[i], row: i, viewRows: rows), fresh: !reuse);
             }
             m_gpuCameraSampleAsked = positions;
             m_gpuCameraSampleAskedRows = rows;
@@ -116,11 +119,23 @@ public sealed partial class SdfMeshIrradiance {
             m_gpuCameraSampleAskedOf = client;
             m_gpuCameraSampleAt = Time.GetTimestamp();
         }
-        var answer = gpu.CameraSample(snapshot.Scene, origins, lighting, words, snapshot.Publication, snapshot.Era, result);
+        var answer = gpu.CameraSample(snapshot.Scene, origins, rays, lighting, words, snapshot.Publication, snapshot.Era, result);
         lock (m_gate) {
             m_gpuCameraSampleAnswer = answer;
             m_gpuCameraSampleTask = ReadCameraSample(gpu, snapshot, answer, positions, rows, cuts, result);
         }
+    }
+    // Whether the probes about a sampled position answered it the last time it was read, which prices its next sample
+    // (CameraSampleRays): the latest reading's row at the same position, or else the row of the view now asking for `row`.
+    // Under the gate.
+    private bool AnsweredByProbes(Vector3 position, int row, int[] viewRows) {
+        if (m_gpuCameraSample is not { } reading) { return false; }
+        var previous = Array.IndexOf(array: reading.Positions, value: position);
+        if (previous < 0) {
+            var view = Array.IndexOf(array: viewRows, value: row);
+            if ((view >= 0) && (view < reading.Rows.Length)) { previous = reading.Rows[view]; }
+        }
+        return ((previous >= 0) && ((reading.Words[((previous + 1) * SdfMeshProbeRelight.CameraSampleOutputWords) - 1] & 3) == 1));
     }
     // A method of its own rather than a local function of ScheduleGpuCameraSamples: a local function that captures the schedule's
     // locals makes the compiler allocate their closure on entry, on every frame, though most frames return before they

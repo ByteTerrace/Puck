@@ -43,16 +43,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private readonly Queue<Job> m_pending = new();
     private readonly SdfGpuWorkRate m_recordReadRate = new(priorSecondsPerUnit: 1e-9);
     // The measured GPU cost of each kind's unit (UnitsOf), indexed by JobKind: what TryTake charges a job and what sizes
-    // trace, relight and selection jobs to the live frame allowance. Complete measures them on the recording
-    // thread; the coordinator reads them as it cuts jobs. A trace, relight or selection job holds hundreds of probes' rays
-    // or tests of many costs, so its rate follows the mean (SdfGpuWorkRate's rise of Fall): sized for the costliest job
-    // seen, every job priced its allowance and measured a fraction of it, and the work took a third of the share it was
-    // granted. A camera sample is a handful of probes, sized for its costly ones.
+    // every job to the live frame allowance. Complete measures them on the recording thread; the coordinator reads them
+    // as it cuts jobs. Every job holds many probes' rays or tests of many costs, each priced by what it will run, so the
+    // rate follows the mean (SdfGpuWorkRate's rise of Fall): sized for the costliest job seen, every job priced its
+    // allowance and measured a fraction of it, and the work took a third of the share it was granted.
     private readonly SdfGpuWorkRate[] m_rates = [
         new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8),
+        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
     ];
     // The coordinator's window (Begin, Finish): the parts it has submitted and not yet read, of any of its calls, oldest
     // first, at most SdfGpuWork.SlotCount; and the calls whose parts are not all submitted, oldest first. The arrays the
@@ -89,10 +88,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // copies every probe's record from it into the feedback volume (RecordCommit), so the batch commits once, after
     // every one of its relights, and no job holds its slot's readback for another to copy from.
     private readonly GpuFittedBuffer m_batchOutput;
-    // Whether a new hit cache's clear, or a new camera-sample cache's fill, is still owed: set as the cache is made and
-    // discharged only by the completion of a job that recorded it.
+    // Whether a new hit cache's clear is still owed: set as the cache is made and discharged only by the completion of a job
+    // that recorded it.
     private bool m_hitCacheOwed;
-    private bool m_cameraSampleCacheOwed;
+    // The camera-sample cache's slots a completed job filled since the cache was made, a bit a slot: a part that samples a
+    // slot not yet filled traces it afresh whatever its origin asked, since a new cache holds nothing. Record and Complete
+    // read and write it, both on the recording thread; a replacement of the cache runs alone (Exclusive), after every job
+    // that recorded against the old one completed.
+    private ulong[] m_cameraSampleFilled = [];
     private int m_feedbackWords;
     private SdfMeshIrradianceScene? m_scene;
     private IReadOnlyDictionary<SdfMesh, SdfMeshRegionMesh> m_scenePlacements = new Dictionary<SdfMesh, SdfMeshRegionMesh>();
@@ -298,8 +301,38 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         for (var index = (m_selectNewer.Count - 1); ((index >= 0) && (m_selectNewer[index].Geometry > row[0])); index--) { newer = m_selectNewer[index].Walks; }
         return (1L + ((long)newer * SdfMeshProbeDepth.HitCount));
     }
-    internal Task<Memory<uint>> CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, Vector4[] lighting, int words, int publication, int era, uint[] result) =>
-        SubmitAsync(new Job(scene.Acquire(), origins) { Input = new uint[] { 0 }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication, Era = era, Result = result });
+    // Samples the light at each origin (a view's eye or a bounded medium's centre), its W one where its cached hits no
+    // longer stand, into `result`: SdfMeshProbeRelight.CameraSampleOutputWords words an origin, in order. The origins are
+    // cut like a relight's probes, into jobs of at most the origins whose predicted rays (`rays`, CameraSampleRays) fit the
+    // live frame allowance at the measured rate, at least one each; a job's origins keep their cache slots, its first
+    // origin's index the one word of its input. The task ends once every job answered, or with the first job's failure or
+    // cancellation, every job's admission being the volume's publication (`publication`, SdfMeshIrradiance.KeepsGpuCommit).
+    internal async Task CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, Vector4[] lighting, int words, int publication, int era, uint[] result) {
+        var parts = new List<(int Start, int Count, Task<Memory<uint>> Answer)>();
+        var bound = m_rates[(int)JobKind.CameraSample].UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
+        var predicted = rays.Span;
+
+        for (var start = 0; (start < origins.Length);) {
+            var end = (start + 1);
+            var taken = predicted[start];
+
+            for (; (end < origins.Length) && ((taken + predicted[end]) <= bound); end++) { taken += predicted[end]; }
+            var count = (end - start);
+            parts.Add(item: (start, count, SubmitAsync(job: new Job(scene.Acquire(), origins[start..end]) {
+                Input = new uint[] { (uint)start }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication, Era = era,
+                Rays = taken, Result = new uint[(count * SdfMeshProbeRelight.CameraSampleOutputWords) + 1],
+            })));
+            start = end;
+        }
+        await Task.WhenAll(tasks: parts.Select(selector: static part => part.Answer)).ConfigureAwait(false);
+        foreach (var (start, count, answer) in parts) {
+            answer.Result.Span[..(count * SdfMeshProbeRelight.CameraSampleOutputWords)].CopyTo(destination: result.AsSpan(start: (start * SdfMeshProbeRelight.CameraSampleOutputWords)));
+        }
+    }
+    // The rays a camera sample's origin is predicted to run (sdf-probe-camera-sample), its rate's units: a ray toward each of
+    // the eight probes about it where they answered it last; otherwise its hits shaded, and traced first where its cached
+    // hits no longer stand (`fresh`).
+    internal static long CameraSampleRays(bool probes, bool fresh) => (probes ? 8L : (fresh ? (2L * SdfMeshProbeDepth.HitCount) : SdfMeshProbeDepth.HitCount));
     // One receiver can inspect eight corners at each of the three levels. No caller can ask this door for a volume.
     internal const int ReadRecordLimit = 8 * SdfMeshIrradianceProbe.Levels;
     // A read record's words: the cached relight output, the published record, then the slot's published traced-light list
@@ -685,7 +718,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private bool Exclusive(Job query) {
         if (query.RecordSlots is not null) { return true; }
         if ((query.HitCapacity != 0) && (m_hitCacheOwed || m_hitCache.NeedsFit(HitCacheBytes(query.HitCapacity)))) { return true; }
-        if (query.CameraSample) { return (m_cameraSampleCacheOwed || m_cameraSampleCache.NeedsFit(CameraSampleCacheBytes(query))); }
+        if (query.CameraSample) { return m_cameraSampleCache.NeedsFit(CameraSampleCacheBytes(query)); }
         if (query.Batch is { } batch) { return (m_feedbackClearOwed || !HoldsFeedbackOf(query: query) || m_batchOutput.NeedsFit(BatchOutputBytes(batch.Probes))); }
         return false;
     }
@@ -695,7 +728,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // reads too (SdfMeshIrradiance.Reserve).
     internal static ulong HitCacheBytes(uint capacity) => (ulong)capacity * SdfMeshProbeRelight.CacheWords * sizeof(uint);
     internal static ulong CameraSampleCacheBytes(int origins) => (ulong)origins * (1 + SdfMeshProbeDepth.HitWords) * 4;
-    private static ulong CameraSampleCacheBytes(Job query) => CameraSampleCacheBytes(origins: query.Origins.Length);
+    // A part's slots run from its first (CameraSampleFirst) to its last origin's: the cache holds every part's.
+    private static ulong CameraSampleCacheBytes(Job query) => CameraSampleCacheBytes(origins: (CameraSampleFirst(query) + query.Origins.Length));
+    // The camera-sample cache slot of a part's first origin: its one input word, which the kernel adds to its group's index.
+    private static int CameraSampleFirst(Job query) => (int)query.Input.Span[0];
     internal static ulong BatchOutputBytes(int probes) => (ulong)probes * SdfMeshProbeRelight.ResultWords * sizeof(uint);
     // The feedback table's bytes for a volume of `volumeWords` record words: every slot's record, then its traced-light
     // list in the list plane (SdfMeshIrradianceProbe.TableWords).
@@ -741,13 +777,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         recording.ReserveReadback(bytes: bytes + 4);
         var command = recording.CommandBuffer;
         if (query.CameraSample) {
-            m_cameraSampleCacheOwed |= m_cameraSampleCache.Fit(CameraSampleCacheBytes(query));
-            // A new cache holds nothing until a camera-sample job that fills it completes (Complete), so until then every job
-            // fills it: one handed back unsubmitted leaves the fill owed.
-            if (m_cameraSampleCacheOwed) {
-                var origins = query.Origins.Span;
-                for (var i = 0; i < origins.Length; i++) { origins[i].W = 1; }
-                query.FillsCameraSampleCache = true;
+            if (m_cameraSampleCache.Fit(CameraSampleCacheBytes(query))) { Array.Clear(m_cameraSampleFilled); }
+            // A slot holds nothing until a camera-sample job that filled it completes (Complete), so until then every job
+            // that samples it traces it: one handed back unsubmitted leaves it unfilled.
+            var origins = query.Origins.Span;
+            var first = CameraSampleFirst(query);
+            for (var i = 0; i < origins.Length; i++) {
+                var cached = first + i;
+                if (((cached >> 6) >= m_cameraSampleFilled.Length) || ((m_cameraSampleFilled[cached >> 6] & (1UL << cached)) == 0)) { origins[i].W = 1; }
             }
         }
         if (query.HitCapacity != 0) { FitHitCache(query, query.HitCapacity, command); }
@@ -1053,7 +1090,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // The job ran: what it initialized stands.
         if (query.ClearsHitCache) { m_hitCacheOwed = false; }
         if (query.ClearsFeedback) { m_feedbackClearOwed = false; }
-        if (query.FillsCameraSampleCache) { m_cameraSampleCacheOwed = false; }
+        if (query.CameraSample) {
+            var first = CameraSampleFirst(query);
+            var end = first + query.Origins.Length;
+            if (m_cameraSampleFilled.Length < end.CeilingDivide(divisor: 64)) { Array.Resize(ref m_cameraSampleFilled, end.CeilingDivide(divisor: 64)); }
+            for (var slot = first; slot < end; slot++) { m_cameraSampleFilled[slot >> 6] |= (1UL << slot); }
+        }
         // The masks the job keyed hold every slot's mask: the World sets bind them, unless a later growth replaced them.
         if ((query.KeyedLights is { } keyed) && ReferenceEquals(objA: keyed, objB: m_lights.Buffer)) {
             m_tables.BindMeshIrradianceLights(lights: keyed);
@@ -1207,10 +1249,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     };
     private static JobKind KindOf(Job query) => query.CameraSample ? JobKind.CameraSample :
         query.Selection ? JobKind.Select : (query.Lighting is not null) ? JobKind.Relight : JobKind.Trace;
-    // The units a job's rate is measured in: a relight's predicted rays (none for a job of invalid probes alone, which
-    // measures nothing), a selection's tests (SelectTestsOf), and every other kind's origins.
+    // The units a job's rate is measured in: a relight's or a camera sample's predicted rays (none for a relight of invalid
+    // probes alone, which measures nothing), a selection's tests (SelectTestsOf), and a trace's origins.
     private static long UnitsOf(Job query) => KindOf(query) switch {
-        JobKind.Relight => query.Rays,
+        JobKind.Relight or JobKind.CameraSample => query.Rays,
         JobKind.Select => query.Tests,
         _ => query.Origins.Length,
     };
@@ -1331,11 +1373,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         public IGpuBuffer? KeyedLights;
         // The requester reserves the answer, including the fault word, before the job takes a device slot.
         public Memory<uint> Result;
+        // A relight's or a camera sample's predicted rays, its rate's units (UnitsOf).
         public long Rays;
         public long Tests;
         public uint HitCapacity;
-        // Whether the job recorded the camera-sample cache's fill or the hit cache's clear, which its completion discharges.
-        public bool FillsCameraSampleCache;
+        // Whether the job recorded the hit cache's clear or the feedback table's, which its completion discharges.
         public bool ClearsHitCache;
         public bool ClearsFeedback;
         // Whether TryTake admitted the job alone (Exclusive).
