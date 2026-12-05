@@ -185,7 +185,7 @@ public static class StartupBenchmarks {
             ("bake.census-committed", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.AllocatorCommittedBytes)),
             ("bake.census-owned", "MiB", static row => Mebibytes(bytes: (row.BakeCensus is { } census) ? (census.HostOwnedBytes + census.OmittedOwnedBytes) : null)),
             ("bake.census-residual", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.ResidualBytes)),
-            ("bake.census-age", "ms", static row => ((row.BakeCensus is { PeakReachedMilliseconds: { } reached } census) ? (census.ElapsedMilliseconds - reached) : null)),
+            ("bake.census-account", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.AccountBytes)),
             ("bake.collapse-runs", "levels", static row => Count(row.BakeCollapse, "runs")),
             ("bake.collapse-kept", "levels", static row => Count(row.BakeCollapse, "kept")),
             ("bake.collapse-dropped", "levels", static row => row.BakeCollapse?.Dropped),
