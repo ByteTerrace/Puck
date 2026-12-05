@@ -1079,6 +1079,11 @@ function shellRailPrototype(piece) = $"gallery-rail-{round((piece.length * shell
 // along an edge from its centre, where a bay's run starts and stops.
 function shellEdgeZ(side) = ((side == "south") ? (naveSouth - balconyInset) : (naveNorth + balconyInset))
 let shellPierFoot = shellTileHalf
+// A rail's foot brackets reach this far either side of its line. The end post engaged in a pier's foot stands
+// balconyInset behind the edge the foot's face rises from, and that face leans back about 1.6 cm over the bracket's
+// 10 cm: a bracket face nearer the edge than that crosses the pier's face, which fights along the crossing, so the
+// bracket stops 2 cm behind the edge, inside the foot. A deeper inset or a steeper foot moves this margin.
+let shellRailFoot = (balconyInset - 0.02)
 // Levels 2 and 3's edges take one run per bay, from one pier's foot to the next, except where a doorway stands
 // (layout.puck's galleryEdgeDoors: a tree branch's landing); there the bay takes the doorway (below) and a short run
 // either side of it, from each pier's foot to the doorway's post. The lifts' bay takes none while the lifts stand: its
@@ -1732,7 +1737,7 @@ template shellPrototypes(frame, has) {
         name: kind.id
         schema: "puck.creation.v2"
         palette: shellKit
-        balustrade(base: 0, length: kind.length, spans: balustradeSpans(kind.length), ends: kind.ends)
+        balustrade(base: 0, length: kind.length, spans: balustradeSpans(kind.length), ends: kind.ends, footDepth: shellRailFoot)
       }
     }
   }
