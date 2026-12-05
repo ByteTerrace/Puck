@@ -2466,15 +2466,18 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
-- [medium] **WARP 1.0.23 removes its device in the rules lab** (`0x887A0005`,
-  no page fault, no debug-layer message) right after `sdf-world-views-shade` is
-  created, and again after the recovery, so `--software-gpu` boots recover
-  their way through it. Find the dispatch WARP faults on (a capture or the
-  breadcrumbs of the frame after that pipeline lands) and fix the kernel or
-  hand WARP's defect to [upstream bugs](../upstream/README.md). The system's
-  WARP never finishes compiling the mesh bake's value kernel; WARP 1.0.23
-  compiles it in about 2 s, so this loss is what stands between a software
-  device and a baked lab.
+- [medium] **WARP 1.0.23 keeps removing its device** (`0x887A0005`, no page
+  fault, no debug-layer message) under either runtime. In the rules lab it
+  follows the creation of `sdf-world-views-shade`; in the far-disclosure lab
+  the open queue scope was `sdf-mesh-bake`, then `shadows`, then
+  `gpu-work readback copy`, and the process ended in an access violation
+  during the fourth recovery, with the world residency's bake unfinished.
+  Find what WARP faults on (a capture, or a dispatch replayed alone) and fix
+  the kernel or hand WARP's defect to [upstream bugs](../upstream/README.md),
+  and find the access violation in the recovery path. The system's WARP never
+  finishes compiling the mesh bake's value kernel; WARP 1.0.23 compiles it in
+  about 2 s, so these losses are what stand between a software device and a
+  baked lab.
 - [low] **Feature queries under the Agility runtime**: its debug layer warns on
   every `ID3D12Device::CheckFeatureSupport` that
   `ID3D12Device16::CheckFeatureSupport1` supersedes it, about 75 lines a boot
