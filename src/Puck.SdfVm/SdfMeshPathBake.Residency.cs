@@ -1148,7 +1148,8 @@ public sealed partial class SdfMeshPathBake {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
             // against it, the meshes the region refuses, the groups drawing a finer tier than their demand asks, the
-            // finer tiers the budget holds back, the coarser tiers landed to make room, and the half rungs every demand
+            // finer tiers the budget holds back, the coarser tiers landed, the spare tiers given back with room once the
+            // demand had moved away from them (SdfMeshTier.SpareKeptFrames), and the half rungs every demand
             // is coarsened by, the selector's one bias, with its steps up and down.
             // The demand watch (SdfMeshPathBake.Demand.cs): the groups the tier decisions read, those waiting on each of
             // the demand points' clocks, the boxes a whole reset sweep reads, the groups such a sweep still owes, and the
@@ -1160,7 +1161,7 @@ public sealed partial class SdfMeshPathBake {
             var (coarser, finer) = DemandStale();
 
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-stale-coarser={coarser} demand-stale-finer={finer}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} tiers-followed={m_tiersFollowed} board-led={m_boardCensus.Led} board-apart={m_boardCensus.Apart} board-unled={m_boardCensus.Unled} board-unled-bytes={m_boardCensus.UnledBytes}B coarsened={m_coarsened} detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} tiers-followed={m_tiersFollowed} board-led={m_boardCensus.Led} board-apart={m_boardCensus.Apart} board-unled={m_boardCensus.Unled} board-unled-bytes={m_boardCensus.UnledBytes}B coarsened={m_coarsened} spares-given={m_sparesGiven} detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
             for (var tier = 0; (tier < tierTriangles.Length); tier++) {
                 if (tierTriangles[tier] > 0) { _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tier{tier}={tierTriangles[tier]}tri@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm"); }
             }

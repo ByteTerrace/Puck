@@ -1813,10 +1813,14 @@ The indices and materials hold the rest.
 Detail is also given back by time and by a backlog. A group keeps a tier
 finer than its demand asks for `SdfMeshTier.SpareKeptFrames` while the budget
 has room and is then planned at the tier its demand asks, so what a viewer
-walked away from stops standing in the region. Under pressure the spare tiers
-hold the bias only while giving them all back could bring the draws under the
-budget (`SdfMeshPathBake`'s tier decision), so a backlog that could not no
-longer keeps the pool over a lowered limit for as long as its bakes take.
+walked away from stops standing in the region. The keep counts only up to the
+tier decision that last found the rung its demand selects moved
+(`SdfMeshTier.Of`), so a still view keeps every tier it draws until the
+budget presses and a settled scene owes no giveback; `world.residency`'s
+`spares-given` counts each giveback. Under pressure the spare tiers hold the
+bias only while giving them all back could bring the draws under the budget
+(`SdfMeshPathBake`'s tier decision), so a backlog that could not no longer
+keeps the pool over a lowered limit for as long as its bakes take.
 
 What gives way in the mesh region is decided in one order, in one place
 (`SdfMeshRegionArena.Plan`): the floors named ahead are placed first, so a draw
