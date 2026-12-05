@@ -182,6 +182,10 @@ float4 sdfMeshShadowGather4(uint cascade, float2 base, float invSide, bool exit)
     if (cascade == 2u) { return (exit ? meshShadowSecondExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowSecond.GatherRed(samplers[SDF_FILTER_NEAREST], uv)); }
     return (exit ? meshShadowDistantExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowDistant.GatherRed(samplers[SDF_FILTER_NEAREST], uv));
 }
+// One of a gathered quad's texels, as sdfMeshShadowGather4 orders them: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
+float sdfMeshShadowQuadDepth(float4 raw, uint corner) {
+    return ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
+}
 
 uint sdfMeshShadowOpticalWord(uint cascade, uint word) {
     return ((cascade == 0u) ? meshShadowNearOptical[word] : ((cascade == 1u) ? meshShadowFarOptical[word] : meshShadowSecondOptical[word]));
@@ -362,6 +366,32 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     r.cone = (1.0 / max(r.slope, 1.0e-4));
     r.clearance = (SdfMeshShadowSlopeBias + (length(float2((lightNormal.x * c.aspect), lightNormal.y))
         * max(((1.0 / max(abs(facing), 1.0e-3)) - (1.0 / abs(edgeOn))), 0.0)));
+
+    // The plane and the clearance stand for the receiver's own surface about it as the light sees it, so they hold only
+    // while the light sees that surface there. Where the layer at the receiver's own texels holds a caster in front of the
+    // plane by more than the clearance grants at the near band, the receiver lies under a separate surface (a wall under
+    // its ceiling): its plane carried to a tap runs up through that surface, and the clearance would excuse the surface as
+    // the receiver's own, so the taps compare against the receiver's own depth instead. The share eases out over a second
+    // allowance and is read bilinearly over the 2x2 texels about the receiver, each against the plane at its centre, so it
+    // moves continuously with the receiver. The block class, the blocker search and the filter all take the receiver from
+    // here, which keeps the class's bounds exact for the taps.
+    float2 ownCentre = (r.texel - 0.5);
+    float2 ownBase = floor(ownCentre);
+    float2 ownFraction = (ownCentre - ownBase);
+    float4 ownRaw = sdfMeshShadowGather4(cascade, ownBase, (1.0 / texels), exit);
+    float allowance = ((SdfMeshShadowSlopeBias * SdfMeshShadowNearTexels) * texelWorld);
+    float own = 0.0;
+
+    [unroll]
+    for (uint corner = 0u; (corner < 4u); corner++) {
+        float2 next = float2(float(corner & 1u), float(corner >> 1u));
+        float2 shares = lerp((1.0 - ownFraction), ownFraction, next);
+        float lead = ((r.receiver + dot(r.gradient, (((ownBase + next) + 0.5) - r.texel))) - sdfMeshShadowCaster(c, sdfMeshShadowQuadDepth(ownRaw, corner)));
+
+        own += ((shares.x * shares.y) * saturate(2.0 - (lead / allowance)));
+    }
+    r.gradient *= own;
+    r.clearance *= own;
 }
 
 bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out uint answeringCascade, out float coverage) {
@@ -448,11 +478,6 @@ void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float s
     lit += (share * open);
     known += (share * (open + (blocked * saturate(gapY / soft))));
 }
-// One of a gathered quad's texels, as sdfMeshShadowGather4 orders them: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
-float sdfMeshShadowQuadDepth(float4 raw, uint corner) {
-    return ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
-}
-
 // The weight a blocker outside the light's cone over the receiver takes in the penumbra estimate against one inside it:
 // the penumbra is the in-cone blockers' wherever any stand, so a sunlit spot under a slab keeps the slab's, and the
 // others' only where none do.

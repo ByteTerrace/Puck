@@ -91,7 +91,7 @@ A wide filter on a single receiver depth shadows the receiver by its own
 surface: a floor seen at a slant from the light lies nearer the light on one
 side of the disk, and a curved receiver such as a shin curls toward it. Each tap
 therefore compares against the receiver's own plane, extended to that tap's
-texel centre from the hit triangle's normal (`sdfMeshShadowGap`); the triangle
+texel centre from the hit triangle's normal (`sdfMeshShadowTexelTerm`); the triangle
 is what the cascade holds, while the smoothed shading normal tilts away from it
 across an edge the bake rounded. A filter tap sees the light when no caster
 stands in front of that plane by 2.5 texels per texel it lies aside, so the
@@ -105,10 +105,24 @@ the light when its caster also lies inside the light's penumbra cone over the
 receiver point itself; and a tap whose caster lies outside that cone says
 nothing about the point and takes no part in the average. The cone is measured
 from the point rather than the extended plane, which runs on past the corner
-where a wall meets the slab over it, and the penumbra is sized by the nearest
-blocker in the cone rather than the blockers' mean: under a soft sun, a slab's
+where a wall meets the slab over it, and the penumbra is sized by the
+harmonic mean of the blockers' gaps, a blocker in the cone weighing sixteen
+times one outside it, rather than their plain mean: under a soft sun, a slab's
 top seen through a window beside higher floors would otherwise widen the
 filter past the slab's own cone and light the wall under it.
+
+The plane and the clearance stand for the receiver's own surface as the light
+sees it, so they hold only while the light sees that surface at the receiver.
+A receiver whose own texels hold a caster in front of its plane by more than
+the clearance grants within a texel and a half lies under a separate surface:
+a wall under its ceiling, a floor under its roof. Carried out to a tap, its
+plane would run up through that surface, and the clearance would excuse the
+surface as the receiver's own, lighting a closed room's walls in streaks
+however thick its ceiling. Such a receiver keeps neither, and its taps compare
+against its own depth (`sdfMeshShadowBuildReceiver`). The share it keeps eases
+out over a second such allowance and is read bilinearly over the four texels
+about it, so it moves continuously with the receiver, and the block bounds,
+the blocker search and the filter all read the same receiver.
 
 Each light reads its own visibility from its K lane. A directional outside the
 slots is unshadowed, scaled by the surface's ambient occlusion. During a
