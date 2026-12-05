@@ -160,8 +160,8 @@ list what looked like a duplicate and is not worth merging.
     floors where the judge admits them (`TraceDraws`).
   - **What changed.** A change hierarchy over the static draws that changed
     between two trace snapshots (`ChangedBoxes`).
-  - **Settledness.** One test of being at rest, `AtRestUnder`, read by
-    `Converged` and by `MeasurementPending`.
+  - **Settledness.** One verdict, `Readiness` (`ReadinessOf`), whose lit and
+    settled parts the iteration clock and measurement read.
 - **Keeps it in:** one volume a residency (`SdfWorldResidency.MeshIrradiance`).
 - **Answers:** where light is owed, whether the volume is at rest, and what
   changed in what the light sees.
@@ -569,10 +569,12 @@ spellings, so the test and both reasons cannot disagree while a bake moves.
 `PendingMeshResidencyReason`, and adds shader status, each driven residency's
 lighting and the clock. The benchmark stamps the same answer.
 
-**The lighting's settledness: agree, already one door.** The iteration clock's
-lit stage reads `SdfMeshIrradiance.Converged`, and measurement reads
-`MeasurementPending`. Both go through `AtRestUnder`; measurement also waits for
-the history fill while nothing moves. `Settling` is a different question, whether
+**The lighting's settledness: agree, one verdict.** The iteration clock's lit
+stage and measurement both read `SdfMeshIrradiance.Readiness`: the clock its
+`Lit`, measurement its `Settled`, which also waits for the history fill while
+nothing moves. The relight's half of the verdict reads each owed probe's
+deadline live ([probe lighting](probe-lighting.md#one-readiness-published-through-residencys-record)),
+and the verdict moves onto residency's readiness record once that lands. `Settling` is a different question, whether
 any work is in flight now (`SdfWorldResidency.OwesPreparation`, a frame's
 `LightingPending`).
 

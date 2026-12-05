@@ -143,7 +143,7 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
             });
             // At rest for measurement, not only unsettled: a lighting change relights without holding the volume settling,
             // and the volume converges once its relight has closed a cycle under the new lighting.
-            return (volume.MeasurementPending() is null);
+            return volume.Readiness.Settled;
         }, building: () => volume.HostWorking, reason: volume.Describe);
 
         Assert.True(condition: (words.Length > 0), userMessage: volume.Describe());

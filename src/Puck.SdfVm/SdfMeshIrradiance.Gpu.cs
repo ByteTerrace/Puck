@@ -155,7 +155,7 @@ public sealed partial class SdfMeshIrradiance {
     }
     private const uint NoGpuHits = uint.MaxValue;
 
-    private bool ListGpu(in Snapshot snapshot, bool all, List<Candidate> candidates, List<float>? ages, bool interleave) {
+    private bool ListGpu(in Snapshot snapshot, bool all, List<Candidate> candidates, bool interleave) {
         var layout = snapshot.Layout;
         using var hold = m_blocks.Enter();
         VolumeWords records;
@@ -185,15 +185,19 @@ public sealed partial class SdfMeshIrradiance {
                         var change = ChangeOf(in probe, snapshot.Lighting, spacing, center, snapshot.Scene, m_inputChanges);
                         var age = !present || change == InputChange.None ? 0 : (float)Time.GetElapsedTime(StaleSince(probe.Lighting, in snapshot), now).TotalSeconds;
                         var bound = SdfMeshProbeRelight.AgeBoundOf(level, snapshot.AgeTarget);
-                        var (visible, read) = Readable(age: age, ages: ages, cell: (x, y, z), center: center, changed: (change != InputChange.None), level: level, present: present, snapshot: in snapshot, spacing: spacing);
+                        var (visible, read) = Readable(cell: (x, y, z), center: center, level: level, snapshot: in snapshot, spacing: spacing);
+                        var deadline = (read ? DeadlineOf(changed: (change != InputChange.None), level: level, lighting: probe.Lighting, present: present, snapshot: in snapshot) : long.MaxValue);
                         var required = !written || token == 0 || probe.Geometry != snapshot.Geometry;
                         var owed = !all && OwedAfterJump(in probe, present, center, spacing, in snapshot);
-                        if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, phase, now, ref deferred)) { continue; }
+                        if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, phase, now, ref deferred)) {
+                            NoteDeferred(deadline: deadline);
+                            continue;
+                        }
                         if (DefersUnread(all: all, read: read)) { continue; }
                         var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
                         candidates.Add(new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: present ? probe.LitAt : 0, Trace: (token == 0 || probe.Geometry != snapshot.Geometry), ValidateHits: token != 0,
                             Overdue: bound > 0 && age >= bound, Stale: present && change != InputChange.None, Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible,
-                            Seen: owed, Unread: !read));
+                            Seen: owed, Unread: !read, Deadline: deadline));
                     }
                 }
             }

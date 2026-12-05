@@ -198,7 +198,8 @@ render {
   }
   // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
   // (a light or sky change) and traces at most `tracePerFrame` probes' hits (a scene change or a window move), and a
-  // relight cycle whose oldest lighting is older than `age` seconds prints `[sdf.mesh-gi] behind`. The grant is a count a
+  // probe a viewer reads that still owes a relight `age` seconds (per level) after its light went stale makes the volume
+  // behind, which prints `[sdf.mesh-gi] behind`. The grant is a count a
   // frame, never a rate of wall time, so a frame that runs long owes no more probe work than a short one: a device that
   // holds fewer frames a second does less lighting work a second, which is the direction that lets it catch up. This is
   // the world's own budget, what a tier or device row that authors none runs; each quality table below carries its own

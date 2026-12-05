@@ -372,8 +372,8 @@ in the frame.
   (`render.indirect.budget`: probes relit and traced a frame, and the lighting
   age past which the volume prints `[sdf.mesh-gi] behind`), so a day's moving
   sun keeps the relight cycling over the window and overload lengthens the
-  lighting's age, never the frame. `world.budget` prints the age's median and
-  oldest. The part of each probe's light the point and spot lights and the
+  lighting's age, never the frame. `world.budget` prints each level's ages and
+  `debt-due=`, the time until the earliest owed relight leaves its bound. The part of each probe's light the point and spot lights and the
   emitting patches send is kept while they hold still, so a moving sun relights only the
   directional light and the bounce. `render.indirect.lightingGrid` optionally
   snaps indirect captures: `directionDegrees` steps directional azimuth and

@@ -396,7 +396,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind TraversalFaults = Registry.Declare(name: "sdf.mesh-gi.traversal-faults", unit: "walks", workClass: WorkClass.Pacing);
     /// <summary>CPU sky captures for probe lighting: each renders the sky map and averages it over the hit texels.</summary>
     public static readonly WorkKind SkyCaptures = Registry.Declare(name: "sdf.mesh-gi.sky-captures", unit: "count", workClass: WorkClass.Pacing);
-    /// <summary>Counts each relight cycle whose oldest lighting was past the budget's age target.</summary>
+    /// <summary>Counts each time the relight fell behind while something moves: a probe a reader can read passed its
+    /// level's age bound still owing a relight (<see cref="SdfProbeReadiness.Behind"/>).</summary>
     public static readonly WorkKind Behind = Registry.Declare(name: "sdf.mesh-gi.behind", unit: "cycles", workClass: WorkClass.Pacing);
     /// <summary>Counts camera hit traces, including rejected samples inside opaque geometry.</summary>
     public static readonly WorkKind CameraTraces = Registry.Declare(name: "sdf.mesh-gi.camera-traces", unit: "samples", workClass: WorkClass.Pacing);
@@ -510,9 +511,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Continuous asynchronous skies keep the preceding capture while every sky texel's channel is within this share of
     // its own value in either capture, so no probe's sky light moves past it, however few rays reach the sky.
     private const float SkyTolerance = 1.0e-3f;
-
-    // The least wall time between two behind lines.
-    private static readonly TimeSpan BehindInterval = TimeSpan.FromSeconds(value: 10d);
     private readonly Lock m_gate = new();
     private readonly Level[] m_levels;
     // The holds every read of the probe caches takes, and the blocks their entries dropped, which return to the pool
@@ -576,9 +574,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private bool m_interleaving;
 
     private CameraSnapshot[] m_viewCameras = [];
-    private readonly List<float> m_ages = [];
-    private readonly float[] m_listAgeMax = new float[SdfMeshIrradianceProbe.Levels];
-    private readonly int[] m_listAgeCount = new int[SdfMeshIrradianceProbe.Levels];
 
     // The geometry, windows, layout, sweep and lighting the worker's list was made for; where its traces end and the
     // overdue or lighting-stale relights after them end; where the worker stands in its traces and in its relights; and
@@ -780,13 +775,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The budget's grants not yet spent: probes the worker may relight and trace before the next frame grants more.
     private double m_relightCredits;
     private double m_traceCredits;
-    // The window's lighting age at the start of the latest relight cycle, in seconds: its median and oldest probe.
-    private float m_ageMedian;
-    private float m_ageMax;
-    private long m_behindAt;
-    private long m_cycleStart;
-    private long m_cycleRelit;
-    private float m_cycleRate;
     // The windows' refill and the probe caches' upkeep (Refill, Upkeep): the windows' version, which a move of any level
     // advances, whether a refill is owed, the refill in flight on the thread pool, whether it and the caches' upkeep
     // still run, and the cells a refill lists.
@@ -949,65 +937,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return ((SettlingTerms(names: names) != SdfMeshSettling.None) ? string.Join(separator: ',', values: names) : "none");
     }
-    /// <summary>Names what keeps this irradiance volume from being at rest for measurement, or <see langword="null"/> when
-    /// at rest: converged as <see cref="Converged"/> answers it, the answer the edit loop's <c>lit</c> stage reads too.
-    /// While nothing moves that is no settling term holding and no background history fill running or owed. While
-    /// something moves (a moving lighting: a day clock, a moving star, a keyed sky; or moving windows: the views' cameras
-    /// carrying the probe windows across cells; each moved again within the motion span) its work recurs: the relight with
-    /// every capture, the trace, refill and relight of the probes a moved window takes in, the camera samples and the
-    /// history fill between them. That owed work is the steady state while it stays within its bound, so the volume is at
-    /// rest once no contained fault holds its work back, a relight cycle has been measured, the relight keeps every
-    /// readable probe within its age bound, and the geometry is settled or, while the windows move, its work owed is no
-    /// older than the finest level's age bound (<see cref="SdfMeshProbeRelight.AgeBoundOf"/> of the budget's
-    /// <see cref="SdfIndirectBudget.Age"/>). Otherwise the answer names the settling terms (the worker's with the traces
-    /// and relights its list still owes) and what holds: geometry still changing under still windows or a fault
-    /// (<c>moving-geometry-settling:</c> its terms), no relight cycle yet (<c>moving-no-relight-cycle</c>), geometry work
-    /// owed past its bound while the windows move (<c>moving-geometry-behind:</c> its terms), or
-    /// the relight behind its age bound (<c>moving-relight-behind</c>). Safe to read from any thread.</summary>
-    /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
-    public string? MeasurementPending() => MeasurementPending(behind: out _);
-    /// <summary>Names what keeps this irradiance volume from being at rest for measurement, as
-    /// <see cref="MeasurementPending()"/> does, and says whether that is the device's own standing state rather than work
-    /// still settling: while something moves, owed work past its bound, the relight behind its age bound
-    /// (<c>moving-relight-behind</c>) or, while the windows move, the geometry work owed older than the finest level's
-    /// age bound (<c>moving-geometry-behind:</c>). That is a frame-bar failure a player sees as stale or missing light,
-    /// which waiting does not end; every other term settles given time, among them the geometry a single jump owes (a
-    /// posed camera, a changed scene) under a moving lighting.</summary>
-    /// <param name="behind">Whether the answer is owed work past its bound.</param>
-    /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
-    public string? MeasurementPending(out bool behind) {
-        behind = false;
-        lock (m_gate) {
-            var names = new List<string>();
-            var movingWindows = MovingWindows;
-            var moving = (MovingLighting || movingWindows);
-
-            if (SettlingTerms(names: names) != SdfMeshSettling.None) {
-                if (AtRestUnder(movingLighting: MovingLighting, movingWindows: movingWindows)) { return null; }
-                if (moving && !RecoveringFromFault) {
-                    var geometry = new List<string>();
-                    var settling = GeometryTerms(names: geometry);
-
-                    if (settling && movingWindows && GeometryBehind) {
-                        behind = true;
-                        names.Add(item: $"moving-geometry-behind:{string.Join(separator: '+', values: geometry)}");
-                    } else if (settling && (!movingWindows || (m_worker is { IsFaulted: true }))) {
-                        names.Add(item: $"moving-geometry-settling:{string.Join(separator: '+', values: geometry)}");
-                    } else {
-                        behind = (m_cycleStart != 0L);
-                        names.Add(item: (behind ? "moving-relight-behind" : "moving-no-relight-cycle"));
-                    }
-                }
-            } else if (!moving && m_filling && (m_worker is { IsCompleted: false })) {
-                names.Add(item: "history-fill");
-            } else if (!moving && m_historyOwed) {
-                names.Add(item: "history-fill-owed");
-            }
-
-            return ((names.Count > 0) ? string.Join(separator: ',', values: names) : null);
-        }
-    }
-
     /// <summary>Gets whether the volume's background work is computing on the host: a scene build runs, or the worker runs
     /// while its probe service waits on no answer from the device, or a scene upload's worker cuts the scene before any
     /// of it can be carried, or a completed camera sample is waiting to be published. A frame driven while this holds
@@ -1026,42 +955,23 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
         }
     }
-    /// <summary>Gets whether the volume's light has converged for the lighting and views it is given: it is not settling
-    /// at all (<see cref="Settling"/>), or, while something moves (a lighting whose directionals or sky map moved with the
-    /// presented clock, or windows the views' cameras moved across cells, twice within the motion span, the later within
-    /// it of now), its owed work is within its bound: no contained fault holds its work back, the latest relight cycle
-    /// kept every level's oldest probe a reader can read within its age bound, and the geometry (a scene build, a trace, a
-    /// window's refill, probes unwritten) is settled or, while the windows move, owes work no older than the finest
-    /// level's age bound, so the light it shows
-    /// trails the lighting and the views by no more than the budget allows. A probe no view or bounce can read is relit
-    /// once a reader can, and is not judged. <see langword="false"/> before a relight cycle has been measured while
-    /// something moves.</summary>
-    public bool Converged {
-        get {
-            lock (m_gate) {
-                return AtRestUnder(movingLighting: MovingLighting, movingWindows: MovingWindows);
-            }
-        }
-    }
-    // The arrival's test, stricter than Converged's: at rest, or under a moving lighting with the geometry settled and the
-    // relight within its age bound, so the unbudgeted first fill runs until the geometry has none owed. Under the gate.
+    // The arrival's test, stricter than the lit verdict's: at rest, or under a moving lighting with the geometry settled and
+    // the relight within its age bound, so the unbudgeted first fill runs until the geometry has none owed. Under the gate.
     private bool ConvergedTerms => AtRestUnder(movingLighting: MovingLighting, movingWindows: false);
-    // Converged's and MeasurementPending's test, which a caller that also names what it found reads once, since its answer
-    // turns as time passes: at rest, or, while something moves, no fault held, a relight cycle measured, the relight within
-    // its age bound, and the geometry either settled or, while the windows move, its work owed within the finest level's
-    // bound (see Converged).
+    // The lit verdict (SdfProbeReadiness.Lit, ReadinessOf): at rest, or, while something moves (a lighting whose
+    // directionals or sky map moved with the presented clock, or windows the views' cameras moved across cells, twice
+    // within the motion span, the later within it of now), no fault held, a listing made, no readable probe past its
+    // relight deadline (RelightBehind), and the geometry either settled or, while the windows move, its oldest unpaid
+    // event within the finest level's bound. A probe no view or bounce can read is relit once a reader can, and is not
+    // judged.
     // Invariant: geometry work owed is steady state only while the windows move, since only moving windows make it recur.
     // A moving lighting alone owes relights, never geometry: the geometry a single jump owes (a posed camera's window, a
     // changed scene) ends given time however the lighting moves, so it is work still settling, never the device's standing
-    // state. This test is the one place that admits owed geometry, and MeasurementPending names it as it decides. Under the
-    // gate.
+    // state. This test is the one place that admits owed geometry, and ReadinessOf names it as it decides. Under the gate.
     private bool AtRestUnder(bool movingLighting, bool movingWindows) =>
         ((SettlingTerms(names: null) == SdfMeshSettling.None) ||
-            ((movingLighting || movingWindows) && !RecoveringFromFault && (m_cycleStart != 0L) && !m_behind &&
+            ((movingLighting || movingWindows) && !RecoveringFromFault && m_debtListed && !RelightBehind &&
                 (movingWindows ? ((m_worker is not { IsFaulted: true }) && !GeometryBehind) : !GeometrySettling)));
-
-    // Whether the latest relight cycle (Measure) found a level whose oldest probe exceeds its age bound.
-    private bool m_behind;
 
     // Whether the published geometry is still changing: a scene build, a trace or a window's refill owed. A relight in
     // progress leaves the probes' cells, origins and surface maps as they stand. Under the gate.
@@ -1300,6 +1210,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (moved) {
                 m_windowValid = true;
                 m_readersFilled = false;
+                NoteGeometryEvent();
                 Owe();
                 m_traceOwed = true;
                 OweRefill();
@@ -1356,7 +1267,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // frame starts afresh.
             if (drain && (stage == SdfMeshConvergenceStage.None) && (m_owed || (m_drained != DrainKey()))) { stage = SdfMeshConvergenceStage.Drain; }
             Publish(layout: layout, write: write);
-            NoteGeometry();
+            SettleGeometry();
+            ReportBehind();
             // An arrival ends at the volume's first convergence: from then on its light only trails the lighting.
             if (m_arriving && ConvergedTerms) { m_arriving = false; }
             Volatile.Write(location: ref m_owesFirstLight, value: OwesFirstLightOf(layout: layout, seen: ((frame.DisplayShare > 0f) && (tier != SdfIndirectTier.Off))));
@@ -1654,6 +1566,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // null changes every probe (a layout or reach change, or a draw with no box).
     private void AdvanceGeometry(ChangeTree? changed = null) {
         m_geometry++;
+        NoteGeometryEvent();
         m_readersFilled = false;
         m_changes.Add(item: (m_geometry, changed));
         if (m_changes.Count > MaxChanges) { m_changes.RemoveAt(index: 0); }
@@ -2133,7 +2046,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         handler: $"spacing={SpacingText(spacing: m_layout.Spacing)} dims={m_layout.Dims.X}x{m_layout.Dims.Y}x{m_layout.Dims.Z} levels={string.Join(separator: ',', values: m_layout.Levels.Select(selector: static level => SpacingText(spacing: level.Spacing)))} measured-from={m_layout.Finest}"));
     // The budget and the lighting's age, as key=value pairs; under the gate.
     private string DescribeAge() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"budget-relight-per-frame={((m_budget.RelightPerFrame > 0) ? m_budget.RelightPerFrame.ToString(provider: CultureInfo.InvariantCulture) : "unbounded")} budget-trace-per-frame={((m_budget.TracePerFrame > 0) ? m_budget.TracePerFrame.ToString(provider: CultureInfo.InvariantCulture) : "unbounded")} age-target={((m_budget.Age > 0f) ? m_budget.Age.ToString(format: "0.##", provider: CultureInfo.InvariantCulture) : "none")} age-p50={m_ageMedian:0.##} age-max={m_ageMax:0.##} relit-per-second={m_cycleRate:0} {DescribeLevelAges()}");
+        handler: $"budget-relight-per-frame={((m_budget.RelightPerFrame > 0) ? m_budget.RelightPerFrame.ToString(provider: CultureInfo.InvariantCulture) : "unbounded")} budget-trace-per-frame={((m_budget.TracePerFrame > 0) ? m_budget.TracePerFrame.ToString(provider: CultureInfo.InvariantCulture) : "unbounded")} age-target={((m_budget.Age > 0f) ? m_budget.Age.ToString(format: "0.##", provider: CultureInfo.InvariantCulture) : "none")} {DescribeDebt()} {DescribeLevelAges()}");
     // Sample at the diagnostic read, rather than reporting the ages from the last work-list rebuild.
     private string DescribeLevelAges() {
         if (m_lighting is null || m_scene is null) { return ""; }
@@ -2942,7 +2855,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // take (SdfMeshIrradianceParameters.Floor), the withdrawals made before it (Withdraw) and its lighting's era.
     private readonly record struct Snapshot(SdfMeshIrradianceScene Scene, Lighting Lighting, Layout Layout, (int X, int Y, int Z)[] Lows, Vector3 Camera, int Geometry, int WindowVersion,
         (int Geometry, ChangeTree? Tree)[] Changes, ReadOnlyMemory<long> VersionTimes, int VersionBase, int Sweep, float AgeTarget, CameraSnapshot[] ViewCameras, CameraSnapshot[] Readers,
-        uint Floor, int Withdrawals, int Era, int Publication);
+        uint Floor, int Withdrawals, int Era, int Publication, int GeometryEvent);
     // (Snapshot.Era is the epoch era of the lighting the snapshot lists under: a result asked under it stands only while
     // it is the volume's (StartEra).)
 
@@ -2954,7 +2867,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (!m_viewCameras.AsSpan().SequenceEqual(other: m_viewCamerasSnapshot)) { m_viewCamerasSnapshot = [.. m_viewCameras]; }
             return new Snapshot(Camera: m_camera, Changes: (m_changesSnapshot ??= [.. m_changes]), Geometry: m_geometry, Layout: m_layout, Lighting: m_lighting, Lows: Lows(), Scene: m_scene.Acquire(),
                 Sweep: m_sweep, VersionBase: m_versionBase, VersionTimes: m_versionTimes, WindowVersion: m_windowVersion, AgeTarget: m_budget.Age, ViewCameras: m_viewCamerasSnapshot, Readers: m_readerCameras,
-                Floor: m_floor, Withdrawals: m_withdrawals, Era: EraOf(epoch: m_lighting.Epoch), Publication: m_publication);
+                Floor: m_floor, Withdrawals: m_withdrawals, Era: EraOf(epoch: m_lighting.Epoch), Publication: m_publication, GeometryEvent: m_geometryEvent);
         }
     }
     // Whether the windows, the layout and the geometry a worker listed its probes for still stand.
@@ -2995,15 +2908,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // made under replaced lighting holds none of the probes it left stale.
             if (!m_listed || m_listReaders != snapshot.Readers || (m_listGeometry != snapshot.Geometry) || (m_listWindow != snapshot.WindowVersion) || (m_listLayout != snapshot.Layout) ||
                 (m_listSweep != snapshot.Sweep) || (m_listLighting != snapshot.Lighting.Version)) {
-                var now = Time.GetTimestamp();
                 bool stale;
 
                 BeginUnit();
-                try { stale = List(ages: m_ages, all: false, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
+                try { stale = List(all: false, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
 
                 lock (m_gate) {
                     if (!Stands(snapshot: in snapshot) || snapshot.Readers != m_readerCameras || (snapshot.Sweep != m_sweep)) { continue; }
-                    Measure(now: now);
                     m_nextLightCheck = m_listingLightCheck;
                     if (candidates.Count == 0) {
                         m_readersFilled = true;
@@ -3028,10 +2939,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         m_owed = false;
                         m_traceOwed = false;
                         if (m_fillList) { m_historyOwed = false; }
+                        ClearDebt(lighting: snapshot.Lighting.Version);
+                        PayGeometry(serial: snapshot.GeometryEvent);
                         Report(snapshot: in snapshot);
                         return;
                     }
-                    if (!candidates[0].Trace) { m_traceOwed = false; }
+                    if (!candidates[0].Trace) {
+                        m_traceOwed = false;
+                        PayGeometry(serial: snapshot.GeometryEvent);
+                    }
                 }
                 m_listed = true;
                 m_listReaders = snapshot.Readers;
@@ -3051,6 +2967,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 NoteSeenRelights(cursor: m_listRelightCursor, end: seen);
                 m_listTraceTicks = 0L;
                 m_listRelightTicks = 0L;
+                ListDebt(candidates: candidates, lighting: snapshot.Lighting.Version, traces: m_listTraces);
             }
 
             var faulted = false;
@@ -3129,10 +3046,17 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (trace) {
                 m_listTraceCursor += take;
                 m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
+                // The list's traces have all landed: every geometry event it was listed under is paid.
+                if (m_listTraceCursor >= m_listTraces) {
+                    lock (m_gate) {
+                        if (Stands(snapshot: in snapshot)) { PayGeometry(serial: snapshot.GeometryEvent); }
+                    }
+                }
             } else {
                 m_listRelightCursor += take;
                 m_listRelightTicks += (Stopwatch.GetTimestamp() - began);
             }
+            PublishDebt();
         }
     }
     // The span of the worker's list that holds the probes the views are owed after a lighting jump (Candidate.Seen, ordered
@@ -3169,7 +3093,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         NoteSeenRelights(cursor: 0, end: 0);
 
         BeginUnit();
-        try { _ = List(ages: null, all: true, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
+        try { _ = List(all: true, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
         var filling = false;
         var fillPasses = 0;
 
@@ -3238,7 +3162,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_nextLightCheck = 0;
             m_owed = false;
             m_traceOwed = false;
-            m_ageMedian = m_ageMax = 0f;
+            BeginDebt();
+            ClearDebt(lighting: snapshot.Lighting.Version);
+            PayGeometry(serial: snapshot.GeometryEvent);
             Report(snapshot: in snapshot);
         }
     }
@@ -3255,7 +3181,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // are owed after a lighting jump (Candidate.Seen), then relight age relative to its bound with view/change weights,
     // level, capture age and Morton bands. Returns whether lighting or a
     // deferred phase still owes work, preventing a partial sweep from declaring convergence.
-    private bool List(in Snapshot snapshot, bool all, List<Candidate> candidates, List<float>? ages) {
+    private bool List(in Snapshot snapshot, bool all, List<Candidate> candidates) {
         // Keep one phase for the entire sweep. An empty listing or a later lighting capture must not fill
         // the deferred coarse phases before the finest level can begin its next sweep.
         if (all) {
@@ -3277,13 +3203,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_listingLightCheck = 0;
 
         m_listDeferred = 0;
-        if (ages is not null) {
-            ages.Clear();
-            Array.Clear(array: m_listAgeMax);
-            Array.Clear(array: m_listAgeCount);
-            m_listUnread = 0;
-        }
-        if (GpuTrace is not null) { return ListGpu(ages: ages, all: all, candidates: candidates, interleave: interleave, snapshot: in snapshot); }
+        BeginDebt();
+        if (GpuTrace is not null) { return ListGpu(all: all, candidates: candidates, interleave: interleave, snapshot: in snapshot); }
         var stale = false;
         var layout = snapshot.Layout;
         var lighting = snapshot.Lighting;
@@ -3315,15 +3236,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
                         var age = ((!present || current) ? 0 : (float)Time.GetElapsedTime(StaleSince(lighting: probe.Lighting, snapshot: in snapshot), now).TotalSeconds);
                         var bound = SdfMeshProbeRelight.AgeBoundOf(level: level, target: snapshot.AgeTarget);
-                        var (visible, read) = Readable(age: age, ages: ages, cell: (x, y, z), center: center, changed: !current, level: level, present: present, snapshot: in snapshot, spacing: spacing);
+                        var (visible, read) = Readable(cell: (x, y, z), center: center, level: level, snapshot: in snapshot, spacing: spacing);
+                        var deadline = (read ? DeadlineOf(changed: !current, level: level, lighting: probe.Lighting, present: present, snapshot: in snapshot) : long.MaxValue);
                         var slot = layout.OffsetOf(level) + SlotOf(x, y, z, dims);
                         var required = trace || rebase || !Holds(records.Words[(slot * SdfMeshIrradianceProbe.ProbeWords)..], (x, y, z));
                         var owed = (!all && OwedAfterJump(center: center, present: present, probe: in probe, snapshot: in snapshot, spacing: spacing));
-                        if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, ProbePhase(x, y, z), now, ref stale)) { continue; }
+                        if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, ProbePhase(x, y, z), now, ref stale)) {
+                            NoteDeferred(deadline: deadline);
+                            continue;
+                        }
                         if (DefersUnread(all: all, read: read)) { continue; }
                         candidates.Add(item: new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: (present ? probe.LitAt : 0L), Trace: trace,
                             Overdue: ((bound > 0) && (age >= bound)), Stale: (present && !current), Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible, Seen: owed,
-                            Unread: !read));
+                            Unread: !read, Deadline: deadline));
                     }
                 }
             }
@@ -3360,25 +3285,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return ((int)Math.Clamp(Math.Floor(d: ((((double)relative) * weight) * 8)), 0, int.MaxValue));
     }
-    // Whether a view shows a probe, and whether a reader can read it (HasReceiver); records a present probe's lighting age
-    // into the listing's verdict (Measure) only when a reader can, and counts it among the unread otherwise.
-    // Invariant: the verdict (m_behind, the behind line's ages) judges exactly the probes the worker relights outside a
-    // drain. A listing relights no probe a reader cannot read (DefersUnread), so such a probe's age grows with the wall
-    // clock until a reader comes, and judging it would call the volume behind while every probe a view reads is within its
-    // bound. This is the one place a listing records an age, and both listings (List, ListGpu) decide readability here.
-    private (bool Visible, bool Read) Readable(in Snapshot snapshot, List<float>? ages, int level, (int X, int Y, int Z) cell, Vector3 center, Vector3 spacing, bool present, float age, bool changed) {
+    // Whether a view shows a probe, and whether a reader can read it (HasReceiver).
+    // Invariant: the readiness verdict judges exactly the probes the worker relights outside a drain: a listing gives a
+    // deadline (DeadlineOf) only to a probe a reader can read, since it relights no other (DefersUnread), whose age grows
+    // with the wall clock until a reader comes and would call the volume behind while every probe a view reads is within
+    // its bound. Both listings (List, ListGpu) decide readability here.
+    private static (bool Visible, bool Read) Readable(in Snapshot snapshot, int level, (int X, int Y, int Z) cell, Vector3 center, Vector3 spacing) {
         var visible = InAnyView(center: center, reach: 0f, snapshot: in snapshot, spacing: spacing);
-        var read = HasReceiver(visible: visible, level: level, cell: cell, center: center, spacing: spacing, snapshot: in snapshot);
 
-        if (!present || (ages is null)) { return (visible, read); }
-        if (!read) {
-            m_listUnread++;
-            return (visible, read);
-        }
-        ages.Add(item: age);
-        m_listAgeMax[level] = MathF.Max(x: m_listAgeMax[level], y: age);
-        if (changed) { m_listAgeCount[level]++; }
-        return (visible, read);
+        return (visible, HasReceiver(visible: visible, level: level, cell: cell, center: center, spacing: spacing, snapshot: in snapshot));
     }
     // Whether a listing passes over a probe owed work because no reader can read it: never in a drain, which lights every
     // probe, and otherwise counted (UnreadDeferred, added once a listing as it is ordered). A reader coming back lists it
@@ -3388,9 +3303,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_listDeferred++;
         return true;
     }
-    // The present probes the latest listing found no reader can read, which its verdict leaves out (Readable), and the
-    // owed probes it passed over for that (DefersUnread); the worker's alone.
-    private int m_listUnread;
+    // The owed probes the latest listing passed over because no reader can read them (DefersUnread); the worker's alone.
     private int m_listDeferred;
     private static int ProbePhase(int x, int y, int z) => (x & 1) | ((y & 1) << 1) | ((z & 1) << 2);
     private static int CompareSpatial(Candidate a, Candidate b) => ((a.Band != b.Band) ? a.Band.CompareTo(value: b.Band) : a.Morton.CompareTo(value: b.Morton));
@@ -3404,47 +3317,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var index = ((lighting + 1) - versionBase);
 
         return ((versionTimes.Length == 0) ? Time.GetTimestamp() : versionTimes.Span[Math.Clamp(value: index, min: 0, max: (versionTimes.Length - 1))]);
-    }
-    // Records the lighting age a listing found and the relight rate of the cycle it closes, and reports a cycle whose
-    // oldest lighting is past the budget's age target; under the gate.
-    private void Measure(long now) {
-        var ages = m_ages;
-
-        if (ages.Count > 0) {
-            ages.Sort();
-            m_ageMedian = OrderStatistics.Quantile(ascending: CollectionsMarshal.AsSpan(list: ages), fraction: 0.5);
-            m_ageMax = ages[^1];
-        } else {
-            m_ageMedian = m_ageMax = 0f;
-        }
-
-        var seconds = ((m_cycleStart == 0L) ? 0d : Time.GetElapsedTime(endingTimestamp: now, startingTimestamp: m_cycleStart).TotalSeconds);
-
-        if (seconds > 0d) { m_cycleRate = ((float)((Counters.Read(kind: Relit) - m_cycleRelit) / seconds)); }
-        m_cycleStart = now;
-        m_cycleRelit = Counters.Read(kind: Relit);
-        m_behind = false;
-        if (m_budget.Age <= 0f) { return; }
-        var worst = -1;
-        var overrun = 1f;
-        var needed = 0f;
-
-        for (var level = 0; (level < m_levels.Length); level++) {
-            var bound = SdfMeshProbeRelight.AgeBoundOf(level: level, target: m_budget.Age);
-
-            needed += (m_listAgeCount[level] / bound);
-            var ratio = (m_listAgeMax[level] / bound);
-
-            if (ratio > overrun) { worst = level; overrun = ratio; }
-        }
-        if (worst < 0) { return; }
-        m_behind = true;
-        Counters.Count(kind: Behind);
-        if ((m_behindAt != 0L) && (Time.GetElapsedTime(endingTimestamp: now, startingTimestamp: m_behindAt) < BehindInterval)) { return; }
-        m_behindAt = now;
-
-        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-            handler: $"[sdf.mesh-gi] behind level={worst} age-max={m_listAgeMax[worst]:0.##} target={SdfMeshProbeRelight.AgeBoundOf(level: worst, target: m_budget.Age):0.##} combined-age-p50={m_ageMedian:0.##} probes={ages.Count} unread={m_listUnread} relit-per-second={m_cycleRate:0} needed-per-second={needed:0} shortfall-per-second={MathF.Max(x: 0f, y: (needed - m_cycleRate)):0} budget-relight-per-frame={m_budget.RelightPerFrame}"));
     }
     // Traces and relights one batch of the listed probes on the pool, then lands it. The batch reads the cache as it stood
     // before the batch, so its probes' bounce does not depend on the order the pool runs them in. A pass of zero or more
@@ -3469,6 +3341,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var deferred = false;
 
         (batch.Candidates, batch.First, batch.Count, batch.Pass, batch.Snapshot, batch.Seen, batch.Era) = (candidates, first, count, pass, snapshot, seen, EraOf(epoch: lighting.Epoch));
+        batch.Deadline = long.MaxValue;
+        for (var index = first; (index < (first + count)); index++) { batch.Deadline = Math.Min(val1: batch.Deadline, val2: candidates[index].Deadline); }
         BeginUnit();
         batch.Hold = m_blocks.Enter();
         try {
@@ -3512,6 +3386,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             while (m_ahead.TryDequeue(out var batch)) {
                 try { LandRelit(batch: batch); } catch (Exception) { } finally { EndBatch(batch: batch); }
             }
+            PublishDebt();
             m_gpuAnswer?.Free();
         }
     }
@@ -3556,6 +3431,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public bool Seen;
         // The epoch era of the lighting the batch was relit under, which Accept requires to stand.
         public int Era;
+        // The earliest deadline among its probes, which the readiness verdict holds while the batch waits on the device.
+        public long Deadline;
         public Snapshot Snapshot;
         public ReaderEpochs<Reclaimable>.Hold Hold;
         public ProbeBlock? Hits;
@@ -4767,7 +4644,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // time of the lighting it was last relit under (zero for none), the relights it holds under the current lighting,
     // and its radial priority band and Morton cell order within that band. Seen: a view may read it, or the probes about
     // its hits, and a lighting jump left it owing the views a relight (OwedAfterJump, OwesSeenRelight).
-    private readonly record struct Candidate(int Level, (int X, int Y, int Z) Cell, bool Trace, long LitAt, int Band, uint Morton, bool Overdue, bool Stale, int Urgency, bool Visible, bool Seen = false, bool ValidateHits = false, bool Unread = false);
+    // Deadline: when its light leaves its level's age bound (DeadlineOf), long.MaxValue for none, which the readiness
+    // verdict holds until it lands.
+    private readonly record struct Candidate(int Level, (int X, int Y, int Z) Cell, bool Trace, long LitAt, int Band, uint Morton, bool Overdue, bool Stale, int Urgency, bool Visible, bool Seen = false, bool ValidateHits = false, bool Unread = false,
+        long Deadline = long.MaxValue);
     // One probe: its geometry (where it stands relative to its cell's centre, the share of its rays that met back faces,
     // whether it lies inside geometry, the geometry it was traced against, its hit buffer, sky shares and surface map
     // in a trace batch's ProbeBlock, and the farthest its rays travelled, which every hit lies within), and its light (its radiance and sky-light cubes and traced-light visibility in a relight batch's
