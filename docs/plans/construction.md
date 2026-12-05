@@ -79,6 +79,7 @@ against the engine, and from the engine's own decisions.
 - **An edit is checked before it commits.** An edit that must meet a bound
   (a grade, a reach, a support) is solved against its cut and fill limits
   first, and an infeasible one is refused with the world unchanged.
+- **A tile is refused only on its own field.** Each source tile (`WorldPlacementStamper.SourceTilesOf`) is emitted closed by a box, so refusal reads the padded final field, closing box included, and certifies tiles wholly empty or wholly solid apart from their caps. No certificate depends on another group's geometry, so no cache key carries a neighbour. A closing face shared with a sibling tile of the same creation is contoured at the tile's coarsest level with no relief refinement. It shows only when the sibling is not drawn, and the closing box stays so no crack opens at a tier boundary. Removing caps altogether waits for same-level seams on the per-axis lattice. Cuts an author makes between separate creations (the moon's octant sectors) cannot be proven buried, so such a partition is written as one creation the engine tiles.
 - **Levelling is one exact primitive.** Fitting a chain or a ring of heights
   inside per-point cut and fill intervals, with a slope limit on every step,
   is a bounded-difference problem. Relaxing the bounds twice in each direction
@@ -148,25 +149,20 @@ A research pass in three model families (Claude, Codex and Gemini), each
 reading this plan and the code, agreed on the following. Their sources are in
 the commit that recorded this section.
 
-- **Most of the moon's triangles may not be ground anyone sees.** A source tile
-  is emitted when a shape's box reaches it (`WorldPlacementStamper.SourceTilesOf`),
-  never refused because its field is wholly solid or wholly empty. Each moon
-  sector subtracts a hollow sphere inside an 80 m shell and is cut to its octant,
-  so the bake contours the buried hollow and the octant and tile cut faces with
-  full relief refinement. Refusing tiles the field's interval bound proves solid
-  or empty, and not refining buried faces, is the first and cheapest leap; it
-  helps every world, and it is measured before a height grid takes credit for
-  the moon's bake time.
+- **Measure the shell and its closures before changing the producer.** The
+  hollow is a surface of the shell. The bake also contours the box that
+  closes each source tile. Use the bake's surface attribution to see how much
+  time and geometry each consumes before judging the height-grid producer.
 - **A tile chooses its producer.** Where an interval bound on the field's
   derivative along the chart's up direction (the plane's, or the sphere's
-  radius) proves one crossing per column, the tile is sampled column by column
+  radius) excludes zero, the zero set has at most one crossing per column. The tile
+  can then be sampled column by column
   into a grid of heights drawn by displacing one shared grid on the GPU, with
   exact morphs between levels. Elsewhere it keeps the contoured lattice. Tiles
   keep their identity, residency and keys; contact stays on the analytic field.
-  The proof needs interval derivatives (`FixedDual` over `FixedInterval`), which
-  field programs' safe-step certification needs too: one primitive in
-  `Puck.Maths`. Whether the proof stays tight through several octaves of noise
-  is the open risk.
+  `SdfFieldEvaluator.ChartSlopeBounds` certifies the authored surface inside the
+  tile's closing box. The bake report counts the certified tiles. The open risk
+  is how often the enclosure stays tight through multiple octaves of noise.
 - **One height-lattice mechanism.** `WorldFields`' height rows (networked fixed
   point, delivered as cell deltas), the water's `SdfHeightField` and ground grids
   each answer what height a surface has over a column, so they become one
@@ -200,20 +196,17 @@ the commit that recorded this section.
 
 ## Order
 
-1. Attribute the moon's triangles and crossing and contouring time by surface
-   (outer ground, the hollow, cut faces, wholly solid or empty tiles), and count
-   the tiles a derivative certificate would pass. CPU only.
-2. Refuse tiles the interval bound proves solid or empty, and stop refining
-   buried faces. Measure the cold bake on every machine.
-3. Interval derivatives in `Puck.Maths`, shared with field programs.
-4. The lab with the stock path: placing modules, digging and filling through
+1. Contour sibling closing faces at the tile's coarsest tier while retaining
+   fine exterior cells in the same mesh. Keep the closing box and certify
+   burial from the tile's own field. Measure the cold bake on every machine.
+2. The lab with the stock path: placing modules, digging and filling through
    the authority, contact and undo, local and remote. Measure edit to contact
    and edit to first correct frame, split by consumer.
-5. The surface-edit door and its one reach record, replacing the whole
+3. The surface-edit door and its one reach record, replacing the whole
    install for edits, with each consumer narrowed by it.
-6. The height-grid producer on certified tiles, merged with `WorldFields` and
+4. The height-grid producer on certified tiles, merged with `WorldFields` and
    the water's height field, judged against the contoured bake at matched
    error.
-7. The dirty-page cache in the bake's lattice, only if the matched runs earn
+5. The dirty-page cache in the bake's lattice, only if the matched runs earn
    it; then the stroke-pile measurement, which decides the contact question.
-8. Integration into the gallery waits for the owner to say how.
+6. Integration into the gallery waits for the owner to say how.

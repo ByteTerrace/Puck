@@ -215,11 +215,12 @@ public static partial class WorldDocumentEmitter {
                     return new Syntax.Literal(Value: constant);
                 case Syntax.SourceAccess access when (!HasRuntimeRoot(node: access) && (QualifiedName.From(syntax: access)?.ToString() is { } qualified) && (Deferred(name: qualified, operand: operand) is { } program)):
                     return program;
+                // A read through a compile-time object or array (a loop's record, a let's table) is the element it
+                // reads: the program its expression is, as a let's is, or the number it holds.
+                case Syntax.SourceAccess or Syntax.SourceIndex when (HasBoundRoot(node: node) && (DocumentLowering.ClosedArithmetic(expr: ToCompileTime(node: node, operand: operand), scope: scope) is { } read)):
+                    return ((Syntax.Ungrouped(node: read) is Syntax.Literal literal) ? literal : Carried(closed: read, operand: operand));
                 case Syntax.SourceAccess access when (Constant(access: access) is { } constant):
                     return new Syntax.Literal(Value: constant);
-                // A read through a compile-time object or array (a loop's record, a let's table) is the number it reads.
-                case Syntax.SourceAccess or Syntax.SourceIndex when (HasBoundRoot(node: node) && (DocumentLowering.OperandNumber(value: DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope)) is { } read)):
-                    return new Syntax.Literal(Value: read);
                 // A key constants decide is the literal key they decide (`slot[k + 1]` with `k = 1` is `slot[2]`), so it
                 // is interned, priced and refused as the literal is. A key is an Int place, so what constants decide
                 // there folds in Int (`slot[7 / 2]` is `slot[3]`). A grouped key keeps its spelling for WriteIndex's
@@ -312,16 +313,14 @@ public static partial class WorldDocumentEmitter {
         // A runtime binder, a pool binding or derived state is never a compile-time constant.
         private bool IsUnbindable(Syntax.SourceName name) => (name.Quoted || name.Name.StartsWith(value: '$') || IsRuntimeName(name: name.Name) ||
             GetOrCreateDerivedState(scope: scope).ContainsKey(key: name.Name) || IsLocalParameter(name: name.Name, scope: scope));
-        // A let of arithmetic stands in a rule as the program its expression is (DocumentLowering.ClosedArithmetic),
-        // with what every kind agrees on folded, so the rule compiler reads it in the destination's kind exactly as it
-        // reads the same expression written in place: `let half = 7 / 2` is 3 in an Int cell and 3.5 in a Fixed one.
+        // A let of arithmetic stands in a rule as the program its expression is (DocumentLowering.CarriedLet), so the
+        // rule compiler reads it in the destination's kind exactly as it reads the same expression written in place:
+        // `let half = 7 / 2` is 3 in an Int cell and 3.5 in a Fixed one, and `let bad = 1 / 0` faults as `1 / 0` does.
         // Null for any other name, which Constant reads as the number it holds.
-        private Syntax.SyntaxNode? Deferred(string name, OperandExpressionNode operand) {
-            if (scope.Locals.ContainsKey(key: name) || scope.TryGetRefusedBinding(name: name, refusal: out _) ||
-                !scope.TryGetExpression(expression: out var expression, lexical: out _, name: name) || (expression is null) ||
-                (DocumentLowering.ClosedArithmetic(expr: new IdentifierExpressionNode(name), scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
-                return null;
-            }
+        private Syntax.SyntaxNode? Deferred(string name, OperandExpressionNode operand) =>
+            ((DocumentLowering.CarriedLet(name: name, scope: scope) is { } closed) ? Carried(closed: closed, operand: operand) : null);
+        // A carried program with what every kind agrees on folded, grouped so it keeps its own precedence.
+        private Syntax.SyntaxNode Carried(Syntax.SyntaxNode closed, OperandExpressionNode operand) {
             var folded = Fold(node: closed, operand: operand);
 
             return ((folded is Syntax.Literal or Syntax.SourceGroup) ? folded : new Syntax.SourceGroup(Value: folded));

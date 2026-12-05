@@ -283,11 +283,17 @@ public static partial class DocumentBuiltins {
             expr: lambda.Body,
             fieldKey: fieldKey,
             owned: out owned,
-            scope: ((lambda.Parameters.Count > 1)
-                ? scope.WithLocals(first: lambda.Parameters[0], firstValue: first, second: lambda.Parameters[1], secondValue: second)
-                : scope.WithLocal(name: lambda.Parameters[0], value: first))
+            scope: Applied(first: first, lambda: lambda, scope: scope, second: second)
         );
     }
+    // The scope a lambda's body evaluates in for one application: its parameters bound as locals.
+    internal static DocumentScope Applied(LambdaExpressionNode lambda, DocumentScope scope, JsonNode? first, JsonNode? second) => ((lambda.Parameters.Count > 1)
+        ? scope.WithLocals(first: lambda.Parameters[0], firstValue: first, second: lambda.Parameters[1], secondValue: second)
+        : scope.WithLocal(name: lambda.Parameters[0], value: first));
+    // The scope an element lambda's body evaluates in for the element at `index`, its optional second parameter the
+    // zero-based index (ApplyIndexed).
+    internal static DocumentScope AppliedIndexed(LambdaExpressionNode lambda, DocumentScope scope, JsonNode? first, int index) =>
+        Applied(first: first, lambda: lambda, scope: scope, second: ((lambda.Parameters.Count > 1) ? JsonValue.Create(value: ((long)index)) : null));
     // Appends `lowered` to `arr`: an array splices its items in, anything else is one item. The one rule concat and
     // flatMap share, so the two spellings of a flatten cannot drift.
     private static void AppendSpliced(JsonArray arr, JsonNode? lowered, bool owned, DocumentScope scope, SourceSpan span) {

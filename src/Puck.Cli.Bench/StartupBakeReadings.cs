@@ -86,11 +86,32 @@ public sealed record StartupBakeMemory(
 /// <summary>One answered GPU job of a bake, from its <c>[sdf.mesh-bake] job</c> line.</summary>
 /// <param name="ResidencyId">The bake's residency identity.</param>
 /// <param name="EstimateMilliseconds">The GPU time the job was charged before it ran.</param>
-/// <param name="GpuMilliseconds">The GPU time its timestamps measured.</param>
-/// <param name="Ratio">Measured over estimated.</param>
+/// <param name="GpuMilliseconds">The GPU time its timestamps measured, or <see langword="null"/> where they measured none.</param>
+/// <param name="Ratio">Measured over estimated, or <see langword="null"/> where either is missing.</param>
 /// <param name="Samples">The samples its lattices hold.</param>
 /// <param name="Operations">The operations its lattices walk, each with its share of the walks in percent.</param>
-public sealed record StartupBakeJob(string ResidencyId, double EstimateMilliseconds, double GpuMilliseconds, double Ratio, long Samples, string Operations);
+/// <param name="Lattices">The lattices the job holds.</param>
+/// <param name="Work">The work the job's batch was priced by, in instruction walks (each lattice's walks times its walk's
+/// setup and masked instructions).</param>
+/// <param name="MaskedInstructions">The instructions the lattices' instance masks leave visible, summed over the lattices:
+/// their selected instances' and world segments' instructions, or <see langword="null"/> from a build that does not write it.</param>
+/// <param name="MaskedWork">The masked instructions weighted by each lattice's samples and taps.</param>
+/// <param name="PricedFromPrior">Whether the estimate came from the rate's prior.</param>
+public sealed record StartupBakeJob(string ResidencyId, double EstimateMilliseconds, double? GpuMilliseconds, double? Ratio, long Samples, string Operations, int Lattices, long Work, long? MaskedInstructions, long? MaskedWork, bool PricedFromPrior) {
+    /// <summary>Gets which way the estimate missed: <c>under</c> where the job measured longer than estimated,
+    /// <c>over</c> where shorter, or <see langword="null"/> with no ratio.</summary>
+    public string? Missed => Ratio switch {
+        > 1.0 => "under",
+        < 1.0 and > 0.0 => "over",
+        _ => null,
+    };
+    /// <summary>Gets the factor the estimate missed by, at least one whichever way, or <see langword="null"/> with no
+    /// ratio.</summary>
+    public double? Factor => ((Ratio is > 0.0 and var ratio) ? Math.Max(val1: ratio, val2: (1.0 / ratio)) : null);
+    /// <summary>Gets whether the job was estimated under the least estimate a miss is ranked from
+    /// (<see cref="Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds"/>).</summary>
+    public bool Tiny => (EstimateMilliseconds < (Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds * 1e3));
+}
 
 /// <summary>How far a bake's GPU job estimates landed from what the jobs measured: the ratio of measured to estimated
 /// time over the jobs priced by a measured rate (a job priced from the rate's prior says nothing about the rate), and
@@ -101,9 +122,15 @@ public sealed record StartupBakeJob(string ResidencyId, double EstimateMilliseco
 /// <param name="P50">The median ratio, or <see langword="null"/> when no job counts.</param>
 /// <param name="P90">The 90th-percentile ratio.</param>
 /// <param name="P99">The 99th-percentile ratio.</param>
-/// <param name="Max">The largest ratio.</param>
-/// <param name="Worst">The counted jobs furthest from their estimates by the ratio's logarithm, furthest first.</param>
-public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFromPrior, double? P50, double? P90, double? P99, double? Max, IReadOnlyList<StartupBakeJob> Worst) {
+/// <param name="Max">The largest ratio among the counted jobs not <see cref="StartupBakeJob.Tiny"/>.</param>
+/// <param name="Worst">The counted jobs not <see cref="StartupBakeJob.Tiny"/> furthest from their estimates by the
+/// ratio's logarithm, furthest first, each marked over or under (<see cref="StartupBakeJob.Missed"/>).</param>
+/// <param name="Tiny">The counted jobs estimated under <see cref="Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds"/>, which the
+/// percentiles count but <paramref name="Max"/> and <paramref name="Worst"/> leave out.</param>
+/// <param name="TinyFloorMilliseconds">The least GPU time a tiny job measured: what a dispatch costs however little it
+/// holds, or <see langword="null"/> with none.</param>
+/// <param name="All">Every answered job, with its masked instruction count, for fitting a price to the jobs.</param>
+public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFromPrior, double? P50, double? P90, double? P99, double? Max, IReadOnlyList<StartupBakeJob> Worst, int Tiny, double? TinyFloorMilliseconds, IReadOnlyList<StartupBakeJob> All) {
     // The jobs a reading names.
     private const int WorstJobs = 5;
 
@@ -111,53 +138,249 @@ public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFrom
     /// <param name="lines">The transcript's lines.</param>
     /// <returns>The reading, or <see langword="null"/> when the transcript holds no job line.</returns>
     public static StartupBakeEstimates? Read(IEnumerable<CliProcessOutputLine> lines) {
-        var (jobs, measured, prior) = (0, 0, 0);
-        var counted = new List<StartupBakeJob>();
+        var all = new List<StartupBakeJob>();
 
         foreach (var line in lines) {
             var text = line.Line;
 
-            if (!text.StartsWith(value: "[sdf.mesh-bake] job ", comparisonType: StringComparison.Ordinal)) { continue; }
-            jobs++;
-            if (!double.TryParse(s: CliLineFields.Field(line: text, name: "gpu-ms"), provider: CultureInfo.InvariantCulture, result: out var gpu)
-                || !double.TryParse(s: CliLineFields.Field(line: text, name: "estimate-ms"), provider: CultureInfo.InvariantCulture, result: out var estimate)
-                || !double.TryParse(s: CliLineFields.Field(line: text, name: "ratio"), provider: CultureInfo.InvariantCulture, result: out var ratio)) { continue; }
-            measured++;
-            if (CliLineFields.Field(line: text, name: "priced") == "prior") {
-                prior++;
-                continue;
-            }
+            if (!text.StartsWith(value: "[sdf.mesh-bake] job ", comparisonType: StringComparison.Ordinal) ||
+                text.Contains(value: " kind=surface ", comparisonType: StringComparison.Ordinal)) { continue; }
+
+            double? Real(string name) => (double.TryParse(s: CliLineFields.Field(line: text, name: name), provider: CultureInfo.InvariantCulture, result: out var value) ? value : null);
+            long? Integer(string name) => (long.TryParse(s: CliLineFields.Field(line: text, name: name), provider: CultureInfo.InvariantCulture, result: out var value) ? value : null);
+
             var operations = text.IndexOf(value: " ops=[", comparisonType: StringComparison.Ordinal);
 
-            counted.Add(item: new(
-                EstimateMilliseconds: estimate,
-                GpuMilliseconds: gpu,
+            all.Add(item: new(
+                EstimateMilliseconds: (Real(name: "estimate-ms") ?? 0.0),
+                GpuMilliseconds: Real(name: "gpu-ms"),
+                Lattices: ((int)(Integer(name: "lattices") ?? 0L)),
+                MaskedInstructions: Integer(name: "masked-instructions"),
+                MaskedWork: Integer(name: "masked-work"),
                 Operations: ((operations < 0) ? string.Empty : text[(operations + " ops=[".Length)..].TrimEnd(']')),
-                Ratio: ratio,
+                PricedFromPrior: (CliLineFields.Field(line: text, name: "priced") == "prior"),
+                Ratio: Real(name: "ratio"),
                 ResidencyId: (CliLineFields.Field(line: text, name: "residency-id") ?? string.Empty),
-                Samples: (long.TryParse(s: CliLineFields.Field(line: text, name: "samples"), provider: CultureInfo.InvariantCulture, result: out var samples) ? samples : 0L)
+                Samples: (Integer(name: "samples") ?? 0L),
+                Work: (Integer(name: "work") ?? 0L)
             ));
         }
-        if (jobs == 0) { return null; }
+        if (all.Count == 0) { return null; }
 
-        var ratios = counted.Select(selector: static job => job.Ratio).Where(predicate: static ratio => (ratio > 0.0)).Order().ToArray();
+        var measured = all.Where(predicate: static job => (job.Ratio is not null)).ToArray();
+        var counted = measured.Where(predicate: static job => !job.PricedFromPrior).ToArray();
+        var ratios = counted.Select(selector: static job => job.Ratio!.Value).Where(predicate: static ratio => (ratio > 0.0)).Order().ToArray();
         double? At(double fraction) => ((ratios.Length == 0) ? null : OrderStatistics.Quantile(ascending: ratios, fraction: fraction));
+        var ranked = counted.Where(predicate: static job => (job.Ratio > 0.0) && !job.Tiny).ToArray();
+        var tiny = counted.Where(predicate: static job => (job.Ratio > 0.0) && job.Tiny).ToArray();
 
         return new(
-            Jobs: jobs,
-            Max: ((ratios.Length == 0) ? null : ratios[^1]),
-            Measured: measured,
+            All: all,
+            Jobs: all.Count,
+            Max: ((ranked.Length == 0) ? null : ranked.Max(selector: static job => job.Ratio!.Value)),
+            Measured: measured.Length,
             P50: At(fraction: 0.5),
             P90: At(fraction: 0.9),
             P99: At(fraction: 0.99),
-            PricedFromPrior: prior,
-            Worst: [.. counted.Where(predicate: static job => (job.Ratio > 0.0)).OrderByDescending(keySelector: static job => Math.Abs(value: Math.Log(d: job.Ratio))).Take(count: WorstJobs)]
+            PricedFromPrior: (measured.Length - counted.Length),
+            Tiny: tiny.Length,
+            TinyFloorMilliseconds: ((tiny.Length == 0) ? null : tiny.Min(selector: static job => job.GpuMilliseconds)),
+            Worst: [.. ranked.OrderByDescending(keySelector: static job => job.Factor!.Value).Take(count: WorstJobs)]
         );
     }
-    /// <summary>Describes the reading on one line: the ratio's percentiles and the jobs they cover.</summary>
+    /// <summary>Describes the reading on one line: the ratio's percentiles and the jobs they cover, the furthest misses
+    /// each marked over or under, and the tiny jobs apart.</summary>
     /// <returns>The text.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"gpu/estimate p50 {Text(value: P50)} p90 {Text(value: P90)} p99 {Text(value: P99)} max {Text(value: Max)} over {(Measured - PricedFromPrior)} jobs ({Jobs} answered, {PricedFromPrior} priced from the prior)");
+        handler: $"gpu/estimate p50 {Text(value: P50)} p90 {Text(value: P90)} p99 {Text(value: P99)} max {Text(value: Max)} over {(Measured - PricedFromPrior)} jobs ({Jobs} answered, {PricedFromPrior} priced from the prior); worst [{string.Join(separator: ", ", values: Worst.Select(selector: static job => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Text(value: job.Factor)}x {job.Missed}")))}]; {Tiny} tiny (estimated under {(Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds * 1e3):0.###} ms) measured at least {Text(value: TinyFloorMilliseconds)} ms");
 
     private static string Text(double? value) => ((value is { } known) ? known.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "?");
+}
+
+public sealed record StartupBakeSurfaceRow(string Class, long Triangles, double CrossingsEstimateMilliseconds, double ContourEstimateMilliseconds);
+
+public sealed record StartupBakeSurface(IReadOnlyList<StartupBakeSurfaceRow> Rows, int Empty, int Solid, int SolidWithCaps, int Undecided, int Unknown, int HeightFunctions) {
+    public static StartupBakeSurface? Read(IEnumerable<CliProcessOutputLine> lines) {
+        string[] classes = ["outer-ground", "hollow", "cut-faces", "other"];
+        var triangles = new long[classes.Length];
+        var crossings = new double[classes.Length];
+        var contour = new double[classes.Length];
+        var (empty, solid, capped, undecided, unknown, heightFunctions) = (0, 0, 0, 0, 0, 0);
+        var found = false;
+
+        foreach (var line in lines) {
+            var text = line.Line;
+            if (!text.StartsWith("[sdf.mesh-bake] job ", StringComparison.Ordinal) || !text.Contains(" kind=surface ", StringComparison.Ordinal)) { continue; }
+            found = true;
+            for (var at = 0; (at < classes.Length); at++) {
+                var cells = CliLineFields.Field(text, classes[at])?.Split(',');
+                if (cells is not [var count, var crossingMs, var contourMs]) { continue; }
+                if (long.TryParse(count, CultureInfo.InvariantCulture, out var n)) { triangles[at] += n; }
+                if (double.TryParse(crossingMs, CultureInfo.InvariantCulture, out var x)) { crossings[at] += x; }
+                if (double.TryParse(contourMs, CultureInfo.InvariantCulture, out var c)) { contour[at] += c; }
+            }
+            empty += CliLineFields.Count(text, "boxes-empty");
+            solid += CliLineFields.Count(text, "boxes-solid");
+            capped += CliLineFields.Count(text, "boxes-solid-with-caps");
+            undecided += CliLineFields.Count(text, "boxes-undecided");
+            unknown += CliLineFields.Count(text, "boxes-unknown");
+            heightFunctions += CliLineFields.Count(text, "height-functions");
+        }
+        if (!found) { return null; }
+
+        var rows = new StartupBakeSurfaceRow[classes.Length];
+        for (var at = 0; (at < rows.Length); at++) {
+            rows[at] = new(classes[at], triangles[at], crossings[at], contour[at]);
+        }
+        return new(rows, empty, solid, capped, undecided, unknown, heightFunctions);
+    }
+
+    public IEnumerable<string> Describe() {
+        yield return $"  boxes: {Empty} empty, {Solid} solid, {SolidWithCaps} solid with caps, {Undecided} undecided, {Unknown} unreadable";
+        yield return $"  height functions: {HeightFunctions} tiles with a certified chart slope";
+        yield return $"  {"surface",-15} {"triangles",12} {"crossings est. ms",18} {"contour est. ms",17}";
+        foreach (var row in Rows) {
+            yield return string.Create(CultureInfo.InvariantCulture,
+                $"  {row.Class,-15} {row.Triangles,12} {row.CrossingsEstimateMilliseconds,18:F2} {row.ContourEstimateMilliseconds,17:F2}");
+        }
+    }
+}
+
+/// <summary>One owner name of a census row: the account's owners of that name summed.</summary>
+/// <param name="Name">The owners' name.</param>
+/// <param name="Pool">The pool the owners charge (<c>host</c> or <c>device</c>).</param>
+/// <param name="Owners">The owners of that name.</param>
+/// <param name="Owned">The bytes they own.</param>
+/// <param name="Reserved">The bytes they have reserved.</param>
+/// <param name="NativeAllocator">The part of <paramref name="Owned"/> in the native allocator's row.</param>
+/// <param name="NativeDirect">The part in native storage outside the allocator.</param>
+/// <param name="Managed">The part in the managed heap.</param>
+public sealed record StartupBakeOwner(string Name, string Pool, long Owners, long Owned, long Reserved, long NativeAllocator, long NativeDirect, long Managed);
+
+/// <summary>Who held the host's memory when the native allocator's committed bytes stood highest among the censuses a
+/// bake's sample took: the World's owner census (<c>host.memory names</c>) read once a second or so while the bake ran,
+/// each census carrying the allocator's committed bytes and peak of its own moment, and the one whose committed bytes
+/// were highest kept. The allocator's committed bytes are the peak the bake's memory reading names first
+/// (<see cref="StartupBakeMemory.AllocatorCommittedPeakBytes"/>); the private resident peak is the host bar's and is
+/// carried beside it.</summary>
+/// <param name="Taken">The censuses read.</param>
+/// <param name="ElapsedMilliseconds">When the kept census was written, from process launch.</param>
+/// <param name="PeakReachedMilliseconds">When the first census showing the allocator's final committed peak was written,
+/// from process launch: the kept census stands within one cadence of it, and the gap says how near.</param>
+/// <param name="AllocatorCommittedBytes">The allocator's committed bytes at the kept census.</param>
+/// <param name="AllocatorCommittedPeakBytes">The allocator's committed peak the kept census reported.</param>
+/// <param name="PrivateResidentPeakBytes">The host pool's private resident peak the kept census reported.</param>
+/// <param name="HostOwnedBytes">The bytes the kept census's listed host-pool names own.</param>
+/// <param name="OmittedOwnedBytes">The bytes of the names the census left unlisted, of either pool.</param>
+/// <param name="ResidualBytes">The allocator's committed bytes less the owned bytes the census names (listed host names and
+/// omitted names): what no owner charges, which counts allocator slack, since the committed figure counts arenas whole.</param>
+/// <param name="Rows">The listed names, most owned first.</param>
+public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, double? PeakReachedMilliseconds, long AllocatorCommittedBytes, long AllocatorCommittedPeakBytes, long? PrivateResidentPeakBytes, long HostOwnedBytes, long OmittedOwnedBytes, long ResidualBytes, IReadOnlyList<StartupBakeOwner> Rows) {
+    /// <summary>Reads every <c>host.memory names</c> census of a transcript and keeps the one taken when the allocator's
+    /// committed bytes stood highest, the earliest of equals.</summary>
+    /// <param name="lines">The transcript's lines.</param>
+    /// <returns>The reading, or <see langword="null"/> when the transcript holds no census.</returns>
+    public static StartupBakeCensus? Read(IEnumerable<CliProcessOutputLine> lines) {
+        var taken = 0;
+        StartupBakeCensus? kept = null;
+        var (peakAt, peakValue) = ((double?)null, 0L);
+        string? header = null;
+        var headerAt = 0.0;
+        List<StartupBakeOwner> rows = [];
+        var omitted = 0L;
+
+        void Close() {
+            if (header is null) { return; }
+            taken++;
+
+            var committed = Number(line: header, name: "allocator-stats-committed");
+            var committedPeak = Number(line: header, name: "allocator-stats-committed-peak");
+
+            if ((committed is { } now) && (committedPeak is { } peak)) {
+                if (peak > peakValue) { (peakAt, peakValue) = (headerAt, peak); }
+                if ((kept is null) || (now > kept.AllocatorCommittedBytes)) {
+                    var owned = rows.Where(predicate: static row => (row.Pool == "host")).Sum(selector: static row => row.Owned);
+
+                    kept = new(Taken: 0, ElapsedMilliseconds: headerAt, PeakReachedMilliseconds: null, AllocatorCommittedBytes: now, AllocatorCommittedPeakBytes: peak, PrivateResidentPeakBytes: Number(line: header, name: "private-resident-peak"), HostOwnedBytes: owned, OmittedOwnedBytes: omitted, ResidualBytes: (now - owned - omitted), Rows: [.. rows]);
+                }
+            }
+            header = null;
+        }
+        static long? Number(string line, string name) => (long.TryParse(s: CliLineFields.Field(line: line, name: name), provider: CultureInfo.InvariantCulture, result: out var value) ? value : null);
+
+        foreach (var line in lines) {
+            if (line.Stream != CliProcessOutputStream.Stdout) { continue; }
+
+            var text = line.Line;
+
+            if (text.StartsWith(value: "[host.memory: owners by name ", comparisonType: StringComparison.Ordinal)) {
+                Close();
+                (header, headerAt, omitted) = (text, line.ElapsedMilliseconds, 0L);
+                rows = [];
+            } else if ((header is not null) && text.StartsWith(value: "name \"", comparisonType: StringComparison.Ordinal)) {
+                var close = text.IndexOf(value: "\" ", startIndex: 6, comparisonType: StringComparison.Ordinal);
+
+                if (close < 0) { continue; }
+
+                var fields = text[(close + 1)..];
+
+                rows.Add(item: new(
+                    Managed: (Number(line: fields, name: "managed") ?? 0L),
+                    Name: System.Text.Json.JsonSerializer.Deserialize<string>(json: text[5..(close + 1)]) ?? string.Empty,
+                    NativeAllocator: (Number(line: fields, name: "native-allocator") ?? 0L),
+                    NativeDirect: (Number(line: fields, name: "native-direct") ?? 0L),
+                    Owned: (Number(line: fields, name: "owned") ?? 0L),
+                    Owners: (Number(line: fields, name: "owners") ?? 0L),
+                    Pool: (CliLineFields.Field(line: fields, name: "pool") ?? "host"),
+                    Reserved: (Number(line: fields, name: "reserved") ?? 0L)
+                ));
+            } else if ((header is not null) && text.StartsWith(value: "omitted names=", comparisonType: StringComparison.Ordinal)) {
+                omitted = (Number(line: text.TrimEnd(']'), name: "owned") ?? 0L);
+                Close();
+            }
+        }
+        Close();
+        return ((kept is null) ? null : (kept with { Taken = taken, PeakReachedMilliseconds = peakAt }));
+    }
+    /// <summary>Describes the reading on one line: when it was taken against when the peak was first reached, the figures
+    /// it reconciles and the three owners holding most.</summary>
+    /// <returns>The text.</returns>
+    public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
+        handler: $"census {Taken} read, kept at {ElapsedMilliseconds:F0} ms (peak first seen {PeakReachedMilliseconds:F0} ms): committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB = owned {Mebibytes(bytes: HostOwnedBytes + OmittedOwnedBytes)} + residual {Mebibytes(bytes: ResidualBytes)}; top {string.Join(separator: ", ", values: Rows.Take(count: 3).Select(selector: static row => $"{row.Name} {Mebibytes(bytes: row.Owned)} MiB"))}");
+
+    private static long Mebibytes(long bytes) => (bytes >> 20);
+}
+
+/// <summary>The collapse's work counters (<c>sdf.collapse</c>) over the process's life, which holds the bake, read from the
+/// World's <c>world.counters sdf.collapse</c> answer once the bakes settled. The World counts them; this parses them.</summary>
+/// <param name="Counts">Each counter's total by its short name (<c>runs</c>, <c>kept</c>, <c>passes</c>, <c>priced</c>,
+/// <c>quiet</c>, <c>tried</c>, <c>taken</c>, <c>listed</c>, <c>measured</c>).</param>
+public sealed record StartupBakeCollapse(IReadOnlyDictionary<string, long> Counts) {
+    private const string Prefix = "sdf.collapse.";
+
+    /// <summary>Gets the levels that ran their passes and were dropped under the kept share (runs less kept), or
+    /// <see langword="null"/> when either counter is missing.</summary>
+    public long? Dropped => (Counts.TryGetValue(key: "runs", value: out var runs) && Counts.TryGetValue(key: "kept", value: out var kept) ? (runs - kept) : null);
+
+    /// <summary>Reads the counter lines of a transcript.</summary>
+    /// <param name="lines">The transcript's lines.</param>
+    /// <returns>The reading, or <see langword="null"/> when the transcript holds no collapse counter.</returns>
+    public static StartupBakeCollapse? Read(IEnumerable<CliProcessOutputLine> lines) {
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+
+        foreach (var line in lines) {
+            if (line.Stream != CliProcessOutputStream.Stdout) { continue; }
+
+            var parts = line.Line.Split(separator: ' ', options: StringSplitOptions.RemoveEmptyEntries);
+
+            if ((parts.Length == 2) && parts[0].StartsWith(value: Prefix, comparisonType: StringComparison.Ordinal) && long.TryParse(s: parts[1], provider: CultureInfo.InvariantCulture, result: out var value)) {
+                counts[parts[0][Prefix.Length..]] = value;
+            }
+        }
+        return ((counts.Count == 0) ? null : new(Counts: counts));
+    }
+    /// <summary>Describes the reading on one line.</summary>
+    /// <returns>The text.</returns>
+    public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
+        handler: $"collapse {string.Join(separator: ' ', values: Counts.Select(selector: static pair => $"{pair.Key}={pair.Value}"))} dropped={Dropped?.ToString(provider: CultureInfo.InvariantCulture) ?? "?"}");
 }

@@ -256,10 +256,13 @@ public class ConstantFoldLawTests {
     }
     // Written in place or read through a let, an expression has one value: the let carries its expression, and the
     // place it lands in gives it a kind, so both spellings fold through the rule compiler's one arithmetic. A row of
-    // each kind is written both ways, and both agree on the value, on a fault, and on a refusal. A let whose
-    // arithmetic has no real value (a zero divisor, a whole product beyond 64 bits) is refused where it is declared,
-    // where the same expression written in a rule compiles to a fault, so those are not among the cases.
+    // each kind is written both ways, and both agree on the value, on a fault, and on a refusal. A let whose real
+    // arithmetic has no value (a zero divisor, a whole product beyond 64 bits) faults in the rule as the expression
+    // written there does, and is refused only where something reads it as a real number.
     [Theory]
+    [InlineData("1 / 0")]
+    [InlineData("9223372036854775807 * 2")]
+    [InlineData("(1 == 1) ? 3 : (1 / 0)")]
     [InlineData("7 / 2")]
     [InlineData("-7 / 2")]
     [InlineData("7 / -2")]
@@ -318,6 +321,60 @@ public class ConstantFoldLawTests {
 
         Assert.Equal(expected: value, actual: Value(name: "held"));
         Assert.Equal(expected: value, actual: Value(name: "inPlace"));
+    }
+    // A row that writes no kind infers one from its value, and holds the value it inferred from: a whole value infers
+    // Int only where Int arithmetic gives it, so arithmetic an Int place reads otherwise infers Fixed. Written through
+    // a let, the row is the same.
+    [Theory]
+    [InlineData("floor(-7 / 2)", "Fixed", "-4")]
+    [InlineData("-7 / 2 * 2", "Fixed", "-7")]
+    [InlineData("0.5 * 4", "Fixed", "2")]
+    [InlineData("7 / 2 > 3", "Fixed", "1")]
+    [InlineData("6 / 2", "Int", "3")]
+    [InlineData("140737488355327 + 1", "Int", "140737488355328")]
+    public void AnInferredKindHoldsTheValueItWasInferredFrom(string expression, string kind, string value) {
+        var compiled = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: $$"""
+            schema: "puck.world.definition.v1"
+            documentId: "fold"
+
+            let folded = {{expression}}
+
+            state {
+              world {
+                slot inPlace = {{expression}}
+                slot throughLet = folded
+              }
+            }
+            """);
+
+        Assert.False(condition: compiled.Diagnostics.HasErrors, userMessage: compiled.Diagnostics.FormatReport(sourceText: ""));
+        foreach (var row in compiled.Json!["state"]!["world"]!.AsArray()) {
+            Assert.Equal(expected: kind, actual: row!["kind"]!.GetValue<string>());
+            Assert.Equal(expected: value, actual: row["value"]!.ToJsonString().Trim('"'));
+        }
+    }
+    // A let with no real value is no error until something reads it, and a place of a kind reads it in that kind, as
+    // it reads the expression written there.
+    [Fact]
+    public void ALetWithNoRealValueIsRefusedWhereItIsRead() {
+        // The lines the errors stand on; the body is line 9.
+        static int[] Errors(string body) => [.. WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: $$"""
+            schema: "puck.world.definition.v1"
+            documentId: "fold"
+
+            let bad = 1 / 0
+            let twice = bad * 2
+
+            state {
+              world {
+                {{body}}
+              }
+            }
+            """).Diagnostics.Where(predicate: static diagnostic => (diagnostic.Severity == Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error)).Select(selector: static error => error.Span.Line)];
+
+        Assert.Empty(collection: Errors(body: "slot count = 0"));
+        Assert.Equal(expected: [9], actual: Errors(body: "table t capacity(twice) = [1]").Distinct());
+        Assert.Equal(expected: [9], actual: Errors(body: "slot n: Int = twice"));
     }
     // What a document compiles to where a rule writes `expression`: refused, a fault (null), or the raw value.
     private static (bool Refused, long? Value) TryCompile(string rules, string state, CellKind kind) {
