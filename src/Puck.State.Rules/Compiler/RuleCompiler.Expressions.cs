@@ -385,11 +385,26 @@ public static partial class RuleCompiler {
             }
         } while (changed);
 
-        // A read of a literal cell the row does not declare is admitted only where its consumer answers an absent cell:
-        // the left side of `??`, or `isAbsent`. Anywhere else it never reads a value until a write mints the cell.
-        if (undeclared is not null) {
-            foreach (var (read, refused) in undeclared) {
-                if (!AbsenceAnswered(read: read)) { throw refused; }
+        // A cell read whose consumer answers absence (the left side of `??`, or `isAbsent`) reads a cell its row does not
+        // hold as absent, so `row[k] ?? 1` reads 1 until a write mints the cell; every other read takes such a cell as
+        // zero. A read of a literal cell the row does not declare is admitted only there.
+        var answersAbsence = new bool[authored.Count];
+
+        for (var consumer = 0; (consumer < authored.Count); consumer++) {
+            if ((inputs[consumer] is { Length: > 0 } operands) &&
+                ((tokens[consumer].Operation is ExpressionOp.IsAbsent) || ((tokens[consumer].Operation is ExpressionOp.Coalesce) && (operands.Length == 2)))) {
+                // A promotion between them would consume the absence first and stop the program.
+                answersAbsence[operands[0]] = !promotions[operands[0]];
+            }
+        }
+        for (var read = 0; (read < authored.Count); read++) {
+            var answered = answersAbsence[read];
+
+            if (answered && (tokens[read].Operand is StateCellOperand cell)) {
+                tokens[read] = (tokens[read] with { Operand = cell.AnsweringAbsence() });
+            }
+            if (!answered && (undeclared is not null) && undeclared.TryGetValue(key: read, value: out var refused)) {
+                throw refused;
             }
         }
 
@@ -400,14 +415,6 @@ public static partial class RuleCompiler {
             tokens: ShortCircuit(tokens: WithPromotions())
         );
 
-        bool AbsenceAnswered(int read) {
-            for (var consumer = (read + 1); (consumer < authored.Count); consumer++) {
-                if ((inputs[consumer] is { Length: > 0 } operands) && (Array.IndexOf(array: operands, value: read) is var slot and >= 0)) {
-                    return ((tokens[consumer].Operation is ExpressionOp.IsAbsent) || ((tokens[consumer].Operation is ExpressionOp.Coalesce) && (slot == 0)));
-                }
-            }
-            return false;
-        }
         CompiledExpressionToken[] WithPromotions() {
             if (!promotions.Contains(true)) { return tokens; }
             var lowered = new List<CompiledExpressionToken>(tokens.Length + promotions.Count(static promote => promote));

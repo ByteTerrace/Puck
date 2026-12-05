@@ -1,6 +1,6 @@
 // The menu on its worn screen (../standard/menu.puck) and the companion roster (../standard/companion-roster.puck), each
 // scenario booted in the menu's lab: `puck test worlds/debug/menu-tests.puck --jobs 1 --reproduce`. Body 0 is the
-// Moth (seat 1) and body 7 her companion. The rows read here are the menu's aims, which the rig and the camera ease
+// Moth (seat 1), booted at the lab's spawn (0, 0, 4) facing -Z, and body 7 her companion. The rows read here are the menu's aims, which the rig and the camera ease
 // toward; the aims are simulation state, so each claim is exact. A menu row holds a body's cell only once the menu first
 // writes it, so a claim reads the row with its resting value (`?? 0`; the mark's is 1), as the menu's own rules do.
 
@@ -46,7 +46,7 @@ test "opened while walking, the menu takes the glance read, and the walk goes on
   expect {
     (menuOpen[0] ?? 0) == 1
     (menuRaiseLeft[0] ?? 0) == 0.55
-    (absolute(bodyPosition(body, 0, x)) + absolute(bodyPosition(body, 0, z))) > 0.5
+    bodyPosition(body, 0, z) < 3.5
   }
 }
 

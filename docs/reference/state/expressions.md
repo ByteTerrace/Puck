@@ -126,15 +126,16 @@ nothing is refused where it is built. Inside brackets nothing is reserved, so
 refers to.
 
 A read of a cell the row doesn't declare is refused at compile time with
-`RuleRefusal.StateCellUndeclared`, because an undeclared cell reads absent
-until a write mints it, and a comparison never matches an absent value. A read
-whose absence its own expression answers is exempt: the left side of `??` and
-the operand of `isAbsent`. So `(open[0] ?? 0) == 1` compiles over a row keyed
-by body that declares no cell, and reads the resting value 0 until a rule
-writes cell 0. A row declares its authored cells, every cell of its topology, and
+`RuleRefusal.StateCellUndeclared`, because an undeclared cell reads zero until
+a write mints it, silently, and a misspelled key would read zero forever. A
+read that states what an unheld cell means is exempt: the left side of `??` and
+the operand of `isAbsent` ([Answer an absent read](#answer-an-absent-read)). So
+`(open[0] ?? 0) == 1` compiles over a row keyed by body that declares no cell.
+A row declares its authored cells, every cell of its topology, and
 every key its token domain row declares, so a pile that starts empty still
 answers `hand["c"]` when the pile's domain row declares `c`. A declared cell
-that the row doesn't currently hold reads zero at run time. How each dynamic key resolves during an evaluation is described in
+that the row doesn't currently hold reads zero at run time, or absent where
+`??` or `isAbsent` reads it. How each dynamic key resolves during an evaluation is described in
 [Resolve a cell key](rules.md#resolve-a-cell-key).
 
 ### Channel objects in world JSON
@@ -390,7 +391,11 @@ the document carries its expansion at each use.
 A read is **absent** when a dynamic key names no cell, such as the last card of
 an empty pile or a table key the table doesn't carry. (`$previous` on a
 pattern's first token is not absent: it reads the cell no row holds, which is
-0.) Two operations accept
+0.) A cell read written directly as the left side of `??` or as the operand of
+`isAbsent` is also absent when its row doesn't hold the cell, so
+`level[$each] ?? 1` reads 1 until a rule writes that body's cell, which is how a
+row keyed by players states its resting value. Every other read takes an
+unheld cell as 0. Two operations accept
 an absent value:
 
 - `isAbsent(operand)` produces 1 when the read is absent and 0 otherwise.

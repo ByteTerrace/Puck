@@ -562,16 +562,16 @@ public static partial class RuleCompiler {
             verb: site.Verb
         );
 
-        // A read operand must address a cell the row declares today: an undeclared cell reads absent until a write mints
-        // it, which a comparison never matches, so it refuses at compile instead, unless the read's consumer answers the
-        // absence (`??`, `isAbsent`). A draw site's slot cell is declared by its facet.
+        // A read operand must address a cell the row declares today: an undeclared cell reads 0 until a write mints it,
+        // and 0 forever under a misspelled key, so it refuses at compile instead, unless the read states what an unheld
+        // cell means (`??`, `isAbsent`). A draw site's slot cell is declared by its facet.
         if (
             !site.AbsenceAnswered &&
             !DeclaresCell(context: context, key: resolvedKey, row: row) &&
             !(row.IsDraw && (resolvedKey == StateRow.SlotKey.Value))
         ) {
             throw new RuleException(
-                detail: $"'{site.Verb}' {site.FieldLabel} '{name}' reads cell '{resolvedKey}', which the row does not declare — an undeclared cell reads absent until a write mints it; declare the cell (an authored 0 is fine), or read it with `?? <resting value>`",
+                detail: $"'{site.Verb}' {site.FieldLabel} '{name}' reads cell '{resolvedKey}', which the row does not declare — an undeclared cell reads 0 until a write mints it; declare the cell (an authored 0 is fine), or read it with `?? <resting value>`",
                 refusal: RuleRefusal.StateCellUndeclared,
                 ruleName: ruleName
             );
