@@ -499,16 +499,19 @@ public sealed partial class SdfMeshPathBake {
                     return;
                 }
                 spares++;
+                // The keep advances only when the rung the pixel selects moves, unclamped to the group's rungs so a demand
+                // walking past its coarsest still counts: a still view, a measure that differs in its last bits and an
+                // animated box inside one rung all leave it where the demand last moved.
+                var rung = SdfMeshTier.Of(pixel: pixel);
+
                 if (group.SpareFrames == 0) {
                     group.SpareMovedFrames = 0;
-                    group.SpareMovedPixel = pixel;
+                    group.SpareMovedRung = rung;
                 }
                 group.SpareFrames += elapsed;
-                // A measure moves the pixel only when a demand point or the group's box moved, so a still view leaves it
-                // as it was and the keep stands where the demand last moved.
-                if (pixel != group.SpareMovedPixel) {
+                if (rung != group.SpareMovedRung) {
                     group.SpareMovedFrames = group.SpareFrames;
-                    group.SpareMovedPixel = pixel;
+                    group.SpareMovedRung = rung;
                 }
                 if (!group.Done || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
 
@@ -645,8 +648,9 @@ public sealed partial class SdfMeshPathBake {
         } else {
             // A tier the demand has moved away from for SdfMeshTier.SpareKeptFrames is given back though the budget has
             // room: a viewer who comes back within that time finds it, and past it the detail is unobserved storage, which
-            // the library or the store brings again. The keep counts only up to the decision that last found the group's
-            // demand moved (Group.SpareMovedFrames), so a still view keeps its tiers and a settled scene owes no giveback.
+            // the library or the store brings again. The keep counts only up to the decision that last found the rung the
+            // group's demand selects moved (Group.SpareMovedFrames), so a still view keeps its tiers and a settled scene
+            // owes no giveback; the budget's pressure, above, gives them back.
             // Nothing presses, so it lands no coarser than the tier asked (DemandRung): a rung past the demand would owe
             // the finer tier back, and the two would cycle.
             foreach (var (saving, index, tier) in spare) {

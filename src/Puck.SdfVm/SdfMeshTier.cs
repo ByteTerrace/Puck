@@ -29,7 +29,7 @@ public static class SdfMeshTier {
     public const int HoldFrames = 8;
     /// <summary>The frames a group keeps a tier finer than its demand asks while the budget has room
     /// (<see cref="SdfMeshPathBake"/>'s tier decision): half a minute of frames at a 60 Hz display, counted only up to
-    /// the latest tier decision that found the group's demand moved, so a still view keeps every tier it draws and a
+    /// the latest tier decision that found the rung its demand selects (<see cref="Of"/>) moved, so a still view keeps every tier it draws and a
     /// settled scene owes no giveback. Within it a viewer who turns or walks back finds the detail standing; past it the
     /// group is planned again at the tier its demand asks, and a later demand brings the finer tier back from the library
     /// or the store.</summary>
