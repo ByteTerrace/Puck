@@ -347,9 +347,11 @@ public static unsafe class DirectXBarriers {
     );
 
     private static void RefuseLayoutBound(D3D12_BARRIER_ACCESS access, string side) {
+        // NO_ACCESS is a bit of its own (0x80000000) and COMMON is zero, so the bits the mask shares with LayoutBound are
+        // tested against zero: a NO_ACCESS side shares none.
         var bound = (access & LayoutBound);
 
-        if (bound != D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_NO_ACCESS) {
+        if (bound != 0) {
             throw new ArgumentException(message: $"A Direct3D 12 global barrier cannot state the texture access {bound} on its {side} side: it has no layout transition to carry it, so the texture takes a texture barrier naming it.");
         }
     }
