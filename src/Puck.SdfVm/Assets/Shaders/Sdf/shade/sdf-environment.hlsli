@@ -135,15 +135,18 @@ float3 sdfSampleGlyphDecal(uint4 descriptor, float2 uv, float halfWidth, float f
 // crawls as the camera moves a fraction of a pixel. A descriptor array is indexed only by a dynamically uniform value,
 // so each pass of the loop takes the least screen a pending lane shows, samples it for every lane showing that screen,
 // and retires them; a wave spanning one screen passes twice. Every lane stays in the loop, whose exit is wave-uniform:
-// the waterfall form that breaks on its own match is the shape DXC's -O3 miscompiles in puckCountDetail.
+// the waterfall form that breaks on its own match is the shape DXC's -O3 miscompiles in puckCountDetail. Each pass
+// retires at least the lane holding the least pending screen, so every lane is retired within WaveGetLaneCount() passes
+// however the device groups the lanes, and that count bounds the loop: it ends on any device and wave width.
 float4 sampleScreenSource(uint screenIndex, float2 uv, float2 footprint, out float2 size) {
     float4 sampled = float4(0.0, 0.0, 0.0, 0.0);
     bool pending = true;
+    uint visits = WaveGetLaneCount();
 
     size = float2(1.0, 1.0);
 
     [loop]
-    for (;;) {
+    for (uint visit = 0u; (visit < visits); visit++) {
         uint screen = WaveActiveMin(pending ? screenIndex : 0xFFFFFFFFu);
 
         if (screen == 0xFFFFFFFFu) {
