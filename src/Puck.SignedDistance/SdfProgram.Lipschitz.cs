@@ -130,7 +130,7 @@ public sealed partial class SdfProgram {
     // maskSlopes: per instruction, the summed slope of a masked relief's masks per unit of the frame it samples (the
     // door's ReliefMaskSlopes), null when none is masked. reliefCharges: per instruction, what each relief added to its
     // accumulator, for AnalyzeStepScaleBinder; null for a program with no relief.
-    private static float AnalyzeLipschitz(Span<SdfInstruction> instructions, (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, SdfSweepCurve[] sweepCurves, float[]? maskSlopes, HashSet<int>? rawExcerptShapes, out List<float> chainFactors, out float[]? reliefCharges, out float[]? shapeStepScales) {
+    private static float AnalyzeLipschitz(Span<SdfInstruction> instructions, (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, SdfSweepCurve[] sweepCurves, float[]? maskSlopes, out List<float> chainFactors, out float[]? reliefCharges, out float[]? shapeStepScales) {
         chainFactors = AnalyzeChainLipschitz(
             convexPolygonProfiles: convexPolygonProfiles,
             instructions: instructions,
@@ -165,7 +165,7 @@ public sealed partial class SdfProgram {
                 case SdfCompositionLipschitzAction.ShapeBlend: {
                         var factor = chainFactors[chainIndex];
 
-                        if (!readsMagnitude[index] && (factor > 1f) && !(rawExcerptShapes?.Contains(item: index) ?? false)) {
+                        if (!readsMagnitude[index] && (factor > 1f)) {
                             shapeStepScales ??= new float[instructions.Length];
                             shapeStepScales[index] = (1f / factor);
                             factor = 1f;

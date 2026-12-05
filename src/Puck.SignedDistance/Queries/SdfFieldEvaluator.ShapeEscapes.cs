@@ -88,14 +88,12 @@ public sealed partial class SdfFieldEvaluator {
         return (distance - instruction.Data1W);
     }
 
-    private static SampledRegionFixed? CompileSampledRegion(SdfProgram program, SdfInstruction instruction) {
-        var handle = BitConverter.SingleToUInt32Bits(value: instruction.Data1.Z);
-        if (handle >= program.Sampled.Count) { return null; }
-        var field = program.SampledFields[(int)handle];
+    private static SampledRegionFixed? CompileSampledRegion(ISdfFieldSource source, SdfInstruction instruction) {
+        var handle = ((int)BitConverter.SingleToUInt32Bits(value: instruction.Data1.Z));
+        if (!source.TrySampledRegion(dimX: out var dimX, dimY: out var dimY, dimZ: out var dimZ, handle: handle, snapshot: out var snapshot)) { return null; }
         var cell = FixedQ4816.FromDouble(value: instruction.Data0.W);
         if (cell <= FixedQ4816.Zero) { return null; }
 
-        var snapshot = program.Sampled[(int)handle];
         var low = float.PositiveInfinity;
         var high = float.NegativeInfinity;
         foreach (var value in snapshot.Values) {
@@ -104,7 +102,7 @@ public sealed partial class SdfFieldEvaluator {
         }
         return new(Low: FixedVector3.FromVector3(new(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z)),
             Cell: cell, Floor: FixedQ4816.FromDouble(value: instruction.Data1.W),
-            X: field.DimX, Y: field.DimY, Z: field.DimZ, Snapshot: snapshot,
+            X: dimX, Y: dimY, Z: dimZ, Snapshot: snapshot,
             Range: new(lower: FixedInterval.Enclosing(low).Lower, upper: FixedInterval.Enclosing(high).Upper));
     }
 

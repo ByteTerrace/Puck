@@ -105,13 +105,26 @@ public sealed class PathProfileLawTests {
 
         builder.Path(new([Square(r: 0.5f)]), Vector2.One, 0.04f, material);
         var program = builder.Build();
-        var instruction = Assert.Single(collection: program.Instructions, predicate: i => ((i.Shape == ((uint)SdfShapeType.Path)) && (i.Op == SdfOp.ShapeBlend)));
+        var instructionIndex = -1;
+
+        for (var index = 0; (index < program.Instructions.Count); index++) {
+            var candidate = program.Instructions[index];
+
+            if ((candidate.Shape == ((uint)SdfShapeType.Path)) && (candidate.Op == SdfOp.ShapeBlend)) {
+                Assert.Equal(expected: -1, actual: instructionIndex);
+                instructionIndex = index;
+            }
+        }
+        Assert.NotEqual(expected: -1, actual: instructionIndex);
+        var instruction = program.Instructions[instructionIndex];
 
         Assert.Equal(4, instruction.Data0.Y);
         Assert.Equal(0.04f, instruction.Data0.W);
-        var offset = (((int)BitConverter.SingleToUInt32Bits(value: instruction.Data0.X)) * 4);
+        var words = program.CopyWords();
+        var dataOffset = ((int)words[SdfProgram.ProgramDataOffsetLane]);
+        var offset = (((int)words[((dataOffset + (2 * instructionIndex)) * 4)]) * 4);
 
-        Assert.Equal(-0.5f, BitConverter.UInt32BitsToSingle(value: program.CopyWords()[offset]));
+        Assert.Equal(-0.5f, BitConverter.UInt32BitsToSingle(value: words[offset]));
         Assert.Equal(1f, program.StepScale);
         Assert.Throws<ArgumentException>(testCode: () => TestPrograms.Of(program.Instructions, [new SdfMaterial(Albedo: Vector3.One)]));
         // The contact reading takes the path through the program's own edge table: at the origin the extrusion's half-depth
