@@ -72,6 +72,7 @@ public sealed partial class WorldInputOwner {
         var holds = new List<WorldInputHold>();
         var inactive = new List<WorldInputHold>();
         var image = default(PlayerIntent);
+        var scriptImage = default(PlayerIntent);
 
         foreach (var old in previous.Mapping.Live) {
             var current = channels[old];
@@ -80,6 +81,7 @@ public sealed partial class WorldInputOwner {
 
             if ((address < 0) || (priorAddress < 0)) { continue; }
             image = image.WithChannel(ordinal: address, value: previous.Image[priorAddress]);
+            scriptImage = scriptImage.WithChannel(ordinal: address, value: previous.ScriptImage[priorAddress]);
         }
         foreach (var old in previous.m_holds) {
             if ((old.Press == 0) || (channels[old.Channel] < 0)) { continue; }
@@ -99,7 +101,8 @@ public sealed partial class WorldInputOwner {
 
         Restore(checkpoint: new(Revision, previous.Epoch, Mapping.Id, image, calibration, default, previous.RefusedBatches,
             0, previous.m_eventId, default, default, interval.Tick, 0, sources, holds.ToArray(),
-            history.Skip(count: (history.Count - retained)).ToArray(), new bool[m_crossings.Length], [], []));
+            history.Skip(count: (history.Count - retained)).ToArray(), new bool[m_crossings.Length], [], [],
+            (HasScripts ? new WorldInputScriptStream(scriptImage, 0, default, default, previous.m_scriptActivation) : default)));
         Switch(Mapping, interval, consumedActivations: consumedActivations);
         var decisions = LastSwitch.Decisions.ToArray().ToList();
 

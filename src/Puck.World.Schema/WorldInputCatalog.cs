@@ -77,6 +77,26 @@ public sealed class WorldInputCatalog {
         }
         return sources.ToArray();
     }
+    /// <summary>The name prefix of the sources an owner's scripted presses contribute through (<see cref="ScriptSources"/>).
+    /// A producer's profile cannot register a source under it.</summary>
+    public const string ScriptSourcePrefix = "$script:";
+    /// <summary>Builds the sources an input owner's own scripted input (<c>body.press</c> holds and <c>body.fly</c> tapes
+    /// under the owner's principal) contributes through: one for each non-text channel, as
+    /// <see cref="SnapshotSources"/> builds them. Their handles count down from the top of the handle space, so they sit
+    /// beside any profile whose handles count up from zero.</summary>
+    /// <returns>The sources, in logical channel order.</returns>
+    public WorldInputSource[] ScriptSources() {
+        var sources = SnapshotSources(prefix: ScriptSourcePrefix);
+
+        for (var index = 0; (index < sources.Length); index++) {
+            sources[index] = sources[index] with { Handle = ((ushort)(ushort.MaxValue - sources[index].Channel)) };
+        }
+        return sources;
+    }
+    /// <summary>Returns whether a source is one of an owner's scripted-press sources (<see cref="ScriptSources"/>).</summary>
+    /// <param name="source">The source.</param>
+    /// <returns><see langword="true"/> when its name carries <see cref="ScriptSourcePrefix"/>.</returns>
+    public static bool IsScriptSource(WorldInputSource source) => source.Name.StartsWith(value: ScriptSourcePrefix, comparisonType: StringComparison.Ordinal);
     /// <summary>Compares the authored input contract during reload; ordinary state values and presentation edits do not reset input.</summary>
     public static bool SameContract(WorldDefinition left, WorldDefinition right) =>
         (ReferenceEquals(objA: left, objB: right) || (Same(left: left.Channels, right: right.Channels) && Same(left: left.InputModes, right: right.InputModes) &&

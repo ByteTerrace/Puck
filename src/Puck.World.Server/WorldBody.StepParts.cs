@@ -333,13 +333,17 @@ public sealed partial class WorldBody {
             if (
                 !KitIsLocal || (m_tether is not null) || (m_carriedByIndex >= 0) || PopulationSleeping || (m_tapeCount != 0) ||
                 (m_pendingContinuum is not null) || InputImages.Engaged || (DurableInput.Tick != 0) ||
-                RequiresFullRateAutonomy || !RegistersRestThisStep()
+                RequiresFullRateAutonomy || !RegistersRestThisStep() || HoldsScriptedPress
             ) {
                 return false;
             }
             return ((m_stateLane?.Input is not { } input) || !input.HasBodyScripts(body: m_populationIndex));
         }
     }
+    // Whether a body.press is timed or pending on any channel: its step must admit it, which only the kit transaction
+    // reaches, or the press would never be observed.
+    private bool HoldsScriptedPress => ((((ReadOnlySpan<ulong>)Action.TimerTicks).IndexOfAnyExcept(value: 0UL) >= 0) ||
+        ((ReadOnlySpan<bool>)Action.PendingPress).Contains(value: true));
     // The part of StepIsLocal the compiled kit decides, kept until a write of what it reads marks it stale: SetTuning
     // (holds), CopyChannelBindings, CompileActionState, and the facet assignments in the constructor and RecompileKit.
     private bool m_kitLocal;

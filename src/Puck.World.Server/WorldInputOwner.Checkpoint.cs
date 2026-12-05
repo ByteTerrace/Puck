@@ -14,7 +14,18 @@ public sealed partial record WorldInputOwnerCheckpoint([WireSent] uint Revision,
     [WireSent(Cap = WorldInputHistory.MaxRetainedEvents)] WorldInputRecord[] History,
     [WireSent(Cap = WorldInputCatalog.MaximumLogicalChannels)] bool[] Crossings,
     [WireSent(Cap = WorldInputOwner.MaxClaims)] WorldInputClaim[] Claims,
-    [WireSent(Cap = WorldInputHistory.MaxEventCapacity)] WorldInputSwitch[] Switches);
+    [WireSent(Cap = WorldInputHistory.MaxEventCapacity)] WorldInputSwitch[] Switches,
+    [WireSent] WorldInputScriptStream Script = default);
+/// <summary>An owner's script stream beside its profile: the image its scripted presses fold to, the order its events
+/// arrived in, and the highest activation it has admitted. Its sources travel with the owner's registry.</summary>
+/// <param name="Image">The script stream's accepted image.</param>
+/// <param name="Sequence">The last admitted script event sequence.</param>
+/// <param name="LastCapture">The interval the last script event was captured in.</param>
+/// <param name="LastOffset">The last script event's offset within <paramref name="LastCapture"/>.</param>
+/// <param name="Activation">The highest activation the script stream has admitted, or zero for none.</param>
+[WireRecord]
+public readonly partial record struct WorldInputScriptStream([WireSent] PlayerIntent Image, [WireSent] uint Sequence, [WireSent] WorldInputInterval LastCapture,
+    [WireSent] FixedQ4816 LastOffset, [WireSent] ulong Activation);
 public sealed partial class WorldInputOwner {
     /// <summary>Captures future-decision state in canonical source and history order.</summary>
     public WorldInputOwnerCheckpoint Capture() {
@@ -31,9 +42,10 @@ public sealed partial class WorldInputOwner {
                 if (m_claimed[group][((int)(record.Id % ((ulong)m_historyCapacity)))] == record.Id) { claims.Add(item: new(group, record.Id)); }
             }
         }
-        return new(Revision, Epoch, Mapping.Id, Image, Calibration, LastSwitch, RefusedBatches, m_sequence, m_eventId,
-            m_lastCapture, m_lastOffset, m_step, m_stepEvents, ((WorldInputSourceState[])m_sources.Clone()),
-            m_holds.Where(predicate: static hold => (hold.Press != 0)).OrderBy(keySelector: static hold => hold.Channel).ToArray(), history, ((bool[])m_crossingHeld.Clone()), claims.ToArray(), switches);
+        return new(Revision, Epoch, Mapping.Id, Image, Calibration, LastSwitch, RefusedBatches, m_profile.Sequence, m_eventId,
+            m_profile.LastCapture, m_profile.LastOffset, m_step, m_stepEvents, ((WorldInputSourceState[])m_sources.Clone()),
+            m_holds.Where(predicate: static hold => (hold.Press != 0)).OrderBy(keySelector: static hold => hold.Channel).ToArray(), history, ((bool[])m_crossingHeld.Clone()), claims.ToArray(), switches,
+            new(m_script.Image, m_script.Sequence, m_script.LastCapture, m_script.LastOffset, m_scriptActivation));
     }
     /// <summary>Gets how many restores this owner has taken in this process. A restore can bring back event identities
     /// that later admissions reuse, so a reader that recognises the owner's state by its identities pairs them with
@@ -46,7 +58,8 @@ public sealed partial class WorldInputOwner {
         if ((checkpoint.Revision != Revision) || (checkpoint.Epoch == 0) || (checkpoint.Mapping >= m_catalog.Mappings.Length) ||
             (checkpoint.History.Length > m_historyCapacity) || (checkpoint.Switches.Length > m_switchCapacity) || (checkpoint.Sources.Length != m_sources.Length) || (checkpoint.Crossings.Length != m_crossings.Length) ||
             (checkpoint.Holds.Length > ChannelLimits.MaxChannels) || (checkpoint.Calibration < -m_calibrationLimit) ||
-            (checkpoint.Calibration > m_calibrationLimit) || (checkpoint.StepEvents < 0) || (checkpoint.StepEvents > m_policy.MaximumEventsPerStep)) {
+            (checkpoint.Calibration > m_calibrationLimit) || (checkpoint.StepEvents < 0) || (checkpoint.StepEvents > m_policy.MaximumEventsPerStep) ||
+            (!HasScripts && (checkpoint.Script != default))) {
             throw new ArgumentException(message: "input checkpoint violates admitted owner bounds", paramName: nameof(checkpoint));
         }
         var mapping = m_catalog.Mappings[checkpoint.Mapping];
@@ -93,15 +106,13 @@ public sealed partial class WorldInputOwner {
         }
         Mapping = mapping;
         Epoch = checkpoint.Epoch;
-        Image = checkpoint.Image;
-        m_steadyImageVerified = false;
+        m_profile = new StreamState { Image = checkpoint.Image, Sequence = checkpoint.Sequence, LastCapture = checkpoint.LastCapture, LastOffset = checkpoint.LastOffset };
+        m_script = new StreamState { Image = checkpoint.Script.Image, Sequence = checkpoint.Script.Sequence, LastCapture = checkpoint.Script.LastCapture, LastOffset = checkpoint.Script.LastOffset };
+        m_scriptActivation = checkpoint.Script.Activation;
         Calibration = checkpoint.Calibration;
         LastSwitch = checkpoint.LastSwitch;
         RefusedBatches = checkpoint.RefusedBatches;
-        m_sequence = checkpoint.Sequence;
         m_eventId = checkpoint.EventId;
-        m_lastCapture = checkpoint.LastCapture;
-        m_lastOffset = checkpoint.LastOffset;
         m_step = checkpoint.Step;
         m_stepEvents = checkpoint.StepEvents;
         checkpoint.Sources.CopyTo(array: m_sources, index: 0);
@@ -127,17 +138,20 @@ public sealed partial class WorldInputOwner {
     /// <param name="hash">The running hash.</param>
     /// <param name="recompute">Whether the retained rings and tables fold afresh instead of from the digest cached at
     /// their last write: the full recompute the cache is checked against.</param>
-    /// <remarks>What an admission moves (the step's event count, the image, each source's level) folds each time,
-    /// the sources' fixed registrations as the digest the constructor folded; the retained rings and tables (the last
-    /// switch and the switch ring, holds, history, crossings, claims), which only an event, an expiry, a switch, a
-    /// consumption or a restore changes, fold once per such write as one digest.</remarks>
+    /// <remarks>What an admission moves (the step's event count, the image, each profile source's level) folds each
+    /// time, the sources' fixed registrations as the digest the constructor folded; the retained rings and tables (the
+    /// last switch and the switch ring, holds, history, crossings, claims) and the script stream, which only an event, a
+    /// scripted press starting or ending, an expiry, a switch, a consumption or a restore changes, fold once per such
+    /// write as one digest.</remarks>
     public void AppendStateHash(ref ProbeHash hash, bool recompute = false) {
         hash.Add(value: Revision); hash.Add(value: Epoch); hash.Add(value: Mapping.Id);
         Image.AppendStateHash(hash: ref hash);
-        hash.Add(value: Calibration.Value); hash.Add(value: RefusedBatches); hash.Add(value: m_sequence); hash.Add(value: m_eventId);
-        AddInterval(hash: ref hash, interval: m_lastCapture); hash.Add(value: m_lastOffset.Value); hash.Add(value: m_step); hash.Add(value: ((uint)m_stepEvents));
+        hash.Add(value: Calibration.Value); hash.Add(value: RefusedBatches); hash.Add(value: m_profile.Sequence); hash.Add(value: m_eventId);
+        AddInterval(hash: ref hash, interval: m_profile.LastCapture); hash.Add(value: m_profile.LastOffset.Value); hash.Add(value: m_step); hash.Add(value: ((uint)m_stepEvents));
         hash.Add(value: (recompute ? SourceRegistryDigest(sources: m_sources) : m_sourceRegistryDigest));
-        foreach (var source in m_sources) {
+        // The profile's levels fold each time; the script stream's, which move only when a scripted press starts or ends,
+        // fold with the retained state.
+        foreach (var source in Sources) {
             hash.Add(value: source.RawValue); hash.Add(value: source.Activation); hash.Add(value: ((byte)(source.AwaitingNeutral ? 1 : 0)));
         }
         if (recompute) {
@@ -201,6 +215,14 @@ public sealed partial class WorldInputOwner {
                 var record = Record(index: index);
 
                 hash.Add(value: ((byte)((m_claimed[group][((int)(record.Id % ((ulong)m_historyCapacity)))] == record.Id) ? 1 : 0)));
+            }
+        }
+        if (HasScripts) {
+            m_script.Image.AppendStateHash(hash: ref hash);
+            hash.Add(value: m_script.Sequence); AddInterval(hash: ref hash, interval: m_script.LastCapture); hash.Add(value: m_script.LastOffset.Value);
+            hash.Add(value: m_scriptActivation);
+            foreach (var source in ScriptSources) {
+                hash.Add(value: source.RawValue); hash.Add(value: source.Activation); hash.Add(value: ((byte)(source.AwaitingNeutral ? 1 : 0)));
             }
         }
         return hash.Value;
