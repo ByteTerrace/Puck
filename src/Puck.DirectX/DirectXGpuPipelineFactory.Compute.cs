@@ -19,21 +19,16 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
     /// signature is <see cref="DirectXRootSignatures.CreateLayout"/>'s, with its samplers in sampler tables rather than
     /// static samplers.</para>
     /// </remarks>
-    public IGpuComputePipeline Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) {
-        using var hold = deviceContext.HoldDevice();
-
-        return Named(
+    public IGpuComputePipeline Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) =>
+        CreateHeld(
             name: in name,
-            pipeline: OnCompilerStack(
-                state: (Hold: hold, Module: computeShaderModule, Description: description),
-                work: static state => CreateCompute(
-                    computeShaderModule: state.Module,
-                    description: state.Description,
-                    hold: state.Hold
-                )
+            state: (Module: computeShaderModule, Description: description),
+            work: static (hold, state) => CreateCompute(
+                computeShaderModule: state.Module,
+                description: state.Description,
+                hold: hold
             )
         );
-    }
 
     private static DirectXGpuPipeline CreateCompute(DirectXDeviceHold hold, IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description) {
         ArgumentNullException.ThrowIfNull(computeShaderModule);

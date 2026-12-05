@@ -48,35 +48,32 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
         IGpuShaderModule? fragmentShaderModule,
         GpuGraphicsPipelineDescription description,
         in GpuObjectName name
-    ) {
-        using var hold = deviceContext.HoldDevice();
-
-        return Named(
+    ) =>
+        CreateHeld(
             name: in name,
-            pipeline: OnCompilerStack(
-                state: (Hold: hold, RenderPass: renderPass, Vertex: vertexShaderModule, Fragment: fragmentShaderModule, Description: description),
-                work: static state => CreateGraphics(
-                    description: state.Description,
-                    fragmentShaderModule: state.Fragment,
-                    hold: state.Hold,
-                    renderPass: state.RenderPass,
-                    vertexShaderModule: state.Vertex
-                )
+            state: (RenderPass: renderPass, Vertex: vertexShaderModule, Fragment: fragmentShaderModule, Description: description),
+            work: static (hold, state) => CreateGraphics(
+                description: state.Description,
+                fragmentShaderModule: state.Fragment,
+                hold: hold,
+                renderPass: state.RenderPass,
+                vertexShaderModule: state.Vertex
             )
         );
-    }
 
-    // Runs a creation on a thread whose stack the driver's compiler cannot overflow, and waits for it. The caller holds
-    // the device (DirectXDeviceContext.HoldDevice) around this and the naming after it, and the work reaches the device
-    // only through that hold.
-    private static DirectXGpuPipeline OnCompilerStack<TState>(TState state, Func<TState, DirectXGpuPipeline> work) =>
-        CompilerLane.Run(
+    // The one door every pipeline creation goes through: holds the device (DirectXDeviceContext.HoldDevice) for the
+    // creation's whole length, runs the work on a thread whose stack the driver's compiler cannot overflow and waits for
+    // it, then names the created state object. The work reaches the device and its pipeline library only through the
+    // hold it is handed.
+    private DirectXGpuPipeline CreateHeld<TState>(TState state, Func<DirectXDeviceHold, TState, DirectXGpuPipeline> work, in GpuObjectName name) {
+        using var hold = deviceContext.HoldDevice();
+
+        var pipeline = CompilerLane.Run(
             reason: in CreationWait,
-            state: state,
-            work: work
+            state: (Hold: hold, State: state, Work: work),
+            work: static call => call.Work(arg1: call.Hold, arg2: call.State)
         );
-    // Names a created pipeline's state object.
-    private DirectXGpuPipeline Named(DirectXGpuPipeline pipeline, in GpuObjectName name) {
+
         deviceContext.Services.Naming.Name(
             handle: pipeline.Layout.PsoHandle,
             kind: GpuObjectKind.Pipeline,
