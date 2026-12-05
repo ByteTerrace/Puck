@@ -409,6 +409,10 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
 
         if (source is not WorldScreenSource.Session) {
             ReleaseSlotSession(slot: slot);
+            m_darkMoved |= (slot.RefusedSession is not null);
+            slot.RefusedSession = null;
+            slot.Why = null;
+            slot.Reported = null;
         }
 
         if (source is not WorldScreenSource.Text) {
@@ -702,8 +706,13 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         public WorldScreenSource? DeclaredSource { get; set; }
         public required int Index { get; init; }
         public SessionFeed? Session { get; set; }
-        // ResolveSession logs a refusal once per authority token, source and cause; an admitted observation clears it.
-        public (object Token, WorldScreenSource.Session Source, string? Refusal)? RefusedSession { get; set; }
+        // The source and reason of the session the slot's authority refused, while it observes nothing; an admitted
+        // observation clears it. Its glass shows the session's fallback colour meanwhile (DarkSessionScreens).
+        public (WorldScreenSource.Session Source, string Why)? RefusedSession { get; set; }
+        // Why the slot does not show the destination its session declares (WorldObservedSession.Why), or null while it does.
+        public string? Why { get; set; }
+        // The source and reason last reported to the author (Report), so each is said once until it changes.
+        public (WorldScreenSource.Session Source, string Why)? Reported { get; set; }
         // The live decal-text source (declared row or a live source change) — no producer, no handle: the decal tier
         // reads it back through TextSourceAt instead of the source table.
         public WorldScreenSource.Text? Text { get; set; }

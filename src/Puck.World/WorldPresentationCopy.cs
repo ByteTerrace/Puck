@@ -196,11 +196,13 @@ public static class WorldPresentationCopy {
 
         if ((held is not null) && ReferenceEquals(objA: admission, objB: held.Observation) && ReferenceEquals(objA: held.Mirror, objB: mirror) && Equals(objA: held.Source, objB: session.Source) &&
             string.Equals(a: held.InstanceName, b: session.InstanceName, comparisonType: StringComparison.Ordinal) &&
-            (held.GenerationId == session.GenerationId) && string.Equals(a: held.Refusal, b: session.Refusal, comparisonType: StringComparison.Ordinal)) {
+            (held.GenerationId == session.GenerationId) && string.Equals(a: held.Refusal, b: session.Refusal, comparisonType: StringComparison.Ordinal) &&
+            string.Equals(a: held.Declined, b: session.Declined, comparisonType: StringComparison.Ordinal)) {
             return held;
         }
 
         return new WorldObservedSession(
+            Declined: session.Declined,
             GenerationId: session.GenerationId,
             InstanceName: session.InstanceName,
             Mirror: mirror,
