@@ -8,6 +8,12 @@ internal readonly record struct SdfLatticeAxes(int X, int Y, int Z) {
     public int Product => X * Y * Z;
     public int this[int axis] => axis switch { 0 => X, 1 => Y, _ => Z };
 
+    public SdfLatticeAxes WithAxis(int axis, int count) => axis switch {
+        0 => this with { X = count },
+        1 => this with { Y = count },
+        _ => this with { Z = count },
+    };
+
     public static SdfLatticeAxes operator /(SdfLatticeAxes left, SdfLatticeAxes right) =>
         new(left.X / right.X, left.Y / right.Y, left.Z / right.Z);
 
