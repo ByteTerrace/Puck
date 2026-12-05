@@ -179,13 +179,18 @@ public sealed record WorldSpeed(
 /// faces it (no faced point, no Face role from its seat's aim or steer), its heading turns toward the commanded planar
 /// travel, the attitude with it, so a third-person body faces where it goes and swings round onto a new direction instead
 /// of sliding into it. A Face role or a faced point outranks it, so an aiming or locked-on body strafes.</summary>
-/// <param name="Rate">How fast the heading turns toward the travel, radians per second; zero turns it at once.</param>
+/// <param name="Rate">The fastest the heading turns toward the travel, radians per second; zero (the default) sets no
+/// limit.</param>
+/// <param name="HalfLife">The seconds in which the angle between the heading and the travel halves: each step the
+/// heading closes its share of what remains, quickly through a large angle and gently into a small one, and a push that
+/// keeps turning (a stick swept round in a circle) is trailed by a bounded angle rather than one that grows. Zero (the
+/// default) closes it at once, up to <paramref name="Rate"/>.</param>
 /// <param name="AtOnceBelow">The planar speed, world units per second, below which the heading turns at once whatever
-/// <paramref name="Rate"/> says, as a body starting from standing faces its push before its first step. Zero (the
-/// default) never does.</param>
+/// <paramref name="Rate"/> and <paramref name="HalfLife"/> say, as a body starting from standing faces its push before
+/// its first step. Zero (the default) never does.</param>
 /// <param name="TurnAround">How the body turns round when pushed back against its heading at speed, or
-/// <see langword="null"/> (the default) to turn at <paramref name="Rate"/> whatever the angle.</param>
-public sealed record WorldFacing(float Rate = 0f, float AtOnceBelow = 0f, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldTurnAround? TurnAround = null);
+/// <see langword="null"/> (the default) to turn as the facing does whatever the angle.</param>
+public sealed record WorldFacing(float Rate = 0f, float HalfLife = 0f, float AtOnceBelow = 0f, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldTurnAround? TurnAround = null);
 /// <summary>A walker's turn-around: pushed on the ground more than <see cref="Beyond"/> from its heading while it
 /// moves at <see cref="Above"/> or faster, the body skids, then pivots. For <see cref="Skid"/> seconds its heading holds
 /// and its planar target is zero, so its shaping brakes it; then for <see cref="Spin"/> seconds its heading swings to
@@ -494,6 +499,7 @@ public static class WorldMotionTuningFactory {
             Facing: ((tuning.Facing is { } facing)
                 ? new FixedFacing(
                     Rate: FixedQ4816.FromDouble(value: facing.Rate),
+                    HalfLifeTicks: FixedTickConversion.DurationEngineTicks(seconds: (decimal)facing.HalfLife),
                     AtOnceBelow: FixedQ4816.FromDouble(value: facing.AtOnceBelow),
                     TurnAround: ((facing.TurnAround is { } around)
                         ? CompileTurnAround(around: around, stateSlots: stateSlots)

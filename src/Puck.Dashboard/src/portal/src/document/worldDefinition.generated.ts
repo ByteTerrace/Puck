@@ -9137,15 +9137,19 @@ export type WorldFaceRoutes = {
 
 export type WorldFacing = {
   /**
-   * How fast the heading turns toward the travel, radians per second; zero turns it at once.
+   * The fastest the heading turns toward the travel, radians per second; zero (the default) sets no limit.
    */
   rate?: number;
   /**
-   * The planar speed, world units per second, below which the heading turns at once whatever Rate says, as a body starting from standing faces its push before its first step. Zero (the default) never does.
+   * The seconds in which the angle between the heading and the travel halves: each step the heading closes its share of what remains, quickly through a large angle and gently into a small one, and a push that keeps turning (a stick swept round in a circle) is trailed by a bounded angle rather than one that grows. Zero (the default) closes it at once, up to Rate.
+   */
+  halfLife?: number;
+  /**
+   * The planar speed, world units per second, below which the heading turns at once whatever Rate and HalfLife say, as a body starting from standing faces its push before its first step. Zero (the default) never does.
    */
   atOnceBelow?: number;
   /**
-   * How the body turns round when pushed back against its heading at speed, or null (the default) to turn at Rate whatever the angle.
+   * How the body turns round when pushed back against its heading at speed, or null (the default) to turn as the facing does whatever the angle.
    */
   turnAround?: WorldTurnAround | null;
 };

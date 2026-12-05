@@ -4190,6 +4190,7 @@ public static partial class WorldModelShape {
             [],
             [
                 M("rate", typeof(global::System.Single), typeof(global::Puck.World.WorldFacing), "Rate", Read | Write, static value => ((global::Puck.World.WorldFacing)value).Rate),
+                M("halfLife", typeof(global::System.Single), typeof(global::Puck.World.WorldFacing), "HalfLife", Read | Write, static value => ((global::Puck.World.WorldFacing)value).HalfLife),
                 M("atOnceBelow", typeof(global::System.Single), typeof(global::Puck.World.WorldFacing), "AtOnceBelow", Read | Write, static value => ((global::Puck.World.WorldFacing)value).AtOnceBelow),
                 M("turnAround", typeof(global::Puck.World.WorldTurnAround), typeof(global::Puck.World.WorldFacing), "TurnAround", Read | Write, static value => ((global::Puck.World.WorldFacing)value).TurnAround),
             ],
