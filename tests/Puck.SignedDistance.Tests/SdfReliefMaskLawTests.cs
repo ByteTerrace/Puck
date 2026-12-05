@@ -52,9 +52,9 @@ public sealed class SdfReliefMaskLawTests {
             }
         }
     }
-    // The same program with its instructions rewritten (an excerpt of all of them).
+    // The same program with its instructions rewritten through admission.
     private static SdfProgram Rewritten(SdfProgram program, Func<int, SdfInstruction, IEnumerable<SdfInstruction>> rewrite) =>
-        program.Excerpt(indices: [.. Enumerable.Range(start: 0, count: program.Instructions.Count)], rewrite: rewrite);
+        TestPrograms.Rewrite(program: program, rewrite: rewrite);
     private static int ReliefIndex(SdfProgram program) => program.Instructions.ToList().FindIndex(match: static instruction => (instruction.Op == SdfOp.NoiseDisplace));
 
     [Fact]
@@ -135,18 +135,17 @@ public sealed class SdfReliefMaskLawTests {
     }
 
     [Fact]
-    public void AnExcerptCarriesAReliefsRowsAndRefusesARowNamedAlone() {
+    public void AProjectionCarriesAReliefsMasksWithoutItsGpuRows() {
         var program = Slab(mask: true);
         var relief = ReliefIndex(program: program);
         var rows = ((int)program.Instructions[relief].Material);
         var all = Enumerable.Range(start: 0, count: program.Instructions.Count).ToArray();
         var withoutRows = all.Where(predicate: index => ((index < (relief - rows)) || (index >= relief))).ToArray();
-        var carried = program.Excerpt(indices: withoutRows);
+        var projected = program.Project(indices: withoutRows);
         var point = new Vector3(x: 0.4f, y: 0.9f, z: 0.3f);
 
-        Assert.Equal(expected: program.Instructions, actual: carried.Instructions);
-        Assert.Equal(expected: Distance(field: new SdfFieldEvaluator(program: program), point: point), actual: Distance(field: new SdfFieldEvaluator(program: carried), point: point));
-        Assert.Throws<ArgumentException>(testCode: () => program.Excerpt(indices: [.. all.Where(predicate: index => (index != relief))]));
+        Assert.Equal(expected: withoutRows.Length, actual: projected.InstructionCount);
+        Assert.Equal(expected: Distance(field: new SdfFieldEvaluator(program: program), point: point), actual: Distance(field: new SdfFieldEvaluator(projection: projected), point: point));
         Assert.Throws<ArgumentException>(testCode: () => Rewritten(program: program, rewrite: (index, instruction) => ((index == (relief - 1)) ? [] : [instruction])));
     }
 

@@ -110,8 +110,8 @@ public sealed partial class SdfFieldEvaluator {
     public bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading, out FixedInterval distance, out int instructionsWalked) =>
         TryDistanceBounds(distance: out distance, instructionsWalked: out instructionsWalked, lower: lower, reading: reading, rotationsExpanded: out _, upper: upper);
 
-    /// <summary>Encloses the inner field of a mesh bake excerpt before its terminal box intersection.</summary>
-    /// <remarks>The excerpt's outer scope closes immediately after the box. The enclosure is used for its sign inside
+    /// <summary>Encloses the inner field of a mesh bake projection before its terminal box intersection.</summary>
+    /// <remarks>The projection's outer scope closes immediately after the box. The enclosure is used for its sign inside
     /// that scope, before the positive step scale applied at the pop.</remarks>
     public bool TryBoundsBeforeClosingBox(FixedPosition lower, FixedPosition upper, out FixedInterval distance) {
         distance = FixedInterval.Entire;
