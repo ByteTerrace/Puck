@@ -713,10 +713,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // A refinement that would measure more fine samples than this is not taken: the lattice contours at its own spacing.
     /// <summary>The maximum measured fine samples of one lattice; also bounds its admission workspace.</summary>
     public const int MaxFineSamples = 4_000_000;
-    // Gaps may request a finer virtual grid than ordinary detail. Bound its dense slot blocks and the work of
-    // scanning them and their transition ring independently of the number of field samples the plan measures.
+    // Gaps may request a finer virtual grid than ordinary detail. Bound the fine walk through their transition
+    // ring independently of the number of field samples the plan measures.
     private const int MaxGapSplit = 32;
-    private const int MaxGapBlockSlots = 4 * MaxFineSamples;
     private const int MaxGapContourCells = 16 * MaxFineSamples;
 
     // The share of a step across a line, at the line's own slope, the field may change by toward either neighbour before
@@ -1473,7 +1472,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var chosenServed = -1;
         var chosenGaps = -1;
         var chosenCounted = 0L;
-        var chosenSlotBytes = 0L;
         var chosenFactors = SdfLatticeAxes.One;
         // The cells whose fine samples the count holds, the samples each added that no cell counted before it held, and
         // their sum: the distinct fine samples of the counted cells.
@@ -1482,7 +1480,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         using var cellSamples = OwnedBuffer<int>.OfLength(allocator: m_allocator, clear: false, length: cellCount, observer: m_observer);
         using var ring = new OwnedBuffer<byte>(allocator: m_allocator, observer: m_observer);
         var counted = 0L;
-        var measuredBlocks = 0;
         var virtualCells = 0;
         var expanded = false;
         using var selected = new OwnedBuffer<int>(allocator: m_allocator, observer: m_observer);
@@ -1564,7 +1561,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     if (expands || !countedCells[cell]) { continue; }
                     countedCells[cell] = false;
                     counted -= cellSamples[cell];
-                    measuredBlocks--;
                     if (expanded) { virtualCells -= RingDelta(cell, -1); }
                 }
                 selected.Resize(length: first, clear: false);
@@ -1579,7 +1575,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 (hasChosen, chosenSplit, chosenServed, chosenCounted) = (true, split, served, counted);
                 chosenGaps = resolvedGaps;
                 chosenFactors = factors;
-                chosenSlotBytes = expanded ? ((long)measuredBlocks * DenseBlockSlots(factors) * sizeof(int)) : 0L;
             }
             if (((gapFactor == ordinary) || (split <= gapFactor)) && (served == order.Count) && (resolvedGaps == m_gapRequests)) { break; }
         }
@@ -1597,7 +1592,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             if (first == 0) {
                 countedCells.GetSpan().Clear();
                 counted = 0L;
-                measuredBlocks = 0;
                 virtualCells = 0;
                 if (expanded) { ring.GetSpan().Clear(); }
             }
@@ -1643,12 +1637,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             countedCells[cell] = true;
             cellSamples[cell] = fresh;
             counted += fresh;
-            measuredBlocks++;
 
             if (expanded) {
                 virtualCells += RingDelta(cell, 1);
-                if ((long)measuredBlocks * DenseBlockSlots(factors) > MaxGapBlockSlots ||
-                    (long)virtualCells * factors.Product > MaxGapContourCells) { return false; }
+                if ((long)virtualCells * factors.Product > MaxGapContourCells) { return false; }
             }
             return counted <= MaxFineSamples;
         }
@@ -1698,7 +1690,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_planOrdinary = ordinary;
         m_planThinFinest = thinFinest;
         m_planFine = chosenCounted;
-        PlannedGapSlotBytes = chosenSlotBytes;
         m_gapPlans = Math.Max(0, chosenGaps);
 
         return chosenCounted;
@@ -1808,7 +1799,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
                 m_cellBlocks[cell] = blocks;
                 m_blocks[blocks] = new SlotBlock(gridSlots, count.X + 1, count.Y + 1, PackStride(gridStride), PackStride(axes), twoRound ? nearWords : -1, false);
-                gridSlots += DenseBlockSlots(count);
+                gridSlots += GridPlaces(count);
                 if (twoRound) { nearWords += shape.Words; }
                 if ((m_planHeld[cell] & HeldByGap) != 0) { BitWords.Add(index: blocks, words: m_blockGaps.GetSpan()); }
                 m_nearPending |= twoRound;
@@ -2042,8 +2033,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // the first round's samples of one cell (the corners of its sub-cells), each one's second difference along each axis,
     // and per sub-cell its smallest value in magnitude and the signs read in its closed box (NearInside | NearOutside).
     private readonly struct NearScratch(IAllocator? allocator, SdfLatticeAxes most, IAllocationObserver? observer) : IDisposable {
-        public OwnedBuffer<float> Grid { get; } = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: DenseBlockSlots(most), observer: observer);
-        public OwnedBuffer<float> Bends { get; } = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: (3 * DenseBlockSlots(most)), observer: observer);
+        public OwnedBuffer<float> Grid { get; } = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: GridPlaces(most), observer: observer);
+        public OwnedBuffer<float> Bends { get; } = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: (3 * GridPlaces(most)), observer: observer);
         public OwnedBuffer<float> Smallest { get; } = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: most.Product, observer: observer);
         public OwnedBuffer<byte> Signs { get; } = OwnedBuffer<byte>.OfLength(allocator: allocator, clear: false, length: most.Product, observer: observer);
 
@@ -2387,8 +2378,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // The per-cell flags, gap ring holder count, wanted and counted splits, counted samples and the region entry.
     private const int PlanBytesPerCell = ((4 * sizeof(bool)) + (4 * sizeof(byte)) + (6 * sizeof(int)));
 
-    /// <summary>Gets the bytes of dense slots reserved for an expanded gap plan, or zero for an ordinary plan.</summary>
-    public long PlannedGapSlotBytes { get; private set; }
     /// <summary>Returns the most fine samples <see cref="Refine"/> measures in a lattice: every cell split
     /// <paramref name="factor"/> times along each axis, less its coarse corners, at most <see cref="MaxFineSamples"/>; zero
     /// for a factor that refines nothing.</summary>
@@ -4350,7 +4339,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         return ((lx - ((hx - cx) * factor.X)), (ly - ((hy - cy) * factor.Y)), (lz - ((hz - cz) * factor.Z)));
     }
-    private static int DenseBlockSlots(SdfLatticeAxes factor) => (factor.X + 1) * (factor.Y + 1) * (factor.Z + 1);
+    private static int GridPlaces(SdfLatticeAxes factor) => (factor.X + 1) * (factor.Y + 1) * (factor.Z + 1);
 
     // A measured fine sample's value by its slot: the value CloseSheets closed it at, or the one measured.
     private float MeasuredValue(int slot) {

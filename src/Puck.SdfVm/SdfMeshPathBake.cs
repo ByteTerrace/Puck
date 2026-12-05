@@ -3001,9 +3001,10 @@ public sealed partial class SdfMeshPathBake {
 
     // The workspace bytes a final lattice's bake holds at once, per lattice sample and per fine sample: the lattice's
     // values, materials and gradients, its per-cell refinement state and contour, the fine samples' keys, values,
-    // materials, slots and points, and the crossing and gradient rounds' points. An upper estimate of the sum of those
-    // buffers, so an admitted group's charges stay within its reservation.
+    // materials and points, and the crossing and gradient rounds' points. The fine estimate includes up to four
+    // slots per sample: one per holder along a coarse edge.
     private const long WorkspaceBytesPerSample = 96;
+    private const long WorkspaceBytesPerFineSample = WorkspaceBytesPerSample + 3 * sizeof(int);
 
     // Let detected sheets use a finer split when a part's ordinary grid still leaves room above the bake's fine spacing.
     // A finer virtual grid also subdivides transition cells, so keep a lattice already near that spacing on its own grid.
@@ -3029,8 +3030,7 @@ public sealed partial class SdfMeshPathBake {
         var (x, y, z) = final.Lattice.Dims;
         var fine = (fineSamples ?? final.PlannedFine ?? SdfSampledLattice.FineSampleBound(factor: ThinSplit(final: final, factor: FactorOf(final: final).Split), samplesX: x, samplesY: y, samplesZ: z));
 
-        var gapSlots = fineSamples == 0L ? 0L : (final.Sampled?.PlannedGapSlotBytes ?? 0L);
-        return checked(((((long)final.Lattice.Samples) + fine) * WorkspaceBytesPerSample) + gapSlots);
+        return checked(final.Lattice.Samples * WorkspaceBytesPerSample + fine * WorkspaceBytesPerFineSample);
     }
     // The room a group's admission must leave beside it: its refinement's peak with no fine sample past what the admission
     // holds, the least its refinement asks of the door. Its answers' room is the readback window, which the take holds
