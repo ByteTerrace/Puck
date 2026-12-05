@@ -114,6 +114,13 @@ public sealed class WorldProcess : IDisposable {
             return false;
         }
     }
+
+    /// <summary>Records the World's peak while its process is still available, then asks it to shut down.</summary>
+    /// <returns>Whether the shutdown command was sent.</returns>
+    public bool Quit() {
+        Host.HostStartTracker.Session.Finish(process: m_process, readiness: m_readiness);
+        return Send(line: "quit");
+    }
     /// <summary>Waits for a line a predicate accepts, looking at the lines from a position on.</summary>
     /// <param name="from">The first line index to look at.</param>
     /// <param name="accept">Whether a line is the one waited for.</param>

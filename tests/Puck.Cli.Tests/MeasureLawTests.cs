@@ -344,6 +344,9 @@ public sealed class MeasureLawTests {
         Assert.Contains("/metrics/startup/median", error.Message);
         MeasureCommand.ValidateMetric(["bench", "world"], "/metrics/idle-tick/median");
         MeasureCommand.ValidateMetric(["sweep"], "/signals/0/metrics/a~1b~0c");
+        var failure = Assert.Throws<ArgumentException>(() => MeasureCommand.ValidateMetric(
+            ["benchmark", "--setting", "world.shadows on"], "/metrics/boot.frames.avg/median"));
+        Assert.Contains("off|low|medium|high", failure.Message);
     }
 
     [Fact]
@@ -356,8 +359,9 @@ public sealed class MeasureLawTests {
         Directory.CreateDirectory(Path.GetDirectoryName(a)!);
         Directory.CreateDirectory(Path.GetDirectoryName(b)!);
         using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
-        var (exit, output, error) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(a, first), (b, second)], 2,
+        var (exit, output, error) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(a, first), (b, second)], 4,
             (item, side, round, directory, token) => {
+                if (item.Id == "b" && round == 0 && side == "after") { throw new JsonException("a malformed child report"); }
                 using var json = JsonDocument.Parse("""{"schema":"puck.bench.v1","metrics":{"idle-tick":{"median":2}}}""");
                 return Task.FromResult(Stamped(new MeasurementSample(side, round, item.Metrics.ToDictionary(p => p, p => MeasureCommand.ReadMetric(json.RootElement, p)), "fixture")));
             }, CancellationToken.None, deadline));
@@ -370,7 +374,10 @@ public sealed class MeasureLawTests {
         Assert.Equal(JsonValueKind.Null, failed.RootElement.GetProperty("Report").ValueKind);
         Assert.Contains("stale control", failed.RootElement.GetProperty("Failure").GetString());
         using var answered = JsonDocument.Parse(File.ReadAllText(b));
-        Assert.NotNull(answered.RootElement.GetProperty("Report").GetString());
+        using var report = JsonDocument.Parse(File.ReadAllText(answered.RootElement.GetProperty("Report").GetString()!));
+        Assert.Equal(3, report.RootElement.GetProperty("UsablePairs").GetInt32());
+        Assert.Equal(1, report.RootElement.GetProperty("PartialPairs").GetInt32());
+        Assert.Equal("a malformed child report", report.RootElement.GetProperty("Samples")[1].GetProperty("Failure").GetString());
     }
 
     [Fact]
@@ -484,6 +491,8 @@ public sealed class MeasureLawTests {
         Assert.Equal(["--uncapped"], parsed[2].HighArguments);
         Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("bad=world.shadows low|world.shadows high", ["bench", "startup", "--bake"], temporary.RootPath));
         Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("same=world.shadows low|world.shadows low", ["benchmark"], temporary.RootPath));
+        var badShadows = Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("shadows=world.shadows off|world.shadows on", ["benchmark"], temporary.RootPath));
+        Assert.Contains("off|low|medium|high", badShadows.Message);
 
         // 2. Full 2^2 factorial with 4 replicates where replicate #2 has one partial run (excluded whole -> 3 balanced blocks).
         ExperimentFactor[] factors = [
@@ -514,13 +523,15 @@ public sealed class MeasureLawTests {
             { 0.05, -0.02, -0.03, 0.04 },
             { 0.00, 0.00, 0.00, 0.00 }, // replicate 2 (will be excluded whole)
             { -0.01, -0.01, 0.01, -0.03 },
+            { 0.00, 0.00, 0.00, 0.00 }, // replicate 4 (a child command fails)
         };
         using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
         var (exit, output, error) = await ConsoleCapture.RunSplitAsync(() => MeasureExperiment.DrainAsync(
             [(path, request)],
-            repeats: 4,
+            repeats: 5,
             seed: 7UL,
             sampleAsync: (item, design, replicate, position, treatment, expanded, directory, token) => {
+                if (replicate == 4 && position == 1) { throw new InvalidOperationException("a treatment command failed"); }
                 var a = design.Level(treatment, 0);
                 var b = design.Level(treatment, 1);
                 var eps = noise[replicate, treatment];
@@ -542,11 +553,14 @@ public sealed class MeasureLawTests {
 
         Assert.True(exit == CliExit.Success, output + error);
         Assert.Contains("replicate #3: PARTIAL, excluded whole to preserve balance", output);
-        Assert.Contains("3 of 4 replicate block(s) usable", output);
+        Assert.Contains("3 of 5 replicate block(s) usable", output);
         Assert.Contains("unmatched figures", output);
         var reportPath = Directory.GetFiles(temporary.PathOf("exp1/answers"), "report.json", SearchOption.AllDirectories).Single();
         var report = JsonSerializer.Deserialize<ExperimentReport>(File.ReadAllText(reportPath))!;
-        Assert.Single(report.Excluded!);
+        Assert.Equal(3, report.UsableReplicates);
+        Assert.Equal(2, report.PartialReplicates);
+        Assert.Equal(20, report.Samples.Length);
+        Assert.Contains("a treatment command failed", report.Samples.Single(sample => sample.Failure is not null).Failure);
         Assert.Equal(["/metrics/boot.gpu.world~1optional/median"], report.UnmatchedFigures!);
         Assert.Equal(3, report.Effects.Length);
         var effectA = report.Effects.Single(e => e.Name == "views-rate");

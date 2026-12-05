@@ -7,8 +7,8 @@ namespace Puck.World;
 // holds the program the latest one's content called for (SdfCompositionFrameSource.Building false), the world's
 // residency (ViewHost) bakes that very program with its meshes at the detail its demand asks
 // (SdfMeshPathBake.DetailSettled), and neither it nor any residency the binder renders besides it, a session view's, a
-// routed scene's or an infinity layer's, owes a group of its program while a view draws it (SdfMeshPathBake.StillPending,
-// Driven): live geometry's next plans (a body that keeps cutting, a field that keeps moving) hold no wait once it draws a
+// routed scene's or an infinity layer's, owes its program or a group in it (SdfWorldPasses.FirstPendingViewBake).
+// Live geometry's next plans (a body that keeps cutting, a field that keeps moving) hold no wait once it draws a
 // mesh of its own shape, or a world in motion would never settle. Without the frames and the
 // program, a change delivered before the wait (a world.reload, a camera moved to a stop) reads settled while its program
 // is still queued or building, or while the bake has yet to measure its groups against the moved demand, since the
@@ -123,16 +123,8 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
                 return new(Kind: PendingBakeKind.HostBaking, Residency: world);
             }
         }
-        foreach (var residency in m_routedResidencies.Values) {
-            if (Bakes(bake: residency.MeshPathBake)) { return new(Kind: PendingBakeKind.ViewBaking, Residency: residency); }
-        }
-        foreach (var view in m_viewResidencies.Values) {
-            if (Bakes(bake: view.Residency.MeshPathBake)) { return new(Kind: PendingBakeKind.ViewBaking, Residency: view.Residency); }
-        }
-        foreach (var root in m_infinityRoots.Values) {
-            foreach (var entry in root.Entries.Values) {
-                if ((entry.Residency is { } residency) && Bakes(bake: residency.MeshPathBake)) { return new(Kind: PendingBakeKind.ViewBaking, Residency: residency); }
-            }
+        if (m_renderProbe?.Views?.FirstPendingViewBake() is { } view) {
+            return new(Kind: PendingBakeKind.ViewBaking, Residency: view);
         }
         if (!parked && !world.MeshPathBake.DetailSettled) {
             return new(Kind: PendingBakeKind.HostDetailMoving, Residency: world);
@@ -158,8 +150,4 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
         ScatterPending,
     }
     private readonly record struct PendingBake(PendingBakeKind Kind, SdfWorldResidency? Residency = null);
-    // Whether a residency besides the world's own holds a wait on the bakes: its bake owes a group, or is between the
-    // rungs of a ladder it is filling (SdfMeshPathBake.Filling), while a view draws it (SdfMeshPathBake.Driven). One no
-    // view draws lands nothing, so a product of its left waiting when its last view turned away holds no wait.
-    private static bool Bakes(SdfMeshPathBake bake) => ((bake.StillPending || bake.Filling) && bake.Driven);
 }

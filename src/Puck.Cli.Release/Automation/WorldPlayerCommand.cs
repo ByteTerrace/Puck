@@ -435,7 +435,7 @@ public static class WorldPlayerCommand {
             Console.WriteLine(value: $"{Verb}: warm headless: {answer}; derived hits {hits}, misses {misses}");
             return new JsonObject { ["ready"] = answer, ["derivedHits"] = hits, ["derivedMisses"] = misses };
         } finally {
-            if (!process.Send(line: "quit") || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
+            if (!process.Quit() || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
                 process.Kill();
             }
         }
@@ -750,7 +750,7 @@ public static class WorldPlayerCommand {
             return reading;
         } finally {
             // A windowed World can outlive its quit; one that does not exit is stopped by its process.
-            if (!process.Send(line: "quit") || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
+            if (!process.Quit() || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
                 process.Kill();
             }
         }

@@ -108,6 +108,22 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         }
     }
 
+    /// <summary>Finds the first reported view residency still preparing or baking its geometry. A newly held view
+    /// owes its first program before its GPU work has asked the bake for anything. Read on the host pump.</summary>
+    /// <returns>The pending view residency, or <see langword="null"/> once all reported views settle.</returns>
+    public SdfWorldResidency? FirstPendingViewBake() {
+        lock (m_gate) {
+            foreach (var residency in m_residencies.Keys) {
+                if (ReferenceEquals(residency, m_host) || residency.IsReleased || residency.StandsParked) { continue; }
+                var bake = residency.MeshPathBake;
+                if (residency.SourceWaiting is not null || bake.Program is null || bake.StillPending || bake.Filling) {
+                    return residency;
+                }
+            }
+            return null;
+        }
+    }
+
     /// <summary>Names geometry still owed by a displayed contributor. A newly scheduled render owes its geometry
     /// before its first submission; a waiting view with no produced image contributes nothing yet. Read on the host pump.</summary>
     /// <param name="runtime">The render graph, including standing and deferred contributors.</param>
