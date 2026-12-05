@@ -33,7 +33,6 @@ public sealed partial class WorldInputRuntime {
     internal PlayerIntent AdmitScriptSnapshot(Principal actor, int body, PlayerIntent image, ulong tick, out bool owned) {
         m_host.Population.ThrowIfPartitioned();
         owned = (TryScriptOwner(actor: actor, body: body, owner: out var scripted));
-        System.IO.File.AppendAllText("D:/Source/ByteTerrace/Puck/.claude/worktrees/agent-a26a947a9fcaa7d6e/.claude/scratch/press-diag.txt", $"DIAG script actor={actor.Describe()} body={body} owned={owned} tick={tick} breath={image[0]}\n");
         return (owned
             ? AdmitOwnScript(body: body, image: image, narrate: true, owner: scripted!, tick: tick)
             : AdmitControllerScript(actor: actor, body: body, image: image, tick: tick));
@@ -60,11 +59,9 @@ public sealed partial class WorldInputRuntime {
             TryPublishSnapshotOf(owner: owner, script: true, catalog: Catalog, image: image, observations: default, observedChannels: target.Channels, tick: tick,
                 batch: out var batch, principal: out _, reason: out reason, resolvedOwner: out _) &&
             TryAdmitSynchronized(batch: in batch, owner: owner, reason: out reason, script: true)) {
-            System.IO.File.AppendAllText("D:/Source/ByteTerrace/Puck/.claude/worktrees/agent-a26a947a9fcaa7d6e/.claude/scratch/press-diag.txt", $"DIAG ok contributions={batch.Contributions.Length} events={batch.Events.Length} img0={batch.Image[0]} script0={owner.Input.ScriptImage[0]} mapping={owner.Input.Mapping.Name} live={string.Join(',', owner.Input.Mapping.Live.ToArray())} addr={string.Join(',', owner.Script.Addresses.Take(6))} await={owner.Input.ScriptSources[0].AwaitingNeutral}/{owner.Input.ScriptSources[0].Source.Name}\n");
             return ProjectSnapshot(batch: batch, body: body);
         }
         owner.Script.Producer = null;
-        System.IO.File.AppendAllText("D:/Source/ByteTerrace/Puck/.claude/worktrees/agent-a26a947a9fcaa7d6e/.claude/scratch/press-diag.txt", $"DIAG refused {reason}\n");
         if (narrate) { m_host.Output.Narrate("input.refused", reason); }
         return default;
     }

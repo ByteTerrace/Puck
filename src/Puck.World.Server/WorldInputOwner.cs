@@ -370,15 +370,6 @@ public sealed partial class WorldInputOwner {
             return true;
         }
         Array.Clear(array: m_seen);
-        // The fold reads only the live addresses, so only theirs start the batch at zero; a contribution to any other
-        // address accumulates where nothing reads it.
-        foreach (var channel in Mapping.Live) {
-            var address = Mapping.Address(logicalId: channel);
-
-            if (address < 0) { continue; }
-            m_sum[address] = 0;
-            m_maximum[address] = 0;
-        }
         // Only the stream's own sources are read and written below; the other stream's keep what it last admitted.
         for (var index = first; (index < end); index++) {
             m_sourceScratch[index] = m_sources[index] with { RawValue = 0 };
@@ -405,26 +396,8 @@ public sealed partial class WorldInputOwner {
                 return false;
             }
             m_sourceScratch[index] = new(previous.Source, raw, contribution.Activation, false);
-            if (address < 0) { continue; }
-            if (shape is ChannelShape.Relative or ChannelShape.Bipolar or ChannelShape.Binary) { m_sum[address] += raw; } else { m_maximum[address] = Math.Max(val1: m_maximum[address], val2: raw); }
         }
-        // The fold writes one bank in place: an intent rebuilt per channel copies the whole bank twice for each.
-        var bank = default(ChannelValues);
-
-        foreach (var channel in Mapping.Live) {
-            var address = Mapping.Address(logicalId: channel);
-
-            if (address < 0) { continue; }
-            var shape = m_catalog.Channels[channel].Shape;
-
-            if (shape == ChannelShape.Relative) { bank.SetRelative(ordinal: address, value: Mapping.Channels.ClampRelative(ordinal: address, raw: m_sum[address])); } else {
-                var raw = ((shape == ChannelShape.Unipolar) ? m_maximum[address] :
-                    (long)Int128.Clamp(m_sum[address], ((shape == ChannelShape.Bipolar) ? -FixedQ4816.One.Value : 0), FixedQ4816.One.Value));
-
-                bank[address] = Mapping.Channels.Quantize(ordinal: address, value: FixedQ4816.FromRawBits(value: raw));
-            }
-        }
-        var folded = new PlayerIntent(Channels: bank, SourceRay: batch.Image.SourceRay);
+        var folded = FoldSources(mapping: Mapping, ray: batch.Image.SourceRay, sources: m_sourceScratch.AsSpan(start: first, length: (end - first)));
 
         if (folded != batch.Image) { reason = "input.image: complete source fold differs from final image"; return false; }
         if ((Epoch > 1) && (LastSwitch.Tick == admission.Tick)) {
@@ -814,8 +787,8 @@ public sealed partial class WorldInputOwner {
         }
         // Each stream refolds from the sources it keeps (the others now read zero); a hold survives where the composed
         // level does.
-        var image = FoldSources(first: 0, end: m_profileCount, mapping: next);
-        var scriptImage = FoldSources(first: m_profileCount, end: m_sources.Length, mapping: next);
+        var image = FoldSources(mapping: next, sources: Sources);
+        var scriptImage = FoldSources(mapping: next, sources: ScriptSources);
 
         foreach (var channel in next.Live) {
             var address = next.Address(logicalId: channel);
@@ -887,33 +860,41 @@ public sealed partial class WorldInputOwner {
         foreach (var claims in m_claimed) { Array.Clear(array: claims); }
         Array.Clear(array: m_matchCached);
     }
-    // Folds the held levels of the registry's sources from first up to end under a mapping, by the rule an admission
-    // folds a batch's contributions by: binary and bipolar levels sum and clamp, unipolar levels take their maximum, each
-    // quantized to its channel. Relative channels hold no level and stay at rest.
-    private PlayerIntent FoldSources(int first, int end, WorldInputMapping mapping) {
-        Array.Clear(array: m_sum);
-        Array.Clear(array: m_maximum);
-        for (var index = first; (index < end); index++) {
-            var source = m_sources[index];
-            var address = mapping.Address(logicalId: source.Source.Channel);
-            var shape = m_catalog.Channels[source.Source.Channel].Shape;
+    // The one fold of a stream's source levels into its image, for an admission's batch and a boundary's refold alike:
+    // binary, bipolar and relative levels sum (relative clamped to its step's limit, the others to their range), unipolar
+    // levels take their maximum, and each level is quantized to its channel. Only live addresses are read, so only theirs
+    // start at zero; a source of an inactive channel adds where nothing reads.
+    private PlayerIntent FoldSources(ReadOnlySpan<WorldInputSourceState> sources, WorldInputMapping mapping, SourceRay? ray = null) {
+        foreach (var channel in mapping.Live) {
+            var address = mapping.Address(logicalId: channel);
 
-            if ((source.RawValue == 0) || (address < 0) || (shape == ChannelShape.Relative)) { continue; }
-            if (shape is ChannelShape.Bipolar or ChannelShape.Binary) { m_sum[address] += source.RawValue; } else { m_maximum[address] = Math.Max(val1: m_maximum[address], val2: source.RawValue); }
+            if (address < 0) { continue; }
+            m_sum[address] = 0;
+            m_maximum[address] = 0;
         }
+        foreach (var source in sources) {
+            var address = mapping.Address(logicalId: source.Source.Channel);
+
+            if ((source.RawValue == 0) || (address < 0)) { continue; }
+            if (m_catalog.Channels[source.Source.Channel].Shape == ChannelShape.Unipolar) { m_maximum[address] = Math.Max(val1: m_maximum[address], val2: source.RawValue); } else { m_sum[address] += source.RawValue; }
+        }
+        // The fold writes one bank in place: an intent rebuilt per channel copies the whole bank twice for each.
         var bank = default(ChannelValues);
 
         foreach (var channel in mapping.Live) {
             var address = mapping.Address(logicalId: channel);
+
+            if (address < 0) { continue; }
             var shape = m_catalog.Channels[channel].Shape;
 
-            if ((address < 0) || (shape == ChannelShape.Relative)) { continue; }
-            var raw = ((shape == ChannelShape.Unipolar) ? m_maximum[address] :
-                (long)Int128.Clamp(m_sum[address], ((shape == ChannelShape.Bipolar) ? -FixedQ4816.One.Value : 0), FixedQ4816.One.Value));
+            if (shape == ChannelShape.Relative) { bank.SetRelative(ordinal: address, value: mapping.Channels.ClampRelative(ordinal: address, raw: m_sum[address])); } else {
+                var raw = ((shape == ChannelShape.Unipolar) ? m_maximum[address] :
+                    (long)Int128.Clamp(m_sum[address], ((shape == ChannelShape.Bipolar) ? -FixedQ4816.One.Value : 0), FixedQ4816.One.Value));
 
-            bank[address] = mapping.Channels.Quantize(ordinal: address, value: FixedQ4816.FromRawBits(value: raw));
+                bank[address] = mapping.Channels.Quantize(ordinal: address, value: FixedQ4816.FromRawBits(value: raw));
+            }
         }
-        return new PlayerIntent(Channels: bank);
+        return new PlayerIntent(Channels: bank, SourceRay: ray);
     }
     /// <summary>Changes calibration at an unconditional epoch boundary; historical records keep their admitted value.</summary>
     public bool TryCalibrate(FixedQ4816 value, WorldInputInterval interval) {

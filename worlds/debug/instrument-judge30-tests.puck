@@ -140,11 +140,13 @@ test "two presses inside one step are each judged, in the order they happened" {
   }
 }
 
+// A seat's `body.press` is its own input: it enters the seat's history as a key does, at the start of the interval after
+// the one it is scheduled in, so these land on the beats of ticks 15 and 30.
 test "a seat's console presses are judged as its keys are" {
   when {
     ticks 4
     seat1: body.press breath 1 2
-    ticks 9
+    ticks 10
     seat1: body.press vent1
     ticks 15
     seat1: body.press vent2
