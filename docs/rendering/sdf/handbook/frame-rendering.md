@@ -2001,13 +2001,16 @@ over at least `frames` frames (`SdfDistantShadows.Slices`), more where its
 measured work asks. It follows no motion: between whole redraws it follows only
 its casters' changes. The tables' staging names each change to a static caster
 once (`SdfWorldShadows.CasterChanged`): a caster added or removed, one whose
-placement, material, clip or mesh changed (`SdfMeshDraw.SameCaster`, which
-leaves out a bake group's tier swap), and a landing the map may have been drawn
+world placement, shadow flags, clip or mesh changed (`SdfMeshDraw.SameCaster`,
+which leaves out a bake group's tier swap and what only addresses a draw: a
+copy's roster position, slot, keys and palette offset), a static copy whose
+pose moved while its record stood, and a landing the map may have been drawn
 without. Each owes the rectangles of the box the caster held and the box it
 holds, drawn as the other entries draw theirs, so a construction edit or a
 thinned copy redraws its own part of the map. A tier swap, an eviction and a
-moving body owe it nothing. A caster the host cannot box (one riding a slot)
-owes the whole layer, and rectangles expected to cost more than one upload's
+moving body owe it nothing. A caster's box is read from its draw, whose matrix
+a static copy keeps as the pose its root row holds; a mesh with members, which
+the host cannot box, owes the whole layer, and rectangles expected to cost more than one upload's
 rectangles may (`SdfWorldShadows.RectangleVertices`) are drawn instead by a
 whole redraw spread over its shares.
 

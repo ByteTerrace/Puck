@@ -67,8 +67,10 @@ one place (`SdfWorldTables.StageChangedDraws`, with `Unname` for a row that
 goes), and every change to the static scene's casters is named there once,
 with the box the caster held and the box it holds
 (`SdfWorldTables.StaticCasterChanged`): a static draw added or removed, one
-whose placement, material, clip or mesh changed (`SdfMeshDraw.SameCaster`,
-which leaves out a bake group's tier swap), and a landing a drawing of the
+whose world placement, shadow flags, clip or mesh changed
+(`SdfMeshDraw.SameCaster`, which leaves out a bake group's tier swap and what
+only addresses a draw, such as a copy's roster slot), a static copy whose pose
+moved while its record stood, and a landing a drawing of the
 casters may lack (the caster state beside each row, which `CastersRead` keeps).
 The same staging names each record's change with its selection boxes
 (`SdfWorldTables.NoteMotion`), which the motion scopes and the cascades read.
@@ -87,19 +89,22 @@ cascade entry's owed rectangles (`OwedRects`) are its record since its last
 drawing, a whole redraw is a new endpoint that answers everything before it,
 and what changes while a redraw is under way is owed to that redraw and becomes
 owed when it lands. An entry no view reads keeps accumulating, so it owes on
-its return what changed while it was idle. A change no box bounds (a caster
-riding a slot, whose record holds the slot's pose, or a mesh the host cannot
-box) owes the whole layer.
+its return what changed while it was idle. A caster's box is read from its draw,
+whose matrix a static draw keeps as its world placement even where a rigid
+copy's root row poses it, so a change no box bounds is only a mesh with members,
+which owes the whole layer.
 
 **The invariant.** No consumer misses a change to what it holds. For rows the
 journal enforces it: a cursor never collects a window the ring cannot prove,
 and anything unproven is the whole table. For boxes, the staging is the only
-writer of a staged draw (`m_stagedDraws`) for a changed or removed row, and the
-caster test sits beside that write, so every change that moves a held drawing's
-casters passes the door. Where it stops: a static draw that rides a slot moves
-with the slot without a staging (`SdfMeshDrawDifference.Slot`), so no caster
-change is named for it, and the distant map does not follow that motion
-([not yet known](#not-yet-known)).
+writer of a staged draw (`m_stagedDraws`) for a changed or removed row, both
+where it writes a new record and where a copy's pose moved while its record
+stood (`SdfMeshDrawDifference.Slot`), and the caster test sits beside each
+write, so every change that moves a held drawing's casters passes the door. It
+rests on a static draw's matrix being the pose its slot's row holds, which the
+composition keeps by writing a copy's transform into its root row
+(`SdfCompositionFrameSource`) and the dresser by drawing the copy at that
+transform's matrix (`SdfMeshInstance.Matrix`).
 
 ## The edit door
 
@@ -164,10 +169,10 @@ How the distant map reads the box door is
 - **What an edit costs, split by consumer.** The edit-cost factorial in the
   construction lab, before and after the distant map read the box door,
   decides which step comes next.
-- **Whether any emitter draws a static mesh riding a slot that moves.** Such a
-  draw moves without a staging, so the box door names no change for it, and
-  whether the light's scene key follows it is unread. If one exists, either it
-  is made dynamic or its slot's motion is named at the door.
+- **How many casters one edit changes.** Whether a stroke or an attachment
+  changes only the edited creation's copies, or also gives other copies a new
+  mesh (a rebuilt bake product of unchanged content), is read from the
+  `static=` changes per edit in the construction lab, not from the code.
 
 ---
 
