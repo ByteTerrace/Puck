@@ -157,6 +157,9 @@ public readonly record struct CompiledExpressionToken {
     /// <summary>Gets the arm of the interpreter's dispatch the token runs.</summary>
     public ExpressionStep Step => m_step;
 
+    // An assignment conversion carries the operand's marked absence to its authored consumer.
+    internal bool PreservesAbsence { get; init; }
+
     // The one derivation of a token's arm and arity, in the precedence the interpreter has always applied: the stack
     // and truth operations by operation, then a fold or a call by payload, then the operator families.
     private static (ExpressionStep Step, int Consumes) Shape(ExpressionOp operation, IRuleOperand? operand, CompiledFold? fold, CompiledSubprogram? call) {

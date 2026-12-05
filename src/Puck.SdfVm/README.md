@@ -387,10 +387,9 @@ fixed-geometry room, a sculpted scene, an authoring pool, or a session view
 each become one list entry rather than one hand-written program-build method.
 `SdfCompositionFrameSource` composes a fixed emitter list into one
 `ISdfFrameSource`, assigning each emitter a contiguous dynamic-transform slot
-range and rebuilding only on a revision change. With `BuildsInBackground`, as
-the World's presenter and routed scenes build, every program emits in the frame
-that finds the change and builds on the thread pool, and no frame waits for a
-build: the frames until the build finishes render the program held before it,
+range and rebuilding only on a revision change. The frame that finds a change
+emits the program and queues its build on the thread pool. Until the build
+finishes, compatible frames render the program held before it
 with live transforms, mesh draws and dress, and the first frame after adopts
 it, so a portal crossing's two program rebuilds leave the crossing frame. The
 build also measures the words its program differs in from the one held

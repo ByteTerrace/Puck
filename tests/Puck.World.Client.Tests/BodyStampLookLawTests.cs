@@ -84,7 +84,7 @@ public sealed class BodyStampLookLawTests {
             emitters: [emitter]
         );
 
-        SdfFrame Frame() => source.CaptureFrame(
+        SdfFrame Frame() => source.CaptureOfflineFrame(
             deltaSeconds: 0f,
             height: WorldViewInstances.DefaultSessionHeight,
             interpolationAlpha: 0f,

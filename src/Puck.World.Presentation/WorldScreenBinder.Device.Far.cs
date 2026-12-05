@@ -406,7 +406,7 @@ public sealed partial class WorldScreenBinder {
         public SdfFrame? Capture() {
             var frame = m_source.CaptureFrame(deltaSeconds: 0f, height: 1u, interpolationAlpha: 0f, width: 1u);
 
-            return ((m_source.Waiting is null) ? frame : null);
+            return ((!m_source.Building && (m_source.Waiting is null)) ? frame : null);
         }
         public void Dispose() {
             m_source.Dispose();
