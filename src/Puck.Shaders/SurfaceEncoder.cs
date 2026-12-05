@@ -183,27 +183,18 @@ public sealed class SurfaceEncoder : IDisposable {
 
         recorder.BeginCommandBuffer(commandBufferHandle: command);
         // Every write the image may have had becomes visible to the draw's sampling, and an image published in another
-        // layout moves into the one a sampled image is read in.
-        if (layout == GpuImageLayout.ShaderReadOnly) {
-            recorder.MemoryBarrier(
-                commandBufferHandle: command,
-                destinationAccessMask: GpuAccess.ShaderRead,
-                destinationStageMask: GpuStage.FragmentShader,
-                sourceAccessMask: SourceWrites,
-                sourceStageMask: SourceStages
-            );
-        } else {
-            recorder.TransitionImageLayout(
-                commandBufferHandle: command,
-                destinationAccessMask: GpuAccess.ShaderRead,
-                destinationStageMask: GpuStage.FragmentShader,
-                imageHandle: image,
-                newLayout: GpuImageLayout.ShaderReadOnly,
-                oldLayout: layout,
-                sourceAccessMask: SourceWrites,
-                sourceStageMask: SourceStages
-            );
-        }
+        // layout moves into the one a sampled image is read in. The barrier names the image even when its layout stays
+        // ShaderReadOnly: an image's accesses never travel in a global barrier, which carries no layout.
+        recorder.TransitionImageLayout(
+            commandBufferHandle: command,
+            destinationAccessMask: GpuAccess.ShaderRead,
+            destinationStageMask: GpuStage.FragmentShader,
+            imageHandle: image,
+            newLayout: GpuImageLayout.ShaderReadOnly,
+            oldLayout: layout,
+            sourceAccessMask: SourceWrites,
+            sourceStageMask: SourceStages
+        );
         recorder.TransitionImageLayout(
             command,
             target.ImageHandle,
