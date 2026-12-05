@@ -515,8 +515,20 @@ going, it writes one line:
 A queue waiting on a value nothing will signal (a deadlock in Puck's own
 synchronization) leaves its fence unmoved just as one long submission does, and
 the operating system removes the device for neither, so the line repeats until
-someone stops the process; a fence whose reading stays unmoved across many
-lines is the place to look. The synchronous job doors that wait on CPU work
+someone stops the process. To tell the two apart, each stall line is followed by
+its thread's witnesses (`GpuFenceWait.Witness`): every background GPU work
+service (`SdfGpuWork`) that thread stepped, parked worlds' included, names each
+job it still has on the queue:
+
+```text
+[sdf.gpu-work] in flight at a stalled wait: <service> slot=2 <category> <job> estimate=4.1ms allowance=unbounded on-queue submitted=212.4s-ago
+```
+
+An `on-queue` job submitted before the waited value is the queue's own work
+standing ahead of it, a long submission; `allowance=unbounded` marks one a held
+frame took with no time limit. When every job reads `finished`, or none is
+named, while the fence stays unmoved, the queue is waiting on something else. The
+synchronous job doors that wait on CPU work
 (`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`) follow the same rule: they
 return only once the work has finished, writing a `[jobs: …; waiting on]` line
 each 30 seconds they wait.
