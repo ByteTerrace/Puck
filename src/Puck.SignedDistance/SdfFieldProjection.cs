@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Numerics;
-using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -116,10 +115,8 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         ArgumentOutOfRangeException.ThrowIfNegative(value: instructionIndex);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: instructionIndex, other: m_instructions.Length);
 
-        var at = PartitionPoint.Of(span: m_shapeStepScales.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
-
-        return (((at < m_shapeStepScales.Length) && (m_shapeStepScales[at].InstructionIndex == instructionIndex))
-            ? m_shapeStepScales[at].Scale
+        return (SdfProgram.TryFindByInstruction(entries: m_shapeStepScales.AsSpan(), found: out var match, indexOf: static entry => entry.InstructionIndex, instructionIndex: instructionIndex)
+            ? match.Scale
             : 1f);
     }
     /// <summary>Returns the decoded relief masks carried by a projected instruction, or empty for any other instruction.</summary>
@@ -129,10 +126,8 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         ArgumentOutOfRangeException.ThrowIfNegative(value: instructionIndex);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: instructionIndex, other: m_instructions.Length);
 
-        var at = PartitionPoint.Of(span: m_reliefMasks.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
-
-        return (((at < m_reliefMasks.Length) && (m_reliefMasks[at].InstructionIndex == instructionIndex))
-            ? m_reliefMasks[at].Masks
+        return (SdfProgram.TryFindByInstruction(entries: m_reliefMasks.AsSpan(), found: out var match, indexOf: static entry => entry.InstructionIndex, instructionIndex: instructionIndex)
+            ? match.Masks
             : []);
     }
     /// <summary>Returns the values of the side-table entry a projected instruction names, or empty for none.</summary>
@@ -194,40 +189,13 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         unionShapes: unionShapes
     );
 
-    internal bool TryConvexPolygonVertices(int instructionIndex, out Vector2[] vertices) {
-        var at = PartitionPoint.Of(span: m_convexPolygonProfiles.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
-
-        if ((at < m_convexPolygonProfiles.Length) && (m_convexPolygonProfiles[at].InstructionIndex == instructionIndex)) {
-            vertices = m_convexPolygonProfiles[at].Vertices;
-            return true;
-        }
-
-        vertices = [];
-        return false;
-    }
-    internal bool TrySweepCurve(int instructionIndex, out SdfSweepCurve curve) {
-        var at = PartitionPoint.Of(span: m_sweepCurves.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
-
-        if ((at < m_sweepCurves.Length) && (m_sweepCurves[at].InstructionIndex == instructionIndex)) {
-            curve = m_sweepCurves[at];
-            return true;
-        }
-
-        curve = default;
-        return false;
-    }
-    internal bool TryPathEdges(int instructionIndex, out IReadOnlyList<SdfPathEdge> edges) {
-        var at = PartitionPoint.Of(span: m_paths.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
-
-        if ((at < m_paths.Length) && (m_paths[at].InstructionIndex == instructionIndex)) {
-            edges = m_paths[at].Edges;
-            return true;
-        }
-
-        edges = [];
-        return false;
-    }
-    internal bool TrySampledRegion(int handle, out int dimX, out int dimY, out int dimZ, out SdfSampledSnapshot snapshot) {
+    bool ISdfFieldSource.TryConvexPolygonVertices(int instructionIndex, out Vector2[] vertices) =>
+        SdfProgram.TryFindConvexPolygonVertices(convexPolygonProfiles: m_convexPolygonProfiles, instructionIndex: instructionIndex, vertices: out vertices);
+    bool ISdfFieldSource.TrySweepCurve(int instructionIndex, out SdfSweepCurve curve) =>
+        SdfProgram.TryFindSweepCurve(curve: out curve, instructionIndex: instructionIndex, sweepCurves: m_sweepCurves);
+    bool ISdfFieldSource.TryPathEdges(int instructionIndex, out IReadOnlyList<SdfPathEdge> edges) =>
+        SdfProgram.TryFindPathEdges(edges: out edges, instructionIndex: instructionIndex, paths: m_paths);
+    bool ISdfFieldSource.TrySampledRegion(int handle, out int dimX, out int dimY, out int dimZ, out SdfSampledSnapshot snapshot) {
         if ((m_sampled is not null) && m_sampled.TryGetValue(key: handle, value: out var entry)) {
             dimX = entry.DimX;
             dimY = entry.DimY;
@@ -242,12 +210,6 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         snapshot = null!;
         return false;
     }
-
-    bool ISdfFieldSource.TryConvexPolygonVertices(int instructionIndex, out Vector2[] vertices) => TryConvexPolygonVertices(instructionIndex: instructionIndex, vertices: out vertices);
-    bool ISdfFieldSource.TrySweepCurve(int instructionIndex, out SdfSweepCurve curve) => TrySweepCurve(instructionIndex: instructionIndex, curve: out curve);
-    bool ISdfFieldSource.TryPathEdges(int instructionIndex, out IReadOnlyList<SdfPathEdge> edges) => TryPathEdges(instructionIndex: instructionIndex, edges: out edges);
-    bool ISdfFieldSource.TrySampledRegion(int handle, out int dimX, out int dimY, out int dimZ, out SdfSampledSnapshot snapshot) =>
-        TrySampledRegion(dimX: out dimX, dimY: out dimY, dimZ: out dimZ, handle: handle, snapshot: out snapshot);
 
     // Projects a subtree (or whole stream when indices is null) from any admitted ISdfFieldSource in one linear pass.
     // Side-table and mask lists allocate only when the projected stream actually contains such an entry, and relief

@@ -1,5 +1,4 @@
 using System.Numerics;
-using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -32,16 +31,13 @@ public sealed partial class SdfProgram {
         }
     }
     // Every program enters through SdfFieldGraph.Admit, which orders profiles by InstructionIndex ascending.
-    private static bool TryFindConvexPolygonVertices((int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, int instructionIndex, out Vector2[] vertices) {
-        var at = PartitionPoint.Of(span: convexPolygonProfiles.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
-
-        if ((at < convexPolygonProfiles.Length) && (convexPolygonProfiles[at].InstructionIndex == instructionIndex)) {
-            vertices = convexPolygonProfiles[at].Vertices;
+    internal static bool TryFindConvexPolygonVertices((int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, int instructionIndex, out Vector2[] vertices) {
+        if (TryFindByInstruction(entries: convexPolygonProfiles.AsSpan(), found: out var match, indexOf: static entry => entry.InstructionIndex, instructionIndex: instructionIndex)) {
+            vertices = match.Vertices;
             return true;
         }
 
         vertices = [];
-
         return false;
     }
 }

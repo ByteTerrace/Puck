@@ -1,8 +1,22 @@
 using System.Runtime.InteropServices;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgram {
+    // Binary search over an InstructionIndex-ordered table (every admitted SdfProgram and SdfFieldProjection keeps its
+    // side tables, relief masks and non-unit shape step scales sorted by instruction index ascending).
+    internal static bool TryFindByInstruction<T>(ReadOnlySpan<T> entries, int instructionIndex, Func<T, int> indexOf, out T found) {
+        var at = PartitionPoint.Of(span: entries, state: (instructionIndex, indexOf), isBefore: static (state, entry) => (state.indexOf(arg: entry) < state.instructionIndex));
+
+        if ((at < entries.Length) && (indexOf(arg: entries[at]) == instructionIndex)) {
+            found = entries[at];
+            return true;
+        }
+
+        found = default!;
+        return false;
+    }
     /// <summary>Returns the values of the side-table entry an instruction names: a <see cref="SdfShapeType.ConvexPolygon"/>'s
     /// vertices (x, y each), a <see cref="SdfShapeType.Sweep"/>'s curve (A, B, C, then the start and end radius and the
     /// bulge) or a <see cref="SdfShapeType.Path"/>'s edges (A, B, then the radius at each). Such an instruction's

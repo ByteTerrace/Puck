@@ -1,5 +1,4 @@
 using System.Numerics;
-using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -126,16 +125,6 @@ public sealed partial class SdfProgram {
         }
     }
     // Every program enters through SdfFieldGraph.Admit, which orders sweep curves by InstructionIndex ascending.
-    private static bool TryFindSweepCurve(SdfSweepCurve[] sweepCurves, int instructionIndex, out SdfSweepCurve curve) {
-        var at = PartitionPoint.Of(span: sweepCurves.AsSpan(), state: instructionIndex, isBefore: static (target, entry) => (entry.InstructionIndex < target));
-
-        if ((at < sweepCurves.Length) && (sweepCurves[at].InstructionIndex == instructionIndex)) {
-            curve = sweepCurves[at];
-            return true;
-        }
-
-        curve = default;
-
-        return false;
-    }
+    internal static bool TryFindSweepCurve(SdfSweepCurve[] sweepCurves, int instructionIndex, out SdfSweepCurve curve) =>
+        TryFindByInstruction(entries: sweepCurves.AsSpan(), found: out curve, indexOf: static entry => entry.InstructionIndex, instructionIndex: instructionIndex);
 }
