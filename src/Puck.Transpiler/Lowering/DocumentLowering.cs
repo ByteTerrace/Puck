@@ -1012,7 +1012,8 @@ public static partial class DocumentLowering {
         if (form == DocumentValueForm.Text) {
             if (
                 (value is IdentifierExpressionNode { Name: not ("null" or "true" or "false" or "auto") } word) &&
-                !scope.TryEvaluateBinding(fieldKey: null, name: word.Name, value: out _) &&
+                // A binding whose arithmetic has no value is declared; its read is refused where it is evaluated.
+                !scope.TryEvaluateBinding(fieldKey: null, name: word.Name, noValue: out var noValue, value: out _) && (noValue is null) &&
                 !TryReadQualifiedHead(name: word.Name, scope: scope, head: out _, path: out _)
             ) {
                 scope.Diagnostics.ReportError(
