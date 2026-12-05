@@ -98,14 +98,7 @@ queue busy about 17.8 ms a frame against the 16.7 ms bar.
   rated but which does not decide on a frame (the first of an epoch, the editor
   grid, a debug view) left every tile qualified, so that frame shaded every
   tile at quarter rate.
-- *The resolve*, one 8×8 group of output pixels: the 12×12 sample tile (the
-  visibility record, colour, reactivity, a ray, and the glass tiles' words for
-  every entry), the 3×3 gather, the nearest hit's previous point (step 4 above),
-  the history and the stationary window. Step 1 added, for every pixel of every
-  frame, eighteen more tile colours unpacked and converted to luma for the axis
-  contrast, before anything said whether the pixel could be marked smooth at
-  all. The glass words are loaded for every entry even in a view that reads no
-  glass from the tile.
+- *The resolve*: [the resolve reads the one survey](#the-resolve-reads-the-one-survey).
 
 **Why the image crawls at quarter rate.** The smooth marks the filter decides
 by are measured on the samples views shaded, and at quarter rate a 2×2 cell
@@ -118,30 +111,11 @@ repeat with the jitter's period. Each flip changes one phase of the stationary
 window by the difference between a quarter and a full sample, an eighth of the
 local gradient: the 4-to-10-level crawl. The rotation of the sample through the
 cell and the staggered refresh are each the same at a given phase in every
-period, so neither crawls alone.
-
-**The change.**
-
-1. *One tile pass decides.* The filter's window carries each entry's identity
-   and material when the tile decides, and the decision reads the anchor, the
-   lane's own pixel and the ring from it. The tile's first lane tests the
-   anchor's draw and material before the window's barrier, so the barrier
-   publishes the anchor's verdict and every lane skips a tile it ruled out. A
-   tile that does not decide qualifies nothing. *Check:* the filter's detail
-   row `rate-tiles` reads the tiles that decided as steps and those the anchor
-   kept open as texels, beside the bins' quarter rows.
-2. *The resolve marks smooth only where it can.* The axis contrast is read only
-   for a pixel that passed every other condition. The glass words are loaded
-   only in a view that reads them. *Check:* RADV kernel statistics for
-   `sdf-resolve` (registers, spills) before and after.
-3. *A measure the rate does not move.* The contrast is half the central
-   difference, the change between samples two pixels apart, which reads the
-   same gradient at full and quarter rate, and a pixel marked smooth stays
-   marked until its contrast passes half as much again as the mark asked
-   (hysteresis on the history's marks). *Check:* with the camera held, the bins'
-   quarter rows read the same count frame after frame once the scene is
-   settled, and the presented burst shows no more crawl at `high` than at
-   `views-rate 1`.
+period, so neither crawls alone. The resolve therefore measures half the
+central difference, the change between samples two pixels apart, which reads
+the same gradient at full and quarter rate, and a pixel marked smooth stays
+marked until its contrast passes half as much again as the mark asked
+(`sdfResolveSmoothRate`).
 
 ## The rate is decided before the filter runs
 
@@ -227,13 +201,10 @@ frame step after this one.
 
 The figure is `resolve` at the gallery spawn, settled: about 3.0 ms on the
 RTX 2060 (1920×1080, D3D12, a 75 % grid), 1.7 / 1.3 ms on the RTX 4070
-(2560×1440, D3D12 / Vulkan) and 2.21 ms on the Steam Machine. Of the steps
-above, the resolve's are built: the axis contrast is read only for a pixel
-that passed the box, one receiver over its 3x3 and a complete or gathered
-history; it is half the central difference, held by the history's marks
-(`SdfResolveSmoothHold`); and the sample tile's glass words load only in a
-view that reads them. Step 1's one tile pass is superseded by the survey
-(above).
+(2560×1440, D3D12 / Vulkan) and 2.21 ms on the Steam Machine. The axis
+contrast is read only for a pixel that passed the box, one receiver over its
+3x3 and a complete or gathered history, and the sample tile's glass words load
+only in a view that reads them.
 
 **Where the time goes**, read from `sdf-resolve.comp.hlsl`, one 8×8 group of
 output pixels:
@@ -303,7 +274,10 @@ the pose door (the architecture's item 2), would answer it once for both.
    0.05 ms.
 2. A settled still capture of the resolve's output at one pose, before and
    after: equal.
-3. The gallery-quick route in motion: no new crawl or ghosting.
+3. The gallery-quick route in motion: no new crawl or ghosting. With the
+   camera held and the scene settled, the bins' quarter rows read the same
+   count frame after frame, and a presented burst shows no more crawl at
+   `high` than at `views-rate 1`.
 4. RADV kernel statistics for `sdf-resolve` before and after: registers and
    group memory, no spill.
 
