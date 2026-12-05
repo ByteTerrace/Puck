@@ -3,21 +3,12 @@ using Puck.Commands;
 namespace Puck.Cli.Canary;
 
 public static partial class CanaryCommand {
-    // A buffered mutation verb that registers no verb of its own against WorldDeferredVerbEchoes leaves the universal
-    // tick-boundary narration — "[world.mutation: <Describe> applied]" accepted, "[world.mutation rejected:
-    // <Describe> — …]" refused, always on stderr — as its only observable answer. Describe's text is unique per
-    // WorldMutation case (WorldServer.Describe.cs), so the prefix below names the verb's own records.
-    private static readonly IReadOnlyDictionary<string, string> NarratedMutationVerbs = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
-        ["world.generate"] = "Generate '",
-        ["world.state.cell.remove"] = "RemoveStateCell '",
-    };
-
     // Per-verb command-claim accounting shared by a single-process leg and a federated mesh leg's primary authority.
     // The World frames every result and narration as one ConsoleRecord, and a verb's records arrive in the order its
     // submissions were made, so the i-th record a verb's submissions answered pairs with that verb's i-th authored
     // occurrence. Each pair is checked against its declared stream: accepted implies stdout unless StreamOverride says
-    // otherwise, except a narrated verb (NarratedMutationVerbs), whose only signal is stderr narration; refused always
-    // implies stderr. wire.errors additionally carries the runner-owned terminal call, one beyond the authored ones.
+    // otherwise; refused always implies stderr. wire.errors additionally carries the runner-owned terminal call, one
+    // beyond the authored ones.
     public static IReadOnlyList<CanaryAssertionResult> EvaluateCommandAccounting(IReadOnlyList<CanaryCommandClaim> commands, IReadOnlyList<CliProcessOutputLine> outputLines) {
         var results = new List<CanaryAssertionResult>();
         var expectedRefusals = commands.Count(predicate: static claim => (claim.Outcome == CanaryCommandOutcome.Refused));
@@ -49,8 +40,7 @@ public static partial class CanaryCommand {
             if (countPassed) {
                 for (var index = 0; (index < claims.Count); index++) {
                     var expectedStream = (((claims[index].StreamOverride ?? DefaultStream(
-                        outcome: claims[index].Outcome,
-                        verb: group.Key
+                        outcome: claims[index].Outcome
                     )) == CanaryStream.Stdout)
                         ? CliProcessOutputStream.Stdout
                         : CliProcessOutputStream.Stderr
@@ -85,9 +75,9 @@ public static partial class CanaryCommand {
         return results;
     }
 
-    // Refused always answers on stderr; accepted answers on stdout unless the verb is narration-only (above).
-    private static CanaryStream DefaultStream(CanaryCommandOutcome outcome, string verb) =>
-        (((outcome == CanaryCommandOutcome.Accepted) && !NarratedMutationVerbs.ContainsKey(key: verb))
+    // Refused always answers on stderr; accepted answers on stdout.
+    private static CanaryStream DefaultStream(CanaryCommandOutcome outcome) =>
+        ((outcome == CanaryCommandOutcome.Accepted)
             ? CanaryStream.Stdout
             : CanaryStream.Stderr
         );
@@ -102,8 +92,7 @@ public static partial class CanaryCommand {
     // console did not indent (ConsoleRecord); its indented lines are the same answer, whichever stream's lines arrived
     // between them. An opening line "[<token>…" answers the verb its token names, or, for a sub-named facet such as
     // "[world.state.row 'a' …]", the longest listed verb the token extends by a dot; every record answers one
-    // submission, so the listed verbs are the only ones its token can name. A narrated verb's records are the
-    // universal mutation narration carrying its Describe prefix.
+    // submission, so the listed verbs are the only ones its token can name.
     public static Dictionary<string, List<CliProcessOutputLine>> ResponseRecords(IReadOnlyList<CliProcessOutputLine> outputLines, IReadOnlyList<string> verbs) {
         var records = verbs.ToDictionary(
             comparer: StringComparer.Ordinal,
@@ -142,26 +131,6 @@ public static partial class CanaryCommand {
         string? answering = null;
 
         foreach (var verb in verbs) {
-            if (NarratedMutationVerbs.TryGetValue(
-                key: verb,
-                value: out var describePrefix
-            )) {
-                if (
-                    line.StartsWith(
-                    comparisonType: StringComparison.Ordinal,
-                    value: $"[world.mutation: {describePrefix}"
-                ) ||
-                    line.StartsWith(
-                    comparisonType: StringComparison.Ordinal,
-                    value: $"[world.mutation rejected: {describePrefix}"
-                )
-                ) {
-                    return verb;
-                }
-
-                continue;
-            }
-
             var names = (token.SequenceEqual(other: verb) || (
                 token.StartsWith(comparisonType: StringComparison.Ordinal, value: verb) &&
                 (token.Length > verb.Length) &&

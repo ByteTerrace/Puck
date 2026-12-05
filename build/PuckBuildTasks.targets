@@ -33,12 +33,13 @@
     </PropertyGroup>
 
     <UsingTask AssemblyFile="$(PuckBuildTasksAssembly)" TaskName="PuckBuildTask" />
+    <UsingTask AssemblyFile="$(PuckBuildTasksAssembly)" TaskName="CopyRefAssembly" Override="true" />
 
     <!-- Runs before every target that calls the task, and compiles nothing once the assembly exists. A compile writes a
          directory of its own and moves the assembly into place only if no other node got there first, so two nodes that
          race on a fresh source both finish with the same file. -->
     <Target Name="PuckCompileBuildTasks" Condition="!Exists('$(PuckBuildTasksAssembly)')"
-            BeforeTargets="PuckStampSourceRevision;PuckArchitectureCheck;PuckArchitectureDeniedApiCheck;CompileShaders;CollectShaderBytecode;CompileDirect3D11Kernels;CollectDirect3D11KernelBytecode">
+            BeforeTargets="PuckStampSourceRevision;PuckArchitectureCheck;PuckArchitectureDeniedApiCheck;CompileShaders;CollectShaderBytecode;CompileDirect3D11Kernels;CollectDirect3D11KernelBytecode;CopyFilesToOutputDirectory">
         <PropertyGroup>
             <_PuckBuildTasksStaging>$(MSBuildThisFileDirectory)obj/build-tasks/$(_PuckBuildTasksHash).$([System.Guid]::NewGuid().ToString('N'))/</_PuckBuildTasksStaging>
         </PropertyGroup>

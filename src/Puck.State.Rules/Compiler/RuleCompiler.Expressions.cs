@@ -319,7 +319,7 @@ public static partial class RuleCompiler {
         var literals = new decimal[authored.Count];
         var tokens = new CompiledExpressionToken[authored.Count];
         var producedAt = new int[authored.Count];
-        var promotions = new bool[authored.Count];
+        var promotions = new (ExpressionOp Operation, CellKind Input)?[authored.Count];
         var fixedAt = new bool[authored.Count];
         var inputs = new int[authored.Count][];
         var producers = new Stack<int>();
@@ -393,8 +393,7 @@ public static partial class RuleCompiler {
         for (var consumer = 0; (consumer < authored.Count); consumer++) {
             if ((inputs[consumer] is { Length: > 0 } operands) &&
                 ((tokens[consumer].Operation is ExpressionOp.IsAbsent) || ((tokens[consumer].Operation is ExpressionOp.Coalesce) && (operands.Length == 2)))) {
-                // A promotion between them would consume the absence first and stop the program.
-                answersAbsence[operands[0]] = !promotions[operands[0]];
+                answersAbsence[operands[0]] = true;
             }
         }
         for (var read = 0; (read < authored.Count); read++) {
@@ -416,11 +415,14 @@ public static partial class RuleCompiler {
         );
 
         CompiledExpressionToken[] WithPromotions() {
-            if (!promotions.Contains(true)) { return tokens; }
-            var lowered = new List<CompiledExpressionToken>(tokens.Length + promotions.Count(static promote => promote));
+            var count = promotions.Count(static promotion => promotion.HasValue);
+            if (count == 0) { return tokens; }
+            var lowered = new List<CompiledExpressionToken>(tokens.Length + count);
             for (var index = 0; index < tokens.Length; index++) {
                 lowered.Add(tokens[index]);
-                if (promotions[index]) { lowered.Add(new CompiledExpressionToken(ExpressionOp.ToFixed, CarrierKind: CellKind.Int)); }
+                if (promotions[index] is { } promotion) {
+                    lowered.Add(ConversionToken(operation: promotion.Operation, input: promotion.Input));
+                }
             }
             return lowered.ToArray();
         }
@@ -567,9 +569,9 @@ public static partial class RuleCompiler {
             }
         }
         void RequireKind(ExpressionOp operation, int slot, CellKind required) {
-            if (ImplicitConversion(kinds[slot], required, ruleName, $"{verb} instruction '{operation}'") is not null) {
-                RequireFixed(producedAt[slot]);
-                promotions[producedAt[slot]] = true;
+            if (ImplicitConversion(kinds[slot], required, ruleName, $"{verb} instruction '{operation}'") is { } conversion) {
+                if (required == CellKind.Fixed) { RequireFixed(producedAt[slot]); }
+                promotions[producedAt[slot]] = (conversion, kinds[slot]);
                 kinds[slot] = required;
             }
         }

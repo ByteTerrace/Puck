@@ -2696,7 +2696,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 dresser: this,
                 emitters: [m_emitter, m_sdfDocuments, m_adjacencies, m_fields],
                 storage: SdfCompositionFrameSource.ProcessStorage
-            ) { BuildsInBackground = true };
+            );
             m_stamper = new WorldFrameStamper(read: () => (client.Span, client.Tick, client.Revision), source: m_composed);
         } catch (SdfProgramCapacityException capacity) {
             // The probe is the only place the WHOLE composed worst case exists, so it is the only place that can name

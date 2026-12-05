@@ -81,6 +81,10 @@ public class WorldDrawSampler : PrivateDrawAuthority {
         definition.WithStateSection((definition.StateRaw ?? new()) with { DrawInstallCount = last });
 
     /// <summary>The installation door shared by first fill, rebuild, row edits and authority restore.</summary>
+    /// <remarks>A site's words depend on its name and the timeline, not on its ordinal, so a stream installed into a
+    /// running document (a changed declaration, or a site declared again after its removal) starts a new timeline
+    /// here: otherwise it would replay, from cursor zero, words the site's earlier stream already spent. A first fill
+    /// (<paramref name="preservePosition"/>) and a restore (<paramref name="ordinal"/>) start none.</remarks>
     protected internal WorldStateRow InstallRow(WorldStateRow submitted, WorldStateRow? previous, ref long last, long? ordinal = null, bool preservePosition = false) {
         if (submitted.Draw is not { PrivateStream: true } draw) { return submitted; }
         var declaration = JsonSerializer.SerializeToUtf8Bytes(draw, WorldJsonContext.Authored.Draw);
@@ -88,6 +92,7 @@ public class WorldDrawSampler : PrivateDrawAuthority {
             declaration.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(old, WorldJsonContext.Authored.Draw))) {
             return submitted with { Draw = old, DrawCursor = previous.DrawCursor, DrawnMasks = previous.DrawnMasks };
         }
+        if ((ordinal is null) && !preservePosition) { AdvanceGeneration(); }
         var installation = ordinal ?? checked(++last);
         return submitted with {
             Draw = InstallStream(draw, installation),

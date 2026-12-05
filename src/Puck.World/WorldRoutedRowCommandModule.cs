@@ -23,7 +23,8 @@ namespace Puck.World;
 /// world's own live document are refused by name (see <c>WorldRowCommandModule.TryComposeRoutedSet</c>), and the
 /// routed cell write always carries the raw token for the destination's compose arm to resolve against ITS row
 /// kinds — this process cannot read them.</remarks>
-internal sealed class WorldRoutedRowCommandModule(PlayerRoster roster, WorldSeatAuthorityRouter seatRouter, IServerLink link) : ICommandModule {
+internal sealed class WorldRoutedRowCommandModule(PlayerRoster roster, WorldSeatAuthorityRouter seatRouter, IServerLink link, WorldDeferredVerbEchoes echoes) : ICommandModule {
+    private readonly WorldDeferredVerbEchoes m_echoes = echoes;
     private readonly IServerLink m_link = link;
     private readonly PlayerRoster m_roster = roster;
     private readonly WorldSeatAuthorityRouter m_seatRouter = seatRouter;
@@ -31,7 +32,7 @@ internal sealed class WorldRoutedRowCommandModule(PlayerRoster roster, WorldSeat
     private static readonly CommandForms PlayerStateCellSetForms = CommandForms.Of(verb: "player.state.cell.set", "<player> <row> <key> <value> [add]");
     private static readonly CommandForms PlayerStateCellToggleForms = CommandForms.Of(verb: "player.state.cell.toggle", "<row> <key> <a> <b> [<c>...]");
 
-    private CommandResult Route(CommandContext context, int display, WorldMutation mutation, string verb, string described) {
+    private CommandResult Route(int display, WorldMutation mutation, string verb) {
         var slot = PlayerRoster.SlotFromDisplay(number: display);
 
         if (
@@ -46,19 +47,15 @@ internal sealed class WorldRoutedRowCommandModule(PlayerRoster roster, WorldSeat
         }
 
         var route = m_seatRouter.Route(slot: slot);
+        var target = (WorldDefinitionLoader.IsBootInstance(name: route.Endpoint.Identity)
+            ? m_link
+            : route.Endpoint.Submissions);
 
-        if (WorldDefinitionLoader.IsBootInstance(name: route.Endpoint.Identity)) {
-            m_link.SubmitWorldMutation(mutation: mutation);
-
-            return CommandResult.None;
-        }
-
-        route.Endpoint.Submissions.SubmitWorldMutation(mutation: mutation);
-        // Simulation-routed like every mutation verb, so the routed acknowledgement narrates on stderr the way the
-        // server's own loud lines do; the destination's transcript carries the actual verdict.
-        Console.Error.WriteLine(value: $"[{verb}: routed {described} for player {display} to {route.Endpoint.Identity} — its transcript carries the verdict]");
-
-        return CommandResult.None;
+        return target.Submit(
+            echoes: m_echoes,
+            mutation: mutation,
+            verb: verb
+        );
     }
 
     /// <inheritdoc/>
@@ -98,8 +95,6 @@ internal sealed class WorldRoutedRowCommandModule(PlayerRoster roster, WorldSeat
                 }
 
                 return Route(
-                    context: context,
-                    described: $"'{path}'",
                     display: display,
                     mutation: mutation!,
                     verb: "player.row.set"
@@ -138,8 +133,6 @@ internal sealed class WorldRoutedRowCommandModule(PlayerRoster roster, WorldSeat
                 }
 
                 return Route(
-                    context: context,
-                    described: $"state cell '{args[1]}'.'{args[2]}'",
                     display: display,
                     mutation: new WorldMutation.UpsertStateCell(
                         Principal: context.Principal,
@@ -174,8 +167,6 @@ internal sealed class WorldRoutedRowCommandModule(PlayerRoster roster, WorldSeat
                 }
 
                 return Route(
-                    context: context,
-                    described: $"state cell '{row}'.'{key}' cycle",
                     display: PlayerRoster.DisplayNumber(slot: context.Slot),
                     mutation: new WorldMutation.UpsertStateCell(
                         Principal: context.Principal,

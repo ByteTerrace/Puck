@@ -846,7 +846,8 @@ public sealed partial class WorldBody {
         InputImagesEdit.HasProducer = false;
 
         // Overlay the action track, per ordinal: a wire timer (body.press) overlays UNCONDITIONALLY — the poke
-        // stays a poke regardless of intent source — replacing whatever the movement tier resolved for that ordinal;
+        // stays a poke regardless of intent source — replacing whatever the movement tier resolved for that ordinal
+        // with the value its admission accepted (AdmitScriptInput), never the timer's own;
         // otherwise a non-role ordinal additionally takes the live-held device image, admitted under
         // Live only (role ordinals never carry a held-device overlay — a seat submits them directly
         // inside `movement`). Two simultaneous composition contributors join via WorldChannelTable.ComposeHeld's
@@ -863,9 +864,7 @@ public sealed partial class WorldBody {
         for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
             if (m_channelShapes[ordinal] == ChannelShape.Relative) { continue; }
             if (Action.TimerTicks[ordinal] > 0) {
-                channels[ordinal] = ((m_stateLane?.Input is not null) ? m_scriptAccepted[ordinal] : ((m_channelShapes[ordinal] == ChannelShape.Binary)
-                    ? ((Action.TimerValues[ordinal] >= m_channelThresholds[ordinal]) ? FixedQ4816.One : FixedQ4816.Zero)
-                    : Action.TimerValues[ordinal]));
+                channels[ordinal] = m_scriptAccepted[ordinal];
             } else if (
                 InputImages.Source.IsLive &&
                 !m_roleChannels[ordinal]

@@ -868,6 +868,8 @@ internal static partial class LawRegistry {
         .. VectorFunctionsCases(),
         .. OrderStatisticsCases(),
         .. RobustDecayedRegressionCases(),
+        .. JointComparisonCases(),
+        .. FractionalFactorialCases(),
         .. BitmapIndexCases(),
         .. ShiftAutomatonCases(),
         .. BooleanSatisfiabilityCases(),
