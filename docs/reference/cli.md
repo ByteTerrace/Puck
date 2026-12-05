@@ -3601,8 +3601,12 @@ It requires a windowed sample and its fresh cache and records
 `/metrics/cold-bake/median` in milliseconds. Boot, shutdown, the readiness barrier,
 frame capture and lighting convergence are outside that interval. Use it through
 `puck measure request` for a cold-bake wall-time comparison in the quiet window.
-Once the bakes settle, a `--bake` sample also asks `host.memory` and records what
-the bake cost the host, per sample and as `bake.*` metrics:
+A `--bake` sample does not hold the bake with one long wait. It alternates
+`world.wait bakes 2` with `host.memory names 40`, so the World's owner census is
+read about every two seconds through the bake (the wait holds only the sample's
+own console lines; the bake's workers run on, and the census takes the account's
+lock only for the owners' reads). Once the bakes settle it also asks `host.memory`
+and records what the bake cost the host, per sample and as `bake.*` metrics:
 
 - the host pool's refusals and forced jobs, and the admission wait and deferrals
   summed over the bakes' done lines;
@@ -3611,7 +3615,24 @@ the bake cost the host, per sample and as `bake.*` metrics:
 - from the bake's `[sdf.mesh-bake] job` lines, the ratio of each GPU job's
   measured time to its estimate: p50, p90, p99 and max over the jobs a measured
   rate priced, leaving out jobs priced from the rate's prior, with the jobs
-  furthest off and the operations their lattices walk.
+  furthest off and the operations their lattices walk. Every answered job
+  is kept in the sample with its lattices, work, samples, and the instructions
+  its lattices' instance masks leave visible (`masked-instructions`, summed over
+  the lattices, and `masked-work`, weighted by each lattice's samples and taps),
+  which a fitted price reads;
+- the owner census taken when the allocator's committed bytes stood highest
+  (`bake.census-*`): the owner names with their owner counts and owned,
+  reserved and per-row bytes, the owned total and the residual (committed less
+  what the census names, which includes allocator slack), the time the census
+  was written and the time the allocator's final committed peak was first seen,
+  with the private resident peak beside it. The `sdf-programs` owner holds the
+  programs' native instructions and words; the managed instruction rows and
+  rigid leaves a program build holds are charged to it as managed bytes while
+  the build runs;
+- the collapse's work counters (`sdf.collapse`, from `world.counters sdf.collapse`
+  once the bakes settle) as `bake.collapse-*`: runs, kept, passes, priced, quiet,
+  tried, taken, listed and measured, and `bake.collapse-dropped`, runs less kept,
+  the levels that paid their passes and were then dropped under the kept share.
 The default windowed run uses 1280×720. Each sample receives a new persistence
 directory, requests `world.status`, waits one tick, requests a frame capture,
 and checks `wire.errors`. Console readiness is the observed status response;
