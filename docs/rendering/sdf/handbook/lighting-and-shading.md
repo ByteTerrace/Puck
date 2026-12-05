@@ -260,7 +260,9 @@ in the frame.
   apply as described above. A probe
   stands at its cell's centre unless that lies inside geometry or within
   `SdfMeshIrradianceProbe.Clearance` (0.1 m) of a surface: then the trace moves
-  it to the nearest point of its cell that stands clear, carries the offset in
+  it to the first clear point of a fixed set of trials in its cell, nearest the
+  centre first (`PlaceBatch`), so the point is a deterministic clear one, not
+  always the nearest. It carries the offset in
   its record, and every read (direction, distance, depth tests) uses where it
   stands while its trilinear share stays the cell's. A probe no point of its
   cell frees (its rays mostly meet back faces wherever they start) is invalid and
@@ -354,8 +356,10 @@ in the frame.
   view of another world read that world's own volume, at the tier its
   `render.indirect` authors, so its meter, fixtures and bounce are its own.
 - **What an edit costs.** Probes are cached by cell, so a static world traces
-  each cell once per lighting, and a camera returning to a place reads its
-  cached probes at once. The scene is two-level: each distinct geometry (a
+  each cell once per scene, and a lighting change relights the cached hits. A
+  camera returning to a place reads the probes still in its level's cache and
+  its device hit slots; one whose slot another cell took since, or whose hits
+  the device evicted, is traced again. The scene is two-level: each distinct geometry (a
   mesh's positions and indices) holds its own hierarchy in the mesh's frame,
   and a top hierarchy indexes each draw's subtrees of at most 1,024 triangles,
   carrying the draw's transform and material base. A change of the static

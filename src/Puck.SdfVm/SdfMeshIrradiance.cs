@@ -56,9 +56,10 @@ public readonly record struct SdfMeshIrradianceParameters(bool Enabled, SdfMeshI
     };
 }
 /// <summary>
-/// The baked-mesh path's indirect lighting: a volume of irradiance probes about the first view's camera, traced on the
-/// CPU against the frame's static meshes (<see cref="SdfMeshIrradianceScene"/>) and read by the views pass, which performs
-/// no field query and traces nothing.
+/// The baked-mesh path's indirect lighting: a volume of irradiance probes about the views' cameras, traced against the
+/// frame's static meshes (<see cref="SdfMeshIrradianceScene"/>) by the residency's probe service on the device, or on the
+/// CPU as a reference where none is attached, and read by the views pass, which performs no field query and traces
+/// nothing.
 /// <para>A probe sits at the centre of a world cell, one <see cref="SdfMeshIrradianceWindow.Spacing"/> wide. Its
 /// geometry is one hit buffer (<see cref="SdfMeshProbeDepth"/>): a closest hit per octahedral texel at full reach,
 /// traced once per scene, from which come the share of the sky each of its six cube axes sees, the octahedral map of
@@ -2094,6 +2095,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         static float Median(List<float> values) => ((values.Count == 0) ? 0 : OrderStatistics.Quantile(ascending: CollectionsMarshal.AsSpan(list: values), fraction: 0.5));
         static float Oldest(List<float> values) => ((values.Count == 0) ? 0 : values[^1]);
     }
+    // The one place the volume reads its viewers (m_viewCameras, which the windows, the reader cameras and the first-light
+    // test read): the frame's shown views today, the residency's display demand snapshot once it carries each viewer's eye,
+    // frustum and far distance, so that swap changes this method alone.
     private void CaptureViewCameras(SdfFrame frame) {
         // Indexed: the frame's views are an interface list, whose enumerator boxes every frame.
         var views = frame.Views;
