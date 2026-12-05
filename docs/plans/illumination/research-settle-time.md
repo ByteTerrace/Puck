@@ -190,8 +190,8 @@ change advances the geometry version (`AdvanceGeometry`), and then:
   run (the `if (!Stands(snapshot: in snapshot))` before landing);
 - `RelightGpu` drops the batch before handing its relight over, when the trace landed but the scene moved;
 - `ListGpu` throws on a moved scene, ending the listing;
-- `SdfMeshProbeGpuWork.TryTake` cancels a queued query whose scene the volume no longer keeps (`KeepsGpuScene`,
-  `KeepsGpuPublication`) *(code)*.
+- `SdfMeshProbeGpuWork.TryTake` cancels a queued query whose scene or publication the volume no longer keeps
+  (`KeepsGpuScene`, `KeepsGpuCommit`) *(code)*.
 
 The legs logged what each rebuild found in the worker's list: 768 of 49,152 traces done when leg 2's switch to High
 replaced the layout (the hall-indirect lane's "768 to 1,152" is this), 23,040 and 43,008 of 49,152 at the session's

@@ -36,14 +36,15 @@ public sealed partial class SdfMeshIrradiance {
             var scene = m_scene.Acquire();
             var lighting = m_lighting;
             m_queryKey = key;
-            m_queryTask = Task.Run(() => ReadCpuQuery(gpu, scene, layout, lows, lighting, point, normal, key, references));
+            var publication = m_publication;
+            m_queryTask = Task.Run(() => ReadCpuQuery(gpu, scene, layout, lows, lighting, point, normal, key, publication, references));
             return ready;
         }
     }
 
     private async Task ReadCpuQuery(SdfMeshProbeGpuWork gpu, SdfMeshIrradianceScene scene, Layout layout,
         (int X, int Y, int Z)[] lows, Lighting lighting, Vector3 point, Vector3 normal,
-        (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Relit) key, bool references) {
+        (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Relit) key, int publication, bool references) {
         ProbeBlock? hits = null;
         LightBlock? lights = null;
         try {
@@ -65,25 +66,37 @@ public sealed partial class SdfMeshIrradiance {
                     }
                 }
             }
-            var result = await gpu.ReadRecords(scene, slots, cacheSlots, layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords, key.Geometry, key.Window, EraOf(epoch: lighting.Epoch)).ConfigureAwait(false);
+            var result = await gpu.ReadRecords(scene, slots, cacheSlots, layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords, publication, EraOf(epoch: lighting.Epoch)).ConfigureAwait(false);
             hits = new ProbeBlock(count, m_allocator, payloadHits: false);
             lights = new LightBlock(count, lighting.Inputs, m_allocator);
             hits.Charge(this);
             lights.Charge(this);
             var probes = new Dictionary<(int Level, (int X, int Y, int Z) Cell), ProbeData>(count);
-            for (var i = 0; i < count; i++) {
-                if (slots[i] < 0) { continue; }
-                var output = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeRelight.OutputWords);
-                var record = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords + SdfMeshProbeRelight.OutputWords, SdfMeshIrradianceProbe.ProbeWords);
-                if (!Holds(record, cells[i].Cell)) { continue; }
-                DecodeRecord(result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeGpuWork.ReadRecordWords), hits, lights, i);
-                MemoryMarshal.Cast<uint, Vector3>(output.Slice(18, 18)).CopyTo(lights.Local(i));
-                var xy = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord]);
-                var zi = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord + 1]);
-                var probe = metadata[i] with { HitsBlock = hits.Index, HitIndex = i, ShadingBlock = lights.Index, LightIndex = i,
-                    Offset = new Vector3(xy, zi.X), Inside = zi.Y, Epoch = (int)(record[0] & SdfMeshIrradianceProbe.EpochMask),
-                    Invalid = (record[0] & SdfMeshIrradianceProbe.InvalidFlag) != 0 };
-                probes.Add(cells[i], probe);
+            using (var hold = m_blocks.Enter()) {
+                lock (m_gate) {
+                    if (m_disposed || !ReferenceEquals(GpuTrace, gpu) || m_geometry != key.Geometry || m_windowVersion != key.Window) { return; }
+                    for (var i = 0; i < count; i++) {
+                        if (slots[i] < 0) { continue; }
+                        var output = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeRelight.OutputWords);
+                        var record = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords + SdfMeshProbeRelight.OutputWords, SdfMeshIrradianceProbe.ProbeWords);
+                        if (!Holds(record, cells[i].Cell)) { continue; }
+                        // The copy read the slot's latest relight, which the host may have accepted since the request or may
+                        // not yet have: a cell is described only when the metadata it now holds names that relight (its
+                        // slot and revision), so the readout never pairs one relight's light with another's record.
+                        var current = metadata[i];
+                        if (cacheSlots[i] != uint.MaxValue) {
+                            if (!m_levels[cells[i].Level].Cache.TryGetValue(cells[i].Cell, out current, in hold) || (current.GpuSlot != cacheSlots[i]) ||
+                                (current.RelightRevision != output[SdfMeshProbeRelight.KeptRevisionWord])) { continue; }
+                        }
+                        DecodeRecord(result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeGpuWork.ReadRecordWords), hits, lights, i);
+                        MemoryMarshal.Cast<uint, Vector3>(output.Slice(18, 18)).CopyTo(lights.Local(i));
+                        var xy = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord]);
+                        var zi = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord + 1]);
+                        probes.Add(cells[i], current with { HitsBlock = hits.Index, HitIndex = i, ShadingBlock = lights.Index, LightIndex = i,
+                            Offset = new Vector3(xy, zi.X), Inside = zi.Y, Epoch = (int)(record[0] & SdfMeshIrradianceProbe.EpochMask),
+                            Invalid = (record[0] & SdfMeshIrradianceProbe.InvalidFlag) != 0 });
+                    }
+                }
             }
             lock (m_gate) {
                 if (m_disposed || !ReferenceEquals(GpuTrace, gpu) || m_geometry != key.Geometry || m_windowVersion != key.Window) { return; }
@@ -96,7 +109,7 @@ public sealed partial class SdfMeshIrradiance {
                 m_queryReady = true;
             }
             if (references) {
-                var descriptions = await ReadReferences(gpu, scene, layout, lows, lighting, probes, key).ConfigureAwait(false);
+                var descriptions = await ReadReferences(gpu, scene, layout, lows, lighting, probes, key, publication).ConfigureAwait(false);
                 lock (m_gate) {
                     if (m_disposed || m_queryReadingKey != key || m_relit != key.Relit) { return; }
                     foreach (var (cell, description) in descriptions) { m_queryReferences.Add(cell, description); }

@@ -3,7 +3,7 @@ using Puck.Abstractions.Gpu;
 namespace Puck.SdfVm;
 
 internal sealed partial class SdfMeshProbeGpuWork {
-    // An exclusive query copies at most ReadRecordLimit records under the same scene/window admission as a relight.
+    // An exclusive query copies at most ReadRecordLimit records under the same scene and publication admission as a relight.
     // CopyToReadback orders both device sources and the slot scratch; completion owns and releases the readback.
     private void RecordRead(Job query, in SdfGpuWorkRecording recording) {
         var slots = query.RecordSlots!;

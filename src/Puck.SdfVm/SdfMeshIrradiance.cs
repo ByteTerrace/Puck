@@ -106,12 +106,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     internal bool KeepsGpuScene(SdfMeshIrradianceScene scene) {
         lock (m_gate) { return (!m_disposed && SdfMeshIrradianceScene.SameGpuContent(first: m_scene, second: scene)); }
     }
-    internal bool KeepsGpuPublication(SdfMeshIrradianceScene scene, int geometry, int window) {
-        lock (m_gate) { return (!m_disposed && SdfMeshIrradianceScene.SameGpuContent(first: m_scene, second: scene) && (m_geometry == geometry) && (m_windowVersion == window)); }
-    }
-    // Whether a relight's commit or a selection asked under `publication` may still run: its scene is the installed one and
-    // the publication it writes into stands (m_publication). A window move or a new geometry leaves it standing, since Accept
-    // takes what the commit wrote cell by cell.
+    // Whether a job that reads or writes the volume's publication (a relight's commit, a selection, a camera sample, a record
+    // read) asked under `publication` may still run: its scene is the installed one and the publication stands
+    // (m_publication). A window move or a new geometry leaves it standing: Accept takes what a commit wrote cell by cell,
+    // and a reading answers for the cells and positions it named, which every reader checks by the cell tag or position.
     internal bool KeepsGpuCommit(SdfMeshIrradianceScene scene, int publication) {
         lock (m_gate) { return (!m_disposed && SdfMeshIrradianceScene.SameGpuContent(first: m_scene, second: scene) && (m_publication == publication)); }
     }
@@ -2671,7 +2669,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_lightsVersion++;
         }
 
-        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []), openings: CollectionsMarshal.AsSpan(list: m_openingEmitters));
+        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []), openings: CollectionsMarshal.AsSpan(list: m_openingEmitters), skyBlock: in skyBlock, skyLayers: m_skyLayers);
 
         if ((frame.IndirectSources & SdfIndirectSources.Sky) != 0) { Counters.Count(kind: SkyCaptures); }
         // Exposure reads the current capture's bound even when its irradiance stays in the same grid cell.
@@ -5038,8 +5036,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public List<TracedLight> Points { get; } = [];
         public List<TracedEmitter> Emitters { get; } = [];
         public Vector3[] Map { get; } = new Vector3[SdfSkyEnvironment.Texels];
-        public SdfSkyLayer[] Layers { get; } = new SdfSkyLayer[SdfSky.MaxLayers];
-        public SdfSkyDetails Details { get; } = new();
     }
 
     private readonly CaptureScratch m_captureScratch = new();
@@ -5132,7 +5128,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // Captures a frame's lighting; the materials are the previous capture's while the program is the same one.
         // The workspace is the caller's, refilled by every capture; a capture keeps only copies of what it holds. `openings`
         // are the openings' patches as RefreshLighting keyed them (OpeningEmitters).
-        public static Lighting Capture(MultisetDigest roles, SdfFrame frame, SdfLights captureLights, Lighting? previous, int version, int localVersion, int lightsVersion, CaptureScratch scratch, long capturedAt, SdfMeshEmitter[] patches, ReadOnlySpan<TracedEmitter> openings) {
+        // `skyBlock` and `skyLayers` are the frame's sky as the staging packed it (RefreshLighting), read when the sky lights the
+        // volume.
+        public static Lighting Capture(MultisetDigest roles, SdfFrame frame, SdfLights captureLights, Lighting? previous, int version, int localVersion, int lightsVersion, CaptureScratch scratch, long capturedAt, SdfMeshEmitter[] patches, ReadOnlySpan<TracedEmitter> openings,
+            in SdfSkyBlock skyBlock, SdfSkyLayer[] skyLayers) {
             var lights = scratch.Lights;
             var indices = scratch.Indices;
             var points = scratch.Points;
@@ -5171,10 +5170,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             if ((sources & SdfIndirectSources.Sky) != 0) {
                 var map = scratch.Map;
-                var layers = scratch.Layers;
 
-                frame.Sky.Pack(captureLights, frame.FarDistance, scratch.Details, out var block, layers);
-                SdfSkyEnvironment.Render(block: in block, layers: layers, map: map);
+                SdfSkyEnvironment.Render(block: in skyBlock, layers: skyLayers, map: map);
                 SdfMeshProbeDepth.SkyRadiance(map: map, texels: skyTexels);
                 for (var texel = 0; (texel < skyTexels.Length); texel++) { skyTexels[texel] *= frame.IndirectGains.Sky; }
                 foreach (var texel in map) {

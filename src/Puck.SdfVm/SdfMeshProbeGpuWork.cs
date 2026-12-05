@@ -75,7 +75,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // and its own first relight makes a new one, which no view or job has read, so the clear that relight records needs
     // no ordering after earlier reads; a camera sample or record read of another size or era is cancelled. A relight's
     // era is its lighting's, and the jobs a past era began carry a publication StartEra has advanced past, so they are
-    // cancelled before they reach the comparison (KeepsGpuCommit, KeepsGpuPublication): the table never moves back to an era.
+    // cancelled before they reach the comparison (KeepsGpuCommit): the table never moves back to an era.
     private GpuRegion? m_feedback;
     private bool m_feedbackClearOwed;
     private int m_feedbackEra;
@@ -292,26 +292,26 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // against an earlier geometry, its rays' walk down the hierarchy of each later change. The units are the rate's
     // only, which the jobs' timestamps measure: a walk that visits more of a change near the probe costs more than this
     // counts, and the measured rate follows.
+    // A row is only ever a probe with an owned token and an older geometry the changes cover (SdfMeshIrradiance.ClassifyHits).
     private long SelectTestsOf(ReadOnlySpan<uint> row, Vector4[] changes) {
-        if (((row[6] | row[7]) == 0) || (row[0] == BitConverter.SingleToUInt32Bits(value: changes[0].X))) { return 1L; }
         var newer = 0;
         for (var index = (m_selectNewer.Count - 1); ((index >= 0) && (m_selectNewer[index].Geometry > row[0])); index--) { newer = m_selectNewer[index].Walks; }
         return (1L + ((long)newer * SdfMeshProbeDepth.HitCount));
     }
-    internal Task<Memory<uint>> CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, Vector4[] lighting, int words, int geometry, int window, int era, uint[] result) =>
-        SubmitAsync(new Job(scene.Acquire(), origins) { Input = new uint[] { 0 }, Lighting = lighting, CameraSample = true, VolumeWords = words, Geometry = geometry, Window = window, Era = era, Result = result });
+    internal Task<Memory<uint>> CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, Vector4[] lighting, int words, int publication, int era, uint[] result) =>
+        SubmitAsync(new Job(scene.Acquire(), origins) { Input = new uint[] { 0 }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication, Era = era, Result = result });
     // One receiver can inspect eight corners at each of the three levels. No caller can ask this door for a volume.
     internal const int ReadRecordLimit = 8 * SdfMeshIrradianceProbe.Levels;
     // A read record's words: the cached relight output, the published record, then the slot's published traced-light list
     // (ReadListWord), copied from the volume's list plane.
     internal const int ReadRecordWords = ReadListWord + SdfMeshIrradianceProbe.LightWords;
     internal const int ReadListWord = SdfMeshProbeRelight.OutputWords + SdfMeshIrradianceProbe.ProbeWords;
-    internal Task<Memory<uint>> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int geometry, int window, int era, uint[]? result = null) {
+    internal Task<Memory<uint>> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int publication, int era, uint[]? result = null) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(slots.Length, ReadRecordLimit);
         if (slots.Length != cacheSlots.Length) { throw new ArgumentException("Each record names its cached lighting slot."); }
         if (result is not null && result.Length < slots.Length * ReadRecordWords + 1) { throw new ArgumentException("The readback must hold every requested record.", nameof(result)); }
         return SubmitAsync(new Job(scene.Acquire(), new Vector4[slots.Length]) {
-            RecordSlots = slots, CacheSlots = cacheSlots, VolumeWords = words, Geometry = geometry, Window = window, Era = era,
+            RecordSlots = slots, CacheSlots = cacheSlots, VolumeWords = words, Publication = publication, Era = era,
             Result = result ?? new uint[slots.Length * ReadRecordWords + 1],
         });
     }
@@ -546,8 +546,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (m_sceneStore?.Carrying ?? false) { return Refused(reason: "scene-carry"); }
             if (TryTakeStructures(allowance: (allowance with { Seconds = Math.Min(val1: allowance.Seconds, val2: FrameAllowanceSeconds) }), job: out job, estimatedSeconds: out estimatedSeconds, tables: tables)) { return true; }
             if (!m_pending.TryPeek(out var pending)) { return Refused(reason: "none"); }
-            if (!((pending.Batch is not null || pending.Selection) ? m_volume.KeepsGpuCommit(pending.Scene, pending.Publication) :
-                    (pending.CameraSample || pending.RecordSlots is not null) ? m_volume.KeepsGpuPublication(pending.Scene, pending.Geometry, pending.Window) : m_volume.KeepsGpuScene(pending.Scene)) ||
+            // Two admission doors: a job that reads or writes the volume's publication (a relight, a selection, a camera
+            // sample, a record read) stands while its scene and publication do; a trace or structure job, while its scene does.
+            if (!((pending.Batch is not null || pending.Selection || pending.CameraSample || pending.RecordSlots is not null) ? m_volume.KeepsGpuCommit(pending.Scene, pending.Publication) : m_volume.KeepsGpuScene(pending.Scene)) ||
                 ((pending.CameraSample || pending.RecordSlots is not null) && !HoldsFeedbackOf(query: pending)) ||
                 (pending.Commits && pending.Batch!.Failed)) {
                 m_pending.Dequeue();
@@ -1350,10 +1351,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         public long TakenFrame;
         // The coordinator call the job is a part of (Begin); null for a query submitted alone.
         public Call? Call;
-        // The volume's geometry and windows a camera sample or record read was asked under, and the publication a relight
-        // or selection was (SdfMeshIrradiance.KeepsGpuCommit).
-        public int Geometry;
-        public int Window;
+        // The volume's publication a relight, selection, camera sample or record read was asked under
+        // (SdfMeshIrradiance.KeepsGpuCommit).
         public int Publication;
         // The serial TryTake admitted the job under (zero before), and the top level its kernel's ray-query variant traces,
         // or null for the software walk.

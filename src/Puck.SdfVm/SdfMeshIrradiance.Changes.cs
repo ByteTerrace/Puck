@@ -10,11 +10,12 @@ namespace Puck.SdfVm;
 //
 // A change is a box hierarchy over the world boxes of the static draws it added or removed (ChangeTree), or none for a
 // change that reaches every probe (a layout or reach change, or a draw with no box). A wave of thousands of changed
-// draws stays a hierarchy of their own boxes, so a local swap only reaches probes near the changed geometry.
-// past MaxChangeLeaves its deepest subtrees stand as their bounds, which name more probes but never fewer, and keep a
-// selection's walk bounded.
+// draws stays a hierarchy of their own boxes, so a local swap only reaches probes near the changed geometry. Below
+// CutDepth its subtrees stand as their bounds, which name more probes but never fewer, and keep a selection's walk
+// bounded.
 public sealed partial class SdfMeshIrradiance {
-    // The most leaves one change's hierarchy keeps: a subtree below CutDepth stands as one leaf of its bounds.
+    // The deepest a change's hierarchy is kept: an inner node at this depth stands as one leaf of its bounds, so a change
+    // keeps at most 4,096 leaves and a ray's walk of it descends at most twelve levels (SelectTestsOf counts them).
     private const int CutDepth = 12;
 
     // A change's hierarchy in depth-first order: a node's subtree is the nodes from it to its Escape, an inner node's

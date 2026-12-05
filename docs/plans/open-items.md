@@ -2291,9 +2291,8 @@ The volume's cost and convergence:
   slow (hundreds of groups minutes after a warm boot) and its verdict belongs
   in the mesh store; a declined or unjudged group needs the
   [stable trace mesh](illumination.md#after-the-gpu-trace), once
-  `trace-drawn` and `trace-declined` say how many need one. (b) A window move
-  still drops the batch in flight (`Stands`, `KeepsGpuPublication`). (c) The
-  windowed readings on both backends are the lead's.
+  `trace-drawn` and `trace-declined` say how many need one. (b) The windowed
+  readings on both backends are the lead's.
 - [medium] A held frame's hold stops at the instance
   (`IRenderGraphPackageFactory.WithheldOf`), and a residency no scheduled
   render reads is not driven (`SdfGpuWork.Drive`): propagate the hold to the
