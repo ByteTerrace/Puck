@@ -28,6 +28,20 @@ public static class VulkanFenceWait {
 
         return slices.Result;
     }
+    /// <summary>Waits for a fence to become signaled for at most <paramref name="slice"/>: one slice of
+    /// <see cref="Wait"/>, and the shared fence watcher's wait.</summary>
+    /// <param name="api">The frame synchronization calls.</param>
+    /// <param name="device">The device the fence belongs to.</param>
+    /// <param name="fenceHandle">The native <c>VkFence</c> handle waited on.</param>
+    /// <param name="slice">The longest the call blocks; at least a nanosecond.</param>
+    /// <returns><see cref="VkResult.Timeout"/> when the slice passed first; otherwise what <c>vkWaitForFences</c>
+    /// answered.</returns>
+    internal static VkResult WaitSlice(IVulkanFrameSynchronizationApi api, VulkanDeviceCommands device, nint fenceHandle, TimeSpan slice) =>
+        api.WaitForFence(
+            device: device,
+            fenceHandle: fenceHandle,
+            timeout: ((ulong)Math.Max(val1: 1L, val2: (slice.Ticks * 100L)))
+        );
 
     // One fence wait's slices: vkWaitForFences bounded by the slice, which answers VK_ERROR_DEVICE_LOST itself when the
     // driver lost the device. Every answer but VK_TIMEOUT ends the wait and is kept for the caller.
@@ -38,10 +52,11 @@ public static class VulkanFenceWait {
 
         public readonly string Describe() => $"vulkan fence 0x{fenceHandle:X}";
         public bool WaitSlice(TimeSpan slice) {
-            Result = api.WaitForFence(
+            Result = VulkanFenceWait.WaitSlice(
+                api: api,
                 device: device,
                 fenceHandle: fenceHandle,
-                timeout: ((ulong)Math.Max(val1: 1L, val2: (slice.Ticks * 100L)))
+                slice: slice
             );
 
             return (Result != VkResult.Timeout);

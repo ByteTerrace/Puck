@@ -247,10 +247,11 @@ internal sealed class VulkanGpuSubmissionFence : GpuBatchedSubmissionFence {
     /// once since the fence is not externally synchronized for it; a device loss or any other failure counts as
     /// reached, and the woken waiter's <c>vkGetFenceStatus</c> reports it.</remarks>
     protected override bool WaitNativeFor(TimeSpan slice) =>
-        (m_frameSynchronizationApi.WaitForFence(
+        (VulkanFenceWait.WaitSlice(
+            api: m_frameSynchronizationApi,
             device: m_device,
             fenceHandle: m_fenceHandle,
-            timeout: ((ulong)Math.Max(val1: 0L, val2: (slice.Ticks * 100L)))
+            slice: slice
         ) != VkResult.Timeout);
     /// <inheritdoc/>
     /// <remarks>Destroys the fence without waiting (the frame-ring owner drains the device before teardown, and a
