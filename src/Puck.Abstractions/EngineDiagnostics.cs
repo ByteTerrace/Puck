@@ -45,7 +45,8 @@ public static class EngineDiagnostics {
         return AmbientScope<IEngineDiagnosticSink?>.Enter(slot: ScopedSink, value: sink);
     }
 
-    /// <summary>Gets an enabled destination. Use conditional access to skip preparing a disabled message.</summary>
+    /// <summary>Gets an enabled destination. Use conditional access to skip preparing a disabled message. A sink whose
+    /// <see cref="IEngineDiagnosticSink.IsEnabled"/> throws reads as disabled.</summary>
     /// <param name="source">The reporting library.</param>
     /// <param name="writer">An optional writer explicitly supplied for this instance.</param>
     /// <returns>The destination, or <see langword="null"/> when the message is disabled.</returns>
@@ -54,9 +55,19 @@ public static class EngineDiagnostics {
 
         var sink = (ScopedSink.Value ?? Sink);
 
-        return ((sink is not null) && sink.IsEnabled(source: source))
+        return ((sink is not null) && Enabled(sink: sink, source: source))
             ? new Destination(source: source, sink: sink, writer: null)
             : null;
+    }
+    // A report never fails the code that makes it: many are written from inside a wait that must not unwind while the
+    // work it waits on still runs (a fork's join, a lane's collect, a GPU fence wait), so the sink's own failure is
+    // dropped here, at the one door every report passes, rather than at each caller.
+    private static bool Enabled(IEngineDiagnosticSink sink, string source) {
+        try {
+            return sink.IsEnabled(source: source);
+        } catch (Exception) {
+            return false;
+        }
     }
 
     /// <summary>Adapts the sink to a consumer that writes complete lines through <see cref="TextWriter.WriteLine(string)"/>.</summary>
@@ -76,11 +87,16 @@ public static class EngineDiagnostics {
             m_writer = writer;
         }
 
-        /// <summary>Writes the diagnostic through the selected sink.</summary>
+        /// <summary>Writes the diagnostic through the selected sink. Never throws: a sink or writer that fails drops the
+        /// message, so a report made inside a wait never unwinds it while the work it waits on runs.</summary>
         /// <param name="value">The message, without a final line terminator.</param>
         public void WriteLine(string? value) {
-            if (m_writer is { } writer) { writer.WriteLine(value: value); }
-            else { m_sink?.WriteLine(source: m_source, value: value); }
+            try {
+                if (m_writer is { } writer) { writer.WriteLine(value: value); }
+                else { m_sink?.WriteLine(source: m_source, value: value); }
+            } catch (Exception) {
+                // The reporting channel itself failed; there is nowhere left to report that.
+            }
         }
 
         /// <summary>Writes a failure as one message: <paramref name="line"/>, then <c>failure=</c> with the failure's type

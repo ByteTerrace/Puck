@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions.Memory;
 using Puck.DirectX.Interfaces;
 using Puck.DirectX.Interop;
 using Windows.Win32;
@@ -294,14 +296,19 @@ public static unsafe partial class DirectXCommandCalls {
 
         return resource;
     }
-    /// <summary>Maps subresource zero of a resource for writing.</summary>
+    /// <summary>Maps subresource zero of a resource for writing and lists the view under the resource in
+    /// <see cref="HostMappedViews"/>, named by its family, until the resource's release
+    /// (<see cref="DirectXDeviceMemory.CountReleased"/>) ends it: the one door through which the backend maps host
+    /// memory.</summary>
     /// <typeparam name="TCalls">The calls' answerer.</typeparam>
     /// <param name="calls">The calls.</param>
     /// <param name="resource">The resource mapped.</param>
+    /// <param name="sizeBytes">The bytes the resource spans.</param>
+    /// <param name="family">The family the ledger charges the resource to.</param>
     /// <returns>The mapped pointer.</returns>
     /// <exception cref="DeviceLostException">The device was removed.</exception>
     /// <exception cref="DirectXException">The map failed for another reason.</exception>
-    public static void* Map<TCalls>(TCalls calls, ID3D12Resource* resource) where TCalls : IDirectXCommandCalls {
+    public static void* Map<TCalls>(TCalls calls, ID3D12Resource* resource, ulong sizeBytes, string family) where TCalls : IDirectXCommandCalls {
         void* mapped = null;
 
         calls.Map(
@@ -311,6 +318,7 @@ public static unsafe partial class DirectXCommandCalls {
             calls: calls,
             operation: "ID3D12Resource::Map"
         );
+        HostMappedViews.Add(address: ((nint)mapped), bytes: checked((long)sizeBytes), key: ((nint)resource), name: family);
 
         return mapped;
     }
@@ -345,7 +353,72 @@ public static unsafe partial class DirectXCommandCalls {
             calls: calls,
             operation: "ID3D12GraphicsCommandList::Close"
         );
-    /// <summary>Queues a fence signal, counted in <see cref="GpuQueueWork"/> under the calling thread's category.</summary>
+    /// <summary>Queues the signal of a counted fence's next value, and only once the signal is on the queue hands the value
+    /// out and advances the count. The one door through which a fence's value becomes one a wait may name: a value is
+    /// waited for only after the call that queues its signal succeeded, so no wait sleeps on a value a refused signal
+    /// never set, and a refused signal leaves the count where it was. Every counted fence on the device's queues signals
+    /// through it (the submission fence, an exportable image's fence, <see cref="SignalAndWait"/> and <see cref="Drain"/>,
+    /// and through <see cref="SignalNextOrDrain"/> the compositor's frame fence and a reserved buffer's release fence,
+    /// whose refused signal drains the queue); <see cref="Signal"/> remains for a
+    /// value another counter hands out (<see cref="GpuQueueTimeline"/>, which returns a value only from a signal that
+    /// succeeded).</summary>
+    /// <typeparam name="TCalls">The calls' answerer.</typeparam>
+    /// <param name="calls">The calls.</param>
+    /// <param name="queue">The queue that signals.</param>
+    /// <param name="fence">The fence signalled.</param>
+    /// <param name="next">The next value to signal; advanced by one once the signal is queued.</param>
+    /// <returns>The value queued, which the fence reaches once the queue passes the signal.</returns>
+    /// <exception cref="DeviceLostException">The device was removed.</exception>
+    /// <exception cref="DirectXException">The signal failed for another reason.</exception>
+    public static ulong SignalNext<TCalls>(TCalls calls, ID3D12CommandQueue* queue, ID3D12Fence* fence, ref ulong next) where TCalls : IDirectXCommandCalls {
+        var value = next;
+
+        Signal(
+            calls: calls,
+            fence: fence,
+            queue: queue,
+            value: value
+        );
+        next = (value + 1UL);
+
+        return value;
+    }
+    /// <summary>Queues the signal of a counted fence's next value behind work already on the queue
+    /// (<see cref="SignalNext"/>), for a caller whose objects that work uses are reused or freed once the value passes.
+    /// When the queue refuses the signal for a reason other than a removal, no value will ever prove that work done, so
+    /// <paramref name="drainQueue"/> blocks until the queue has finished everything put on it, after which the caller may
+    /// reuse or free those objects, and the signal's failure then propagates. The one door for that refusal on Direct3D
+    /// 12, as <see cref="GpuBatchedSubmissionFence"/>'s arming is for a submission fence. A removal is not drained: a
+    /// removed device runs nothing further, and its teardown releases what the work used.</summary>
+    /// <typeparam name="TCalls">The calls' answerer.</typeparam>
+    /// <typeparam name="TState">The state <paramref name="drainQueue"/> reads.</typeparam>
+    /// <param name="calls">The calls.</param>
+    /// <param name="queue">The queue that signals.</param>
+    /// <param name="fence">The fence signalled.</param>
+    /// <param name="next">The next value to signal; advanced by one once the signal is queued.</param>
+    /// <param name="state">The state handed to <paramref name="drainQueue"/>.</param>
+    /// <param name="drainQueue">Blocks until <paramref name="queue"/> has finished everything put on it (the device
+    /// context's <see cref="IGpuDeviceContext.WaitIdle"/>), then frees what the refused value was to cover; called only
+    /// on a refusal. A failure it throws propagates in place of the signal's, and nothing after its throw is freed.</param>
+    /// <returns>The value queued, which the fence reaches once the queue passes the signal.</returns>
+    /// <exception cref="DeviceLostException">The device was removed.</exception>
+    /// <exception cref="DirectXException">The signal failed for another reason, and the queue was drained.</exception>
+    public static ulong SignalNextOrDrain<TCalls, TState>(TCalls calls, ID3D12CommandQueue* queue, ID3D12Fence* fence, ref ulong next, TState state, Action<TState> drainQueue) where TCalls : IDirectXCommandCalls {
+        try {
+            return SignalNext(
+                calls: calls,
+                fence: fence,
+                next: ref next,
+                queue: queue
+            );
+        } catch (DirectXException) {
+            drainQueue(state);
+
+            throw;
+        }
+    }
+    /// <summary>Queues a fence signal, counted in <see cref="GpuQueueWork"/> under the calling thread's category. A counted
+    /// fence signals through <see cref="SignalNext"/> instead, so a refused signal never leaves a value pending.</summary>
     /// <typeparam name="TCalls">The calls' answerer.</typeparam>
     /// <param name="calls">The calls.</param>
     /// <param name="queue">The queue that signals.</param>
@@ -421,23 +494,18 @@ public static unsafe partial class DirectXCommandCalls {
     /// <param name="fenceValue">The next value to signal; advanced by one.</param>
     /// <exception cref="DeviceLostException">The device was removed.</exception>
     /// <exception cref="DirectXException">A call failed for another reason.</exception>
-    public static void SignalAndWait<TCalls>(TCalls calls, ID3D12CommandQueue* queue, ID3D12Fence* fence, HANDLE fenceEvent, ref ulong fenceValue) where TCalls : IDirectXCommandCalls {
-        var value = fenceValue;
-
-        Signal(
-            calls: calls,
-            fence: fence,
-            queue: queue,
-            value: value
-        );
-        fenceValue++;
+    public static void SignalAndWait<TCalls>(TCalls calls, ID3D12CommandQueue* queue, ID3D12Fence* fence, HANDLE fenceEvent, ref ulong fenceValue) where TCalls : IDirectXCommandCalls =>
         Wait(
             calls: calls,
             fence: fence,
             fenceEvent: fenceEvent,
-            value: value
+            value: SignalNext(
+                calls: calls,
+                fence: fence,
+                next: ref fenceValue,
+                queue: queue
+            )
         );
-    }
     /// <summary>Drains a queue before its objects are released: <see cref="SignalAndWait"/>, except that a removed
     /// device counts as drained (see the class remarks for the rule). A device that is only slow is waited for, however
     /// long it takes, since its queue may still read the objects the caller releases next.</summary>
@@ -450,57 +518,37 @@ public static unsafe partial class DirectXCommandCalls {
     /// <returns><see langword="false"/> when the device was removed and the queue was not drained.</returns>
     /// <exception cref="DirectXException">A call failed for a reason other than a removal.</exception>
     public static bool Drain<TCalls>(TCalls calls, ID3D12CommandQueue* queue, ID3D12Fence* fence, HANDLE fenceEvent, ref ulong fenceValue) where TCalls : IDirectXCommandCalls {
-        var value = fenceValue;
-
-        GpuQueueWork.Process.Signal();
-        var signalled = calls.Signal(
-            fence: fence,
-            queue: queue,
-            value: value
-        );
-
-        if (HResultExtensions.IsDeviceRemoval(result: signalled)) {
-            return false;
-        }
-
-        signalled.ThrowIfFailed(
-            calls: calls,
-            operation: "ID3D12CommandQueue::Signal"
-        );
-        fenceValue++;
-
         try {
-            if (Reached(calls: calls, fence: fence, value: value)) {
-                return true;
-            }
-
-            var armed = calls.SetEventOnCompletion(
-                fence: fence,
-                fenceEvent: fenceEvent,
-                value: value
-            );
-
-            if (HResultExtensions.IsDeviceRemoval(result: armed)) {
-                return false;
-            }
-
-            armed.ThrowIfFailed(
-                calls: calls,
-                operation: "ID3D12Fence::SetEventOnCompletion"
-            );
-            WaitArmed(
+            SignalAndWait(
                 calls: calls,
                 fence: fence,
                 fenceEvent: fenceEvent,
-                value: value
+                fenceValue: ref fenceValue,
+                queue: queue
             );
         } catch (DeviceLostException) {
             // A removed device counts as drained: it runs nothing further, so the teardown that called releases its
-            // objects.
+            // objects. Every call the drain makes translates a removal into this one exception.
             return false;
         }
 
         return true;
+    }
+    /// <summary>Blocks on an event for at most <paramref name="slice"/>, the one sleep every Direct3D 12 fence wait takes
+    /// (<see cref="GpuFenceWait"/>'s slices and the shared watcher's). A wait the operating system refuses
+    /// (<c>WAIT_FAILED</c>: a closed or invalid handle) throws rather than reading as a slice that passed, which would
+    /// spin the wait unslept.</summary>
+    /// <param name="fenceEvent">The event slept on.</param>
+    /// <param name="slice">The longest the call may block; rounded up to a whole millisecond, at least one.</param>
+    /// <exception cref="DirectXException"><c>WaitForSingleObject</c> failed, naming the Win32 error as its
+    /// <c>HRESULT</c>.</exception>
+    internal static void Sleep(HANDLE fenceEvent, TimeSpan slice) {
+        if (PInvoke.WaitForSingleObject(dwMilliseconds: ((uint)Math.Max(val1: 1.0, val2: Math.Ceiling(a: slice.TotalMilliseconds))), hHandle: fenceEvent) == WAIT_EVENT.WAIT_FAILED) {
+            throw new DirectXException(
+                operation: "WaitForSingleObject",
+                result: Marshal.GetHRForLastWin32Error()
+            );
+        }
     }
 
     // Reads whether the fence has reached the value. A removed device's fence reads UINT64_MAX, a value no Puck fence
@@ -541,12 +589,9 @@ public static unsafe partial class DirectXCommandCalls {
 
         public string Describe() => $"d3d12 fence 0x{((nuint)fence):X} for value {value}";
         public bool WaitSlice(TimeSpan slice) {
-            // The wait's own result needs no reading: the event is set once, when the fence reaches the value or the
-            // device is removed, and the fence says which.
-            _ = PInvoke.WaitForSingleObject(
-                dwMilliseconds: ((uint)Math.Ceiling(a: slice.TotalMilliseconds)),
-                hHandle: fenceEvent
-            );
+            // A signalled or timed-out wait needs no reading: the event is set once, when the fence reaches the value or
+            // the device is removed, and the fence says which. A refused wait throws.
+            DirectXCommandCalls.Sleep(fenceEvent: fenceEvent, slice: slice);
 
             return (Reached(calls: calls, fence: fence, value: value) || (calls.DeviceRemovedReason().Failed ? throw Removed(calls: calls) : false));
         }

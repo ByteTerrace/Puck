@@ -208,7 +208,9 @@ public sealed unsafe class DirectXCommandCallsLawTests {
             case nameof(IDirectXCommandCalls.Map):
                 _ = DirectXCommandCalls.Map(
                     calls: calls,
-                    resource: null
+                    family: "law",
+                    resource: null,
+                    sizeBytes: 0UL
                 );
                 break;
             case nameof(IDirectXCommandCalls.ResetAllocator):

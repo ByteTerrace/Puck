@@ -155,6 +155,7 @@ public static class MeshCpuBake {
                         bake.Abandon(batch: batch);
                         throw;
                     }
+                    ReleaseLanded(bake: bake, readers: readers);
                     continue;
                 }
                 if (!bake.Pending) { break; }
@@ -180,6 +181,15 @@ public static class MeshCpuBake {
         }
     }
 
+    // Gives up the field a group's lattices were read through once the group has landed its mesh: nothing more is asked of
+    // it, and a lattice asked later builds the reader again, so only the groups still baking hold one.
+    private static void ReleaseLanded(SdfMeshPathBake bake, Dictionary<int, SdfMeshCpuField> readers) {
+        if (readers.Count == 0) { return; }
+
+        foreach (var selector in readers.Keys.ToArray()) {
+            if (bake.TryLandedMesh(mesh: out _, selector: selector)) { _ = readers.Remove(key: selector); }
+        }
+    }
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points.
     private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfFieldProjection> fields, Dictionary<int, SdfMeshCpuField> readers, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps, Puck.Text.FontAtlasImageData? glyphAtlas) {
         var bytes = new byte[batch.OutputBytes];

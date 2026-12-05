@@ -107,12 +107,12 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Transfer);
 
         if (Order.SharedFence) {
-            m_lastValue = value;
             GpuQueueWork.Process.Signal();
             m_context4->Signal(
                 Value: value,
                 pFence: m_fence
             );
+            m_lastValue = value;
             m_context->Flush();
 
             return value;
@@ -136,7 +136,7 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
     // value is reached, however long the device takes (GpuFenceWait). The event is armed after the signal is queued: a
     // value already reached sets it at once. Issued on a producer's thread at its cadence, never on the render thread.
     private void WaitForCompletion() {
-        var value = ++m_lastValue;
+        var value = (m_lastValue + 1UL);
         var completed = m_completed!;
 
         _ = completed.Reset();
@@ -145,6 +145,7 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
             Value: value,
             pFence: m_fence
         );
+        m_lastValue = value;
         m_context->Flush();
         m_fence->SetEventOnCompletion(
             Value: value,
@@ -177,9 +178,11 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
             }
 
             // The generated wrapper throws the removal reason as a failed HRESULT and returns while the device is alive.
+            // Its HRESULT mapping throws some results as types other than COMException (E_OUTOFMEMORY as an
+            // OutOfMemoryException, E_INVALIDARG as an ArgumentException), so every failed result is the removal.
             try {
                 device->GetDeviceRemovedReason();
-            } catch (COMException removal) {
+            } catch (Exception removal) when (removal.HResult < 0) {
                 throw new COMException(
                     errorCode: removal.HResult,
                     message: $"the Direct3D 11 device was removed (0x{removal.HResult:X8}) before its writes finished"

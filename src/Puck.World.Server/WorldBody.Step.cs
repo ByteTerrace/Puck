@@ -1,5 +1,4 @@
 using Puck.Maths;
-using Puck.Commands;
 using Puck.World.Protocol;
 using Puck.Physics.Motion;
 using Puck.Physics;
@@ -792,11 +791,11 @@ public sealed partial class WorldBody {
         m_overlayRemaining -= ticks;
         if (m_overlayRemaining == 0) { m_overlayVelocity = default; m_overlayAccumulator.Reset(); }
     }
-    // A step outside the kit transaction (StepIsLocal) has no tape, timed press or script controller, so it admits no
-    // script observation (scripts: false) and reaches no input runtime.
-    private PlayerIntent NextIntent(ulong stepTicks, ulong tick, int body, bool scripts) {
+    // A step outside the kit transaction (StepIsLocal) has no tape, timed press, script controller or owner's press, so it
+    // reads no admitted script (scripts: false) and reaches no input runtime. Scripted input was admitted by the tick's
+    // input pass (AdmitBodyScripts, WorldInputRuntime.AdmitScripts); this step reads only what was admitted.
+    private PlayerIntent NextIntent(ulong stepTicks, int body, bool scripts) {
         var movement = default(PlayerIntent);
-        var tapeActor = default(Principal);
         var resolved = false;
 
         while (
@@ -813,9 +812,9 @@ public sealed partial class WorldBody {
 
             // Charge this whole tick against the front segment; durations were quantized upward to whole host ticks at
             // enqueue, so no fractional tail or floating accumulator exists here.
+            // The tape's image reaches the body only as the input pass admitted it for its actor.
+            movement = (scripts ? AcceptedTape(segment: in segment, slot: m_tapeHead) : segment.Intent);
             segment.RemainingTicks = segment.RemainingTicks.SubtractSaturating(right: stepTicks);
-            movement = segment.Intent;
-            tapeActor = segment.Actor;
             segment.Intent = WithoutRelative(intent: segment.Intent);
             resolved = true;
 
@@ -824,10 +823,6 @@ public sealed partial class WorldBody {
             }
         }
 
-        if (!scripts) { m_scriptAccepted = default; }
-        var acceptedScript = (scripts ? AdmitScriptInput(body: body, tape: movement, tapeActor: tapeActor, tick: tick) : movement);
-
-        if (resolved) { movement = acceptedScript; }
         if (!resolved) {
             movement = ((!InputImages.Source.IsIdle && InputImages.HasSubmitted)
                 ? InputImages.Submitted
@@ -845,27 +840,30 @@ public sealed partial class WorldBody {
         InputImagesEdit.Producer = default;
         InputImagesEdit.HasProducer = false;
 
-        // Overlay the action track, per ordinal: a wire timer (body.press) overlays UNCONDITIONALLY — the poke
-        // stays a poke regardless of intent source — replacing whatever the movement tier resolved for that ordinal
-        // with the value its admission accepted (AdmitScriptInput), never the timer's own;
-        // otherwise a non-role ordinal additionally takes the live-held device image, admitted under
-        // Live only (role ordinals never carry a held-device overlay — a seat submits them directly
-        // inside `movement`). Two simultaneous composition contributors join via WorldChannelTable.ComposeHeld's
-        // shape-aware rule: unipolar/binary reproduce the old ActionLanes OR (maximum magnitude, both operands in
-        // [0, One]); bipolar sums the two instead, so a resting (zero) side can never overwrite a genuinely negative
-        // one the way a numeric max used to.
+        // Overlay the action track, per ordinal: a timed press the body holds for another actor (body.press) overlays
+        // UNCONDITIONALLY — the poke stays a poke regardless of intent source — replacing whatever the movement tier
+        // resolved for that ordinal with the value its admission accepted (AdmitBodyScripts), never the timer's own;
+        // otherwise a non-role ordinal additionally takes the live-held device image, admitted under Live only (role
+        // ordinals never carry a held-device overlay — a seat submits them directly inside `movement`), and every ordinal
+        // takes the level the owners routing the body hold through their own presses, as a second key would. Two
+        // simultaneous composition contributors join via WorldChannelTable.ComposeHeld's shape-aware rule: unipolar/binary
+        // reproduce the old ActionLanes OR (maximum magnitude, both operands in [0, One]); bipolar sums the two instead,
+        // so a resting (zero) side can never overwrite a genuinely negative one the way a numeric max used to.
         var channels = movement.Channels;
         var heldOverlay = default(ChannelValues);
         var liveHeld = (InputImages.HasTransferHeld
             ? InputImages.TransferHeld
             : InputImages.Held
         );
+        var owned = (((scripts && (m_stateLane?.Input is { } input)) ? input.OwnScriptImage(body: body, target: m_channels) : default));
 
         for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
             if (m_channelShapes[ordinal] == ChannelShape.Relative) { continue; }
             if (Action.TimerTicks[ordinal] > 0) {
                 channels[ordinal] = m_scriptAccepted[ordinal];
-            } else if (
+                continue;
+            }
+            if (
                 InputImages.Source.IsLive &&
                 !m_roleChannels[ordinal]
             ) {
@@ -875,6 +873,9 @@ public sealed partial class WorldBody {
                     b: liveHeld[ordinal].Value,
                     shape: m_channelShapes[ordinal]
                 ));
+            }
+            if (owned[ordinal] != FixedQ4816.Zero) {
+                channels[ordinal] = FixedQ4816.FromRawBits(value: WorldChannelTable.ComposeHeld(a: channels[ordinal].Value, b: owned[ordinal].Value, shape: m_channelShapes[ordinal]));
             }
         }
 

@@ -17,7 +17,8 @@ public static partial class WorldDefinitionFileSource {
             ("Puck.World.Schema", "Puck.World.WorldDefinitionFileSource", nameof(WriteLayer)),
             ("Puck.World.Schema", "Puck.World.WorldModuleExports", nameof(WorldModuleExports.Walk)),
         ],
-        stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!], comparer: StringComparer.Ordinal)
+        stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!, typeof(WorldCacheIdentity).FullName!], comparer: StringComparer.Ordinal),
+        neutralHidden: WorldCacheIdentity.Composition
     ));
 
     // The shaping code's identity, remembered for the build (CodeIdentity), so another build with the same shaping code

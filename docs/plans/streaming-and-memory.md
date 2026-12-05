@@ -282,9 +282,15 @@ Puck admits.
 the larger of a tenth of it and the account's headroom. The host pool's limit
 is the smaller of `MemoryAccount.DefaultBudget` and what the host has
 available plus what Puck already holds, less the headroom: the machine's limit,
-which play and authoring share. A device profile also holds play to its
-authored host bar, less play's part of the private bytes outside the host
-pool's holdings. A
+which play and authoring share. Authoring apart from play reserves only while
+the machine keeps its margin free (`MemoryAccount.AuthoringMargin`, an eighth
+of what is installed), and nothing it does (its working set, a forced step, a
+charge past its reservation) takes the free memory the system reports below
+the authoring floor (`MemoryAccount.AuthoringFloor`, half the margin). A device
+profile also holds play to its authored host bar, less play's part of the
+bytes the process holds outside the host pool's holdings
+(`HostMemory.HeldBytes`, which counts the resident sections a driver maps
+beside the private working set). A
 discrete card's device pool is limited by its segments.
 On unified memory the one pool takes the host's limit, because it is the
 host's memory, and a device allocation obeys its segment's limit as well: host

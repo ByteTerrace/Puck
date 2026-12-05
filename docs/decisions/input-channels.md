@@ -575,25 +575,72 @@ producer actually observed. A fresh device/session attachment starts neutral;
 restoring simulation does not attach physical devices. Release events obtain
 their hold's original press identity from admitted continuation at the server.
 
-Scripted presses and producer input use the same admission path with offset
-zero unless the script explicitly supplies an admitted sub-tick time. They
+Scripted presses and producer input use the same admission path at the start
+of the admitting interval, or later where the history already holds a later
+record. They
 cannot bypass history, epoch checks, or release rules. Pure snapshot producers
 synthesize transitions at the interval boundary. Repeated reads of one device
 sample cannot create repeated presses.
 
-Whose history a scripted press enters follows the forging rule below. A body's
-timed presses and tape keep their durations on the body, and each step the
-authority admits their current image as a snapshot per actor. When the actor is
-the body's own input owner (a seat's `body.press` on its own body), the image is
-that owner's script stream: a second stream of the same owner, beside the one
-its producer sends, with its own script sources (`$script:<channel>`), image and
-event order, so the host's producer never has to know of it. The owner's history
-and holds follow the two streams' images composed by the channel's shape, so a
-scripted press is the same press event, release, edge and pattern a key gives,
-and a press the other stream already holds adds no edge. Any other actor (the
-console, the world, an addon, another seat) scripts through a controller session
-of its own, whose history no rule reading the owner sees. A body reads a scripted
-level only as its admission accepted it.
+### A seat's history and its own presses
+
+A seat's history is the ordered record of one input owner's semantic input:
+presses, releases, axis samples, crossings, text and boundary cancellations,
+held by `WorldInputOwner` and read by `channel`, `inputEdge`, `inputPatterns`
+and the held reads. Two writers may add to it, and only these. The owner's
+producer sends its profile stream through the submission door, which has
+already checked the actor and its Drive. The owner itself presses through its
+script stream: a `body.press` whose actor is the owner, on the body the owner
+routes, received live (`WorldInputRuntime.TryPress`). A boundary writes only
+cancellations. Every other press is held on the body and admitted through its
+actor's own controller session, whose history no rule reading the owner sees:
+another actor's press, every tape (`body.fly`, `body.run`), a scoped replay's
+recorded press, and a press on a relative channel.
+
+The owner holds its own presses, as a level and the time left on each script
+source. Nothing outside the owner can end one: the owner ends it when its time
+runs out, at a mode switch that does not keep the channel, by `body.stop` from
+the owner, or by an authority reset. Once a tick, after the drain and before any
+body steps, the authority admits every owner's script stream from those presses
+(`WorldInputRuntime.AdmitScripts`) and counts their time down. That pass does
+not depend on the body. It runs whether the body is carried, rigid or asleep,
+whatever other owners the body has, and outside any kit step, so a refused
+sweep cannot rewind it. Script sources exist only for binary, unipolar and
+bipolar channels. They are never addressed by a wire handle and never wait for
+neutral, since the owner knows its own state. Their activations count up from
+`ScriptActivationBase`, and the profile door refuses any activation at or above
+it.
+
+The two streams compose. Each stream is checked against its own image and
+event order. The owner's level on a channel is the two images combined by the
+channel's shape: summed and clamped for bipolar, the maximum otherwise. The
+history records a stream's event only where the event moves that level, so a
+press the other stream already holds adds no edge. The body reads the same
+composition from the owner when it steps and when a mode switch rebuilds its
+read-backs (`WorldInputRuntime.OwnScriptImage`). A controller's admitted level
+for the body is output of the tick's input pass, read only by that tick's step.
+
+The history stays in time order. A record enters at or after the newest record
+the history retains (`WorldInputOwner.Place`). A stream's events are first
+checked against that stream's own order: refused, or retimed if a remote
+producer sent them. An event that still lands earlier than the newest record
+can do so only because the other stream or a boundary wrote after it. It is
+placed at that record's time and counted as retimed. Boundary cancellations
+are placed by the same rule.
+
+An owner's checkpoint holds both streams' sources, images and event orders,
+the script activation, and each in-flight press with its time left. The body
+keeps no copy of any of it.
+
+| Property | Enforced at |
+|---|---|
+| Only the owner and its producer write the history | `WorldInputOwner.TryAdmit` takes the profile only; the script stream is admitted by `WorldInputOwner.TryAdmitScripts` from presses that only `WorldInputRuntime.TryPress` writes |
+| A press ends only by its owner's time, switch, stop or reset | the presses are private to `WorldInputOwner`, written only by `Press`, `StopPresses`, the countdown in `TryAdmitScripts`, a boundary and a restore |
+| Script admission is independent of the body and outside any kit step | `WorldInputRuntime.AdmitScripts`, called once a tick before the bodies step; `TryPublishSnapshotOf` throws inside a kit step |
+| Capture order is monotonic | `WorldInputOwner.Place`, through which every record enters the history |
+| The streams' activations never meet | `ScriptActivationBase`, refused at the profile door in `TryAdmit` |
+| Script sources never collide with profile handles | script sources are compiled apart from the profile and looked up by channel, never by wire handle |
+| The body reads only admitted, checkpointed script levels | `WorldInputRuntime.OwnScriptImage` reads the owner; the body holds no copy |
 
 The current leaf uses the selected mapping's numeric extent and the packed
 button word, alongside required provenance and timed events as listed above.
