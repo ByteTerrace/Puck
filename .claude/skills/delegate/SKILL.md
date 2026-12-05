@@ -21,7 +21,7 @@ You work autonomously: the lead may be offline, and only your commits and hand-b
 - Report no timing as a result. A timing question goes in the hand-back as a measurement request (the before and after builds, the command, what decides it). Evidence is load-independent: counters, hashes, bytes, laws, captures. Never re-run a check for confidence.
 - Run `puck` verbs from a lane-named private copy of your worktree's CLI, rebuilt after each merge of the tip ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)).
 - A law holding gigabytes runs under `puck lease heavy` ([verification](../verification/SKILL.md#what-uses-the-gpu)); a script forwarded to a lease names Git Bash by full path (`"C:/Program Files/Git/usr/bin/bash.exe" <script>`), since bare `bash` is WSL's.
-- Keep working while a lease ticket waits. Builds by `puck` verbs queue on `obj/puck-build.lock`; a hand `dotnet build` does not, so run it as `puck lease build -- dotnet build …` when the lead may be building your checkout. Two builds writing one checkout leave a half-written reference assembly (`CS0009`).
+- Keep working while a lease ticket waits. Follow the [checkout build rules](../../../docs/development/contributing.md#build-output-and-hard-links) when the lead may be building your checkout.
 
 ## Shell under the worktree guard
 

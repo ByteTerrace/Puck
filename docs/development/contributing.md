@@ -110,7 +110,9 @@ On Windows a long worktree path runs close to `MAX_PATH` (CS2012 names a file a 
 
 ## Build output and hard links
 
-`Directory.Build.props` makes every copied build output a hard link: package files to the NuGet cache, project references to the referenced project's `bin`, and content items to their source files. Writing such a file in place therefore writes the NuGet cache, other projects' outputs or the repository's sources. Never open a file under `bin`, a publish directory or a shipped content item for writing: write the new bytes with `AtomicFile`, or delete the file first. A build that must outlive later edits passes `--output` and links no content.
+`Directory.Build.props` enables hard links for copy-local assemblies and content. A package file links to the NuGet cache, a project reference links to the referenced project's `bin`, and a content item links to its source. Writing through any of these names changes the same file. Replace an output with `AtomicFile`, or delete it before writing a new file. A build that must outlive later edits passes `--output` and links no content.
+
+Builds of one checkout share each project's `bin` and `obj`. When a Puck tool may be building that checkout, queue a hand build with `puck lease build --holder <name> --wait 7200 -- dotnet build <project> -c Release -nodeReuse:false`. Use separate worktrees to build independently. Puck stages changed reference assemblies beside `obj/.../ref` and publishes them by rename so every successful open sees a complete assembly. Direct builds of one checkout can still collide on open files, compiler intermediates and restore outputs.
 
 ## C# file apps
 
