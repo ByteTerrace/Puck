@@ -631,6 +631,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (exclusive && (m_inFlight != 0)) { return Refused(reason: "exclusive-waits"); }
             // The coordinator cut the query to the whole frame allowance: while work is queued it waits for room, which
             // its price asks the service to hold.
+            // A commit scatters each of its destinations, and one under tables the masks were not keyed under rebuilds the
+            // masks of each level whose table changed (RecordLights): both are priced with its rays, a unit a slot, as its
+            // completion measures them.
+            if (pending.Commits) { pending.CommitUnits = (pending.Destinations.Length + KeyedSlotsOf(tables: pending.LightTables)); }
             var price = pending.RecordSlots is { } readSlots ? m_recordReadRate.SecondsOf((long)readSlots.Length * ReadRecordWords * sizeof(uint)) :
                 m_rates[(int)KindOf(pending)].SecondsOf(units: UnitsOf(pending));
 
@@ -1023,14 +1027,17 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // replacement completes (Complete); one they never bound retires behind the jobs submitted before it.
     private void FitLights(ulong bytes) {
         if (!m_lights.NeedsFit(bytes: bytes)) { return; }
+        // A new buffer holds no mask: the keying that follows rebuilds every level's (ChangedLevels).
+        m_lightsKeyed = null;
         _ = m_lights.Fit(bytes: bytes, retirePrevious: replaced => {
             if (!ReferenceEquals(objA: replaced, objB: m_lightsBound)) { m_tables.RetireMeshIrradianceLights(replaced: replaced); }
         });
     }
     // Converts a commit's traced-light lists, which RecordCommit scattered into the list plane, into the occluded-light
     // masks (SdfMeshProbeLightMasks). A commit whose tables are not the ones the masks were keyed under keys them first:
-    // it uploads the keyed words and rebuilds every slot's mask from the list plane, its own slots among them, in this
-    // submission, so no reader reads a mask under another map. Where the World sets still bind a trailing buffer, the
+    // it uploads the keyed words and rebuilds the masks of every slot of each level whose table changed
+    // (SdfMeshProbeLightTables.ChangedLevels), its own slots among them, in this submission, so no reader reads a mask
+    // under another map; the other levels' masks stand where they are, under the same table. Where the World sets still bind a trailing buffer, the
     // commit's slots are written there as well, under its own keying, so a view whose set names it reads masks that
     // match the records it reads. `slots` holds the volume's slot count, then the destinations.
     private void RecordLights(Job query, IGpuRecorder recorder, nint command, nint set, IGpuStorageBuffer slots, IGpuStorageBuffer? keyedWords) {
@@ -1048,8 +1055,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             sourceAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), sourceStageMask: (SdfWorldTables.TableReaders | GpuStage.ComputeShader),
             destinationAccessMask: ((keyedWords is null) ? (GpuAccess.ShaderRead | GpuAccess.ShaderWrite) : GpuAccess.CopyWrite),
             destinationStageMask: ((keyedWords is null) ? GpuStage.ComputeShader : GpuStage.Transfer));
+        var changed = 0;
         if (keyedWords is not null) {
-            keyedWords.Write<uint>(query.LightTables!.Words);
+            changed = query.LightTables!.ChangedLevels(previous: m_lightsKeyed);
+            keyedWords.Write<uint>(query.LightTables.Words);
             recorder.CopyBuffer(command, keyedWords.BufferHandle, lights.BufferHandle, (ulong)query.LightTables.Words.Length * sizeof(uint), 0UL, 0UL);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: lights.BufferHandle,
                 sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
@@ -1059,10 +1068,15 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
         recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: pipeline.LayoutHandle);
-        // A keying rebuilds every slot; otherwise the commit's destinations alone change.
-        var listed = (keyedWords is null);
-
-        Dispatch(mode: (listed ? 1u : 0u), threads: (listed ? destinations.Length : volumeSlots));
+        // A keying rebuilds every slot of each changed level, the pushed index carrying the level's first slot past the
+        // mode's two bits; the commit's destinations then change, whatever their level. A thread past a level's last slot
+        // keys a slot of the next level under the same tables, which writes what that slot's mask already holds.
+        for (var level = 0; (level < SdfMeshIrradianceProbe.Levels); level++) {
+            if ((changed & (1 << level)) == 0) { continue; }
+            var (first, count) = query.LightTables!.SlotsOf(level: level);
+            Dispatch(mode: ((uint)first << 2), threads: count);
+        }
+        Dispatch(mode: 1u, threads: destinations.Length);
         if (trailing is not null) {
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: trailing.BufferHandle,
                 sourceAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), sourceStageMask: (SdfWorldTables.TableReaders | GpuStage.ComputeShader),
@@ -1080,6 +1094,16 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (threads <= 0) { return; }
             recorder.DispatchStep(commandBufferHandle: command, pipelineLayoutHandle: pipeline.LayoutHandle, index: mode, groupCountX: (uint)threads.CeilingDivide(divisor: LightsGroupSize));
         }
+    }
+    // The slots a keying under `tables` rebuilds over the masks as keyed now: none where they are the tables keyed.
+    private long KeyedSlotsOf(SdfMeshProbeLightTables? tables) {
+        if ((tables is null) || ReferenceEquals(objA: tables, objB: m_lightsKeyed)) { return 0L; }
+        var changed = tables.ChangedLevels(previous: m_lightsKeyed);
+        var slots = 0L;
+        for (var level = 0; (level < SdfMeshIrradianceProbe.Levels); level++) {
+            if ((changed & (1 << level)) != 0) { slots += tables.SlotsOf(level: level).Count; }
+        }
+        return slots;
     }
     // The mask kernel's threads per group (SdfProbeLightsGroupSize in sdf-probe-lights.comp.hlsl).
     private const int LightsGroupSize = 64;
@@ -1250,9 +1274,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private static JobKind KindOf(Job query) => query.CameraSample ? JobKind.CameraSample :
         query.Selection ? JobKind.Select : (query.Lighting is not null) ? JobKind.Relight : JobKind.Trace;
     // The units a job's rate is measured in: a relight's or a camera sample's predicted rays (none for a relight of invalid
-    // probes alone, which measures nothing), a selection's tests (SelectTestsOf), and a trace's origins.
+    // probes alone, which measures nothing) with a commit's scatter and keying (CommitUnits), a selection's tests
+    // (SelectTestsOf), and a trace's origins.
     private static long UnitsOf(Job query) => KindOf(query) switch {
-        JobKind.Relight or JobKind.CameraSample => query.Rays,
+        JobKind.Relight or JobKind.CameraSample => (query.Rays + query.CommitUnits),
         JobKind.Select => query.Tests,
         _ => query.Origins.Length,
     };
@@ -1373,8 +1398,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         public IGpuBuffer? KeyedLights;
         // The requester reserves the answer, including the fault word, before the job takes a device slot.
         public Memory<uint> Result;
-        // A relight's or a camera sample's predicted rays, its rate's units (UnitsOf).
+        // A relight's or a camera sample's predicted rays, and a commit's destinations and the slots its keying rebuilds, set
+        // as it is taken: its rate's units (UnitsOf).
         public long Rays;
+        public long CommitUnits;
         public long Tests;
         public uint HitCapacity;
         // Whether the job recorded the hit cache's clear or the feedback table's, which its completion discharges.
