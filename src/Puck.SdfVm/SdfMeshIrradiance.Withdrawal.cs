@@ -110,27 +110,27 @@ public sealed partial class SdfMeshIrradiance {
 
         if (era != m_era) { StartEra(era: era); }
     }
-    // Starts an epoch era, under the gate: no reader reaches a probe relit before it. The publication is withdrawn at once,
-    // so the views read no level and no camera sample is asked until a relight of the new era lands (Unpublish), and the
-    // samples held are dropped; the geometry steps, so no batch or reading begun before stands; the volume's words
-    // stop standing (WindowsStand), so the next staging lays the volume out afresh in new words with empty caches; and the
-    // first relight of the era replaces the device's table (SdfMeshProbeGpuWork.TryTake). A floor moves up to the era's
-    // first epoch, below which nothing stands. The probes are traced and relit again, once an era.
+    // Starts an epoch era, under the gate: no reader reaches a probe relit before it. The publication ends at once
+    // (EndPublication), so the views read no level and no camera sample is asked until the next one has shown a relight
+    // of the new era, and the samples held are dropped; the geometry steps, so no batch or reading begun before stands;
+    // the volume's words stop standing (WindowsStand), so the next staging lays the volume out afresh in new words with
+    // empty caches; and the first relight of the era replaces the device's table (SdfMeshProbeGpuWork.TryTake). A floor
+    // moves up to the era's first epoch, below which nothing stands. The probes are traced and relit again, once an era.
     private void StartEra(int era) {
         m_era = era;
-        m_publication++;
-        Unpublish();
+        EndPublication();
         AdvanceGeometry();
         DropCameraSamples();
         if (m_floor != 0u) { m_floor = ((((uint)(era << m_eraBits)) & SdfMeshIrradianceProbe.EpochMask) + 1u); }
         m_published = (m_published with { Floor = m_floor });
     }
-    // Whether the windows stand over words of the current era: laid out (m_windowValid) in words made for it
-    // (VolumeWords.Era). Every reader of the windows, and the staging's choice to lay them out again (VolumeChangeOf),
-    // reads this, so a window move in the staging that started an era cannot keep the old era's words.
-    /// <summary>Gets whether the windows stand over words made for the current epoch era; false from the capture that starts
-    /// an era until a staging lays the volume out afresh.</summary>
-    public bool WindowsStand =>(m_windowValid && (m_volume.Era == m_era));
+    // Whether the windows stand over words of the current era and publication: laid out (m_windowValid) in words made for
+    // both (VolumeWords.Era, VolumeWords.Publication). Every reader of the windows, and the staging's choice to lay them
+    // out again (VolumeChangeOf), reads this, so a window move in the staging that started an era or ended a publication
+    // cannot keep the old words, or the keys they hold.
+    /// <summary>Gets whether the windows stand over words made for the current epoch era and publication; false from the
+    /// capture that starts an era, or the end of a publication, until a staging lays the volume out afresh.</summary>
+    public bool WindowsStand => (m_windowValid && (m_volume.Era == m_era) && (m_volume.Publication == m_publication));
     // Whether a probe relit under `epoch` stands at or past the views' floor. KEEP IN SYNC with sdfMeshIrradianceShown
     // (shade/sdf-mesh-irradiance.hlsli).
     private static bool AtOrPastFloor(int epoch, uint floor) =>

@@ -4,7 +4,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Collections;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Presentation;
@@ -106,12 +105,17 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     internal bool KeepsGpuScene(SdfMeshIrradianceScene scene) {
         lock (m_gate) { return (!m_disposed && SdfMeshIrradianceScene.SameGpuContent(first: m_scene, second: scene)); }
     }
-    // Whether a job that reads or writes the volume's publication (a relight's commit, a selection, a camera sample, a record
-    // read) asked under `publication` may still run: its scene is the installed one and the publication stands
-    // (m_publication). A window move or a new geometry leaves it standing: Accept takes what a commit wrote cell by cell,
-    // and a reading answers for the cells and positions it named, which every reader checks by the cell tag or position.
+    // Whether a job that reads the volume's publication (a relight, a selection, a camera sample, a record read) asked
+    // under `publication` may still run: its scene is the installed one and the publication stands (m_publication). A
+    // window move or a new geometry leaves it standing: Accept takes a relight's answer row by row, and a reading answers
+    // for the cells and positions it named, which every reader checks by the cell tag or position.
     internal bool KeepsGpuCommit(SdfMeshIrradianceScene scene, int publication) {
         lock (m_gate) { return (!m_disposed && SdfMeshIrradianceScene.SameGpuContent(first: m_scene, second: scene) && (m_publication == publication)); }
+    }
+    // Whether a publish step accepted under `publication` may still run: the publication stands. It asks no scene, since
+    // the step copies what the volume already accepted, whatever scene is installed since.
+    internal bool KeepsGpuPublication(int publication) {
+        lock (m_gate) { return (!m_disposed && (m_publication == publication)); }
     }
     // Whether the installed scene names a mesh its residency no longer places or whose words no longer stand, so no query
     // of it can be admitted (SdfWorldTables.TryProbeScene): a scene is built only from meshes that stand (TraceDraws), and
@@ -240,7 +244,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 level.Cache.Settle();
                 level.Cache.Close();
             }
-            RetireVolume(next: VolumeWords.None);
+            if (!ReferenceEquals(objA: m_volume, objB: VolumeWords.None)) {
+                m_blocks.Retire(item: m_volume);
+                m_volume = VolumeWords.None;
+            }
             ReleaseCpuQuery();
             m_preparedVolume?.Reclaim();
             m_preparedVolume = null;
@@ -438,10 +445,20 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind CacheSlots = Registry.Declare(name: "sdf.mesh-gi.cache-slots", unit: "slots", workClass: WorkClass.Pacing);
     /// <summary>Counts the holds of the gate the probe caches' upkeep took, each visiting a bounded run of slots.</summary>
     public static readonly WorkKind CacheSteps = Registry.Declare(name: "sdf.mesh-gi.cache-steps", unit: "holds", workClass: WorkClass.Pacing);
-    /// <summary>Counts the probe cache writes refused because the table they needed was not reserved ahead of them, or
-    /// because a growth would have lengthened a chain still draining: each leaves its cell owed and the upkeep reserving
-    /// the table, and stays zero while the upkeep reserves each growth before a landing needs it.</summary>
-    public static readonly WorkKind CacheTablesUnreserved = Registry.Declare(name: "sdf.mesh-gi.cache-tables-unreserved", unit: "tables", workClass: WorkClass.Pacing);
+    /// <summary>Counts the times a probe cache had no room for entries asked of it: a request ahead of a batch, or a
+    /// write refused as it landed. Each leaves its demand with the cache's upkeep, which publishes a table that holds it,
+    /// and stays zero while the upkeep grows each cache before a landing needs the room.</summary>
+    public static readonly WorkKind CacheRoomRefused = Registry.Declare(name: "sdf.mesh-gi.cache-room-refused", unit: "requests", workClass: WorkClass.Pacing);
+    /// <summary>Counts the rows of relight batches the volume did not accept: a probe whose relight failed, a cell that
+    /// left its window, a cache with no room, or a batch whose publication had ended. No such row is published, and each
+    /// stays owed.</summary>
+    public static readonly WorkKind RowsRefused = Registry.Declare(name: "sdf.mesh-gi.rows-refused", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts the publish steps the device completed: each made one accepted relight batch's records visible
+    /// (<see cref="SdfMeshProbePublishStep"/>).</summary>
+    public static readonly WorkKind PublishSteps = Registry.Declare(name: "sdf.mesh-gi.publish-steps", unit: "steps", workClass: WorkClass.Pacing);
+    /// <summary>Counts the publications ended because a publish step the volume had accepted could not run on the device:
+    /// the volume lays itself out again and lights from nothing.</summary>
+    public static readonly WorkKind PublicationsLost = Registry.Declare(name: "sdf.mesh-gi.publications-lost", unit: "publications", workClass: WorkClass.Pacing);
     /// <summary>Gets the most top-level entries one scene build made since the peaks were last cleared.</summary>
     public static readonly WorkKind PeakEntries = Registry.DeclarePeak(name: "sdf.mesh-gi.peak.entries", unit: "entries", workClass: WorkClass.Pacing);
     /// <summary>Gets the most prefix bytes one scene export packed since the peaks were last cleared.</summary>
@@ -574,11 +591,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private readonly List<Candidate> m_candidates = [];
     // The worker's batches whose relight is on the device and whose landing waits, oldest first (Batch, LandAhead), and the
     // batches' storage not in use, kept across batches; the worker's alone. At most RelightsAhead batches wait, so with the
-    // one the worker builds, the probe service holds a batch's relight in each of its slots.
-    private const int RelightsAhead = (SdfGpuWork.SlotCount - 1);
-    private readonly Queue<BatchState> m_ahead = new();
-    private readonly Stack<BatchState> m_freeBatches = new();
+    // one the worker builds, the probe service holds a batch's relight in each of its stages
+    // (SdfMeshProbeGpuWork.Stages), and a batch's index names its stage. The queue holds its most from the start, so
+    // adding a batch to it allocates nothing.
+    private const int RelightsAhead = (SdfMeshProbeGpuWork.Stages - 1);
+    private readonly Queue<BatchState> m_ahead = new(capacity: SdfMeshProbeGpuWork.Stages);
+    private readonly Stack<BatchState> m_freeBatches = new(capacity: SdfMeshProbeGpuWork.Stages);
     private int m_batchesMade;
+    // The publish steps the worker submitted whose completion it has not waited out, oldest first (PublishAccepted,
+    // FinishPublishing); the worker's alone.
+    private readonly Queue<(SdfMeshProbeGpuWork Service, SdfMeshProbeGpuWork.Call Call)> m_publishing = new();
 
     private int m_selectionLighting;
     private int m_selectionSweep;
@@ -595,6 +617,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private Layout m_listLayout;
     private int m_listSweep;
     private int m_listLighting;
+    private int m_listPublication;
     private int m_listTraces;
     private int m_listUrgent;
     private int m_listTraceCursor;
@@ -609,10 +632,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The volume's slot words. A reader outside the gate takes the reference under the gate inside an open hold of
     // m_blocks, which a replacement retires the old words to (RetireVolume), so they are freed only once it ends.
     private VolumeWords m_volume = VolumeWords.None;
-    // The publication's serial: it moves whenever what a commit writes into stops standing (new volume words, a forgotten
-    // device publication, an era's start), never with a window move or a geometry. A job's result is accepted only under
-    // the serial it was asked under (Accept, KeepsGpuCommit). Under the gate.
+    // The publication's serial, which EndPublication alone moves: whenever what the volume accepted stops standing (new
+    // volume words, a device that lost what it showed, an era's start), never with a window move or a geometry. A job's
+    // result is accepted only under the serial it was asked under (Accept, KeepsGpuCommit). Under the gate.
     private int m_publication;
+    // The publication's generations, each from zero as a publication begins: the batches Accept has accepted under it
+    // (m_generation), and the last of them the device has shown (m_shown, NotePublished). A volume traced on the host
+    // shows a generation as it accepts it. Under the gate.
+    private long m_generation;
+    private long m_shown;
     private readonly Stopwatch m_clock = new();
     // When the latest scene build began, a timestamp of Time; zero before the first.
     private long m_sceneStartedAt;
@@ -841,9 +869,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // whose state differs drains, so its light never carries the bounce asynchronous frames left.
     private (int Geometry, int Lighting, int Windows, Layout Layout) m_drained;
 
-    // Whether a level holds slots composed since its last publication.
+    // Whether the views have yet to be shown something the volume accepted: the device has not run every publish step
+    // (m_shown), or a level holds slots changed since the tables' last publication.
     private bool Dirty {
         get {
+            if (m_shown != m_generation) { return true; }
             foreach (var level in m_levels) {
                 if (level.Changed.Count > 0) { return true; }
             }
@@ -852,11 +882,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
 
     // Whether the latest Stage wrote the volume table: the frame it prepared must render even once the work is done.
-    // m_geometryWrote is the part of that write a trace or a window move made; m_tracedLanded marks traced probes
-    // landed and not yet published.
+    // m_geometryWrote is the part of that write a trace or a window move made; m_tracedLanded marks traced probes the
+    // device shows and the tables have not yet published, and m_tracesPublishing counts the accepted batches holding a
+    // trace whose publish step the device has not yet run.
     private bool m_wrote;
     private bool m_geometryWrote;
     private bool m_tracedLanded;
+    private int m_tracesPublishing;
     // The published geometry's serial (SdfMeshIrradianceParameters.Geometry), and whether a landed retrace or a
     // republication owes it a step at the next publication that copies slots. It steps there and nowhere else, so a
     // gather kept under a serial never saw the slots a later step published.
@@ -922,7 +954,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Term(holds: ((m_scene is not null) && m_owed), term: SdfMeshSettling.Owed, name: "owed");
         Term(holds: m_refillOwed, term: SdfMeshSettling.Refill, name: "refill");
         Term(holds: m_volumeReplacementOwed, term: SdfMeshSettling.VolumeAllocation, name: "volume-allocation");
-        Term(holds: Dirty, term: SdfMeshSettling.Unpublished, name: (m_republishOwed ? "unpublished-republish-owed" : "unpublished"));
+        Term(holds: Dirty, term: SdfMeshSettling.Unpublished, name: ((m_shown != m_generation) ? "publishing" : "unpublished"));
         Term(holds: m_wrote, term: SdfMeshSettling.Wrote, name: "wrote");
         Term(holds: m_captureWaiting, term: SdfMeshSettling.Capture, name: "capture-waiting");
         return settling;
@@ -969,18 +1001,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // The arrival's test, stricter than the lit verdict's: at rest, or under a moving lighting with the geometry settled and
     // the relight within its age bound, so the unbudgeted first fill runs until the geometry has none owed. Under the gate.
     private bool ConvergedTerms => AtRestUnder(movingLighting: MovingLighting, movingWindows: false);
-    // The lit verdict (SdfProbeReadiness.Lit, ReadinessOf): at rest, or, while something moves (a lighting whose
-    // directionals or sky map moved with the presented clock, or windows the views' cameras moved across cells, twice
-    // within the motion span, the later within it of now), no fault held, a listing made, no readable probe past its
-    // relight deadline (RelightBehind), and the geometry either settled or, while the windows move, its oldest unpaid
-    // event within the finest level's bound. A probe no view or bounce can read is relit once a reader can, and is not
-    // judged.
+    // The lit verdict (SdfProbeReadiness.Lit, ReadinessOf): at rest with no readable probe past its relight deadline
+    // (RelightBehind: one a listing deferred by phase holds the verdict until its relight lands, though no term holds),
+    // or, while something moves (a lighting whose directionals or sky map moved with the presented clock, or windows the
+    // views' cameras moved across cells, twice within the motion span, the later within it of now), no fault held, a
+    // listing made, no readable probe past its relight deadline, and the geometry either settled or, while the windows
+    // move, its oldest unpaid event within the finest level's bound. A probe no view or bounce can read is relit once a
+    // reader can, and is not judged.
     // Invariant: geometry work owed is steady state only while the windows move, since only moving windows make it recur.
     // A moving lighting alone owes relights, never geometry: the geometry a single jump owes (a posed camera's window, a
     // changed scene) ends given time however the lighting moves, so it is work still settling, never the device's standing
     // state. This test is the one place that admits owed geometry, and ReadinessOf names it as it decides. Under the gate.
     private bool AtRestUnder(bool movingLighting, bool movingWindows) =>
-        ((SettlingTerms(names: null) == SdfMeshSettling.None) ||
+        (((SettlingTerms(names: null) == SdfMeshSettling.None) && !RelightBehind) ||
             ((movingLighting || movingWindows) && !RecoveringFromFault && m_debtListed && !RelightBehind &&
                 (movingWindows ? ((m_worker is not { IsFaulted: true }) && !GeometryBehind) : !GeometrySettling)));
 
@@ -1003,7 +1036,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Term(holds: ((m_scene is not null) && m_traceOwed), name: "trace-owed");
         Term(holds: m_refillOwed, name: "refill");
         Term(holds: (!m_readersFilled && Unwritten), name: "unwritten");
-        Term(holds: m_tracedLanded, name: "traced-unpublished");
+        Term(holds: (m_tracedLanded || (m_tracesPublishing > 0)), name: "traced-unpublished");
         Term(holds: m_geometryWrote, name: "geometry-wrote");
         return settling;
     }
@@ -1121,8 +1154,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_gpuCameraSampleAnswer = null;
                 m_gpuCameraSample = null;
                 m_gpuCameraSampleAskedOf = null;
-                // The new tables hold no table and the new service no feedback.
-                ForgetPublication();
+                // The new tables hold no table and the new service no feedback: nothing accepted for the old ones stands.
+                EndPublication();
             }
             // No view this residency displays (each renders elsewhere, or nothing shows it): the windows hold where they
             // stood and the publication stands, so a view that comes back reads them at once.
@@ -1166,7 +1199,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_volumeReplacementOwed = false;
                 if (m_preparedVolume is not null && m_volumeBuild is null or { IsCompleted: true }) { m_volumeBuild = Task.Run(action: PrepareVolume); }
             }
-            if (relaid) { ForgetPublication(); }
             if (ScenePendingDue(bakePending: bakePending, frame: frame)) { _ = RefreshScene(bakePending: bakePending, frame: frame); }
             RefreshLighting(frame: frame, layout: layout, lights: (lights ?? frame.Lights));
             // A capture that started an era (StartEra) leaves words of the last one, which stage nothing more: the next
@@ -1181,12 +1213,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
 
             if (resizing) {
+                // The words just installed hold no key (TryReplaceVolume), so nothing a cache held is published: each
+                // level starts empty, and one the layout measures asks for the room its window takes, so its first
+                // table stands before the first batch lands in it.
                 foreach (var level in m_levels) {
                     level.Cache.Clear();
-                    level.Changed.Clear();
-                    level.Published = default;
+                    _ = level.Cache.Request(count: layout.CountOf(level: level.Index));
                 }
-                m_published = default;
             }
             if (resizing || (layout.Reach != m_layout.Reach)) { AdvanceGeometry(); }
 
@@ -1301,13 +1334,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_rebuildOwed = true;
         EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {part} failed; the volume's work stops and rebuilds in {FaultRetry.TotalSeconds:0} s: {exception.GetBaseException()}"));
     }
-    // Forgets what the device holds of the volume once a contained fault left it owed and neither the worker nor a camera
-    // sample still runs, as a new probe service's attach does, so the next listing measures and publishes from the
-    // volume's words alone. Under the gate.
+    // Ends the publication once a contained fault left a rebuild owed and neither the worker nor a camera sample still
+    // runs, as a new probe service's attach does: the fault may have stopped the worker between what it accepted and what
+    // it published, so the next staging lays the volume out again and the listing measures from nothing. Under the gate.
     private void Rebuild() {
         if (!m_rebuildOwed || (m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false })) { return; }
         m_rebuildOwed = false;
-        ForgetPublication();
+        EndPublication();
     }
     // Whether a contained fault still holds the worker back: its rebuild is owed or FaultRetry has not passed since it.
     private bool RecoveringFromFault => (m_rebuildOwed || ((m_faultAt != 0L) && (Time.GetElapsedTime(startingTimestamp: m_faultAt) < FaultRetry)));
@@ -1318,27 +1351,70 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private long m_faultAt;
     private bool m_rebuildOwed;
 
-    // Under the gate, with the coordinator stopped: forgets the device allocation owners and publication. New tokens
-    // cannot match the old device hits. Selection retraces missing owners, and only completed batches publish again.
-    private void ForgetPublication() {
-        // Replacing the allocation state discards every range together, without sorting, clearing or coalescing one
-        // range per probe on the frame thread. The detached arrays have no resources requiring explicit disposal.
-        m_hitOwners = [];
-        m_hitSlots = new GpuRangeAllocator(size: m_hitSlots.Size, maxRanges: m_hitSlots.MaxRanges);
+    // The one door a publication ends through, and the one writer of m_publication. Under the gate, from any thread.
+    //
+    // Invariant: nothing the volume accepted under a publication outlives it. Everything a publication's acceptance
+    // wrote is the publication's own, so it goes with the serial, without this door clearing any of it in place:
+    // - the slot keys lie in words made for one publication (VolumeWords.Publication). Words of another do not stand
+    //   (WindowsStand), so the next staging lays the volume out in fresh words, and nothing is accepted into words that do
+    //   not stand (PublicationStands);
+    // - a device volume's probe caches are cleared by the staging that installs those words, in the same hold (Stage).
+    //   A volume traced on the host that only comes to measure another finest level keeps its caches: their entries hold
+    //   their own hits, and the refill writes them into the new words;
+    // - the hit slots and their owners are the worker's, kept for the publication it listed under (FitGpuHits);
+    // - the device's table is made for one publication (SdfMeshProbeGpuWork.HoldsFeedbackOf), and every job asked under
+    //   one that ended is cancelled as it is taken.
+    // The views read no level until the next publication has shown them a generation (Publish).
+    private void EndPublication() {
         m_publication++;
-        m_listed = false;
+        m_generation = 0L;
+        m_shown = 0L;
+        m_tracesPublishing = 0;
+        m_tracedLanded = false;
+        m_landedMoved = false;
         m_drained = default;
-        Unpublish();
+        foreach (var level in m_levels) { level.Published = default; level.Changed.Clear(); }
+        m_published = default;
         Owe();
         m_traceOwed = true;
     }
-    // Under the gate: withdraws every level's publication, so the views read none and no camera sample or readback reads
-    // the device's volume, until a completed relight batch stands and publishes again (EndRelightGpu, Publish).
-    private void Unpublish() {
-        m_gpuVolume = null;
-        foreach (var level in m_levels) { level.Published = default; level.Changed.Clear(); }
-        m_published = default;
-        m_republishOwed = (m_gpuTrace is not null);
+    // Ends the publication a publish step that could not run was accepted under (SdfMeshProbeGpuWork.Lose): the volume
+    // accepted a generation the device will never show, so nothing accepted under the publication may stand. Nothing where
+    // the publication has already ended. Called on the recording thread, under the probe service's gate.
+    internal void LosePublication(int publication) {
+        lock (m_gate) {
+            if (m_disposed || (publication != m_publication)) { return; }
+            Counters.Count(kind: PublicationsLost);
+            EndPublication();
+        }
+    }
+    // Records that the device ran a publish step: it shows the step's generation, and the views are owed what the step
+    // changed (each level's changed slots, and with a retrace of a held cell a step of the geometry serial), which the
+    // next staging publishes to the tables (Publish). Nothing for a step of a publication since ended. Called on the
+    // recording thread as the step completes, before the worker that waits on it goes on.
+    internal void NotePublished(SdfMeshProbePublishStep step) {
+        lock (m_gate) {
+            if (m_disposed || (step.Publication != m_publication)) { return; }
+            m_shown = step.Generation;
+            for (var row = 0; (row < step.Count); row++) {
+                var slot = step.Destinations[row];
+
+                if (slot < 0) { continue; }
+
+                var level = (SdfMeshIrradianceProbe.Levels - 1);
+
+                while ((level > 0) && (slot < step.LevelFirst[level])) { level--; }
+                _ = m_levels[level].Changed.Add(index: slot);
+            }
+            m_landedMoved |= step.Moved;
+            m_geometryOwed |= step.Retraced;
+            if (step.Traced) {
+                m_tracedLanded = true;
+                m_tracesPublishing--;
+            }
+        }
+        // Nothing reads a completed step again: it goes back for a later batch (StepOf).
+        m_freeSteps.Enqueue(item: step);
     }
     private Task? m_volumeBuild;
     private VolumeWords? m_preparedVolume;
@@ -1369,7 +1445,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // levels both layouts measure keep their caches, which the refill writes into their new slots. A trace or a camera sample in flight reads the slots of the layout it was
     // listed under, so a relayout waits until they land (Deferred: the frame keeps the standing finest level).
     private (bool Resizing, bool Relaid, bool Deferred) VolumeChangeOf(Layout layout) {
-        var resizing = (!WindowsStand || (layout.Levels != m_layout.Levels) || (m_volume.Device != (GpuTrace is not null)));
+        // On the device another finest level is a resize: its probes' hits and records lie in the device's tables, which
+        // are the publication's, so nothing of them is carried into the new words.
+        var device = (GpuTrace is not null);
+        var resizing = (!WindowsStand || (layout.Levels != m_layout.Levels) || (m_volume.Device != device) || (device && (layout.Finest != m_layout.Finest)));
         var relaid = (!resizing && (layout.Finest != m_layout.Finest));
         var deferred = (relaid && ((m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false })));
 
@@ -1426,13 +1505,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         next.Reclaim();
     }
-    // Under the gate: publishes the next words and retires the replaced ones to the reader epochs, so a reader that took
-    // them under a hold keeps reading them until it ends.
+    // Under the gate: ends the publication and installs the next one's words, which hold no key and are the new
+    // publication's alone, retiring the replaced ones to the reader epochs, so a reader that took them under a hold keeps
+    // reading them until it ends.
     private void RetireVolume(VolumeWords next) {
         var old = m_volume;
 
+        EndPublication();
+        next.Publication = m_publication;
         m_volume = next;
-        m_publication++;
         if (!ReferenceEquals(objA: old, objB: VolumeWords.None)) { m_blocks.Retire(item: old); }
     }
     // Starts the trace worker: the drain of a lighting-converged frame, or the budgeted background work. Apart from
@@ -1561,9 +1642,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Math.Min(val1: (credits + perFrame), val2: Math.Max(val1: 1.0, val2: (((double)perFrame) * MostBankedFrames)));
     // Charges the trace bank for the check entries a relight batch's device selection turned into traces: the one price
     // a listing could not know (ClassifyHits). A trace's price includes the relight that makes its record. The bank may go
-    // into debt by at most one batch, which later grants repay before the trace segment runs again. Under the gate.
-    private void ChargeTraces(int traces) {
+    // into debt by at most one batch, which later grants repay before the trace segment runs again. The bank is the
+    // publication's the selection was asked under: one hold tests that it stands and debits, so a selection whose
+    // publication ended stops its batch and takes nothing from the next one's grant.
+    private void ChargeTraces(int traces, int publication, int era) {
         lock (m_gate) {
+            if (!PublicationStands(publication: publication, era: era)) { throw new OperationCanceledException(); }
             if (m_arriving || (m_budget.TracePerFrame <= 0)) { return; }
             m_traceCredits = Math.Max(val1: (m_traceCredits - traces), val2: -DrainBatchProbes);
         }
@@ -1652,7 +1736,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         return true;
     }
     // Publish completed slots together. Full cell coordinates reject old owners as soon as a window moves.
-    // After a device reattach nothing publishes until a completed batch has populated the new feedback.
+    // A level is first published once the device has shown a slot of it changed (NotePublished), so after a publication
+    // ends nothing publishes until a publish step of the next one has run on the device.
     // A level the frame's views do not read (Layout.Measures) is withdrawn: its slots stay, and the views stop reading it.
     private void Publish(Layout layout, Action<ReadOnlyMemory<uint>> write) {
         var copied = false;
@@ -1669,7 +1754,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             var window = layout.WindowOf(level: level.Index, low: level.Low);
 
-            if (m_republishOwed || ((level.Changed.Count == 0) && (!level.Published.Present || (level.Published == window)))) { continue; }
+            if ((level.Changed.Count == 0) && (!level.Published.Present || (level.Published == window))) { continue; }
             m_geometryWrote |= (m_tracedLanded || (level.Published != window));
             copied |= (level.Changed.Count > 0);
             level.Changed.Clear();
@@ -2061,7 +2146,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             foreach (var level in m_levels) { cached += level.Cache.Count; }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {DescribeLayout()} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} {DescribeMotion()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} floor={m_floor} withdrawals={m_withdrawals} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {DescribeLayout()} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} {DescribeMotion()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} floor={m_floor} withdrawals={m_withdrawals} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} publication={m_publication} generation={m_generation} shown={m_shown} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
         }
     }
 
@@ -2920,7 +3005,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     private Snapshot? TakeSnapshot() {
         lock (m_gate) {
-            if (m_disposed || (m_scene is null) || (m_lighting is null)) { return null; }
+            // Words that do not stand (an ended publication's, an earlier era's) take no acceptance: the worker leaves, and
+            // the staging that lays the volume out again starts it.
+            if (m_disposed || (m_scene is null) || (m_lighting is null) || !WindowsStand) { return null; }
             // Each array a snapshot holds is immutable and shared until its source changes, so a snapshot of unchanged
             // inputs allocates nothing.
             if (!m_viewCameras.AsSpan().SequenceEqual(other: m_viewCamerasSnapshot)) { m_viewCamerasSnapshot = [.. m_viewCameras]; }
@@ -2934,10 +3021,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         ((snapshot.Geometry == m_geometry) && (snapshot.WindowVersion == m_windowVersion) && (snapshot.Layout == m_layout));
     // Whether everything a drain's light is a function of (DrainKey) still stands as the drain snapshot it, on a volume
     // not disposed: the one test a drain's every batch and its record of what it drained pass.
-    // Whether what a job asked under `publication` and lit in `era` writes into still stands (m_publication, the era and
-    // the volume's words made for it): the one test Accept and EndRelightGpu pass. Under the gate.
-    private bool PublicationStands(int publication, int era) => ((publication == m_publication) && (era == m_era) && (m_volume.Era == era));
-    private bool DrainStands(in Snapshot snapshot) => (!m_disposed && Stands(snapshot: in snapshot) && (snapshot.Lighting.Version == m_lightingVersion));
+    // Whether what a job asked under `publication` and lit in `era` would be accepted into still stands (m_publication,
+    // the era, and the volume's words made for both): the one test Accept and every reader of a device answer pass. Under
+    // the gate.
+    private bool PublicationStands(int publication, int era) => ((publication == m_publication) && (era == m_era) && (m_volume.Era == era) && (m_volume.Publication == publication));
+    private bool DrainStands(in Snapshot snapshot) => (!m_disposed && Stands(snapshot: in snapshot) && (snapshot.Lighting.Version == m_lightingVersion) && (snapshot.Publication == m_publication));
     // The background worker. Stable lighting takes whole-window bounce sweeps; changing lighting interleaves coarse
     // phases, with overdue probes forced. Its list holds trace demand, then the relights in order of overdue, lighting
     // stale, relative age, view/change weight and spatial bands, each probe reading the volume about its hits as it
@@ -2966,14 +3054,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // stand: listing and ordering a window's probes is itself work a frame's grant should not repeat, but a list
             // made under replaced lighting holds none of the probes it left stale.
             if (!m_listed || m_listReaders != snapshot.Readers || (m_listGeometry != snapshot.Geometry) || (m_listWindow != snapshot.WindowVersion) || (m_listLayout != snapshot.Layout) ||
-                (m_listSweep != snapshot.Sweep) || (m_listLighting != snapshot.Lighting.Version)) {
+                (m_listSweep != snapshot.Sweep) || (m_listLighting != snapshot.Lighting.Version) || (m_listPublication != snapshot.Publication)) {
                 bool stale;
 
                 BeginUnit();
                 try { stale = List(all: false, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
 
                 lock (m_gate) {
-                    if (!Stands(snapshot: in snapshot) || snapshot.Readers != m_readerCameras || (snapshot.Sweep != m_sweep)) { continue; }
+                    if (!Stands(snapshot: in snapshot) || snapshot.Readers != m_readerCameras || (snapshot.Sweep != m_sweep) || (snapshot.Publication != m_publication)) { continue; }
                     m_nextLightCheck = m_listingLightCheck;
                     if (candidates.Count == 0) {
                         m_readersFilled = true;
@@ -3006,13 +3094,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     // A check (ClassifyHits) may still turn into a trace (SelectBatch): a listing that holds one pays its
                     // geometry only once a later listing finds nothing owed.
                     m_listChecks = candidates.Exists(match: static candidate => candidate.ValidateHits);
-                    m_listRefused = m_refusedCells;
                     if (!candidates[0].Trace && !m_listChecks) {
                         m_traceOwed = false;
                         PayGeometry(serial: snapshot.GeometryEvent);
                     }
                 }
+                m_refusedRows = 0L;
                 m_listed = true;
+                m_listPublication = snapshot.Publication;
                 m_listReaders = snapshot.Readers;
                 m_listGeometry = snapshot.Geometry;
                 m_listWindow = snapshot.WindowVersion;
@@ -3061,7 +3150,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             LandForInstall();
             lock (m_gate) {
-                if (m_disposed || snapshot.Readers != m_readerCameras || !Stands(snapshot: in snapshot)) { return false; }
+                if (m_disposed || snapshot.Readers != m_readerCameras || !Stands(snapshot: in snapshot) || (snapshot.Publication != m_publication)) { return false; }
                 if (m_yield) {
                     m_listed = false;
                     NoteSeenRelights(cursor: 0, end: 0);
@@ -3095,6 +3184,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var most = ((trace && !m_bakeSettled) ? BatchProbes : DrainBatchProbes);
 
                 while (((index + take) < end) && (take < most) && (take < credits)) { take++; }
+                // A trace adds its cell to its level's cache: the batch is begun only once each level has room for the
+                // cells it would add, so no trace is spent on a row the cache then refuses. A level without it leaves its
+                // demand with the upkeep, and the list resumes here at the next grant.
+                if (trace && !RoomFor(candidates: candidates, count: take, first: index)) { return true; }
                 if (!m_arriving && trace && (m_budget.TracePerFrame > 0)) {
                     m_traceCredits -= take;
                 } else if (!m_arriving && !trace && (m_budget.RelightPerFrame > 0)) {
@@ -3109,11 +3202,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (trace) {
                 m_listTraceCursor += take;
                 m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
-                // The list's traces have all landed, each published (no cell refused for room since the listing), no check
-                // can still become a trace and no refill is owed: every geometry event it was listed under is paid.
+                // The list's traces have all landed, each accepted (no row of the listing refused), and no check can still
+                // become a trace: every geometry event it was listed under is paid, unless a refill is owed (PayGeometry).
                 if (m_listTraceCursor >= m_listTraces) {
                     lock (m_gate) {
-                        if (Stands(snapshot: in snapshot) && !m_listChecks && (m_refusedCells == m_listRefused) && !m_refillOwed) { PayGeometry(serial: snapshot.GeometryEvent); }
+                        if (Stands(snapshot: in snapshot) && !m_listChecks && (m_refusedRows == 0L)) { PayGeometry(serial: snapshot.GeometryEvent); }
                     }
                 }
             } else {
@@ -3122,6 +3215,24 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             PublishDebt();
         }
+    }
+    // Whether each level's probe cache has room for the cells a run of the list would add to it: the run's traces, each
+    // of which may be a cell its cache does not hold. A level without room is left its demand (ProbeCache.Request) and
+    // the upkeep is started, so the room is made while the worker is away. Under the gate.
+    private bool RoomFor(List<Candidate> candidates, int first, int count) {
+        Span<int> adds = stackalloc int[SdfMeshIrradianceProbe.Levels];
+        var room = true;
+
+        for (var index = first; (index < (first + count)); index++) {
+            if (candidates[index].Trace) { adds[candidates[index].Level]++; }
+        }
+        for (var level = 0; (level < adds.Length); level++) {
+            if (m_levels[level].Cache.Request(count: adds[level])) { continue; }
+            room = false;
+            Counters.Count(kind: CacheRoomRefused);
+        }
+        if (!room) { OweUpkeep(); }
+        return room;
     }
     // The span of the worker's list that holds the probes the views are owed after a lighting jump (Candidate.Seen, ordered
     // first among the relights), and the relight cursor within it; written by the worker alone.
@@ -3144,9 +3255,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // then the whole window relit from no bounce, each later pass relighting every probe from the bounce the one before
     // left, until a whole pass moves no probe past the convergence bound (or MaxSweeps passes), so the light it renders
     // is a function of its scene, lighting and windows alone and never of the bounce earlier frames left in the cache.
-    // The drain keeps the geometry, lighting, windows and layout it snapshot as it started. When any of them changes it
-    // stops at its next batch and records nothing drained, so the next converging frame drains again from the new ones;
-    // that drain's first pass relights from no bounce, so nothing this one landed reaches its light.
+    // The drain keeps the geometry, lighting, windows, layout and publication it snapshot as it started. When any of them
+    // changes it stops at its next batch and records nothing drained, so the next converging frame drains again from the
+    // new ones; that drain's first pass relights from no bounce, so nothing this one landed reaches its light.
+    //
+    // Invariant: a drain certifies its key only once every row every pass listed was accepted and the device shows every
+    // generation it accepted. Enforced by counting, not by naming the ways a row can go missing: Accept is the one door a
+    // row is accepted through, and every row a batch held that did not pass it is counted (m_refusedRows, NoteRefused),
+    // whatever refused it; a pass with one counted stops before it prunes or keys anything. Each pass ends only after
+    // its publish steps completed (FinishAhead), and throws where one was lost.
+    // A drain that stops for room does not spin: it stops before it relights anything where a level's cache lacks room
+    // for the cells the listing adds (RoomFor), the demand it leaves stands until the upkeep has published a table that
+    // holds it (ProbeCache), and the drain waits for that upkeep before it returns.
     private void Drain() {
         if (TakeSnapshot() is not { } snapshot) { return; }
         using var sceneBorrow = snapshot.Scene;
@@ -3160,13 +3280,17 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         try { _ = List(all: true, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
         var filling = false;
         var fillPasses = 0;
-        long refused;
+        bool room;
 
-        lock (m_gate) { refused = m_refusedCells; }
-
+        lock (m_gate) { room = RoomFor(candidates: candidates, count: candidates.Count, first: 0); }
+        if (!room) {
+            AwaitRoom();
+            return;
+        }
         for (var pass = 0; (filling ? (fillPasses < SdfMeshProbeRelight.HistoryLimit) : (pass < MaxSweeps)); pass++) {
             bool moved;
 
+            m_refusedRows = 0L;
             lock (m_gate) {
                 m_sweepMoved = false;
                 m_sweepYoung = false;
@@ -3191,21 +3315,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             } finally {
                 FinishAhead(faulted: faulted);
             }
-            // A pass that published fewer cells than it listed (a cache with no room yet, PromiseBatch) certifies nothing:
-            // the drain stops before it prunes or keys anything, waits for the upkeep to make the room, and the volume stays
-            // owed, so the next drain lists every cell again and a cold drain lights what a warm one would.
-            Task? upkeep = null;
-            var shortPass = false;
-            lock (m_gate) {
-                if (m_refusedCells != refused) {
-                    shortPass = true;
-                    OweUpkeep();
-                    upkeep = m_cacheUpkeep;
-                }
-            }
-            if (shortPass) {
-                // The upkeep's own fault is reported where the volume reads its task; the drain only waits for the room.
-                try { upkeep?.Wait(); } catch (AggregateException) { }
+            // A pass that accepted fewer rows than it listed certifies nothing: the drain stops before it prunes or keys
+            // anything, waits for the upkeep where a cache refused a row for room, and the volume stays owed, so the next
+            // drain lists every cell again and a cold drain lights what a warm one would.
+            if (m_refusedRows != 0L) {
+                AwaitRoom();
                 return;
             }
             // A probe with no front hit reads no neighbour. Its first pass already computed its final light.
@@ -3251,6 +3365,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             PayGeometry(serial: snapshot.GeometryEvent);
             Report(snapshot: in snapshot);
         }
+    }
+    // Starts the caches' upkeep where one owes work and waits it out: a drain that stopped for room returns only once the
+    // upkeep has answered the demand it left, so the drain that follows finds the room or a new demand, never the same
+    // refusal. The upkeep waits on no worker and no device, and its own fault is reported where the volume reads its
+    // task. On the drain's worker, outside the gate.
+    private void AwaitRoom() {
+        Task? upkeep;
+
+        lock (m_gate) {
+            OweUpkeep();
+            upkeep = (m_upkeepRunning ? m_cacheUpkeep : null);
+        }
+        try { upkeep?.Wait(); } catch (AggregateException) { }
     }
     private void Report(in Snapshot snapshot) {
         if (m_reported) { return; }
@@ -3303,7 +3430,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             records = m_volume;
         }
         if (device) {
-            FitGpuHits(layout: layout);
+            FitGpuHits(layout: layout, publication: snapshot.Publication);
             TrimGpuHits(layout: layout, lows: snapshot.Lows);
         }
         var now = Time.GetTimestamp();
@@ -3448,7 +3575,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Traces and relights one batch of the listed probes on the pool, then lands it. The batch reads the cache as it stood
     // before the batch, so its probes' bounce does not depend on the order the pool runs them in. A pass of zero or more
-    // is a drain's: zero relights with no bounce. Its results become the record only through Accept, cell by cell. The batch
+    // is a drain's: zero relights with no bounce. Its results become the record only through Accept, row by row. The batch
     // is a trace unit (BeginUnit) until it ends (EndBatch), so no scene is installed under a relight still queued.
     // With `ahead`, a batch that traces nothing and relights on the device lands later (m_ahead, LandAhead): the worker lists
     // and submits the next batches of the same listing while its relight is in flight, keeping up to RelightsAhead of them
@@ -3457,8 +3584,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // its own cells of one listing, since its caller lands every waiting batch before it lists again (FinishAhead) and
     // passes `ahead` only for the relights of one listing; it traces nothing, since a batch that traces lands every waiting
     // batch first (BatchHeld), a trace moving the hit cache's owners; every array its relight reads until it lands is its
-    // own (BatchState); and on the device a later batch's relights run after its commit on the one queue
-    // (SdfMeshProbeGpuWork.Begin). This method is the one door: m_ahead is filled only here.
+    // own (BatchState); and on the device its relight writes a stage of its own, which no later batch is begun into before
+    // its publish step is submitted (EndBatch follows Accept). This method is the one door: m_ahead is filled only here.
+    // Invariant: what a batch's relight reads of the device's volume is a function of the batches begun before it alone.
+    // A batch is landed, and its publish step begun, only at fixed points of the worker's own order (here, once more than
+    // RelightsAhead wait; before a batch that traces; as a listing or a pass ends; and where a scene waits to install,
+    // which ends a drain), never because an answer happened to arrive, and the probe service runs each call's parts
+    // after exactly the calls begun before it (SdfMeshProbeGpuWork.Begin). So within a drain's pass a batch reads the
+    // steps of the batches that had landed when it was begun, the same ones in every run.
     // With `seen`, the batch's end moves the relight cursor of the probes the views are owed (m_seenRelightCursor) past it.
     private void Batch(List<Candidate> candidates, int first, int count, Lighting lighting, ParallelOptions parallel, int pass, in Snapshot snapshot, bool ahead = false, bool seen = false) {
         if (!ahead) { LandAhead(keep: 0); }
@@ -3479,7 +3612,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (!deferred) { EndBatch(batch: batch); }
         }
         if (!deferred) { return; }
-        m_ahead.Enqueue(item: batch);
+        // The queue holds its most from the start, so this allocates nothing; a batch it could not take still ends.
+        try {
+            m_ahead.Enqueue(item: batch);
+        } catch {
+            EndBatch(batch: batch);
+            throw;
+        }
         LandAhead(keep: RelightsAhead);
     }
     // Lands every batch that waits on the device while a scene waits for the worker's units to end (m_pendingInstall,
@@ -3503,19 +3642,49 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             try { LandRelit(batch: batch); } finally { EndBatch(batch: batch); }
         }
     }
-    // Lands every batch still waiting as the worker leaves a listing, and gives back the GPU answers' arrays its batches'
-    // selections, traces and relights reused, so a volume whose lighting has settled holds none. When the worker leaves
-    // on a failure, or a landing here fails, each batch left waits out its relight and lands if it can, and the failure
-    // that is leaving stands.
+    // Lands every batch still waiting as the worker leaves a listing, waits out the publish steps it began, and gives back
+    // the GPU answers' arrays its batches' selections, traces, relights and steps reused, so a volume whose lighting has
+    // settled holds none. So the worker leaves a listing only once the device shows everything it accepted, or the
+    // publication that held it has ended. When the worker leaves on a failure, or a landing here fails, each batch left
+    // waits out its relight and lands if it can, each step is waited out, and the failure that is leaving stands.
     private void FinishAhead(bool faulted) {
         try {
-            if (!faulted) { LandAhead(keep: 0); }
+            if (!faulted) {
+                LandAhead(keep: 0);
+                FinishPublishing(faulted: false);
+            }
         } finally {
             while (m_ahead.TryDequeue(out var batch)) {
                 try { LandRelit(batch: batch); } catch (Exception) { } finally { EndBatch(batch: batch); }
             }
+            FinishPublishing(faulted: true);
             PublishDebt();
             m_gpuAnswer?.Free();
+        }
+    }
+    // Waits out every publish step the worker began, oldest first: each ran on the device, or was cancelled with its
+    // publication, which throws here unless the worker is already leaving on a failure.
+    private void FinishPublishing(bool faulted) {
+        while (m_publishing.TryDequeue(out var step)) {
+            try {
+                _ = step.Service.Answer(call: step.Call);
+            } catch (Exception) when (faulted) {
+            }
+        }
+    }
+    // Begins the publish step of a batch's accepted rows, after every call the worker began before it. A step that could
+    // not be begun leaves the volume holding a generation the device will never show, so its publication ends.
+    private void PublishAccepted(BatchState batch, SdfMeshProbePublishStep step) {
+        try {
+            // The steps already waited out are forgotten here, so the queue holds the few in flight.
+            while (m_publishing.TryPeek(out var done) && done.Call.Done) { _ = m_publishing.Dequeue(); }
+
+            var service = batch.Service!;
+
+            m_publishing.Enqueue(item: (service, service.Publish(answer: GpuAnswer, scene: batch.Snapshot.Scene, step: step)));
+        } catch {
+            LosePublication(publication: step.Publication);
+            throw;
         }
     }
     // Ends a batch, landed or not: a relight it began and nobody waited out is waited out first, since its jobs read the
@@ -3535,24 +3704,21 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 }
             }
         } finally {
-            // Room a batch that never reached Accept, or that Accept refused, still holds goes back to its caches.
-            lock (m_gate) { ReleasePromises(batch: batch); }
-            batch.Destined = false;
             if (batch.Seen) { Volatile.Write(location: ref m_seenRelightCursor, value: (batch.First + batch.Count)); }
-            (batch.Hits, batch.Lights, batch.Service, batch.Candidates, batch.Snapshot) = (null, null, null, null, default);
+            (batch.Hits, batch.Lights, batch.Service, batch.Candidates, batch.Snapshot, batch.LightTables) = (null, null, null, null, default, null);
             m_freeBatches.Push(item: batch);
             EndUnit();
         }
     }
-    // Lands a batch whose relight waited on the device: its answer, then its acceptance (Accept), or nothing where the
-    // relight did not commit.
+    // Lands a batch whose relight waited on the device: its answer, then its acceptance (Accept).
     private void LandRelit(BatchState batch) {
-        if (EndRelightGpu(batch: batch)) { Accept(batch: batch); } else { Array.Clear(array: batch.Results, index: 0, length: batch.Count); }
+        EndRelightGpu(batch: batch);
+        Accept(batch: batch);
     }
     // One batch's storage, from its listing to its end (Batch, EndBatch): the batch, its reader hold and the blocks it
     // rented, its results, and on the device the rows its relight reads and the call that answers it, which stay unchanged
     // until the call is waited out. Kept across batches (m_freeBatches); `Index` names the answer rows it reads its relight
-    // into (SdfMeshProbeGpuWork.Answers.BatchRows).
+    // into (SdfMeshProbeGpuWork.Answers.BatchRows) and the device stage its relight fills (SdfMeshProbeGpuWork.Stages).
     private sealed class BatchState(int index) {
         public readonly int Index = index;
         public List<Candidate>? Candidates;
@@ -3564,10 +3730,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public int Era;
         // The earliest deadline among its probes, which the readiness verdict holds while the batch waits on the device.
         public long Deadline;
-        // The writes each level's cache promised the batch (ProbeCache.Promise), which Accept spends or gives back, and
-        // whether the device was told its destinations (BeginRelightGpu): then Accept installs exactly the cells it named.
-        public readonly int[] Promised = new int[SdfMeshIrradianceProbe.Levels];
-        public bool Destined;
+        // What the batch's publish step needs of the device as its relight was begun (BeginRelightGpu): the volume's record
+        // words, the hit cache's slots, and the tables its masks are keyed under.
+        public int VolumeWords;
+        public uint HitCapacity;
+        public SdfMeshProbeLightTables? LightTables;
         public Snapshot Snapshot;
         public ReaderEpochs<Reclaimable>.Hold Hold;
         public ProbeBlock? Hits;
@@ -3576,7 +3743,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public Vector4[] Origins = [];
         public uint[] Input = [];
         public long[] Rays = [];
-        public int[] Destinations = [];
         public Vector4[]? LightingRows;
         public SdfMeshProbeGpuWork? Service;
         public SdfMeshProbeGpuWork.Call? Call;
@@ -3590,7 +3756,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (GpuTrace is not null && pass <= 0) {
             var made = SelectBatch(candidates, first, count, in batch.Snapshot, in batch.Hold);
 
-            if ((made > 0) && (pass < 0)) { ChargeTraces(traces: made); }
+            if ((made > 0) && (pass < 0)) { ChargeTraces(era: batch.Era, publication: batch.Snapshot.Publication, traces: made); }
         }
         var traces = false;
 
@@ -3645,110 +3811,145 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     lights: lights, lows: lows, pass: pass, prepared: prepared?[index], scene: scene, sweep: sweep, hold: in hold);
             });
 
-            var committed = true;
-
             if (GpuTrace is not null) {
-                committed = BeginRelightGpu(batch: batch, feedback: feedback, lighting: lighting);
+                // A relight not begun (its publication ended) lands nothing: every row of the batch is refused.
+                if (!BeginRelightGpu(batch: batch, feedback: feedback, lighting: lighting)) {
+                    hits?.ReleaseHits();
+                    NoteRefused(deadline: batch.Deadline, rows: count);
+                    Array.Clear(array: results, index: 0, length: count);
+                    return false;
+                }
                 // A batch that waits traced nothing (BatchHeld), so no hit words pass through it to release.
-                if (committed && ahead) { return true; }
-                if (committed) { committed = EndRelightGpu(batch: batch); }
+                if (ahead) { return true; }
+                EndRelightGpu(batch: batch);
             }
             if (borrowed || (GpuTrace is not null)) { hits?.ReleaseHits(); }
-            if (committed) { Accept(batch: batch); } else { Array.Clear(array: results, index: 0, length: count); }
+            Accept(batch: batch);
         } finally {
             if (traces && (GpuTrace is not null)) { FreeUnadoptedGpuHits(candidates: candidates, first: first, fresh: fresh.AsSpan(length: count, start: 0)); }
         }
         return false;
     }
-    // Decides, under the gate and before the device writes anything, which of a batch's cells it publishes: each gets its
-    // volume slot as its destination, or -1 where its probe failed, its cell has left its level's window, or its level's
-    // cache promised no room for it (ProbeCache.Promise). The device commits exactly the destinations named, and Accept
-    // installs exactly them. The volume gate is held.
-    private void PromiseBatch(BatchState batch, Span<int> destinations) {
-        var (candidates, first, count, results) = (batch.Candidates!, batch.First, batch.Count, batch.Results);
-        Span<int> wanted = stackalloc int[SdfMeshIrradianceProbe.Levels];
-
-        for (var i = 0; (i < count); i++) {
-            var candidate = candidates[first + i];
-            destinations[i] = (((results[i].Geometry == 0) || !InWindow(level: candidate.Level, cell: candidate.Cell)) ? -1 : VolumeSlot(level: candidate.Level, cell: candidate.Cell));
-            if (destinations[i] >= 0) { wanted[candidate.Level]++; }
-        }
-        for (var level = 0; (level < SdfMeshIrradianceProbe.Levels); level++) {
-            if (m_levels[level].Cache.Promise(count: wanted[level])) {
-                batch.Promised[level] = wanted[level];
-                continue;
-            }
-            for (var i = 0; (i < count); i++) {
-                if ((candidates[first + i].Level == level) && (destinations[i] >= 0)) {
-                    destinations[i] = -1;
-                    m_refusedCells++;
-                }
-            }
-        }
-    }
-    // The cells PromiseBatch has refused for want of cache room, ever: a drain whose passes saw it move certifies nothing,
-    // and a listing that saw it move pays no geometry early. Under the gate.
-    private long m_refusedCells;
-    // The latest listing's count of refused cells as it began, and whether it holds a check entry. The worker's.
-    private long m_listRefused;
+    // The rows the worker's batches listed and Accept did not accept, since the worker's listing or its drain's pass
+    // began: a listing that holds one pays no geometry, and a drain's pass that holds one certifies nothing. And whether
+    // the latest listing holds a check entry. The worker's alone.
+    private long m_refusedRows;
     private bool m_listChecks;
-    // Gives back what a batch's promises did not spend. The volume gate is held.
-    private void ReleasePromises(BatchState batch) {
-        for (var level = 0; (level < SdfMeshIrradianceProbe.Levels); level++) {
-            m_levels[level].Cache.Unpromise(count: batch.Promised[level]);
-            batch.Promised[level] = 0;
-        }
+    // Counts rows of a batch that were not accepted, and keeps the earliest deadline among them for the readiness verdict
+    // until the next listing lists them again (m_listRefusedDeadline). On the worker.
+    private void NoteRefused(int rows, long deadline) {
+        if (rows <= 0) { return; }
+        m_refusedRows += rows;
+        if (deadline < m_listRefusedDeadline) { m_listRefusedDeadline = deadline; }
+        Counters.Add(amount: rows, kind: RowsRefused);
     }
-    // The one door a job's results become the published record through: the cache entry, the slot key and, for a trace on
-    // the device, the hit slot's ownership change here together, in one hold of the gate, and nowhere else.
-    // Invariant: the host's record of a cell says what the device's feedback holds for it. Enforced by deciding first: the
-    // destinations PromiseBatch chose are the only cells the device commits and the only cells this installs, with the
-    // room their caches promised, so no install is refused for a cell the device wrote. The batch is refused whole only
-    // where its publication no longer stands, and then the device table it wrote is retired with that publication
-    // (SdfMeshProbeGpuWork.HoldsFeedbackOf). A cell whose window moved since keeps what the device wrote at its slot: the
-    // key names it there, and a reader or listing of the window's own cell finds the tag another cell's. The CPU volume,
-    // which has no device to agree with, decides and installs here in the same hold.
-    private void Accept(BatchState batch) {
-        var (candidates, first, count, pass, results) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Results);
+    // The publish steps not in use, kept across batches: a step goes out at Accept and comes back once the device ran it
+    // (NotePublished); one lost with its publication is left to the collector.
+    private readonly System.Collections.Concurrent.ConcurrentQueue<SdfMeshProbePublishStep> m_freeSteps = new();
+    // A publish step for a batch relit on the device, every row refused until Accept accepts it.
+    private SdfMeshProbePublishStep StepOf(BatchState batch) {
         ref readonly var snapshot = ref batch.Snapshot;
-        var device = batch.Destined;
-        var destinations = (device ? batch.Destinations : null);
+        var step = (m_freeSteps.TryDequeue(result: out var free) ? free : new SdfMeshProbePublishStep());
+
+        (step.Publication, step.Generation, step.Stage, step.Count, step.VolumeWords, step.HitCapacity, step.LightTables) = (snapshot.Publication, 0L, batch.Index, batch.Count, batch.VolumeWords, batch.HitCapacity, batch.LightTables);
+        (step.Moved, step.Traced, step.Retraced) = (false, false, false);
+        ArrayCapacity.EnsureLength(ref step.Destinations, batch.Count);
+        ArrayCapacity.EnsureLength(ref step.HitSlots, batch.Count);
+        step.Destinations.AsSpan(start: 0, length: batch.Count).Fill(value: -1);
+        for (var level = 0; (level <= SdfMeshIrradianceProbe.Levels); level++) { step.LevelFirst[level] = snapshot.Layout.OffsetOf(level: level); }
+        return step;
+    }
+    // The one door a job's results become the volume's record through, and the one place a generation begins.
+    //
+    // Invariant: the views, the relights, the readback and the volume's own bookkeeping all name the same accepted
+    // generation of every record. Nothing a reader can reach changes before this door has accepted it, and what it
+    // accepts reaches every reader whole, in order:
+    // - A relight's device results lie in a stage no reader binds (SdfMeshProbeGpuWork.Relight), so until this door runs
+    //   a batch has changed nothing a view, a relight or a read can find.
+    // - Here, in one hold of the gate, each row is accepted or refused, and an accepted row's cache entry, slot key and,
+    //   for a trace, hit slot owner change together. Every step of a row that can fail (the cache's write, TrySet) comes
+    //   before the row's first change and changes nothing where it fails; what follows it allocates nothing. The rows
+    //   accepted take the next generation (m_generation), which each entry carries (ProbeData.Generation).
+    // - The accepted rows, and no others, are published by one step (SdfMeshProbeGpuWork.Publish), begun after the hold,
+    //   by this worker, before it begins any other call. The probe service runs every call after exactly the calls begun
+    //   before it, so each job the worker builds from the volume's state reads a device that shows that state's
+    //   generation, and a view reads one the volume had already accepted. A refused row's stage rows are never copied.
+    // - A step that cannot run ends the publication (LosePublication), and a publication's end leaves nothing accepted
+    //   under it standing (EndPublication). A failure inside the hold still publishes the rows accepted before it.
+    // Where it stops: a view reads the device's generation, which trails the volume's by the steps in flight; the views'
+    // signature moves only once the device has run the step (NotePublished), and the volume reads as unsettled until then
+    // (Dirty). A volume traced on the host has no device to trail and shows a generation as it accepts it.
+    private void Accept(BatchState batch) {
+        var (count, results) = (batch.Count, batch.Results);
+        var step = ((batch.Service is not null) ? StepOf(batch: batch) : null);
+        var accepted = 0;
+        var refusedDeadline = long.MaxValue;
 
         m_landed.Clear();
-        lock (m_gate) {
-            if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) {
-                Array.Clear(array: results, index: 0, length: count);
-                return;
-            }
-            if (!device) { PromiseBatch(batch: batch, destinations: (destinations = ArrayCapacity.EnsureScratch(ref batch.Destinations, count))); }
-            var traced = 0;
-            var relit = 0;
-            var outsideTraced = 0;
-            var outsideRelit = 0;
-            var unreadTraced = 0;
-            var unreadRelit = 0;
-            var moved = false;
-            var young = false;
+        try {
+            lock (m_gate) { AcceptRows(accepted: ref accepted, batch: batch, refusedDeadline: ref refusedDeadline, step: step); }
+        } finally {
+            NoteRefused(deadline: refusedDeadline, rows: (count - accepted));
+            Array.Clear(array: results, index: 0, length: count);
+            if ((step is not null) && (accepted > 0)) { PublishAccepted(batch: batch, step: step); }
+        }
+        StoreLanded();
+    }
+    // Accepts a batch's rows under the gate (Accept): `accepted` counts the rows accepted, and `refusedDeadline` takes the
+    // earliest deadline among the rest. A row is refused where its relight produced nothing, its cell has left its
+    // level's window (its slot is another cell's), or its level's cache has no room for it (ProbeCache.TrySet, which
+    // leaves the demand with the upkeep); every row is, where the batch's publication no longer stands.
+    private void AcceptRows(BatchState batch, SdfMeshProbePublishStep? step, ref int accepted, ref long refusedDeadline) {
+        var (candidates, first, count, pass, results) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Results);
+        ref readonly var snapshot = ref batch.Snapshot;
 
+        if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) {
+            refusedDeadline = batch.Deadline;
+            return;
+        }
+        // What a row's acceptance may add to is given its room before the first row, so no row is half accepted.
+        if (step is null) { _ = m_landed.EnsureCapacity(capacity: count); }
+        if (m_refillScanning) { _ = m_landedDuringScan.EnsureCapacity(capacity: (m_landedDuringScan.Count + count)); }
+
+        var generation = (m_generation + 1L);
+        var traced = 0;
+        var outsideTraced = 0;
+        var outsideRelit = 0;
+        var unreadTraced = 0;
+        var unreadRelit = 0;
+        var moved = false;
+        var young = false;
+        var retraced = false;
+
+        try {
             for (var index = 0; (index < count); index++) {
                 var candidate = candidates[(first + index)];
-                var result = results[index];
+                var result = (results[index] with { Generation = generation });
 
-                // A trace of a cell its slot already holds changes a published probe's surface map, offset or validity:
-                // the next publication moves the geometry serial (Publish). A cell no slot held answered no gather yet.
-                var held = (candidate.Trace && Holds(level: candidate.Level, cell: candidate.Cell));
-                var destination = destinations![index];
-                if (destination < 0) { continue; }
-                batch.Promised[candidate.Level]--;
-                if (!m_levels[candidate.Level].Cache.TrySet(key: candidate.Cell, value: in result)) { continue; }
-                if (device) {
-                    if (candidate.Trace) { AdoptGpuHits(candidate: candidate, slot: result.GpuSlot, token: result.GpuToken); }
-                    // The device wrote the cell's record and tag at its destination: the key says so, in this hold.
-                    if (InWindow(level: candidate.Level, cell: candidate.Cell) && !Holds(level: candidate.Level, cell: candidate.Cell)) { NoteLanded(level: candidate.Level, slot: destination); }
-                    m_volume.StoreKey(destination, candidate.Cell);
-                    _ = m_levels[candidate.Level].Changed.Add(destination);
+                if ((result.Geometry == 0) || !InWindow(level: candidate.Level, cell: candidate.Cell) ||
+                    !m_levels[candidate.Level].Cache.TrySet(key: candidate.Cell, value: in result)) {
+                    refusedDeadline = Math.Min(val1: refusedDeadline, val2: candidate.Deadline);
+                    continue;
                 }
-                relit++;
+
+                // The row is accepted. A trace of a cell its slot already holds changes a published probe's surface map,
+                // offset or validity: the publication that shows it moves the geometry serial (Publish). A cell no slot
+                // held answered no gather yet.
+                var held = Holds(level: candidate.Level, cell: candidate.Cell);
+
+                retraced |= (candidate.Trace && held);
+                if (step is not null) {
+                    var slot = VolumeSlot(level: candidate.Level, cell: candidate.Cell);
+
+                    if (candidate.Trace) { AdoptGpuHits(candidate: candidate, slot: result.GpuSlot, token: result.GpuToken); }
+                    if (!held) { NoteLanded(level: candidate.Level, slot: slot); }
+                    m_volume.StoreKey(slot, candidate.Cell);
+                    step.Destinations[index] = slot;
+                    step.HitSlots[index] = result.GpuSlot;
+                } else {
+                    m_landed.Add(item: (candidate.Level, candidate.Cell));
+                }
+                accepted++;
                 if (!candidate.Visible) {
                     outsideRelit++;
                     if (candidate.Trace) { outsideTraced++; }
@@ -3757,33 +3958,42 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     unreadRelit++;
                     if (candidate.Trace) { unreadTraced++; }
                 }
-                if (pass < 0) { m_drained = default; }
                 if (candidate.Trace) { traced++; }
-                m_geometryOwed |= held;
                 moved |= result.Moved;
                 young |= Young(probe: in result);
-                if (!device) { m_landed.Add(item: (candidate.Level, candidate.Cell)); }
+            }
+        } finally {
+            // The rows accepted are a generation whatever stopped the loop: the volume says so in this hold, and the
+            // step that shows them follows it.
+            if (accepted > 0) {
+                m_generation = generation;
+                if (pass < 0) { m_drained = default; }
+                if (step is not null) {
+                    (step.Generation, step.Moved, step.Traced, step.Retraced) = (generation, moved, (traced > 0), retraced);
+                    if (traced > 0) { m_tracesPublishing++; }
+                } else {
+                    m_shown = generation;
+                    m_landedMoved |= moved;
+                    m_geometryOwed |= retraced;
+                    m_tracedLanded |= (traced > 0);
+                }
             }
             m_traced += traced;
             m_tracedSinceScene += traced;
             m_sweepMoved |= moved;
-            m_landedMoved |= moved;
             m_sweepYoung |= young;
             m_historyOwed |= young;
-            m_tracedLanded |= (traced > 0);
-            m_relit += relit;
+            m_relit += accepted;
             m_rays += (((long)traced) * SdfMeshProbeDepth.HitCount);
             Counters.Add(amount: traced, kind: Traced);
-            Counters.Add(amount: relit, kind: Relit);
+            Counters.Add(amount: accepted, kind: Relit);
             Counters.Add(amount: outsideTraced, kind: OutsideTraced);
             Counters.Add(amount: unreadTraced, kind: UnreadTraced);
             Counters.Add(amount: unreadRelit, kind: UnreadRelit);
             Counters.Add(amount: outsideRelit, kind: OutsideRelit);
-            // A landing that grew a cache, or filled one past its reserve, leaves the upkeep work.
+            // A landing that filled a cache past its reserve, or was refused for room, leaves the upkeep work.
             OweUpkeep();
         }
-        Array.Clear(array: results, index: 0, length: count);
-        StoreLanded();
     }
     // Writes the CPU volume's landed probes into its words, with no borrowing from neighbours. The worker composes them
     // outside the gate, from the cache, so the frame that publishes the volume composes nothing, and writes them under it
@@ -4846,14 +5056,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // version, the sweep it was last relit in and whether that relight moved it past the convergence bound, and the
     // lighting epoch it was relit under and how many relights it holds since the latest jump, at most JumpRelights, and its
     // radiance history: the quarters of fresh rays its cubes weigh, at most SdfMeshProbeRelight.HistoryLimit, and its
-    // latest draw, which names the quarter a relight draws and the R2 index it jitters their rays by). A batch
+    // latest draw, which names the quarter a relight draws and the R2 index it jitters their rays by), and the generation
+    // of the publication it was accepted in (Accept, m_generation), by which a reading of the device tells whether the
+    // words it read are this entry's. A batch
     // allocates one block of each rather than arrays a probe; a landed block is never written again, so
     // readers outside the gate read it whole. The blocks are named by their registry indices (ProbeStorage.Index), so a
     // probe holds no reference and the probe cache keeps its entries natively.
     private readonly record struct ProbeData(int Geometry, int HitsBlock, int HitIndex, bool Invalid, Vector3 Offset, float Inside,
         int ShadingBlock = 0, int LightIndex = 0, int Lighting = 0, long LitAt = 0L, int Passes = 0, int Sweep = 0, bool Moved = false, int LocalVersion = 0, uint GpuSlot = 0, ulong GpuToken = 0,
         float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0, int History = 0, uint Draws = 0, int Blend = 0,
-        bool ClearsCorrection = false, uint RelightRevision = 0) {
+        bool ClearsCorrection = false, uint RelightRevision = 0, long Generation = 0L) {
         // Whether the latest relight drew its quarter (Blend, SdfMeshProbeRelight.HistoryShift).
         public bool Sampled => (Blend != 0);
         public ProbeBlock? Hits => ProbeStorage.Find<ProbeBlock>(index: HitsBlock);
@@ -4877,14 +5089,17 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // reader never sees a block's words rewritten by another batch while it reads them.
     // Storage the volume's reader epochs hand back once no hold that could read it is open: a block's words, or a probe
     // cache table no cache publishes any more.
-    private abstract class Reclaimable {
+    private abstract class Reclaimable : EpochRetired<Reclaimable> {
         public abstract void Reclaim();
     }
     // The volume's slot words, zeroed, charged to the volume's owner in the row their storage lies in (OwnedBuffer names
-    // it), made for one epoch era (StartEra), whose probes alone they hold. Its words are read only while the volume
-    // publishes it or under a hold entered before it was retired.
+    // it), made for one epoch era (StartEra) and installed for one publication (RetireVolume), whose probes alone they
+    // hold. Its words are read only while the volume publishes it or under a hold entered before it was retired.
     private sealed class VolumeWords : Reclaimable {
         public static readonly VolumeWords None = new(allocator: null, owner: null, words: 0);
+
+        // The publication the words were installed for (m_publication then), or a negative value before any: the gate's.
+        public int Publication = -1;
 
         private readonly OwnedBuffer<uint> m_words;
 

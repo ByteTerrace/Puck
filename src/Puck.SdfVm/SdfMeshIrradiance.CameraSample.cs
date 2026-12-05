@@ -60,7 +60,7 @@ public sealed partial class SdfMeshIrradiance {
             // A scene the probe service could not bind binds no camera sample either: the sample waits for the rebuild that
             // replaces it (m_sceneUnplaced) rather than queueing behind the cancelled head.
             // Nor does a capture a withdrawal refused: the sample waits for the withdrawal's own capture.
-            if (GpuTrace is not { } client || m_disposed || !WindowsStand || m_gpuVolume is null || m_sceneUnplaced || m_withdrawOwed) { return; }
+            if (GpuTrace is not { } client || m_disposed || !WindowsStand || !DeviceShows || m_sceneUnplaced || m_withdrawOwed) { return; }
             // A fault is Stage's to report, once, as the worker's is.
             if (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }) { return; }
             if (frame.ConvergesLighting && (m_owed || m_worker is { IsCompleted: false })) { return; }
@@ -147,8 +147,8 @@ public sealed partial class SdfMeshIrradiance {
             // for, so the reading stands for its positions even when the window or the geometry has moved on since.
             lock (m_gate) {
                 if (m_disposed || !ReferenceEquals(GpuTrace, gpu)) { return; }
-                // A sample lit under a capture a withdrawal has since refused, or read from a publication since replaced (an
-                // era's start, new volume words, a forgotten device publication), is discarded, and asked again.
+                // A sample lit under a capture a withdrawal has since refused, or read from a publication since ended
+                // (EndPublication), is discarded, and asked again.
                 if ((snapshot.Withdrawals != m_withdrawals) || !PublicationStands(publication: snapshot.Publication, era: snapshot.Era)) {
                     m_gpuCameraSampleAskedOf = null;
                     return;
@@ -181,7 +181,7 @@ public sealed partial class SdfMeshIrradiance {
             if (client is null) { return "cpu"; }
             if (scene is not null) { return scene; }
             if (m_sceneUnplaced) { return "scene-rebuild"; }
-            if (m_gpuVolume is null) { return "unpublished"; }
+            if (!DeviceShows) { return "unpublished"; }
             if (m_gpuCameraSampleTask is { IsCompleted: false }) { return "camera-sample"; }
             return ((m_gpuCameraSample is null) ? "unasked" : "cut");
         }

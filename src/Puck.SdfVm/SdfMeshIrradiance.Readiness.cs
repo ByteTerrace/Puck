@@ -30,17 +30,20 @@ public readonly record struct SdfProbeReadiness(bool Lit, string? Pending, bool 
 // the probe holding it lands.
 //
 // The geometry's half: each geometry event (a scene install, a layout or reach change, an era, a window move) is stamped
-// in a short ring (m_geometryDebt). A listing whose traces have all landed pays every event up to the one it was listed
-// under, and a staged frame that finds the geometry settled pays all. The geometry debt is as old as the oldest unpaid
-// event, so a chain of window moves each paid promptly never reads as behind.
+// in a short list (m_geometryDebt). A listing whose traces were all accepted pays every event up to the one it was listed
+// under, through one door (PayGeometry) that pays nothing while a refill is owed, and a staged frame that finds the
+// geometry settled pays all. The geometry debt is as old as the oldest unpaid event, so a chain of window moves each
+// paid promptly never reads as behind.
 //
 // Invariant: Readiness, the edit clock and the World's measurement read the same verdict (ReadinessOf); the debt's
-// deadline is written only by the worker (PublishDebt), the ring only under the gate.
+// deadline is written only by the worker (PublishDebt), the list only under the gate.
 public sealed partial class SdfMeshIrradiance {
-    // The most geometry events the ring holds; past it the two oldest merge, keeping the older time.
+    // The most geometry events the list holds; past it the two oldest merge, keeping the older time under the later
+    // serial, so the debt never reads younger than it is and the merged event is paid only with the later one.
     private const int GeometryEvents = 64;
-    // The geometry events not yet paid, oldest first, and the serial the latest took. Under the gate.
-    private readonly List<(int Serial, long At)> m_geometryDebt = [];
+    // The geometry events not yet paid, oldest first, and the serial the latest took. Under the gate. It holds its most
+    // from the start, so recording an event allocates nothing.
+    private readonly List<(int Serial, long At)> m_geometryDebt = new(capacity: (GeometryEvents + 1));
     private int m_geometryEvent;
 
     // The debt's deadline as a timestamp of Time (long.MaxValue for none), and the lighting version and capture of the list
@@ -49,10 +52,12 @@ public sealed partial class SdfMeshIrradiance {
     private int m_debtLighting;
     // Whether the worker has listed under the current motion at all (a relight cycle stands to be judged).
     private bool m_debtListed;
-    // The listing's suffix minima of its entries' deadlines, each segment (traces, relights) apart, and the earliest
-    // deadline of a probe it deferred by phase; the worker's alone.
+    // The listing's suffix minima of its entries' deadlines, each segment (traces, relights) apart, the earliest
+    // deadline of a probe it deferred by phase, and the earliest deadline of a row it listed that was not accepted
+    // (Refused), which the worker's cursors have passed and the next listing lists again; the worker's alone.
     private long[] m_listDeadlines = [];
     private long m_listDeferredDeadline = long.MaxValue;
+    private long m_listRefusedDeadline = long.MaxValue;
     // Whether the latest staged frame found the relight behind, for the behind count and line.
     private bool m_reportedBehind;
     private long m_behindAt;
@@ -80,8 +85,11 @@ public sealed partial class SdfMeshIrradiance {
     private void NoteDeferred(long deadline) {
         if (deadline < m_listDeferredDeadline) { m_listDeferredDeadline = deadline; }
     }
-    // Starts a listing's record of deadlines.
-    private void BeginDebt() => m_listDeferredDeadline = long.MaxValue;
+    // Starts a listing's record of deadlines: the listing lists every row an earlier one left refused.
+    private void BeginDebt() {
+        m_listDeferredDeadline = long.MaxValue;
+        m_listRefusedDeadline = long.MaxValue;
+    }
     // Takes a listing's deadlines once it is ordered and cut into its trace and relight segments.
     private void ListDebt(List<Candidate> candidates, int traces, int lighting) {
         if (m_listDeadlines.Length < candidates.Count) { m_listDeadlines = new long[ArrayCapacity.Grown(current: m_listDeadlines.Length, required: candidates.Count)]; }
@@ -102,10 +110,10 @@ public sealed partial class SdfMeshIrradiance {
         }
     }
     // Publishes the debt's deadline from where the worker stands: its cursors over its listing (m_candidates), the batches
-    // waiting on the device and the deferred probes. With no list standing only the deferred probes and waiting batches
-    // hold it.
+    // waiting on the device, the deferred probes and the rows the listing's batches did not land. With no list standing
+    // only the deferred probes, the refused rows and the waiting batches hold it.
     private void PublishDebt() {
-        var deadline = m_listDeferredDeadline;
+        var deadline = Math.Min(val1: m_listDeferredDeadline, val2: m_listRefusedDeadline);
 
         if (m_listed) {
             if (m_listTraceCursor < m_listTraces) { deadline = Math.Min(val1: deadline, val2: m_listDeadlines[m_listTraceCursor]); }
@@ -114,11 +122,12 @@ public sealed partial class SdfMeshIrradiance {
         foreach (var batch in m_ahead) { deadline = Math.Min(val1: deadline, val2: batch.Deadline); }
         Volatile.Write(location: ref m_debtDeadline, value: deadline);
     }
-    // Clears the debt: a drain or a finished list leaves every readable probe current but the deferred ones.
+    // Clears the debt: a drain or a finished list leaves every readable probe current but the deferred ones and the rows
+    // it did not land.
     private void ClearDebt(int lighting) {
         lock (m_gate) {
             m_debtLighting = lighting;
-            m_debtDeadline = m_listDeferredDeadline;
+            m_debtDeadline = Math.Min(val1: m_listDeferredDeadline, val2: m_listRefusedDeadline);
         }
     }
     // The earliest deadline the relight owes: the debt's, or a capture newer than the listing's, from its time plus the
@@ -134,17 +143,25 @@ public sealed partial class SdfMeshIrradiance {
         }
         return deadline;
     }
-    // Whether the relight owes a probe past its deadline. Under the gate.
-    private bool RelightBehind => (m_debtListed && (Time.GetTimestamp() > RelightDeadline()));
+    // Whether the relight owes a probe at or past its deadline: the one test the lit verdict, the pending term and the
+    // behind report read. Under the gate.
+    private bool RelightBehind => (m_debtListed && (Time.GetTimestamp() >= RelightDeadline()));
 
     // Records a geometry event, which owes the trace and refill it causes until a listing pays it. Under the gate.
     private void NoteGeometryEvent() {
         m_geometryEvent++;
         m_geometryDebt.Add(item: (m_geometryEvent, Time.GetTimestamp()));
-        if (m_geometryDebt.Count > GeometryEvents) { m_geometryDebt.RemoveAt(index: 1); }
+        if (m_geometryDebt.Count > GeometryEvents) {
+            m_geometryDebt[1] = (m_geometryDebt[1].Serial, m_geometryDebt[0].At);
+            m_geometryDebt.RemoveAt(index: 0);
+        }
     }
-    // Pays every geometry event up to `serial`: a listing taken under it has landed its traces. Under the gate.
+    // The one door a geometry event is paid through: pays every event up to `serial`, for a listing taken under it whose
+    // traces were all accepted, unless a window's refill is still owed, which every such event owes too. A caller states
+    // what its listing landed; the refill is tested here, so no path pays ahead of it. Under the gate.
     private void PayGeometry(int serial) {
+        if (m_refillOwed) { return; }
+
         var paid = 0;
 
         while ((paid < m_geometryDebt.Count) && (m_geometryDebt[paid].Serial <= serial)) { paid++; }
@@ -189,9 +206,10 @@ public sealed partial class SdfMeshIrradiance {
             names.Add(item: "history-fill");
         } else if (!moving && m_historyOwed) {
             names.Add(item: "history-fill-owed");
-        } else if (m_debtListed && (Time.GetTimestamp() >= RelightDeadline())) {
+        } else if (RelightBehind) {
             // A readable probe's deadline has passed with no term holding: a probe the listing deferred by phase, whose wake
-            // only a later staging turns into work. The deadline holds the verdict, not the empty terms.
+            // only a later staging turns into work. The deadline holds the verdict, lit included (AtRestUnder), not the
+            // empty terms.
             behind = moving;
             names.Add(item: "relight-due");
         }

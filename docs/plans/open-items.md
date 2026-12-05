@@ -2309,9 +2309,11 @@ The volume's cost and convergence:
   read the kernel's map, leaving one implementation.
 - [medium] GPU probe work duplicates memory and copies: a CPU copy of the
   feedback region as large as the volume (`trace-feedback-shadow-bytes`);
-  `RecordCommit` copies per probe where one scatter dispatch would do;
-  `Record` reads back `SdfMeshProbeRelight.ResultWords` though only the
-  `OutputWords` prefix is decoded; with ray queries the device holds both the
+  `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads
+  only each row's light list and moved flag; a relight that traces nothing
+  stages and publishes its record's surface map though it only copies it from
+  the published record (`sdf-probe-cache`), which a publish step of the lit
+  words alone would halve; with ray queries the device holds both the
   acceleration structures and the software walk's scene (about a gigabyte):
   keep one, after a device law judges their hits against each other.
 - [medium] `SdfMeshIrradianceScene.GpuArena` never lowers its word count, so

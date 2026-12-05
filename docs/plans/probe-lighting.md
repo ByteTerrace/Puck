@@ -42,8 +42,8 @@ Each mechanism, the question it answers, and whether it fights another.
 | Credits (`Grant`, `WorkList`) | How much work may run this frame? | Yes: trace credits pay for relights `SelectBatch` makes of them |
 | Device selection (`SelectBatch`) | Do a moved scene's changes reach this probe's hits? | Yes, with the credits (above) |
 | Hit ownership (`m_hitOwners`, `AdoptGpuHits`) | Which hit slot holds a cell's fixed hits? | Yes: `BeginRelightGpu` adopts a trace's slot and frees the old one before the snapshot check |
-| Landing (`LandBatch`, `StoreLanded`) | Which results become the published record? | Yes: it drops a batch whole when the window moved, while the device has already committed the cells both windows share |
-| Device commit (`RecordCommit`) | Write records, lists and history to the device | Yes, with landing (above) |
+| Acceptance (`Accept`) | Which results become the volume's record? | No: one door, which decides before anything is shown ([one publication door](#one-publication-door)) |
+| Device publication (`RecordPublish`) | Write the accepted records, lists and history where readers find them | No: it copies only what acceptance decided |
 | Settledness (`Measure`, `m_behind`, `m_cycleStart`, `AtRestUnder`) | Is the light within its age bound? | Yes: the verdict is taken at listing and stands until the next listing, while the probes it judged age or land |
 | Geometry debt age (`m_geometryClearAt`) | How old is the geometry work owed? | Rot: it measures a busy interval, not the oldest debt |
 | `Converged` and `MeasurementPending` | Is the volume lit for the edit clock, and settled for a reading? | Two goals that call themselves one answer |
@@ -104,45 +104,104 @@ Bounds:
 
 ### One publication door
 
-Publication is one transaction with two halves, decided by the host before the
-device writes anything:
+**The invariant.** The views, the relights, the readback and the volume's own
+bookkeeping all name the same accepted generation of every record. A reader
+never finds a record the volume has not accepted, and what the volume accepts
+reaches every reader whole and in order.
 
-- **Decide** (`PromiseBatch`, under the gate, before the relight is submitted).
-  Each cell gets its volume slot as its destination, or -1 where its probe
-  failed, its cell has left its level's window, or its level's cache cannot
-  promise room for it (`ProbeCache.Promise`). The device commits exactly the
-  destinations named; a -1 row writes nothing.
-- **Install** (`Accept`, in one hold of the gate once the device has answered).
-  If the batch's publication no longer stands, the batch is refused whole. Every
-  job of that publication is cancelled, and its feedback table is retired with
-  it, since the table's identity is the publication (`HoldsFeedbackOf`).
-  Otherwise exactly the destinations named are installed: the cache entry (with
-  the room promised, so it cannot be refused), the hit owner for a trace, and the
-  slot key, written in the same hold. A cell whose window moved since keeps the
-  record the device wrote at its slot.
+**The door.** `SdfMeshIrradiance.Accept` is the one place a relight's results
+become the volume's record, and the one place a generation begins. It works
+with the one job that writes what readers see,
+`SdfMeshProbeGpuWork.RecordPublish`. Publication is generation-indexed, in four
+steps:
 
-A trace's hit slot becomes the cell's owner only at `Accept`. `BeginRelightGpu`
-gives the trace a token but changes no ownership. A refused trace's fresh slot
-is freed when its batch ends, and its relight's cached output is inert: the
-next relight reuses it only when its revision matches the host's record.
+1. **Relight into a stage.** A batch's relight jobs write their results into a
+   stage (`SdfMeshProbeGpuWork.Stages`), a buffer no view, relight or read
+   binds. A trace writes its hits into a fresh hit slot no cell owns. So an
+   answered batch has changed nothing a reader can find, and a batch that is
+   cancelled, refused or superseded leaves nothing reachable.
+2. **Accept on the host.** Once the batch has answered, `Accept` decides each
+   row in one hold of the gate. An accepted row's cache entry, slot key and, for
+   a trace, hit slot owner change together. Every step of a row that can fail
+   (`ProbeCache.TrySet`) comes before the row's first change and changes
+   nothing where it fails. The rows accepted take the next generation
+   (`m_generation`), which each cache entry carries (`ProbeData.Generation`).
+3. **Publish in one step.** The accepted rows, and no others, are copied from
+   the stage to the feedback table, its list plane, the hit cache's results and
+   the light masks by one publish step (`SdfMeshProbeGpuWork.Publish`), recorded
+   in one submission on the queue the views and the relights share. The service
+   admits a step only as the generation after the one its table shows
+   (`TryTakeStep`).
+4. **Show.** When the device has run the step, the volume notes it
+   (`NotePublished`): the views' signature moves, and the volume stops reading
+   as unsettled.
 
-Invariant: the host's record of a cell (cache entry, slot key, hit owner) and
-the device's feedback for that cell change together, decided at `PromiseBatch`
-and installed at `Accept`. What enforces it:
+What enforces it:
 
-- the destinations are the one list both halves read;
-- the cache's promised room makes an install unrefusable;
-- the feedback table's identity is the publication.
+- **One writer.** `RecordPublish` is the only job that writes a record, a list,
+  a mask or a cached result. A relight writes its stage.
+- **One order.** A publish step is a call of one part on the worker's ordered
+  door (`SdfMeshProbeGpuWork.Publish`, `Fill`). The service runs every part of
+  a call after exactly the calls begun before it. So a job the worker builds
+  from the volume's state reads a device that shows that state's generation,
+  however the batch was cut and whenever its parts ran.
+- **No lost step.** A step handed back before any of it reached the queue is
+  offered again ahead of every other job. A step that cannot run ends its
+  publication (`LosePublication`).
+- **Nothing outlives its publication.** `EndPublication` is the one writer of
+  the publication's serial. The slot keys lie in words made for one publication
+  (`VolumeWords.Publication`), the hit slots and their owners are kept for the
+  publication the worker listed under (`FitGpuHits`), and the device table is
+  made for one publication (`HoldsFeedbackOf`). So an ended publication leaves
+  no key, owner or record standing, and nothing has to be cleared in place.
+- **A read names its generation.** A record read answers with the generation
+  the device showed as it read (`ReadRecords`). The host describes a cell only
+  when its entry was accepted at or before that generation and the cached
+  output carries the entry's relight revision.
 
 Where it stops:
 
-- `FitGpuHits` and `TrimGpuHits` also clear hit owners, for a resized cache or
-  cells that left the windows, whose slots the device no longer names for them.
-- A job that faults after the device committed leaves the host one batch
-  behind. Its cells are listed again.
-- A cache write refused because a block it names has retired is not covered.
-  The design holds that a landing whose window stood never meets one; nothing
-  checks it.
+- A view reads the device's generation, which trails the volume's by the steps
+  in flight. It is always one the volume accepted. The volume reads as
+  unsettled (`Dirty`) until the device has caught up, so a settled reading and
+  a lockstep frame see every generation accepted.
+- `TrimGpuHits` drops the hit owners of cells outside the windows. Such a cell
+  is traced again when a window returns to it.
+- A volume traced on the host has no device to trail. It accepts and shows a
+  generation in the same hold.
+
+What it costs, at the High tier (73,728 slots):
+
+| Storage | Bytes |
+|---|---|
+| Feedback table (a record of 243 words and a list of 16 a slot) | 72.8 MiB |
+| Hit cache (430 words a hit slot, 90,112 slots) | 147.8 MiB |
+| One stage (384 words a row, `DrainBatchProbes` rows) | 12.0 MiB |
+| Stages, one for each batch on the device at once (four) | 48.0 MiB |
+
+The stages are what the door costs in memory, charged to the lighting
+reservation (`Reserve`): a batch's results wait in a stage until the host has
+accepted them, and up to four batches wait at once (`RelightsAhead` and the one
+being built). A design that published from the relight's own job would hold one
+stage, 36 MiB less, and is the design this one replaces because it shows
+results before they are accepted. The other correct forms cost more:
+
+- A second copy of the table to flip between costs 72.8 MiB, and still has to
+  carry forward the slots a batch did not write.
+- An index word a slot, flipped to publish, needs the same spare rows as the
+  stages and adds a dependent read to every probe the views fetch, on the frame
+  path.
+
+The publish step copies 399 words a row (record, list and cached output),
+which any publication of a row must write once, so the door adds no copy. It
+adds a submission: one more job a batch through the service's four slots,
+priced by its rows and the slots its keying rebuilds (`TryTakeStep`). A batch's
+light is shown one service take after its answer is read. The step's GPU time
+and that delay are not measured here.
+
+Reading a relight's answer back still copies every result word to the host
+(12 MiB a full batch), of which the host reads the light list and the moved
+flag; cutting that is open.
 
 ### One readiness, published through residency's record
 
@@ -263,10 +322,35 @@ every hit standing, so the edit costs a relight and no retrace.
 ### Lockstep
 
 A drain lists every probe of the windows. Its first pass relights each from no
-correction, history or draw count, whatever the bounce setting. A pass that
-publishes fewer cells than it listed (a cache with no room yet) certifies
-nothing: the drain waits for the upkeep and the volume stays owed. A lockstep
-frame's light is then a function of its scene, lighting and window alone.
+correction, history or draw count, whatever the bounce setting. A lockstep
+frame's light is then a function of its scene, lighting and window alone. Three
+things keep it so:
+
+- **Every row is accounted for.** `Accept` is the one door a row is accepted
+  through, and every row a batch held that did not pass it is counted
+  (`NoteRefused`), whatever refused it. A pass with one counted certifies
+  nothing: the drain stops before it prunes or keys, and the volume stays owed.
+- **A stop for room makes progress.** The drain asks each level's cache for the
+  room its listing adds before it relights anything (`RoomFor`). A cache
+  without it keeps the demand until its upkeep has published a table that holds
+  it (`ProbeCache.Request`), and the drain waits for that upkeep before it
+  returns, so the next drain meets the room and never the same refusal. A
+  write that replaces a key the cache holds needs no room.
+- **What a relight reads is fixed by order.** A batch reads the device's volume
+  with the publish steps begun before it and no others. A batch is landed, and
+  its step begun, only at fixed points of the worker's order: once more than
+  `RelightsAhead` batches wait, before a batch that traces, and as a pass ends.
+  So a batch of a pass reads the steps of the batches that had landed when it
+  was begun, the same ones in every run, and each pass ends with the device
+  showing every generation it accepted.
+
+Within a pass a batch therefore reads the batches up to `RelightsAhead` behind
+it as they stood before the pass, so the bounce crosses a pass a little more
+slowly than it would if every batch read the one before it.
+
+What a cache's reader finds changes only at a write, at a retention's start and
+at a clear (`ProbeCache.Shown`). A retention hides every entry outside its box
+as it starts, so no entry a drain listed disappears while the drain runs.
 
 ### Lights a probe's centre tests
 
@@ -283,7 +367,8 @@ joins the local key, since the masks read it.
 | `SelectBatch` | Kept as the device's half of classification, for check entries only; `Affected` is the CPU's half | 3 |
 | `KeepsGpuScene`, `KeepsGpuPublication`, `KeepsGpuCommit` | Two doors: a trace or structure job stands by its scene, and every job that reads or writes the publication (relight, selection, camera sample, record read) by its scene and publication serial | none |
 | `AdoptGpuHits`, `FreeUnadoptedGpuHits` | Moved into `Accept`; the pre-check adoption is deleted | 1 |
-| `LandBatch`'s whole-batch `Stands` drop | Deleted; `Accept` decides per cell | 1 |
+| `LandBatch`'s whole-batch `Stands` drop | Deleted; `Accept` decides per row | 1 |
+| The commit in a relight's last job, and the cache's promised room | Deleted; a relight writes a stage, and `Publish` copies what `Accept` accepted. The cache keeps a demand instead of a claim (`ProbeCache.Request`) | 1 |
 | `Measure`, `m_behind`, `m_cycleStart`, `m_ageMedian`, `m_ageMax`, `m_listAgeMax`, `m_listAgeCount` | Deleted; `Readiness` reads deadlines live. Age figures come from `DescribeLevelAges` at the read | 2 |
 | `m_geometryClearAt`, `NoteGeometry` | Deleted; the geometry event ring | 2 |
 | `Converged`, `MeasurementPending` | Read the one verdict's lit and settled, named apart, through the `Readiness` adapter until residency's record carries them | 2 |
@@ -305,11 +390,13 @@ joins the local key, since the masks read it.
 |---|---|
 | One listing | The window's cells, once each, plus each cell's change walk (depth 12, 16 changes) |
 | One batch | `DrainBatchProbes` probes; a relight job is cut to the frame allowance by its predicted rays, which price a point light wherever its range reaches a hit (`RelightRays`) |
-| Batches waiting | `RelightsAhead` |
+| Batches waiting | `RelightsAhead`, each in a stage of its own (`SdfMeshProbeGpuWork.Stages`) |
+| Publish steps in flight | One for each batch landed and not yet shown; the worker leaves a listing only once the device has run them |
 | A check charge past the bank | One batch's probes of debt |
-| Geometry event ring | 64 events; the oldest two merge, keeping the older time |
+| Geometry event list | 64 events; the oldest two merge, keeping the older time under the later serial |
 | Camera and medium sample | One sample a volume in flight, cut into jobs of the frame allowance, each origin priced by its mode (`CameraSampleRays`) |
-| Retained cache tables | Two: writes and drains never grow the chain, and the upkeep publishes a growth or a retention only while no drain stands. Table storage is never allocated under the gate. The managed queues and the reader epochs' lists can still grow under it (open) |
+| Retained cache tables | Two: writes and drains never grow the chain, and the upkeep publishes a growth or a retention only while no drain stands. A drain never waits for room: the head keeps a place for every entry its older table may still move in. Nothing is allocated under the gate: tables are made outside it, and the unlinked tables and the reader epochs' retired storage are lists threaded through their items |
+| A hold of the gate by the cache's upkeep | `ProbeCache.StepSlots` slots; what a round retired is reclaimed outside the gate |
 | Retired cache storage | Unbounded: reader epochs retire tables and blocks with no byte limit or backpressure (open) |
 | A light rank change | Rekeys the slots of each level whose table changed, priced a unit a slot; masks take the volume's slots times `MostMaskWords` |
 | A level's light table | `MostLights` lights, nearest the window first |
@@ -323,10 +410,13 @@ The last two are bounded by content, not by a fixed figure (step 10).
 Each step deletes what it replaces and builds the projects it changes. Steps 1
 to 5 owe only their check, read in a World.
 
-1. **The publication door.** `Accept` decides per cell and owns hit adoption.
-   *Check:* walking the light lab's corridor, `sdf.mesh-gi.gpu-cancelled` stays
-   flat across window moves, and `sdf.mesh-gi.traced` for a still scene stops
-   rising once the windows rest.
+1. **The publication door.** `Accept` decides per row and owns hit adoption, and
+   one publish step shows what it accepted. *Check:* walking the light lab's
+   corridor, `sdf.mesh-gi.gpu-cancelled` and `sdf.mesh-gi.publications-lost`
+   stay flat across window moves, `sdf.mesh-gi.publish-steps` rises with
+   `sdf.mesh-gi.relit`, and `sdf.mesh-gi.traced` for a still scene stops rising
+   once the windows rest. The settling term reads `publishing` only between a
+   batch's acceptance and its step, and a settled volume shows none.
 2. **Readiness.** Live deadlines, the geometry event ring, Lit and Settled
    named apart. *Check:* in the light lab with a day-driven light and a small
    relight grant, the settled stamp first turns partial at the first stale
@@ -340,7 +430,9 @@ to 5 owe only their check, read in a World.
    alone (`world.probe` at the receiver), with `sdf.mesh-gi.traced` unchanged.
 5. **Lockstep lists every probe.** *Check:* two lockstep captures of the same
    scene, lighting and window, one taken cold and one after the background
-   history filled, hash equal.
+   history filled, hash equal, and so do one taken after the window left and
+   returned and one taken from a stationary run. `sdf.mesh-gi.rows-refused` and
+   `sdf.mesh-gi.cache-room-refused` name any pass that stopped short.
 6. **The light reads the change record** (with the incremental trace scene).
 7. **The windows read residency's demand snapshot** through `CaptureViewCameras`.
 8. **The light grid answers which lights reach a probe.** `SdfLightGrid` bins

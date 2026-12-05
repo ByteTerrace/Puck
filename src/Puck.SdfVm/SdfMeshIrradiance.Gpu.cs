@@ -59,8 +59,9 @@ public sealed partial class SdfMeshIrradiance {
         var albedo = (dominant >= 0) ? lighting.MaterialAt(index: dominant).Albedo : Vector3.Zero;
         return FormattableString.Invariant($" reference-local-error={localError:G5} reference-relight-error={relightError:G5} reference-sky-error={skyError:G5} reference-visibility-errors={bits} reference-worst-face={worstFace} published={new VectorText(decimals: 2, value: gpu)} reference={new VectorText(decimals: 2, value: cpu)} reference-face-material={dominant} share={((faceWeight > 0f) ? (dominantShare / faceWeight) : 0f):0.##} albedo={new VectorText(decimals: 3, value: albedo)}");
     }
-    // The last host key table whose device feedback received a completed relight batch.
-    private VolumeWords? m_gpuVolume;
+    // Whether the device shows a generation of the current publication: a publish step of it has run (NotePublished). A
+    // camera sample and a record read wait for it, since a table no step has written holds nothing to read. Under the gate.
+    private bool DeviceShows => (m_shown > 0L);
     // The worker's GPU scratch for the calls it waits out before it goes on (a selection, a placement's traces), grown and
     // kept across its batches; a relight's rows are its batch's own (BatchState), since a relight may wait on the device
     // while later batches build theirs. Only the worker task's body touches it, and a worker starts only once the last one
@@ -80,31 +81,37 @@ public sealed partial class SdfMeshIrradiance {
     private (int Geometry, ChangeTree? Tree)[]? m_packedChanges;
     private Layout m_packedLayout;
     private int m_packedGeometry;
-    // Set by a device reattach; cleared once a completed batch populated its new feedback.
-    private bool m_republishOwed;
 
     /// <summary>Gets whether the volume was handed a new probe service (new tables: a device loss's or a park's wake) and
-    /// has not yet completed its first replacement batch into the new service's feedback.</summary>
+    /// the device does not yet show a generation of the publication begun for it.</summary>
     public bool Republishing {
-        get { lock (m_gate) { return (m_gpuReattach || m_republishOwed); } }
+        get { lock (m_gate) { return (m_gpuReattach || ((m_gpuTrace is not null) && !DeviceShows)); } }
     }
 
-    // Allocation tokens never repeat. A published probe names its token only after the committing device job
-    // completed. Reclaim, resize and device reattachment invalidate that ownership before the worker can reuse it.
+    // Allocation tokens never repeat. A probe's cell owns its hit slot only from the acceptance of the trace that filled
+    // it (Accept), and the slots and their owners are one publication's: the worker's listing starts them empty for a
+    // publication it has not listed under (FitGpuHits), so no owner names hits of a device, a table or a layout that went
+    // with an earlier one. The worker's alone.
     // The device hit cache holds GpuHitCapacity slots: every window cell's owner, plus two fresh slots for each probe a
     // batch places (its first trace and the trial it keeps, PlaceBatch), so it follows the published tier. A placement
     // round's other trials borrow free slots only until the round lands, and never more than are free.
     private GpuRangeAllocator m_hitSlots = new(size: 1u, maxRanges: 1);
-    private Dictionary<(int Level, (int X, int Y, int Z) Cell), (uint Slot, ulong Token)> m_hitOwners = [];
+    private readonly Dictionary<(int Level, (int X, int Y, int Z) Cell), (uint Slot, ulong Token)> m_hitOwners = [];
+    private int m_hitsPublication = -1;
     private ulong m_hitToken;
     internal uint GpuHitCapacity => ((uint)m_hitSlots.Size);
     private static uint HitCapacityOf(Layout layout) => checked((uint)(layout.TotalCount + (2 * DrainBatchProbes)));
 
-    // A new tier's probes are all new, so its cache starts empty at its own size.
-    private void FitGpuHits(Layout layout) {
+    // Starts the hit slots and their owners empty, at the layout's size, for a publication the worker has not listed
+    // under. An owner holds one slot, so the owners never number more than the slots, and the map is given room for them
+    // all here: adopting a slot (AdoptGpuHits) then allocates nothing, and cannot fail inside an acceptance.
+    private void FitGpuHits(Layout layout, int publication) {
         var capacity = HitCapacityOf(layout: layout);
-        if (m_hitSlots.Size == capacity) { return; }
+
+        if ((m_hitsPublication == publication) && (m_hitSlots.Size == capacity)) { return; }
+        m_hitsPublication = publication;
         m_hitOwners.Clear();
+        _ = m_hitOwners.EnsureCapacity(capacity: checked((int)capacity));
         m_hitSlots = new GpuRangeAllocator(size: capacity, maxRanges: (int)capacity);
     }
 
@@ -198,8 +205,8 @@ public sealed partial class SdfMeshIrradiance {
         var selected = GpuTrace!.Select(snapshot.Scene, origins.AsMemory(0, selections),
             input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity,
             publication: snapshot.Publication, answer: GpuAnswer);
-        // An answer read under a publication since replaced decides nothing: the batch's own publication check refuses it
-        // (BeginRelightGpu), and it debits no trace from the replacement's grant.
+        // An answer read under a publication since ended decides nothing: the batch stops here, and the charge for what the
+        // answer turned into traces tests the publication again in the hold that debits it (ChargeTraces).
         lock (m_gate) {
             if (!PublicationStands(publication: snapshot.Publication, era: EraOf(epoch: snapshot.Lighting.Epoch))) { throw new OperationCanceledException(); }
         }
@@ -277,13 +284,12 @@ public sealed partial class SdfMeshIrradiance {
     internal const long RelightRaysCeiling = 1L << 23;
     private uint m_relightRevision;
 
-    // Begins a batch's relight on the GPU, which commits each probe's published record into the feedback volume: the rows
-    // for the whole batch are composed once, in the batch's own arrays, and handed to the probe service in one call, which
-    // cuts them into jobs whose predicted rays fit the live frame allowance at the relight's measured rate
-    // (SdfMeshProbeGpuWork.Relight), keeps several in flight, and commits the whole batch after its last relight, so
-    // every probe of the batch reads the bounce the volume held before the batch, as the CPU reference's batch does.
-    // EndRelightGpu waits it out. False, with nothing begun, when the snapshot no longer stands before the batch is handed
-    // over.
+    // Begins a batch's relight on the GPU, into the batch's stage, where no reader sees it: the rows for the whole batch are
+    // composed once, in the batch's own arrays, and handed to the probe service in one call, which cuts them into jobs
+    // whose predicted rays fit the live frame allowance at the relight's measured rate (SdfMeshProbeGpuWork.Relight) and
+    // keeps several in flight. Every probe of the batch reads the bounce the volume showed as the batch was begun, as the
+    // CPU reference's batch does. EndRelightGpu waits it out, and Accept publishes what it accepts of the answer. False,
+    // with nothing begun, when the publication no longer stands before the batch is handed over.
     private bool BeginRelightGpu(BatchState batch, Lighting lighting, bool feedback) {
         var (candidates, first, count, probes) = (batch.Candidates!, batch.First, batch.Count, batch.Results);
         ref readonly var snapshot = ref batch.Snapshot;
@@ -293,7 +299,6 @@ public sealed partial class SdfMeshIrradiance {
         var origins = ArrayCapacity.EnsureScratch(ref batch.Origins, count);
         var input = ArrayCapacity.EnsureScratch(ref batch.Input, inputWords);
         var relightRays = ArrayCapacity.EnsureScratch(ref batch.Rays, count);
-        var destinations = ArrayCapacity.EnsureScratch(ref batch.Destinations, count);
         var revision = unchecked(++m_relightRevision);
         // A probe without hits leaves its row and origin untouched, and Compose and the row writes below skip words, so
         // the batch starts from zeros as a new array would.
@@ -311,9 +316,9 @@ public sealed partial class SdfMeshIrradiance {
             // Process decided the correction's clear (a trace, a drain's first pass or a lighting jump) and blend.
             row[0] = (probe.Invalid ? 0u : 1u) | 8u | (probe.ClearsCorrection ? SdfMeshProbeRelight.ClearCorrectionFlag : 0u) | ((uint)probe.Blend << SdfMeshProbeRelight.HistoryShift) | (probe.Draws << SdfMeshProbeRelight.DrawShift);
             if (candidate.Trace) {
-                // The trace already wrote this probe's hits into its fresh device slot (PlaceBatch); the relight's cache
-                // pass stamps the slot with a new token before anything reads it. The cell's owner stays the slot it held
-                // until Accept takes this one.
+                // The trace already wrote this probe's hits into its fresh device slot (PlaceBatch), which no cell owns; the
+                // relight's cache pass stamps the slot with a new token before anything reads it. The cell's owner stays
+                // the slot it held until Accept takes this one.
                 probe = probe with { GpuToken = checked(++m_hitToken) };
                 probes[i] = probe;
                 row[0] |= 4;
@@ -350,39 +355,32 @@ public sealed partial class SdfMeshIrradiance {
                 if (kept != 0u) { Counters.Add(kind: VisibilityKept, amount: BitOperations.PopCount(value: kept)); }
             }
         }
-        int volumeWords;
         lock (m_gate) {
             if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) { return false; }
-            // The host decides here, before the device writes, which cells this batch publishes: a cell a window move has
-            // already left commits nothing (its slot is another cell's), nor does one its level's cache has no room for.
-            // Accept then installs exactly the cells given a destination, whatever moved since.
-            PromiseBatch(batch: batch, destinations: destinations);
-            batch.Destined = true;
-            volumeWords = m_volume.Length;
+            batch.VolumeWords = m_volume.Length;
         }
+        // What the batch's publish step will need (Accept), fixed as the relight is begun: the hit cache's size and the
+        // tables its masks are keyed under.
+        batch.HitCapacity = GpuHitCapacity;
+        batch.LightTables = LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows);
+
         var service = (batch.Service = GpuTrace!);
+
         batch.Call = service.Relight(snapshot.Scene, origins.AsMemory(0, count), input.AsMemory(0, inputWords), lightingRows,
-            volumeWords, GpuHitCapacity, rays: relightRays.AsMemory(0, count), destinations: destinations.AsMemory(0, count),
-            publication: snapshot.Publication, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer,
-            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows));
+            batch.VolumeWords, batch.HitCapacity, rays: relightRays.AsMemory(0, count), publication: snapshot.Publication, stage: batch.Index,
+            rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer);
         return true;
     }
-    // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer: false when what it wrote into no longer
-    // stands (PublicationStands) as the batch lands; throws where a job of it did not run.
-    private bool EndRelightGpu(BatchState batch) {
+    // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer; throws where a job of it did not run.
+    // Whether the answer is accepted is Accept's to decide.
+    private void EndRelightGpu(BatchState batch) {
         var call = batch.Call!;
-        ref readonly var snapshot = ref batch.Snapshot;
 
         batch.Call = null;
 
         var words = batch.Service!.Answer(call: call);
         var (probes, lights) = (batch.Results, batch.Lights!);
 
-        lock (m_gate) {
-            if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) { return false; }
-            m_gpuVolume = m_volume;
-            if (m_republishOwed) { m_republishOwed = false; }
-        }
         // The bounded batch answer carries convergence only. Lighting and geometry remain on the device; cache entries
         // hold scheduling metadata and cannot retain either batch block.
         for (var i = 0; i < batch.Count; i++) {
@@ -391,7 +389,6 @@ public sealed partial class SdfMeshIrradiance {
             probes[i] = probes[i] with { HitsBlock = 0,
                 Moved = words[i * SdfMeshProbeRelight.ResultWords + SdfMeshProbeRelight.MovedWord] != 0 };
         }
-        return true;
     }
     // The rays one probe's relight traces (sdfProbeShade, sdfProbeEmitters): each casting directional's shadow ray from
     // every hit but the kept ones (KeptLights), the quarter's jittered rays (SdfMeshProbeDepth.QuarterCount) and their
