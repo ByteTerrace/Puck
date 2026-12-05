@@ -155,7 +155,14 @@ list what looked like a duplicate and is not worth merging.
   the static draws, the lights and the budget's age bound.
 - **Derives:**
   - **Windows.** A window of probes a level, kept about the first view's camera
-    and its anchor (`WindowAnchor`, `WindowLow`).
+    and its anchor (`WindowAnchor`, `WindowLow`), placed and spaced by the
+    world's authored policy (`SdfIndirectWindow`).
+  - **Owed work.** One walk of the windows (`List`), each cell classified once
+    (`ClassifyHits`): a trace, a relight, or a check that the CPU answers
+    (`Affected`) and the device's selection answers on the GPU.
+  - **Admission.** Two doors for the probe service's jobs: the scene
+    (`KeepsGpuScene`), and the scene with the publication serial
+    (`KeepsGpuCommit`) for every job that reads or writes the published volume.
   - **A trace scene.** The trace scene of the standing static draws, with
     floors where the judge admits them (`TraceDraws`).
   - **What changed.** A change hierarchy over the static draws that changed

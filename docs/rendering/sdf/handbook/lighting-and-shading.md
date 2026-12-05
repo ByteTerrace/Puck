@@ -224,12 +224,16 @@ in the frame.
 - **Probes.** A probe sits at the centre of a world cell: 1 m apart in a
   48×16×48 window at High, 2 m apart in a
   32×12×32 window at Medium, each probe 144 rays. Two coarser levels nest
-  about it at every tier (`SdfMeshIrradiance.LevelsOf`): a storey level of
-  4 m × 2 m × 4 m cells over 32×24×32, a 128 m × 48 m × 128 m window whose 2 m
-  vertical spacing stands a probe plane in every storey 2.4 m or taller, and a
-  32×12×32 window of 32 m cells reaching 1,024 m. Each level's window centres on the cameras of every view
+  about it at every tier (`SdfMeshIrradiance.LevelsOf`): a middle level of
+  32×24×32 cells, spaced 4 m on every axis unless the world authors otherwise
+  (`render.indirect.window.middleSpacing`), and a 32×12×32 window of 32 m cells
+  reaching 1,024 m. The standard spaces the middle level 4 m × 2 m × 4 m, a
+  128 m × 48 m × 128 m window whose 2 m vertical spacing stands a probe plane in
+  every storey 2.4 m or taller. Each level's window centres on the cameras of every view
   the residency renders when they fit in its middle, and on the first view's
-  alone when they do not, and is toroidal: a cell's probe lives in the slot its
+  alone when they do not; the finest leads that view's gaze by the share of its
+  width the world authors (`render.indirect.window.lookAhead`, a quarter in the
+  standard, none by default). Every window is toroidal: a cell's probe lives in the slot its
   coordinates name modulo the window's size, keyed by the cell, so a camera move
   rewrites only the slots of the cells it brings in, and views reject a slot
   holding another cell's probe.

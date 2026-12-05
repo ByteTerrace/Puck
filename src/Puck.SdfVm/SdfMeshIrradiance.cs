@@ -264,18 +264,29 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     private const int ReleaseAttempts = 200;
 
-    // Each tier's levels, finest first. The finest is the tier's own; the storey level's 2 m vertical spacing puts a probe
-    // plane in every storey 2.4 m or taller, which no isotropic coarse level does, over a 128 m by 48 m by 128 m window;
-    // the 32 m level reaches past it.
-    private static readonly SdfMeshIrradianceLevel StoreyLevel = new(Dims: (32, 24, 32), Sheets: true, Spacing: new Vector3(x: 4f, y: 2f, z: 4f));
+    // Each tier's levels, finest first. The finest is the tier's own; the middle level holds 32 by 24 by 32 probes at the
+    // world's authored spacing (SdfIndirectWindow.Middle); the 32 m level reaches past it. The probe counts are the tier's,
+    // whatever the spacing, so the memory a tier takes stands.
     private static readonly SdfMeshIrradianceLevel FarLevel = new(Dims: (32, 12, 32), Sheets: true, Spacing: new Vector3(value: 32f));
-    private static readonly SdfMeshIrradianceLevel[] HighLevels = [new(Dims: (48, 16, 48), Sheets: false, Spacing: new Vector3(value: SdfMeshIrradianceProbe.FinestSpacing)), StoreyLevel, FarLevel];
-    private static readonly SdfMeshIrradianceLevel[] MediumLevels = [new(Dims: (32, 12, 32), Sheets: false, Spacing: new Vector3(value: 2f)), StoreyLevel, FarLevel];
+    private static readonly SdfMeshIrradianceLevel[] HighLevels = [new(Dims: (48, 16, 48), Sheets: false, Spacing: new Vector3(value: SdfMeshIrradianceProbe.FinestSpacing)), MiddleLevel(spacing: default), FarLevel];
+    private static readonly SdfMeshIrradianceLevel[] MediumLevels = [new(Dims: (32, 12, 32), Sheets: false, Spacing: new Vector3(value: 2f)), MiddleLevel(spacing: default), FarLevel];
+    private static SdfMeshIrradianceLevel MiddleLevel(SdfIndirectWindow spacing) => new(Dims: (32, 24, 32), Sheets: true, Spacing: spacing.Middle);
+    // The levels of each tier and middle spacing asked for, kept so one policy's layout is one array, which layouts compare
+    // by.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(SdfIndirectTier Tier, Vector3 Middle), SdfMeshIrradianceLevel[]> LevelSets = new();
 
-    /// <summary>Returns a tier's levels, finest first: each one's cell size and its window's probes along each axis.</summary>
+    /// <summary>Returns a tier's levels under the neutral window policy, finest first: each one's cell size and its
+    /// window's probes along each axis.</summary>
     /// <param name="tier">The indirect tier.</param>
     /// <returns><see cref="SdfMeshIrradianceProbe.Levels"/> levels.</returns>
     public static ReadOnlySpan<SdfMeshIrradianceLevel> LevelsOf(SdfIndirectTier tier) => ((tier == SdfIndirectTier.High) ? HighLevels : MediumLevels);
+    // A tier's levels with the middle level at a world's authored spacing.
+    private static SdfMeshIrradianceLevel[] AuthoredLevels(SdfIndirectTier tier, SdfIndirectWindow window) {
+        var neutral = ((tier == SdfIndirectTier.High) ? HighLevels : MediumLevels);
+
+        if (window.Middle == neutral[1].Spacing) { return neutral; }
+        return LevelSets.GetOrAdd(key: (tier, window.Middle), valueFactory: static (key, levels) => [levels[0], MiddleLevel(spacing: new SdfIndirectWindow(LookAhead: 0f, MiddleSpacing: key.Middle)), levels[2]], factoryArgument: neutral);
+    }
 
     /// <summary>The most probes a volume holds, over every tier's levels.</summary>
     public static readonly int MaxProbes = Math.Max(val1: HighLevels.Sum(selector: static level => level.Count), val2: MediumLevels.Sum(selector: static level => level.Count));
@@ -1132,7 +1143,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return Converging(stage: SdfMeshConvergenceStage.Scene);
         }
 
-        var layout = Layout.Of(tier: tier, bounces: frame.IndirectBounces, levels: levels, reach: MathF.Max(x: 1f, y: frame.FarDistance));
+        var layout = Layout.Of(tier: tier, bounces: frame.IndirectBounces, levels: levels, reach: MathF.Max(x: 1f, y: frame.FarDistance), window: frame.IndirectWindow);
+        m_lookAhead = frame.IndirectWindow.LookAhead;
         bool drain;
 
         // Its volume too: a replacement is prepared on the pool (TryReplaceVolume), which the frame waits for here.
@@ -1718,10 +1730,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // across rather than as much behind it, and the camera stays a quarter of the window inside its back face; a view
     // looking straight up or down keeps its camera. A coarser level centres on the camera: its window already reaches
     // past the finest one's on every side.
+    // Where a level's window centres: the anchoring view's camera, the finest window led along its level gaze by the
+    // world's look-ahead (SdfIndirectWindow.LookAhead), none by default. The frame thread's, as Stage is.
+    private float m_lookAhead;
     private Vector3 WindowAnchor(Layout layout, int level) {
         var camera = m_viewCameras[0];
 
-        if (level != 0) { return m_camera; }
+        if ((level != 0) || (m_lookAhead <= 0f)) { return m_camera; }
 
         var ahead = new Vector3(x: camera.Forward.X, y: 0f, z: camera.Forward.Z);
         var length = ahead.Length();
@@ -1730,7 +1745,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         var extent = (layout.SpacingOf(level: level) * new Vector3(x: layout.DimsOf(level: level).X, y: 0f, z: layout.DimsOf(level: level).Z));
 
-        return (m_camera + ((ahead / length) * (0.25f * MathF.Min(x: extent.X, y: extent.Z))));
+        return (m_camera + ((ahead / length) * (m_lookAhead * MathF.Min(x: extent.X, y: extent.Z))));
     }
     /// <summary>Whether a displayed view still lacks a published cell at its camera during refill. The probe service
     /// takes the budget's owed allowance until the camera cells arrive, then refines under the regular display share.</summary>
@@ -5058,10 +5073,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public SdfMeshIrradianceWindow WindowOf(int level, (int X, int Y, int Z) low) =>
             new(Dims: DimsOf(level: level), Low: low, Spacing: SpacingOf(level: level));
         // The layout a frame asks for; `levels` is how many levels its views read from the coarsest, zero for every one.
-        public static Layout Of(SdfIndirectTier tier, int? bounces, float reach, int levels) => new(
+        public static Layout Of(SdfIndirectTier tier, int? bounces, float reach, int levels, SdfIndirectWindow window) => new(
             Bounce: ((bounces ?? 1) > 0),
             Finest: FinestOf(levels: levels),
-            Levels: ((tier == SdfIndirectTier.High) ? HighLevels : MediumLevels),
+            Levels: AuthoredLevels(tier: tier, window: window),
             Reach: reach
         );
     }

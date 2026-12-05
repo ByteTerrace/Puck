@@ -634,13 +634,29 @@ public sealed record WorldNestedViewQuality(
 /// <param name="Budget">The irradiance work each second grants the volume and the lighting age it reports past; absent
 /// bounds nothing.</param>
 /// <param name="LightingGrid">Fixed angular and radiometric grids for indirect captures; absent leaves them continuous.</param>
+/// <param name="Window">Where the volume's windows stand and how its middle level spaces its probes; absent keeps the
+/// engine's neutral placement.</param>
 public sealed record WorldRenderIndirect(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectSources? Sources = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bounces = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectApply? Apply = null,
     [property: JsonConverter(typeof(StrictEnumConverter<SdfIndirectTier>))] SdfIndirectTier Tier = SdfIndirectTier.Off,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectBudget? Budget = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectLightingGrid? LightingGrid = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectLightingGrid? LightingGrid = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectWindow? Window = null);
+/// <summary>The irradiance volume's placement policy (<c>render.indirect.window</c>). Every member is optional; an absent
+/// one keeps the engine's neutral choice.</summary>
+/// <param name="LookAhead">The share, from 0 to 0.5, of the finest window's horizontal extent the window leads the
+/// anchoring view's gaze by; absent centres it on the view.</param>
+/// <param name="MiddleSpacing">The middle level's probe spacing in metres along X, Y and Z, each from 0.5 to 32: a world of
+/// storeys spaces Y finer so a probe plane falls in every storey. Absent spaces it 4 m on every axis.</param>
+public sealed record WorldRenderIndirectWindow(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? LookAhead = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? MiddleSpacing = null) {
+    /// <summary>Returns the engine's policy this authors.</summary>
+    /// <returns>The policy, neutral where a member is absent.</returns>
+    public SdfIndirectWindow Resolve() => new(LookAhead: (LookAhead ?? 0f), MiddleSpacing: ((MiddleSpacing is { } spacing) ? (System.Numerics.Vector3)spacing : System.Numerics.Vector3.Zero));
+}
 /// <summary>Fixed grids for indirect light; direct lights remain continuous. Each zero or absent step disables
 /// that grid, and capture history never changes its origin or spacing.</summary>
 /// <param name="DirectionDegrees">Directional azimuth and elevation step in degrees, from zero through 180.</param>

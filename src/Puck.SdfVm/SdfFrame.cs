@@ -822,6 +822,11 @@ public sealed record SdfFrame(
         get => m_settings.IndirectLightingGrid;
         init => m_settings = (m_settings with { IndirectLightingGrid = value });
     }
+    /// <inheritdoc cref="SdfFrameSettings.IndirectWindow"/>
+    public SdfIndirectWindow IndirectWindow {
+        get => m_settings.IndirectWindow;
+        init => m_settings = (m_settings with { IndirectWindow = value });
+    }
     /// <inheritdoc cref="SdfFrameSettings.IndirectApply"/>
     public SdfIndirectApplication IndirectApply {
         get => m_settings.IndirectApply;

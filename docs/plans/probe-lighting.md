@@ -155,6 +155,21 @@ What lighting needs from the record:
 - Milestones that can move backward. A light that starts moving takes a settled
   volume back to lit.
 
+Residency's record as `lane/residency` shapes it (`SdfResidencyReadiness`,
+`SdfProductReadiness`) is scene-wide and mesh-shaped. Its milestones run from
+requested to rows published, and its outcomes are pending, ready, empty, refused
+or failed. It lacks four things lighting needs:
+
+- **No lighting ticket.** There is no product keyed by the volume's layout and
+  era. A relayout or an era start must open a new ticket, so a reader waiting on
+  the old one is not answered by the new volume's state.
+- **No lit, settled or behind milestones.** Their order is not the mesh
+  milestones' order, and behind is neither refused nor failed.
+- **No movement backward.** The mesh milestones only advance within a
+  generation.
+- **No deadline.** A reader that asks "when" needs the oldest readable debt's
+  deadline (`debt-due=`), not only the current milestone.
+
 The verdict has three parts:
 
 - **Lit** is what the edit clock waits for. No settling term holds, or something
@@ -203,6 +218,19 @@ What lighting needs from the snapshot:
 - A priority among viewers, so the finest window does not lean on the first
   view by list order.
 
+Residency's snapshot as `lane/residency` shapes it (`SdfDisplayDemand`, one
+`SdfDisplayObserver` a viewer) carries each viewer's camera, which gives the
+eye and the frustum. It carries the pixel height, the kind (rendered, borrowed
+or anticipated), the source and the cut revision, which the camera samples key
+on. It lacks three things:
+
+- **The far distance** a viewer reads to. `CameraSnapshot.MaySee` takes it as an
+  argument, and lighting needs it per viewer.
+- **A priority.** Until one exists, the window anchors on the first rendered
+  observer, as it anchors on the first view today.
+- **A revision that moves only with the cameras.** Without it, a still frame
+  compares every observer to learn that nothing moved.
+
 ### Identity: what a scene holds
 
 A scene's identity is its draws' key and the emitter eligibility of its
@@ -228,8 +256,9 @@ joins the local key, since the masks read it.
 
 | System | Becomes | Step |
 |---|---|---|
-| `List`, `ListGpu`, `WorkList`, credits | One classified, priced list (above) | 3 |
-| `SelectBatch` | Kept as the device's half of classification, for check entries only | 3 |
+| `List`, `ListGpu`, `WorkList`, credits | One walk (`List`) classified by one hook (`ClassifyHits`), priced as one list | 3 |
+| `SelectBatch` | Kept as the device's half of classification, for check entries only; `Affected` is the CPU's half | 3 |
+| `KeepsGpuScene`, `KeepsGpuPublication`, `KeepsGpuCommit` | Two doors: a trace or structure job stands by its scene, and every job that reads or writes the publication (relight, selection, camera sample, record read) by its scene and publication serial | none |
 | `AdoptGpuHits`, `FreeUnadoptedGpuHits` | Moved into `Accept`; the pre-check adoption is deleted | 1 |
 | `LandBatch`'s whole-batch `Stands` drop | Deleted; `Accept` decides per cell | 1 |
 | `Measure`, `m_behind`, `m_cycleStart`, `m_ageMedian`, `m_ageMax`, `m_listAgeMax`, `m_listAgeCount` | Deleted; `Readiness` reads deadlines live. Age figures come from `DescribeLevelAges` at the read | 2 |
@@ -244,7 +273,8 @@ joins the local key, since the masks read it.
 | `CaptureViewCameras`, `CoversReaders`, `HasReceiver`'s cameras | One adapter (`CaptureViewCameras`) now, residency's display demand snapshot once it lands, keeping the volume's own support margins ([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)) | 7 |
 | The light scans | A query of `SdfLightGrid`'s conservative bounds for a probe's hit extent, with emitting patches and openings entered at their range | 8 |
 | Directional visibility | Stays in both systems: the cascades answer near on-screen receivers, the probes answer offscreen hits and bounce. Shared: caster identity and light roles | none |
-| Reservation | Charges the keyed light-mask buffers and the camera cache at their real size; the trace roster comes from the scene's own | 9 |
+| Reservation | Charges the light masks at their bound and the camera cache for every view and medium (`MaskBytesOf`); the trace roster still comes from its own cursor (`TraceEstimate`) until the incremental trace scene gives one roster | 6 |
+| `WindowAnchor`'s look-ahead and the middle level's 4 by 2 by 4 m spacing | Authored (`render.indirect.window`, `SdfIndirectWindow`) with a neutral default: centred, 4 m on every axis. The standard authors the look-ahead and the storey spacing | none |
 
 ## The bounds
 
@@ -255,15 +285,15 @@ joins the local key, since the masks read it.
 | Batches waiting | `RelightsAhead` |
 | A check charge past the bank | One batch's probes of debt |
 | Geometry event ring | 64 events; the oldest two merge, keeping the older time |
-| Camera and medium sample | One job a volume in flight, holding every distinct origin; cut by origins in step 10 |
-| Retained cache tables | An unbounded chain; one successor a level in step 11 |
-| A light rank change | Rekeys every slot in one commit, and mask memory grows with slots times ranks; bounded in step 12 |
+| Camera and medium sample | One sample a volume in flight, cut into jobs of the frame allowance, each origin priced by its mode (`CameraSampleRays`) |
+| Retained cache tables | Two tables a write grew, plus one a drain grew; no table allocated under the gate |
+| Retired cache storage | Unbounded: reader epochs retire tables and blocks with no byte limit or backpressure (open) |
+| A light rank change | Rekeys the slots of each level whose table changed, priced a unit a slot; masks take the volume's slots times `MostMaskWords` |
+| A level's light table | `MostLights` lights, nearest the window first |
 | Scene snapshot on the frame thread | One copy of the static rows a build, and builds are paced by `PendingSceneInterval` and the trace's progress |
 | Lighting capture on the frame thread | The lights and the sky's fixed texels, at most once per `LightingInterval` unless a converging frame asks |
 
-The last two are bounded by content, not by a fixed figure. Bounding them by a
-figure needs the incremental trace scene (step 6), which keeps its snapshot as
-the row journal changes.
+The last two are bounded by content, not by a fixed figure (step 10).
 
 ## Steps
 
@@ -290,18 +320,33 @@ to 5 owe only their check, read in a World.
    history filled, hash equal.
 6. **The light reads the change record** (with the incremental trace scene).
 7. **The windows read residency's demand snapshot** through `CaptureViewCameras`.
-8. **The light grid answers which lights reach a probe.**
-9. **The reservation charges what jobs allocate.**
-10. **The camera sample is cut by origins** to the frame allowance, as a trace
-    is (`SdfMeshProbeGpuWork.Trace`), with each origin priced by its mode (a
-    gather's visibility tests, or a private trace and its relight).
-11. **One successor table a level.** A probe cache grows only once upkeep has
-    drained the older chain, and a write that finds no reserved table waits a
-    batch rather than allocating under the gate (`ProbeCache.TakeTable`).
-12. **A light rank change rekeys a bounded run of slots a commit**, and mask
-    memory is reserved at the level's rank rung.
+8. **The light grid answers which lights reach a probe.** `SdfLightGrid` bins
+   the frame's shaded lights (`m_shadedLights`) by range into a world-space grid,
+   with dynamic-slot and unbounded lights in a global prefix. Lighting's
+   candidates are its capture's traced lights, tested by `VisibilityReach` plus
+   a receiver reach (`ReachesProbeReceivers`); face lights' reach comes from the
+   face packer. The query needs three things before it can replace the scans
+   (`LightTablesOf`, `SelectProbeLights`, `Lighting.Capture`'s walk, the hit
+   shading's walk):
+   - a host box query on the grid (global prefix, then the cells the box meets,
+     each light once by `IsFirstVisit`);
+   - a proof that a light's binned extent covers its `VisibilityReach`, or a
+     separate grid of the capture's lights binned by that reach;
+   - emitting patches and openings entered at their range.
 
-Steps 6 to 9 merge this system into others. Each needs the other system's
+   The device half (the hit shading's walk in `sdfProbeShade`) reads the same
+   grid as the views do.
+9. **Retired storage is bounded.** The reader epochs refuse a retirement past a
+   byte limit, and the cache writes it would back wait, as a missing table does.
+10. **The frame thread is bounded by a figure.** The scene snapshot
+    (`StartSceneBuild` copying every static row under the gate) and the lighting
+    capture are bounded by content today. Step 6's incremental trace scene keeps
+    the snapshot as the row journal changes, so a build copies only the rows that
+    changed. That bounds the snapshot by the journal's run limit
+    (`GpuRegion.MaxCopyRuns`). The capture is bounded by `MostLights` a level
+    once step 8 reads candidates from the grid.
+
+Steps 6 to 8 merge this system into others. Each needs the other system's
 owner to agree its query, so each is built when its owner's area is ready.
 
 ## The readings that decide it

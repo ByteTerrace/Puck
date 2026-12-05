@@ -859,6 +859,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.indirect.apply.contact` | State | Binding | Binding | `WorldRenderIndirectApply.Contact` |
 | `render.indirect.apply.contact.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.indirect.apply.contact{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.indirect.window.middleSpacing` | State | Binding | Binding | `WorldRenderIndirectWindow.MiddleSpacing` |
 | `render.exposure.ev100` | State | Binding | Binding | `WorldRenderExposure.Ev100` |
 | `render.exposure.ev100.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.exposure.ev100{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
