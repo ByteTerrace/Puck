@@ -364,6 +364,10 @@ function galleryPortalClear(at) = (count(
 let bayWidth = 3.2
 let bayHeight = 3.1
 let baySill = 0.6
+// The surround's jambs and the head and sill's run past them (windowSurround), slimmer than the kit's so a bay's
+// surround spans 3.96 m and stops 4 cm short of its neighbour's 4 m along.
+let bayJamb = 0.18
+let bayOverhang = 0.02
 // The nave's end wall is the tallest, most glazed wall (the owner's ruling), in five parts across the nave that never
 // overlap: a lift's shaft in each corner, the climbing wall up the middle from the floor to the ceiling, and between
 // each shaft and the wall a tall bay one window bay wide, clear glass through levels 0 and 1 and stained glass through

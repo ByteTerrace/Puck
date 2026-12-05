@@ -24,11 +24,8 @@ public sealed partial class SdfMeshPathBake {
     // granted and what it has taken and not granted fit the window (ReadbackRoom), so every answer lies within it. The one
     // door that asks the account is the take (PromiseReadback), and it asks before the take admits any group, so a bake
     // holding an admitted group always holds the room its answers need: a group's admission can never take that room, and
-    // the readback is never granted past the account's room. The window is reserved within the room (Owner.TryReserve), or
-    // as the process's one forced job (Owner.TryReserveForced), which the account holds to the bar and the machine's
-    // floor, and then handed on at once as a reservation the bake holds one of (PassForced(finishes: true)), so it never
-    // keeps the allowance from the forced steps its own groups may need. A take the account refuses admits no group and
-    // waits for the room epoch to move.
+    // the readback is never granted past the account's room. The window is a slot of the authoring pool
+    // (Owner.TryReserve); a take the pool refuses admits no group and waits for the room epoch to move.
     private MemoryAccount.Owner ReadbackOwner => (Volatile.Read(location: ref m_readbackOwner) ?? CreateOwnerOnce(account: HostAccount, owner: ref m_readbackOwner, name: "mesh-bake-readback"));
 
     private MemoryAccount.Owner? m_readbackOwner;
@@ -61,13 +58,12 @@ public sealed partial class SdfMeshPathBake {
         var epoch = HostAccount.RoomEpoch;
 
         if (epoch == m_readbackRefusedEpoch) { return false; }
-        if (!ReadbackOwner.TryReserve(peak: ReadbackBytes) && !ReadbackOwner.TryReserveForced(peak: ReadbackBytes)) {
+        if (!ReadbackOwner.TryReserveStanding(peak: ReadbackBytes)) {
             m_readbackRefusedEpoch = epoch;
             if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: ReadbackBytes); m_readbackReported = true; }
             m_accounts.ReadbackWaits++;
             return false;
         }
-        ReadbackOwner.PassForced(finishes: true);
         m_readbackReported = false;
         m_tally.Open(owner: ReadbackOwner, taking: taking);
         return true;

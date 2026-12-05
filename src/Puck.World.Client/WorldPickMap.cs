@@ -122,7 +122,8 @@ public sealed class WorldPickMapBuilder {
                 materials.TryGetValue(key: (prototype, material), value: out var slot) &&
                 destination.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written, handler: $"{prototype}.palette[{slot}]");
         }
-        public string? Name(uint identity) => ((Resolve(identity: identity) is WorldPickTarget { Name: { Length: > 0 } name }) ? name : null);
+        public string? Name(uint identity) => ((Resolve(identity: identity) is { } target) ? NameOf(target: target) : null);
+        public string? NameOf(object target) => ((target is WorldPickTarget { Name: { Length: > 0 } name }) ? name : null);
         public object? Resolve(uint identity) {
             var source = SdfVisibility.SourceOf(identity: identity);
 

@@ -1116,8 +1116,9 @@ internal readonly record struct SdfMeshStoreWorkspace(MemoryAccount Account, Tim
     /// only a bake makes.</param>
     /// <returns>The owner.</returns>
     public MemoryAccount.Owner CreateOwner(string name, MemoryAllowance allowance = MemoryAllowance.Play) => Account.CreateOwner(allowance: allowance, memoryClass: MemoryClass.Workspace, name: name);
-    /// <summary>Reserves a read's scratch before it is allocated: admitted when the host pool has room or as the
-    /// process's one forced job, and otherwise after a wait for room no longer than the patience.</summary>
+    /// <summary>Reserves a read's scratch before it is allocated (<see cref="MemoryAccount.Owner.TryReserveWithin"/>):
+    /// a play read is admitted when the host pool has room, or alone while no other owner holds a promise; a bake's read
+    /// takes a slot of the authoring pool; and otherwise either waits for room no longer than the patience.</summary>
     /// <param name="owner">The read's owner.</param>
     /// <param name="bytes">The scratch's bytes.</param>
     /// <returns><see langword="false"/> when the read does without.</returns>

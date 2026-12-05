@@ -26,19 +26,32 @@ namespace Puck.DirectX;
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext deviceContext) : IGpuRecorder {
     /// <inheritdoc/>
+    /// <remarks>A recording abandoned by a throw before its close leaves the list open, and its allocator then refuses a
+    /// reset; the buffer takes a new allocator and list and begins on those, so one failed recording costs that recording
+    /// alone.</remarks>
     public void BeginCommandBuffer(nint commandBufferHandle) {
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
-        var allocator = ((ID3D12CommandAllocator*)state.Allocator);
-        var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
 
-        DirectXCommandCalls.Reset(
-            allocator: allocator,
-            calls: DirectXDeviceCommandCalls.Of(deviceContext: deviceContext),
-            commandList: commandList
-        );
-        deviceContext.DescriptorHeaps.Bind(commandList: commandList);
+        try {
+            Reset(state: state);
+        } catch (DirectXException) {
+            deviceContext.DrainDebugMessages();
+            DirectXGpuCommandPool.Replace(
+                deviceContext: deviceContext,
+                state: state
+            );
+            Reset(state: state);
+        }
+
+        deviceContext.DescriptorHeaps.Bind(commandList: ((ID3D12GraphicsCommandList*)state.CommandList));
         deviceContext.QueueBreadcrumbs?.Reset(commandBuffer: commandBufferHandle);
     }
+    private void Reset(DirectXCommandBufferState state) =>
+        DirectXCommandCalls.Reset(
+            allocator: ((ID3D12CommandAllocator*)state.Allocator),
+            calls: DirectXDeviceCommandCalls.Of(deviceContext: deviceContext),
+            commandList: ((ID3D12GraphicsCommandList*)state.CommandList)
+        );
     /// <inheritdoc/>
     /// <remarks>A failed close (the runtime refuses an invalid recording) discards the buffer's allocator and list for
     /// new ones before the failure propagates, so the buffer records again; the handle stays valid.</remarks>

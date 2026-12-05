@@ -11,7 +11,7 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
     private readonly nint m_semaphore = VulkanSharedFence.CreateTimeline(device: device.Commands);
     private readonly VulkanQueueSubmitter m_submitter = new();
 
-    private bool m_bindingFailed;
+    private volatile bool m_bindingFailed;
     private nint m_joined;
 
     // Whether every binding this timeline issued has a known outcome, so its values certify retirement.
@@ -62,11 +62,13 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
             m_submitter.Submit(device.Commands, device.GraphicsQueue, [], fenceHandle: 0,
                 waitSemaphores: [joined], waitValues: [0UL]);
             return wait;
-        } catch {
-            // An unknown bind or join result cannot be bypassed by signaling a larger value on graphics.
-            // Retain all physical placements until generation teardown instead of guessing completion.
+        } catch (Exception exception) {
+            // An unknown bind or join result cannot be bypassed by signaling a larger value on graphics, so no later
+            // value certifies retirement and the generation can only be torn down: the failure is raised as a device
+            // loss, whose recovery rebuilds the device and frees every placement the timeline still holds.
             m_bindingFailed = true;
-            throw;
+            if (exception is DeviceLostException) { throw; }
+            throw Uncertified(innerException: exception);
         }
     }
 
@@ -81,8 +83,12 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
         return m_joined;
     }
     private void RequireOrdered() {
-        if (m_bindingFailed) { throw new InvalidOperationException(message: "A sparse binding submission has an unknown outcome; this generation cannot certify retirement."); }
+        if (m_bindingFailed) { throw Uncertified(innerException: null); }
     }
+    private static DeviceLostException Uncertified(Exception? innerException) => new(
+        innerException: innerException,
+        message: "A sparse binding submission has an unknown outcome, so this device generation cannot certify retirement and is recovered as lost."
+    );
 
     protected override void DisposeNative() {
         unsafe {
