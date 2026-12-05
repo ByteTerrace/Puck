@@ -318,6 +318,13 @@ public sealed partial class WorldBody {
                 target: scratch.TargetVelocity
             );
         }
+
+        // A turn-around's skid aims the body at a standstill, so its shaping brakes it before the pivot.
+        StartTurnAround(scratch: ref scratch);
+
+        if (m_grounded && (m_tuning.Facing is { } facing) && (TurnAroundPhaseOf(facing: in facing) == TurnAroundPhase.Skid)) {
+            scratch.TargetVelocity = FixedVector3.Zero;
+        }
     }
     // The program's planarTarget parameters: the target decomposes against the heading the frame operation resolved
     // (scratch.Orientation, which under a World move frame is the heading attitude while Facing/Right are world
@@ -641,6 +648,7 @@ public sealed partial class WorldBody {
         scratch.MoveSpeed = moveSpeed;
         scratch.NextPosition = m_position;
         scratch.Orientation = m_orientation;
+        scratch.PlanarSpeedBefore = m_planarVelocity.Length;
         scratch.StepTicks = stepTicks;
         scratch.TurnSpeed = turnSpeed;
         scratch.Up = m_up;
@@ -1501,32 +1509,8 @@ public sealed partial class WorldBody {
         if (m_tuning.MoveFrame.SubmitsWorldAxes()) {
             // World-frame movement means the TRANSLATION axes are already resolved by the seat; it does not make
             // the authored Turn role inert. Integrate facing independently so an author can choose camera-facing
-            // strafe (FacingSnap=false plus right-stick.x -> Turn) or movement-facing locomotion (FacingSnap=true,
-            // whose later SnapYawToPlanarIntent remains the final word while movement is nonzero).
-            //
-            // The tick movement stops, the body KEEPS the way it was facing: the attitude the facing snap left it in
-            // becomes the heading (what you see is what "forward" now is), rather than swinging back to the heading
-            // it moved against. Read from the persisted attitude, no flag: an idle body's attitude was rebuilt from
-            // m_yaw last tick, so the two agree within rounding and nothing is adopted.
-            if (
-                !HasTimedYaw &&
-                m_tuning.FacingSnap &&
-                (Role(
-                intent: in scratch.Intent,
-                role: ChannelRole.MoveAdvance
-            ) == FixedQ4816.Zero) &&
-                (Role(
-                intent: in scratch.Intent,
-                role: ChannelRole.MoveStrafe
-            ) == FixedQ4816.Zero)
-            ) {
-                var facingYaw = m_orientation.Yaw();
-
-                if (FixedQ4816.Abs(value: FixedQ4816.WrapAngle(radians: (facingYaw - m_yaw))) > FacingAdoptEpsilon) {
-                    m_yaw = facingYaw;
-                }
-            }
-
+            // strafe (no facing, right-stick.x -> Turn) or movement-facing locomotion (the kit's facing, which the
+            // later SnapYawToPlanarIntent applies while movement is nonzero).
             IntegrateYawInput(scratch: in scratch, authority: authority);
 
             // World-frame movement resolves the TRANSLATION axes from the seat rather than the body's facing; it does
@@ -1826,14 +1810,12 @@ public sealed partial class WorldBody {
         scratch.Velocity = m_planarVelocity;
         scratch.TargetVelocity = m_planarVelocity;
     }
-    // A commanded facing (FaceX/FaceY/FaceZ, a world-frame direction) is the final word on the HEADING whenever its
-    // planar part is nonzero — the body turns to it, heading and attitude both. Otherwise, under World frame +
-    // FacingSnap, the body's ATTITUDE alone turns to face its commanded travel while the heading (m_yaw — the Turn
-    // role's integral, and the frame a heading-framed seat moves in) holds: a strafe angles the body toward its
-    // travel without changing which way "forward" is, and the attitude returns to the heading the tick movement
-    // stops (ResolveYawAttitudeAndPlanarFrame rebuilds it from m_yaw every tick). Both snaps share one convention:
-    // yaw = atan2 of a world planar direction, facing (-sin yaw, -cos yaw). FaceY is elevation — no yaw to take
-    // from it.
+    // What faces the body, first that applies: a faced point (the program's face counters), then a commanded facing
+    // (FaceX/FaceY/FaceZ, a world-frame direction, the seat's aim or steer) whenever its planar part is nonzero — the
+    // body turns to either at once, heading and attitude both — then, under a world-axes frame and the kit's facing,
+    // its commanded travel, which the heading turns toward at the kit's rate, or holds through a turn-around's skid and
+    // swings to at its pivot's rate. All share one convention: yaw = atan2 of
+    // a world planar direction, facing (-sin yaw, -cos yaw). FaceY is elevation — no yaw to take from it.
     private void SnapYawToPlanarIntent(ref BodyMotionScratch scratch) {
         if (HasTimedYaw || HoldOwnsHeading) { return; }
         if (TryFacedPoint(direction: out var faced)) {
@@ -1879,35 +1861,133 @@ public sealed partial class WorldBody {
             return;
         }
 
-        if (
-            !m_tuning.MoveFrame.SubmitsWorldAxes() ||
-            !m_tuning.FacingSnap ||
-            ((Role(
-            intent: in scratch.Intent,
-            role: ChannelRole.MoveAdvance
-        ) == FixedQ4816.Zero) && (Role(
+        StartTurnAround(scratch: ref scratch);
+
+        if (!TryTravelFacing(
+            facing: out var facing,
+            scratch: in scratch,
+            travelYaw: out var travelYaw
+        )) {
+            return;
+        }
+
+        var phase = TurnAroundPhaseOf(facing: in facing);
+
+        // Mid-skid the heading holds while the shaping brakes the body; mid-pivot it swings an even share of what
+        // remains each step the timer has left, so it faces the push as the move ends; otherwise it closes the kit's
+        // half-life share of the angle, no faster than its rate, and at once below its at-once speed.
+        if (phase == TurnAroundPhase.Skid) {
+            return;
+        }
+
+        var turn = FixedQ4816.WrapAngle(radians: (travelYaw - m_yaw));
+
+        if (phase == TurnAroundPhase.Pivot) {
+            var stepsLeft = (((StateTimer(slot: facing.TurnAround!.Value.TimerSlot) + scratch.StepTicks) - 1UL) / scratch.StepTicks);
+
+            turn = (turn / FixedQ4816.FromInteger(value: checked((long)stepsLeft)));
+        } else if (scratch.PlanarSpeedBefore >= (facing.AtOnceBelow * MotionFactor(m_tuning.Factors.Speed))) {
+            turn *= FixedTickConversion.HalfLifeShare(
+                halfLifeTicks: facing.HalfLifeTicks,
+                stepTicks: scratch.StepTicks
+            );
+
+            if (facing.Rate > FixedQ4816.Zero) {
+                var step = FixedTickConversion.ShareOfStep(
+                    perSecond: facing.Rate,
+                    stepTicks: scratch.StepTicks
+                );
+
+                turn = FixedQ4816.Clamp(
+                    value: turn,
+                    minimum: -step,
+                    maximum: step
+                );
+            }
+        }
+
+        SnapYaw(
+            scratch: ref scratch,
+            yaw: FixedQ4816.WrapAngle(radians: (m_yaw + turn))
+        );
+    }
+    // The kit's travel facing and the commanded world-frame direction's yaw (advance along −Z, strafe along +X), when
+    // the kit faces its travel, the frame submits world axes, no teleport cut this step and the body is pushed. What
+    // outranks travel facing (a timed yaw, a held surface, a faced point, a Face role) is the caller's to rule out.
+    private bool TryTravelFacing(in BodyMotionScratch scratch, out FixedFacing facing, out FixedQ4816 travelYaw) {
+        travelYaw = FixedQ4816.Zero;
+        facing = default;
+
+        var strafe = Role(
             intent: in scratch.Intent,
             role: ChannelRole.MoveStrafe
-        ) == FixedQ4816.Zero))
+        );
+        var advance = Role(
+            intent: in scratch.Intent,
+            role: ChannelRole.MoveAdvance
+        );
+
+        if (
+            !m_tuning.MoveFrame.SubmitsWorldAxes() ||
+            (m_tuning.Facing is not { } kitFacing) ||
+            (m_continuity.Kind == EntityContinuityKind.Teleport) ||
+            ((advance == FixedQ4816.Zero) && (strafe == FixedQ4816.Zero))
+        ) {
+            return false;
+        }
+
+        facing = kitFacing;
+        travelYaw = (new FixedVector3(
+            X: strafe,
+            Y: FixedQ4816.Zero,
+            Z: -advance
+        )).Yaw();
+
+        return true;
+    }
+    private enum TurnAroundPhase : byte { None, Skid, Pivot }
+    // Where the kit's turn-around stands, read from its timer: the skid while more than the pivot's span remains, then
+    // the pivot.
+    private TurnAroundPhase TurnAroundPhaseOf(in FixedFacing facing) {
+        if (facing.TurnAround is not { } around) {
+            return TurnAroundPhase.None;
+        }
+
+        var remaining = StateTimer(slot: around.TimerSlot);
+
+        return ((remaining == 0UL)
+            ? TurnAroundPhase.None
+            : ((remaining > around.PivotTicks) ? TurnAroundPhase.Skid : TurnAroundPhase.Pivot)
+        );
+    }
+    // Starts the kit's turn-around when this step's push asks for one: none is running, the body stands on the ground at
+    // its turn-around speed or faster, nothing outranks its travel facing, and the push lies further than the
+    // turn-around's angle from the heading. Both the planar target (which brakes for the skid) and the facing call it,
+    // whichever the program runs first; the running timer keeps the second from starting it again.
+    private void StartTurnAround(ref BodyMotionScratch scratch) {
+        if (
+            (m_tuning.Facing?.TurnAround is not { } around) ||
+            !m_grounded ||
+            (StateTimer(slot: around.TimerSlot) != 0UL) ||
+            (scratch.PlanarSpeedBefore < (around.Above * MotionFactor(m_tuning.Factors.Speed))) ||
+            HasTimedYaw ||
+            HoldOwnsHeading ||
+            TryFacedPoint(direction: out _) ||
+            (Role(intent: in scratch.Intent, role: ChannelRole.FaceX) != FixedQ4816.Zero) ||
+            (Role(intent: in scratch.Intent, role: ChannelRole.FaceZ) != FixedQ4816.Zero) ||
+            !TryTravelFacing(facing: out _, scratch: in scratch, travelYaw: out var travelYaw) ||
+            (FixedQ4816.Abs(value: FixedQ4816.WrapAngle(radians: (travelYaw - m_yaw))) <= around.Beyond)
         ) {
             return;
         }
 
-        // The commanded world-frame direction: advance along −Z, strafe along +X.
-        SnapFacing(
-            scratch: ref scratch,
-            yaw: (new FixedVector3(
-                X: Role(
-                    intent: in scratch.Intent,
-                    role: ChannelRole.MoveStrafe
-                ),
-                Y: FixedQ4816.Zero,
-                Z: -Role(
-                    intent: in scratch.Intent,
-                    role: ChannelRole.MoveAdvance
-                )
-            )).Yaw()
+        ApplyRawState(
+            reason: "turnAround",
+            requested: checked((long)(around.SkidTicks + around.PivotTicks)),
+            slot: around.TimerSlot,
+            writer: "facing"
         );
+        MarkDurableDirty(slot: around.TimerSlot);
     }
     // The planar direction from the body to the point its program's face counters name, while their active counter reads
     // nonzero and the point is not straight above or below the body (BodyFaceSlots).
@@ -2054,6 +2134,9 @@ public sealed partial class WorldBody {
         // The directions along the held face its edge guard refuses this step (WorldBody.Hold.cs's FaceEdges).
         public FaceEdges FaceGuard;
         public FixedVector3 TargetVelocity;
+        // The body's planar speed as the step began, before the shaping stage moved it toward the target: how fast it
+        // was going when this tick's push arrived (SnapYawToPlanarIntent's at-once turn reads it).
+        public FixedQ4816 PlanarSpeedBefore;
         public FixedQ4816 DirectVerticalVelocity;
         public FixedVector3 Velocity;
         public FixedVector3 NextPosition;

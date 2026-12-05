@@ -629,18 +629,18 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// rows (already summed by <see cref="SeatController.HeldIntent"/>), rotated by the frame the world declared on
     /// its MoveAdvance/MoveStrafe pair (<see cref="WorldChannelTable.MoveFrame"/> — <see cref="ChannelFrame.Camera"/>
     /// by the camera yaw, <see cref="ChannelFrame.Heading"/> by the body's authoritative HEADING off the wire
-    /// (<see cref="WorldAuthorityEndpoint.TryEntityHeading(int, out float)"/> — never the drawn attitude, which the sim's facing snap
-    /// angles toward the travel), <see cref="ChannelFrame.World"/> not at all), and the stick's <c>player.move</c> or
-    /// <c>player.move.strafe</c> sample, camera-framed by those verbs' definition. A movement-facing stick or
-    /// camera-framed channel row latches its camera yaw when movement begins (<see cref="SeatController.CameraFrameYaw"/>),
-    /// while action-strafe deliberately follows the live look yaw every tick so holding forward and turning bends
-    /// the trajectory with the character. Held free look temporarily resolves that stick against authoritative body
+    /// (<see cref="WorldAuthorityEndpoint.TryEntityHeading(int, out float)"/> — never the drawn attitude),
+    /// <see cref="ChannelFrame.World"/> not at all), and the stick's <c>player.move</c> or <c>player.move.strafe</c>
+    /// sample, camera-framed by those verbs' definition. A <c>player.move</c> stick or a camera-framed channel row
+    /// latches its camera yaw when movement begins (<see cref="SeatController.CameraFrameYaw"/>), while
+    /// <c>player.move.strafe</c> follows the live look yaw every tick so holding forward and turning bends the
+    /// trajectory with the character. Held free look temporarily resolves that stick against authoritative body
     /// heading instead, fully decoupling camera orbit from locomotion. Each pair is clamped to the
     /// unit disc before its rotation (two full keys are one direction at full speed), the two are summed and clamped
-    /// once per axis (the fold's rule). A movement-facing camera contribution also turns the body's HEADING to the way
-    /// it moves: <c>player.move</c> writes its world direction to FaceX/FaceZ, while <c>player.move.strafe</c> preserves
-    /// heading; camera-framed channel rows retain their authored movement-facing behavior;
-    /// <c>player.steer</c> or <c>player.look.steer</c> composes after this and wins. Under a kit on the sim's own
+    /// once per axis (the fold's rule). Nothing here writes the body's facing: a kit with
+    /// <see cref="WorldMotion.Facing"/> turns the body toward its push in the simulation, and
+    /// <c>player.steer</c>, <c>player.look.steer</c> or a first-person look composes the FaceX/FaceZ aim after this,
+    /// which outranks it there. Under a kit on the sim's own
     /// <see cref="MotionMoveFrame.Heading"/> arm nothing rotates (the validator keeps such a world's pair
     /// World-framed) — the stick folds in raw beside the rows. The kit is the body's own, as its authority last
     /// delivered it. Under <see cref="MotionMoveFrame.Aim"/>, while the delivered body is held up by a free hold
@@ -653,9 +653,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <param name="endpoint">The authority that owns the body and supplies its current orientation.</param>
     /// <param name="definition">The definition of the instance receiving the intent.</param>
     /// <param name="intent">The seat's held-row intent (no stick sample in it).</param>
-    /// <returns><paramref name="intent"/> with <c>MoveAdvance</c>/<c>MoveStrafe</c> (and, for a camera-framed
-    /// movement-facing contribution, <c>FaceX</c>/<c>FaceZ</c>) composed into world axes; unchanged when nothing moves or the body
-    /// pose the frame needs is unavailable.</returns>
+    /// <returns><paramref name="intent"/> with <c>MoveAdvance</c>/<c>MoveStrafe</c> composed into world axes; unchanged when
+    /// nothing moves or the body pose the frame needs is unavailable.</returns>
     private PlayerIntent ComposeMoveFrame(int slot, int bodyIndex, WorldAuthorityEndpoint endpoint, WorldDefinition definition, PlayerIntent intent) {
         if (m_roster.Seat(slot: slot) is not { } seat) {
             return intent;
@@ -677,7 +676,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         var stickStrafe = ((float)stick.X);
         var rowsMove = ((rowForward != 0f) || (rowStrafe != 0f));
         var stickMoves = ((stickForward != 0f) || (stickStrafe != 0f));
-        var facesTravel = (stickMoves && (move.Behavior == SeatMoveBehavior.FaceTravel));
+        var stickLatches = (stickMoves && (move.Behavior == SeatMoveBehavior.LatchedCamera));
 
         if (
             !rowsMove &&
@@ -738,7 +737,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         );
 
         if (onFace) {
-            facesTravel = false;
+            stickLatches = false;
 
             if (frame == ChannelFrame.Camera) {
                 frame = ChannelFrame.Heading;
@@ -805,7 +804,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         var latchedCameraYaw = (seat.CameraFrameYaw ?? liveCameraYaw);
         var latchesCameraYaw = (
             ((frame == ChannelFrame.Camera) && rowsMove) ||
-            facesTravel
+            stickLatches
         );
 
         seat.CameraFrameYaw = (latchesCameraYaw
@@ -820,7 +819,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         });
         var stickYaw = (headingFramed
             ? bodyHeading
-            : (facesTravel
+            : (stickLatches
                 ? latchedCameraYaw
                 : liveCameraYaw
         ));
@@ -872,36 +871,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 stickForward: stickForward,
                 stickStrafe: stickStrafe,
                 stickYaw: stickYaw
-            );
-        }
-
-        // A camera-framed contribution turns the heading to the way it moves — the stick's direction when it moves,
-        // else the rows' when THEY are camera-framed. Heading-framed rows never turn the heading: the Turn role owns
-        // that (the sim's facing snap still angles the drawn attitude toward the travel).
-        var (faceForward, faceStrafe) = (facesTravel
-            ? (stickWorldForward, stickWorldStrafe)
-            : (((frame == ChannelFrame.Camera) && rowsMove)
-                ? (rowWorldForward, rowWorldStrafe)
-                : (0f, 0f)
-        ));
-
-        if (
-            ((faceForward != 0f) || (faceStrafe != 0f)) &&
-            (roles.FaceX >= 0) &&
-            (roles.FaceZ >= 0)
-        ) {
-            // The sim reads planar movement as (MoveStrafe, -MoveAdvance) in world X/Z and a facing as the direction
-            // (FaceX, FaceZ) — the same vector, so the body faces its own travel exactly.
-            var length = MathF.Sqrt(x: ((faceForward * faceForward) + (faceStrafe * faceStrafe)));
-
-            intent = WriteFacing(
-                facing: new Vector3(
-                    x: (faceStrafe / length),
-                    y: 0f,
-                    z: (-faceForward / length)
-                ),
-                intent: intent,
-                roles: roles
             );
         }
 
@@ -1216,7 +1185,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         yawPerTick = ((-preference.StickLookRate / definition.SimulationRateHz) * (preference.InvertYaw ? -1f : 1f));
         latchedMoveYaw = ((seat.FreeLooking && route.Endpoint.TryEntityHeading(heading: out var freeHeading, index: route.EntityIndex))
             ? freeHeading
-            : ((seat.Move.Behavior == SeatMoveBehavior.FaceTravel) ? seat.CameraFrameYaw : null));
+            : ((seat.Move.Behavior == SeatMoveBehavior.LatchedCamera) ? seat.CameraFrameYaw : null));
         return true;
     }
     /// <summary>Consumes each seat's right-stick and toggled motion-control samples into its seat-owned view state

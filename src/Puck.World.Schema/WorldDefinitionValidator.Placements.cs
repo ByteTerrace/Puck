@@ -496,8 +496,12 @@ public static partial class WorldDefinitionValidator {
                     errors.Add(item: $"{path}.drivers[{index}].lead '{lead}' names a {channel.Shape.ToString().ToLowerInvariant()} channel, which holds no level a guess could show; lead names a button or an axis.");
                 }
             }
-            RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].cadenceBy.curve", curve: drivers[index].CadenceBy?.Curve);
-            RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].weightBy.curve", curve: drivers[index].WeightBy?.Curve);
+            for (var curve = 0; (curve < (drivers[index].CadenceBy?.Count ?? 0)); curve++) {
+                RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].cadenceBy[{curve}].curve", curve: drivers[index].CadenceBy![curve].Curve);
+            }
+            for (var curve = 0; (curve < (drivers[index].WeightBy?.Count ?? 0)); curve++) {
+                RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].weightBy[{curve}].curve", curve: drivers[index].WeightBy![curve].Curve);
+            }
             if (Puck.World.Authoring.CreationDriverDocument.IsStateSignal(signal: signal)) {
                 RequireNumericStateReference(
                     definition: definition,

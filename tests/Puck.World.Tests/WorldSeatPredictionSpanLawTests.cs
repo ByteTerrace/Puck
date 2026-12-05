@@ -92,7 +92,7 @@ public sealed class WorldSeatPredictionSpanLawTests {
 
             // The move router's door (PlayerCommandModule's MoveRouter): the seat holds the stick, and its input observes
             // it for the authority.
-            Client.Roster.RouteMove(actingPrincipal: Principal.Seat(slot: Slot), behavior: SeatMoveBehavior.Strafe, slot: Slot, value: move);
+            Client.Roster.RouteMove(actingPrincipal: Principal.Seat(slot: Slot), behavior: SeatMoveBehavior.LiveCamera, slot: Slot, value: move);
             Client.Roster.Seat(slot: Slot)?.Input?.ObserveMove(context: default, tick: Endpoint.NextInputTick, value: move);
             Client.AdvanceSeatViews(carried: static _ => false, deltaSeconds: m_step);
             Client.SubmitAuthorityIntents(endpoint: Endpoint, tick: Endpoint.NextInputTick);

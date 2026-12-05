@@ -1438,12 +1438,16 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <param name="displacement">The foot point's displacement under the carrier's translation and yaw, or, on a net
     /// row, the net's own movement under the foot over its latest step.</param>
     /// <param name="supportRow">The moving row whose material surface supplies the displacement.</param>
+    /// <param name="turn">The carrier's rotation over the same refreshes, which a rider's heading turns by; identity
+    /// for a carrier that did not turn, a net and a newly born solid.</param>
     /// <param name="stepTicks">The step's length, in engine ticks, over which a net's movement is read.</param>
     /// <returns>Whether a moving support was found.</returns>
     public bool TryRideDisplacement(FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, ulong stepTicks, out FixedVector3 displacement, out int supportRow) {
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, ulong stepTicks, out FixedVector3 displacement, out int supportRow,
+        out FixedQuaternion turn) {
         displacement = FixedVector3.Zero;
         supportRow = -1;
+        turn = FixedQuaternion.Identity;
         var found = false;
         var bestDepth = FixedQ4816.Zero;
         var skin = ContactReach;
@@ -1479,6 +1483,7 @@ public sealed partial class WorldColliderSet : IContactField {
                     supportRow = row;
                     bestDepth = push.Penetration;
                     displacement = carried;
+                    turn = FixedQuaternion.Identity;
                     continue;
                 }
                 if (m_attachedScales[row] != m_previousAttachedScales[row]) {
@@ -1500,6 +1505,7 @@ public sealed partial class WorldColliderSet : IContactField {
                     Y: FusedArithmetic.MultiplyDivide(local.Y, m_attachedScales[row], m_previousAttachedScales[row]),
                     Z: FusedArithmetic.MultiplyDivide(local.Z, m_attachedScales[row], m_previousAttachedScales[row]));
                 displacement = ((m_attachedOrigins[row] + (sameRotation ? local : m_attachedRotations[row].Rotate(vector: local))) - carriedPoint);
+                turn = (sameRotation ? FixedQuaternion.Identity : (m_attachedRotations[row] * m_previousAttachedRotations[row].Conjugate()).Normalize());
             }
         }
         if (!found) {
@@ -1533,7 +1539,8 @@ public sealed partial class WorldColliderSet : IContactField {
                 }
             }
         }
-        return (found && (displacement != FixedVector3.Zero));
+        // A rider on a turning carrier's axis moves nowhere and still turns with it.
+        return (found && ((displacement != FixedVector3.Zero) || (turn != FixedQuaternion.Identity)));
     }
 
     // Every solve runs the static field's own query with the attached solids as its per-tick colliders: RefreshAttached

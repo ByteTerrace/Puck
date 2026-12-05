@@ -37,7 +37,7 @@ namespace Puck.World;
 /// never defaulted, and <c>join</c>'s "next free slot"/either-order profile-then-slot convenience does not apply
 /// there.</para>
 /// </remarks>
-internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScreenBinder screens, IServerLink link, WorldServer server, WorldPerceptionAnchor anchor, WorldClient client, Func<InputRouter> router, WorldInstanceHost instances, WorldSeatBindings seatBindings, WorldSeatAuthorityRouter seatRouter, WorldReplayTape tape, WorldCreationInstances stamps, IWorldConsoleAuthority authority, WorldSeatViewInput? viewInput = null) : ICommandModule {
+internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScreenBinder screens, IServerLink link, WorldServer server, WorldPerceptionAnchor anchor, WorldClient client, Func<InputRouter> router, WorldInstanceHost instances, WorldSeatBindings seatBindings, WorldSeatAuthorityRouter seatRouter, WorldReplayTape tape, WorldCreationInstances stamps, IWorldConsoleAuthority authority, WorldSeatViewInput? viewInput = null, WorldTickScript? tickScript = null) : ICommandModule {
     /// <summary>The keyboard-claim command (Keyboard F1..F4, press edge). The target slot rides the binding's Axis1D
     /// value as a 1-based player number, the clean scalar constant a binding carries.</summary>
     public const string ClaimCommand = Puck.World.Client.PlayerCommandNames.ClaimCommand;
@@ -66,8 +66,8 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     public const string MotionControlsCommand = Puck.World.Client.PlayerCommandNames.MotionControlsCommand;
     /// <summary>The Axis3D angular-velocity input for motion controls.</summary>
     public const string MotionAngularCommand = Puck.World.Client.PlayerCommandNames.MotionAngularCommand;
-    /// <summary>The movement-facing Axis2D command (+Y forward, +X strafe right). The handler routes the dispatch to
-    /// the owning device's player; standard binds its left stick to <see cref="MoveStrafeCommand"/> instead.</summary>
+    /// <summary>The camera-latched Axis2D movement command (+Y forward, +X strafe right), the standard's left stick. The
+    /// handler routes the dispatch to the owning device's player.</summary>
     public const string MoveCommand = Puck.World.Client.PlayerCommandNames.MoveCommand;
     /// <summary>The no-token Free Cam toggle: <c>player.camera [seat]</c>.</summary>
     public const string CameraCommand = Puck.World.Client.PlayerCommandNames.CameraCommand;
@@ -163,6 +163,14 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
             forms: BodyRigForms,
             handler: RigHandler
         ) with { HelpDetails = InputHelp };
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Local,
+            bindability: CommandBindability.Unbindable,
+            name: "body.bones",
+            description: "Reads a body's posed skeleton as the presentation last drew it: every shape of its creation look that moves on its own, with the shape it hangs from and the world point it turns about. " + BodyBonesForms.Spelling + " (optional body index 0..4095, default 0). Without a file it echoes [body.bones: body:<n> tick=<t> root=(x, y, z) bones=<count> <bone><<parent>|root joint=(x, y, z) …]. With a file (a path with no space), on the World's machine and so only for a local principal, it appends one puck.body.bones.v1 JSON line instead: the tick, the drawn root (position, rotation quaternion, scale), each bone's joint, origin and attitude, and the rig's effectors (weight, planted, target, error) and drivers (phase, weight), world units and radians. With a tick count after the file (1..3600) it arms one such read for each of the boot world's next ticks, a trace, which puck motion --trace draws and measures.",
+            forms: BodyBonesForms,
+            handler: BonesHandler
+        );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
@@ -477,7 +485,7 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     // Text mutations enter the same tick snapshots as physical input. Read-only inspection stays immediate so an
     // operator can inspect the last completed tick even while no simulation step is currently due.
     private static CommandDefinition Route(CommandDefinition command) =>
-        ((command.Name is "body.where" or "body.place" or "body.rig" or "player.sticks" or "body.channels" or "body.state" or "body.tether")
+        ((command.Name is "body.where" or "body.place" or "body.rig" or "body.bones" or "player.sticks" or "body.channels" or "body.state" or "body.tether")
             ? command
             : command with { Routing = CommandRouting.Simulation }
         );

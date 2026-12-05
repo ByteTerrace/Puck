@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Maths;
+using Puck.SignedDistance;
 using Puck.World.Authoring;
 using Puck.World.Protocol;
 
@@ -507,9 +508,9 @@ public sealed partial class WorldCreationInstances {
                     )
                 );
             }
-            if (live.EffectorStepping[index]) {
+            if (live.EffectorStepping[index] && (replant.Stride is null)) {
                 // The gait took the limb back mid-step: the cycle latches afresh rather than snapping the tip back to
-                // the point the step left.
+                // the point the step left. A plant that steps while moving carries the step on instead.
                 ReleaseLatch(index: index, live: live);
             }
         }
@@ -529,7 +530,7 @@ public sealed partial class WorldCreationInstances {
             phase: phase,
             to: window.Y
         )) {
-            live.EffectorPlanted[index] = false;
+            ReleaseLatch(index: index, live: live);
             contactWeight = (1f - (driverWeight * (1f - (plant.SwingWeight ?? 1f))));
 
             // A swing that weighs the tip nothing, once its weight has eased out, draws no target and fades toward
@@ -538,7 +539,26 @@ public sealed partial class WorldCreationInstances {
                 ? goal.Unasked(normal: out normal, target: out target)
                 : goal.Resolve(normal: out normal, target: out target));
         }
-        // A contact latched in its window holds its point whatever a probe would answer, so it asks none.
+        // A contact latched in its window holds its point whatever a probe would answer, so it asks none, unless its
+        // plant steps while moving: then it asks whether the point drifted past the stride and steps there if so.
+        if (live.EffectorPlanted[index] && (plant.Replant is { Stride: { } stride } moving)) {
+            return HoldOrStep(
+                deltaSeconds: deltaSeconds,
+                distance: (stride * scale),
+                driver: effector.PlantDriver,
+                goal: ref goal,
+                index: index,
+                live: live,
+                normal: out normal,
+                replant: moving,
+                scale: scale,
+                target: out target,
+                up: StepUp(
+                    effector: effector.Document,
+                    rootRotation: rootRotation
+                )
+            );
+        }
         if (live.EffectorPlanted[index]) {
             target = live.EffectorPlantTarget[index];
             normal = live.EffectorPlantNormal[index];
@@ -577,6 +597,24 @@ public sealed partial class WorldCreationInstances {
             return true;
         }
 
+        return HoldOrStep(
+            deltaSeconds: deltaSeconds,
+            distance: (replant.Distance * scale),
+            driver: driver,
+            goal: ref goal,
+            index: index,
+            live: live,
+            normal: out normal,
+            replant: replant,
+            scale: scale,
+            target: out target,
+            up: up
+        );
+    }
+    // A latched stance and the step that moves it: a step under way travels from its hold toward where the target
+    // resolves now along the raised arc and latches there; a stance not stepping holds its point until the point its
+    // target resolves to lies more than `distance` from it, then starts a step, one effector per plant driver at a time.
+    private static bool HoldOrStep(Registration live, int driver, int index, ref EffectorGoal goal, CreationReplantDocument replant, float distance, float scale, float deltaSeconds, Vector3 up, out Vector3 target, out Vector3 normal) {
         var latch = live.EffectorPlantTarget[index];
 
         if (live.EffectorStepping[index]) {
@@ -632,7 +670,7 @@ public sealed partial class WorldCreationInstances {
                 index: index,
                 live: live
             ) &&
-            goal.Drifted(distance: (replant.Distance * scale), latch: latch, latchNormal: normal) &&
+            goal.Drifted(distance: distance, latch: latch, latchNormal: normal) &&
             goal.Resolve(normal: out var landingNormal, target: out var landing)
         ) {
             live.EffectorStepping[index] = true;
@@ -802,6 +840,53 @@ public sealed partial class WorldCreationInstances {
         return true;
     }
 
+    /// <summary>Reads a body-rooted creation look's posed skeleton as the last <see cref="PackTransforms"/> drew it:
+    /// every shape that moves on its own (<see cref="CreationMotionPlan.Owners"/>), in slot order.</summary>
+    /// <param name="bodyIndex">The population entity index.</param>
+    /// <param name="bones">Receives the bones; cleared first.</param>
+    /// <param name="root">The creation's root as drawn: the body's place and attitude, and the look's scale.</param>
+    /// <returns><see langword="true"/> when a live, packed creation look answered.</returns>
+    public bool TryBodyBones(int bodyIndex, List<WorldRigBone> bones, out DynamicTransform root) {
+        bones.Clear();
+        root = default;
+
+        if (!TryFindBody(bodyIndex: bodyIndex, live: out var live, poolIndex: out _) || (live.PackedRoot is not { } packed)) {
+            return false;
+        }
+
+        root = packed;
+
+        NotePoseRead(live: live);
+
+        var shapes = live.Creation.EngineDocument.Shapes!;
+        var rig = live.Rig;
+
+        foreach (var shapeIndex in live.Motion.Owners) {
+            var shape = shapes[shapeIndex];
+            var posed = live.ShapeTransforms[shapeIndex];
+            // The frame the shape's creation-space points are drawn through, as its owner slot publishes it: a
+            // domain-bearing shape's pose is that frame already; any other's is its own origin and attitude.
+            var turn = ((shape.Domain is { Count: > 0 })
+                ? posed.Orientation
+                : Quaternion.Normalize(value: (posed.Orientation * Quaternion.Inverse(value: shape.Rotation.Value))));
+            var origin = ((shape.Domain is { Count: > 0 })
+                ? posed.Position
+                : (posed.Position - Vector3.Transform(value: (shape.Position.Value * posed.Scale), rotation: turn)));
+            var parent = rig.Parents[shapeIndex];
+            var parentOwner = ((parent < 0) ? -1 : rig.Owner(shape: parent));
+
+            bones.Add(item: new WorldRigBone(
+                Name: (shape.Name?.Value ?? $"#{shapeIndex}"),
+                Parent: ((parentOwner < 0) ? null : (shapes[parentOwner].Name?.Value ?? $"#{parentOwner}")),
+                Joint: (origin + Vector3.Transform(value: (rig.Joint(shape: shapeIndex) * posed.Scale), rotation: turn)),
+                Center: (origin + Vector3.Transform(value: (shape.Position.Value * posed.Scale), rotation: turn)),
+                Turn: turn
+            ));
+        }
+
+        return true;
+    }
+
     private static WorldRigState RigState(Registration live, string? shapeName) {
         var document = live.Creation.EngineDocument;
         var drivers = new List<WorldRigDriver>();
@@ -834,7 +919,8 @@ public sealed partial class WorldCreationInstances {
                 : live.EffectorAlign[index]),
                 Normal: live.EffectorNormal[index],
                 Applied: live.EffectorApplied[index],
-                Error: (float.IsNaN(f: live.EffectorError[index]) ? null : live.EffectorError[index])
+                Error: (float.IsNaN(f: live.EffectorError[index]) ? null : live.EffectorError[index]),
+                Tip: effectorRows[index].Document.Tip
             ));
         }
 
@@ -882,6 +968,14 @@ public sealed partial class WorldCreationInstances {
 /// <param name="Delta">The translation of its chained rigid delta, in creation units of the engine frame.</param>
 /// <param name="TurnRadians">The angle of its chained rigid delta's rotation, radians in [0, 2π].</param>
 public readonly record struct WorldRigShape(string Name, int Index, string? Parent, Vector3 Delta, float TurnRadians);
+/// <summary>One bone of a posed creation (<see cref="WorldCreationInstances.TryBodyBones"/>): a shape that moves on its
+/// own, where it stands in the world as last drawn.</summary>
+/// <param name="Name">The shape's authored name.</param>
+/// <param name="Parent">The name of the nearest moving shape it hangs from, or <see langword="null"/> for the root.</param>
+/// <param name="Joint">The point it turns about (<see cref="CreationRig.Joint"/>), world units.</param>
+/// <param name="Center">Its own origin, world units.</param>
+/// <param name="Turn">The world attitude its creation-space geometry is drawn at.</param>
+public readonly record struct WorldRigBone(string Name, string? Parent, Vector3 Joint, Vector3 Center, Quaternion Turn);
 /// <summary>One declared driver's live value in a <see cref="WorldRigState"/>.</summary>
 /// <param name="Name">The driver's authored name.</param>
 /// <param name="Phase">Its running phase, radians.</param>
@@ -914,7 +1008,8 @@ public readonly record struct WorldRigDriver(string Name, float Phase, float Wei
 /// layer share, in [0, 1].</param>
 /// <param name="Error">The distance, world units, from the tip's drawn origin to <paramref name="Target"/> on the final
 /// pose, after every effector and part follower has run, or <see langword="null"/> when no target resolved.</param>
-public readonly record struct WorldRigEffector(string Name, float Weight, bool Planted, Vector3? Target, int Bones, bool Stepping, float? Align = null, Vector3 Normal = default, float Applied = 0f, float? Error = null) {
+/// <param name="Tip">The authored name of the shape its chain ends in, the one it brings to <paramref name="Target"/>.</param>
+public readonly record struct WorldRigEffector(string Name, float Weight, bool Planted, Vector3? Target, int Bones, bool Stepping, float? Align = null, Vector3 Normal = default, float Applied = 0f, float? Error = null, string? Tip = null) {
     /// <summary>Gets the contact word <c>body.rig</c> prints: <c>stepping</c> mid-step, else <c>yes</c> while the latch
     /// holds and <c>no</c> while it does not.</summary>
     public string Contact => (Stepping

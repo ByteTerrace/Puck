@@ -12,6 +12,7 @@
 //   registers   the body registers (state.body) it reads and writes; the player declares each once however many kits
 //               and suits list the action (`playerRegisters`)
 //   restore     what the rows a body rests under refill while it stands (climb's stamina), or null
+//   turnAround  the kit facing's turn-around it grants (WorldTurnAround), or null
 //   hook        the register an avatar's rig and rules animate the action by (a timer while it runs, a counter while
 //               it is on), or null: the avatar reads only this, never the action's insides
 //
@@ -29,6 +30,7 @@ let noAction = {
   actions {}
   registers []
   restore: null
+  turnAround: null
   hook: null
 }
 
@@ -115,6 +117,24 @@ function dashAction(speed = 14, duration = 0.2, cooldown = 0.8) = noAction with 
     }
   }
   hook: "dashActive"
+}
+
+// Turn-around: pushed on the ground more than `beyond` radians from its heading (100 degrees by default, where Super
+// Mario 64 turns Mario round) while it moves at `above` metres a second or faster, a body plants and skids for `skid`
+// seconds holding its heading while it brakes, then spins onto the push over `spin` seconds, so a reversal reads as a
+// plant and a spin rather than a long swing round. Slower, or through a smaller angle, it turns at its kit's facing
+// rate. Its hook, `turning`, runs over the skid and the spin together: `skid + spin` seconds, counting down.
+function turnAroundAction(beyond = 1.75, above = 2.5, skid = 0.1, spin = 0.1) = noAction with {
+  name: "turnAround"
+  registers [timerRegister("turning")]
+  turnAround {
+    timer: "turning"
+    beyond: beyond
+    above: above
+    skid: skid
+    spin: spin
+  }
+  hook: "turning"
 }
 
 // Move to a destination proven by the body's contact field. The path bends toward its swept

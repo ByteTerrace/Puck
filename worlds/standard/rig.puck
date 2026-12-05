@@ -14,12 +14,13 @@ function swing(driver, axis, amplitude, pivot) = {
 // and the driver reads it as one turn, so a swing whose wave is `curve:<row>` plays that curve end to end over the move.
 // While the cell is above zero it takes the joints its swings pose from every driver declared before it (a replacing
 // layer), easing in over `blendIn` seconds and handing them back over `blendOut`; declare it after the layers it
-// replaces. Written in a creation's `drivers` list.
-function progressLayer(name, row, blendIn = 0.03, blendOut = 0.12) = {
+// replaces. With `mode: "add"` it lays its swings over theirs instead, so a move that colours a gait (a turn-around's
+// brace and spin) keeps the stride under it. Written in a creation's `drivers` list.
+function progressLayer(name, row, blendIn = 0.03, blendOut = 0.12, mode = "replace") = {
   name: name
   signal: $"state.{row}.$body"
   cadence: 2 * pi
-  mode: "replace"
+  mode: mode
   blendInSeconds: blendIn
   blendOutSeconds: blendOut
   when [$"state.{row}.$body"]
@@ -74,6 +75,46 @@ let runOut = span * (keys[after][0] - keys[i][0]) in
 }
 // A run squared, or 1 for none (the first key's arrival, the last key's departure, whose rise is zero too).
 function squareMax(run) = (run == 0) ? 1 : run * run
+
+// A world `curves` row sampling the function `f` at `count` evenly spaced X from `from` to `to`: each knot carries the
+// function's value as its height (Z), its slope as the tangent's angle and its curvature, so the spline between knots
+// follows the function closely. `slope` and `bend` are the function's first and second derivatives.
+function sampledCurve(name, from, to, count, f, slope, bend) = {
+  name: name
+  knots: map(range(0, count), i => sampledKnot(from + ((to - from) * i) / (count - 1), f, slope, bend))
+}
+function sampledKnot(x, f, slope, bend) = let s = slope(x) in
+{
+  position [x, 0, f(x)]
+  tangentYaw: atan2(s, 1)
+  curvature: bend(x) / power(1 + (s * s), 1.5)
+}
+
+// The four directions a walker's stride blends between, as curves of a `travelDirection` driver read at cadence 1:
+// its phase is the travel's angle from the body's facing, positive to the body's left. Each is the travel's component
+// along its direction (the cosine forward, the sine left), which a driver's weight clamps at zero, so a walker with one
+// cycle per direction weighted by them strides along any heading: forward and left both half way on a diagonal,
+// their swings summing to one steered between them (the semi-procedural locomotion of Johansen, 2009).
+// One stride swing played in the four directions of `travelCurves`, on drivers named `<prefix>-forward`, `-back`,
+// `-left` and `-right`: forward as authored, back reversed (the same timing sweeping the other way), and each side about
+// the axis turned a quarter turn about up, scaled by `sideways`. A twist about up has no sideways form; give it
+// `sideways: 0`.
+function travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1) = let side = [axis[2], axis[1], 0 - axis[0]] in concat(
+  [
+    swing($"{prefix}-forward", axis, amplitude, pivot) with { wave: wave, phase: phase }
+    swing($"{prefix}-back", axis, 0 - amplitude, pivot) with { wave: wave, phase: phase }
+  ],
+  (sideways == 0) ? [] : [
+    swing($"{prefix}-left", side, sideways * amplitude, pivot) with { wave: wave, phase: phase }
+    swing($"{prefix}-right", side, 0 - (sideways * amplitude), pivot) with { wave: wave, phase: phase }
+  ]
+)
+let travelCurves = [
+  sampledCurve("travel-forward", 0 - pi, pi, 17, x => cosine(x), x => 0 - sine(x), x => 0 - cosine(x))
+  sampledCurve("travel-back", 0 - pi, pi, 17, x => 0 - cosine(x), x => sine(x), x => cosine(x))
+  sampledCurve("travel-left", 0 - pi, pi, 17, x => sine(x), x => cosine(x), x => 0 - sine(x))
+  sampledCurve("travel-right", 0 - pi, pi, 17, x => 0 - sine(x), x => 0 - cosine(x), x => sine(x))
+]
 
 // Turns as unit quaternions [x, y, z, w], the spelling of every `rotation` a shape row carries; the builtins `rotate`,
 // `compose` and `rotatePoint` make and apply them.

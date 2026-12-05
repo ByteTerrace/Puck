@@ -223,10 +223,71 @@
                 "default": "World",
                 "title": "MotionMoveFrame"
               },
-              "facingSnap": {
-                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): whether the body\u0027s drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) \u2014 the body angles toward its travel, a strafe included \u2014 while its HEADING (the Turn role\u0027s integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.",
-                "type": "boolean",
-                "default": false
+              "facing": {
+                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): how the body\u0027s heading turns toward the way it is pushed while nothing else faces it \u2014 see WorldFacing. Omitted (null), only the Turn and Face roles and a faced point turn it.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "rate": {
+                    "description": "The fastest the heading turns toward the travel, radians per second; zero (the default) sets no limit.",
+                    "type": "number",
+                    "default": 0
+                  },
+                  "halfLife": {
+                    "description": "The seconds in which the angle between the heading and the travel halves: each step the heading closes its share of what remains, quickly through a large angle and gently into a small one, and a push that keeps turning (a stick swept round in a circle) is trailed by a bounded angle rather than one that grows. Zero (the default) closes it at once, up to Rate.",
+                    "type": "number",
+                    "default": 0
+                  },
+                  "atOnceBelow": {
+                    "description": "The planar speed, world units per second, below which the heading turns at once whatever Rate and HalfLife say, as a body starting from standing faces its push before its first step. Zero (the default) never does.",
+                    "type": "number",
+                    "default": 0
+                  },
+                  "turnAround": {
+                    "description": "How the body turns round when pushed back against its heading at speed, or null (the default) to turn as the facing does whatever the angle.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "timer": {
+                        "description": "The body timer register the move runs on; the body declares it.",
+                        "type": "string"
+                      },
+                      "beyond": {
+                        "description": "The angle, radians in (0, \u03C0], between the push and the heading past which a push turns the body round.",
+                        "type": "number"
+                      },
+                      "above": {
+                        "description": "The planar speed, world units per second and scaled with the body as its speed is, at or above which the body turns round rather than turning at the facing\u0027s rate. Zero turns round from standing too.",
+                        "type": "number",
+                        "default": 0
+                      },
+                      "skid": {
+                        "description": "How long the body brakes holding its heading before it pivots, seconds; zero pivots at once.",
+                        "type": "number",
+                        "default": 0
+                      },
+                      "spin": {
+                        "description": "How long the pivot takes, seconds; positive. A step that ends inside it turns the heading through its share of the remaining angle, so the last step lands it on the push.",
+                        "type": "number",
+                        "default": 0
+                      }
+                    },
+                    "required": [
+                      "timer",
+                      "beyond"
+                    ],
+                    "additionalProperties": false,
+                    "default": null,
+                    "title": "WorldTurnAround"
+                  }
+                },
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldFacing"
               },
               "holds": {
                 "description": "The ordered list of what may hold this body \u2014 see WorldHold \u2014 read by the ResolveHold/ApplyHold operations. A Motion-kind kit authoring none refuses validation by name: the hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors one row of kind None.",

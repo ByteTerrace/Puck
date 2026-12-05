@@ -29,13 +29,9 @@ namespace Puck.World;
 /// reaches the wire, so the sim never reads a camera pose (determinism: no camera state enters simulation).
 /// <see cref="MotionMoveFrame.Aim"/> is <see cref="MotionMoveFrame.World"/> to the sim; while the body is held up
 /// by a free hold the seat composes its camera's pitch as well, so a flier travels along its view ray.</param>
-/// <param name="FacingSnap">Under a frame that submits world axes only (<see cref="MotionMoveFrames.SubmitsWorldAxes"/>): whether the body's drawn ATTITUDE
-/// snaps to <c>Atan2</c> of the commanded planar direction every tick that carries input (no turn-rate ramp, no
-/// skid) — the body angles toward its travel, a strafe included — while its HEADING (the Turn role's integral,
-/// <c>WorldBody.FixedYaw</c>, the frame a <see cref="ChannelFrame.Heading"/> pair moves in) holds, and the
-/// attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored
-/// under <see cref="MotionMoveFrame.Heading"/>, where attitude is the integrated heading by construction.
-/// Omission leaves the attitude unsnapped.</param>
+/// <param name="Facing">Under a frame that submits world axes only (<see cref="MotionMoveFrames.SubmitsWorldAxes"/>):
+/// how the body's heading turns toward the way it is pushed while nothing else faces it — see <see cref="WorldFacing"/>.
+/// Omitted (<see langword="null"/>), only the Turn and Face roles and a faced point turn it.</param>
 /// <param name="Holds">The ordered list of what may hold this body — see <see cref="WorldHold"/> — read by the
 /// <c>ResolveHold</c>/<c>ApplyHold</c> operations. A Motion-kind kit authoring none refuses validation by name: the
 /// hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors
@@ -67,7 +63,7 @@ public sealed record WorldMotion(
     WorldTurn Turn,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldShaping>? Shaping = null,
     MotionMoveFrame MoveFrame = MotionMoveFrame.World,
-    bool FacingSnap = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFacing? Facing = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldHold>? Holds = null,
     [property: JsonPropertyName("upTurn"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldUpTurnRates? UpTurnRaw = null,
     [property: JsonPropertyName("obstruction"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldObstructionLatch? ObstructionRaw = null,
@@ -178,6 +174,46 @@ public sealed record WorldSpeed(
     float Value,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MotionScalarEnvelope? Envelope = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSpeedHeld? Held = null
+);
+/// <summary>How a walker's heading follows the way it is pushed: while it is pushed across the ground and nothing else
+/// faces it (no faced point, no Face role from its seat's aim or steer), its heading turns toward the commanded planar
+/// travel, the attitude with it, so a third-person body faces where it goes and swings round onto a new direction instead
+/// of sliding into it. A Face role or a faced point outranks it, so an aiming or locked-on body strafes.</summary>
+/// <param name="Rate">The fastest the heading turns toward the travel, radians per second; zero (the default) sets no
+/// limit.</param>
+/// <param name="HalfLife">The seconds in which the angle between the heading and the travel halves: each step the
+/// heading closes its share of what remains, quickly through a large angle and gently into a small one, and a push that
+/// keeps turning (a stick swept round in a circle) is trailed by a bounded angle rather than one that grows. Zero (the
+/// default) closes it at once, up to <paramref name="Rate"/>.</param>
+/// <param name="AtOnceBelow">The planar speed, world units per second, below which the heading turns at once whatever
+/// <paramref name="Rate"/> and <paramref name="HalfLife"/> say, as a body starting from standing faces its push before
+/// its first step. Zero (the default) never does.</param>
+/// <param name="TurnAround">How the body turns round when pushed back against its heading at speed, or
+/// <see langword="null"/> (the default) to turn as the facing does whatever the angle.</param>
+public sealed record WorldFacing(float Rate = 0f, float HalfLife = 0f, float AtOnceBelow = 0f, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldTurnAround? TurnAround = null);
+/// <summary>A walker's turn-around: pushed on the ground more than <see cref="Beyond"/> from its heading while it
+/// moves at <see cref="Above"/> or faster, the body skids, then pivots. For <see cref="Skid"/> seconds its heading holds
+/// and its planar target is zero, so its shaping brakes it; then for <see cref="Spin"/> seconds its heading swings to
+/// the push, an even share of what remains each step, so it faces the push as the move ends. The move runs on the body
+/// timer <see cref="Timer"/>, set at the skid's first step to <see cref="Skid"/> plus <see cref="Spin"/>, which is how
+/// the body's avatar animates it (its rules read the timer, as they read any action's, against the same two authored
+/// lengths) and how the body knows it is mid-move: it starts no other while the timer runs. A body whose kit declares
+/// one steps serially, since the move writes a register.</summary>
+/// <param name="Timer">The body timer register the move runs on; the body declares it.</param>
+/// <param name="Beyond">The angle, radians in (0, π], between the push and the heading past which a push turns the
+/// body round.</param>
+/// <param name="Above">The planar speed, world units per second and scaled with the body as its speed is, at or above
+/// which the body turns round rather than turning at the facing's rate. Zero turns round from standing too.</param>
+/// <param name="Skid">How long the body brakes holding its heading before it pivots, seconds; zero pivots at
+/// once.</param>
+/// <param name="Spin">How long the pivot takes, seconds; positive. A step that ends inside it turns the heading
+/// through its share of the remaining angle, so the last step lands it on the push.</param>
+public sealed record WorldTurnAround(
+    [property: DocumentText("a per-body slot name")] string Timer,
+    float Beyond,
+    float Above = 0f,
+    float Skid = 0f,
+    float Spin = 0f
 );
 /// <summary>A kit's held speed multiplier — the declared channel a body reads while held (not edge-triggered — a
 /// continuous multiplier, unlike the press/release <see cref="ActionSpec"/> vocabulary) to apply
@@ -460,7 +496,16 @@ public static class WorldMotionTuningFactory {
             HoldRestoreGates: holdRestoreGates,
             Factors: new(Factor(tuning.Factors?.Speed), Factor(tuning.Factors?.Launch), Factor(tuning.Factors?.Gravity), Factor(tuning.Factors?.Caps), Factor(tuning.Factors?.Medium), Factor(tuning.Factors?.Reach)),
             MoveFrame: tuning.MoveFrame,
-            FacingSnap: tuning.FacingSnap,
+            Facing: ((tuning.Facing is { } facing)
+                ? new FixedFacing(
+                    Rate: FixedQ4816.FromDouble(value: facing.Rate),
+                    HalfLifeTicks: FixedTickConversion.DurationEngineTicks(seconds: (decimal)facing.HalfLife),
+                    AtOnceBelow: FixedQ4816.FromDouble(value: facing.AtOnceBelow),
+                    TurnAround: ((facing.TurnAround is { } around)
+                        ? CompileTurnAround(around: around, stateSlots: stateSlots)
+                        : null)
+                )
+                : null),
             UpTurn: new FixedUpTurnRates(
                 Field: FixedQ4816.FromDouble(value: tuning.UpTurn.Field),
                 Contact: FixedQ4816.FromDouble(value: tuning.UpTurn.Contact),
@@ -474,6 +519,23 @@ public static class WorldMotionTuningFactory {
             GroundSnap: FixedQ4816.FromDouble(value: tuning.GroundSnap),
             StepHeight: FixedQ4816.FromDouble(value: tuning.StepHeight),
             EmbedEscape: FixedQ4816.FromDouble(value: tuning.EmbedEscape)
+        );
+    }
+    // A turn-around's timer resolves to the kit's register ordinal.
+    private static FixedTurnAround CompileTurnAround(WorldTurnAround around, IReadOnlyDictionary<string, int>? stateSlots) {
+        if ((stateSlots is null) || !stateSlots.TryGetValue(key: around.Timer, value: out var slot)) {
+            throw new ArgumentException(
+                message: $"facing.turnAround.timer '{around.Timer}' names no declared body register; WorldDefinitionValidator refuses it before compilation.",
+                paramName: nameof(around)
+            );
+        }
+
+        return new FixedTurnAround(
+            TimerSlot: slot,
+            Beyond: FixedQ4816.FromDouble(value: around.Beyond),
+            Above: FixedQ4816.FromDouble(value: around.Above),
+            SkidTicks: FixedTickConversion.DurationEngineTicks(seconds: (decimal)around.Skid),
+            PivotTicks: FixedTickConversion.DurationEngineTicks(seconds: (decimal)around.Spin)
         );
     }
 }

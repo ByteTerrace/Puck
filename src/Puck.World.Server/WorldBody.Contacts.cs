@@ -1,5 +1,6 @@
 using Puck.Maths;
 using Puck.Physics;
+using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
@@ -329,7 +330,8 @@ public sealed partial class WorldBody {
     }
     // Carries a body that stood on an attached solid last tick along with it: the field reports how far the platform's
     // carrier moved between its last two refreshes, and the body moves by the same before its own step, so a rising
-    // platform lifts it without a push and a falling one keeps it standing rather than dropping it a tick at a time.
+    // platform lifts it without a push and a falling one keeps it standing rather than dropping it a tick at a time. A
+    // grounded rider's heading turns by the carrier's turn about world up, so a body on a turntable turns with it.
     // Only a grounded locomotion body rides, or one a pull holds on a net's face, which rides the net's movement under
     // its hold's anchor (WorldColliderSet.TryHeldDisplacement) and carries the anchor with it; a rigid or carried body has
     // its own contact path.
@@ -339,10 +341,11 @@ public sealed partial class WorldBody {
         FixedVector3 displacement;
         int supportRow;
         var held = false;
+        var turn = FixedQuaternion.Identity;
 
         if (m_grounded) {
             if (!field.TryRideDisplacement(displacement: out displacement, orientation: in m_orientation, position: m_position,
-                stepTicks: stepTicks, supportRow: out supportRow, up: in m_up, volumes: ScaledColliderVolumes())) {
+                stepTicks: stepTicks, supportRow: out supportRow, turn: out turn, up: in m_up, volumes: ScaledColliderVolumes())) {
                 return;
             }
         } else if (Holding && (HeldRow.Kind == Puck.Physics.Motion.BodyHoldKind.Pull) && (m_holdNormal != FixedVector3.Zero) &&
@@ -363,7 +366,30 @@ public sealed partial class WorldBody {
         if (resolution.Refusal != ContactRefusal.None) { NoteSweepRefusal(refusal: resolution.Refusal); return; }
         WakeUp();
         if (held) { m_holdAnchor += (next - m_position); }
+        var yawDelta = ((turn != FixedQuaternion.Identity) ? turn.Yaw() : FixedQ4816.Zero);
+
+        // The ride is a rigid motion of everything standing with the body, so presentation carries what it latched in
+        // world space (planted feet, followers) by it rather than seeing the body move away from them.
+        m_continuity = m_continuity.Then(later: EntityContinuity.Carry(carried: WorldPoseCarry.AboutUp(
+            after: next.ToVector3(),
+            before: m_position.ToVector3(),
+            yawRadians: ((float)yawDelta)
+        )));
         m_position = next;
+        TurnHeading(yawDelta: yawDelta);
+    }
+    // Turns a grounded body's heading about world up by a carrier's turn: its yaw, the attitude that mirrors it, its
+    // planar velocity and a timed yaw's start, so the turn reads as the carrier's and never as the body's own steering.
+    private void TurnHeading(FixedQ4816 yawDelta) {
+        if (yawDelta == FixedQ4816.Zero) { return; }
+        var rotation = FixedQuaternion.FromAxisAngle(angle: yawDelta, axis: FixedVector3.UnitY);
+
+        m_yaw = FixedQ4816.WrapAngle(radians: (m_yaw + yawDelta));
+        m_orientation = (rotation * m_orientation).Normalize();
+        m_planarVelocity = rotation.Rotate(vector: m_planarVelocity);
+        if (HasTimedYaw) {
+            m_timedMove = m_timedMove with { StartYaw = FixedQ4816.WrapAngle(radians: (m_timedMove.StartYaw + yawDelta)) };
+        }
     }
 
     // One body step's support-distance answer, so the step's two ground snaps (the support search before integration,

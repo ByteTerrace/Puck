@@ -616,7 +616,8 @@ live as imported fragments under `worlds/games/`. The corner shards
 `worlds/shards/` are non-game adjacency/federation stress content, each a
 `basis` delta over the island (see "Document composition" below). The movement platform
 every kit rides is documented on its kit's `WorldMotion`
-row (`Speed`/`Turn`, `MoveFrame`/`FacingSnap`, the up-axis steering ceilings
+row (`Speed`/`Turn`, `MoveFrame`, `Facing` (the rate a body turns toward its
+push, and the speed below which it turns at once), the up-axis steering ceilings
 `upTurn` (field/contact) and the obstruction-witness latch `obstruction`
 (displacement/idleThreshold/graceSeconds)—both default to the engine's own
 rates; `WorldTurn.MaxPitch` is the drive frame's own pitch clamp; `groundSnap` is
@@ -624,8 +625,8 @@ the downward reach within which a grounded walker follows a surface (0.3 m
 by default, scaled with the body, zero disables it); `stepHeight` is the tallest riser a grounded walker
 walks up onto, scaled with the body, zero by default and never negative), the
 frame its MoveAdvance/MoveStrafe channel rows are authored in
-(`channels[].frame`, `ChannelFrame`: `World` raw, `Camera` camera-relative and
-facing its travel, `Heading` body-relative with `Turn` steering—the stick's
+(`channels[].frame`, `ChannelFrame`: `World` raw, `Camera` camera-relative,
+`Heading` body-relative with `Turn` steering—the stick's
 `player.move` is camera-framed by its own definition, so keyboard-in-heading
 beside stick-in-camera is one document), and the seat rig's own `dynamics` op
 (a named `dynamics` row shaping the boom ease). Beside `holds`, the motion row's
