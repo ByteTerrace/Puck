@@ -132,12 +132,29 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// with what the account's owners held then, less the margin and what the host pool held and had promised; or
     /// <see langword="null"/> while no carving stands, and outside host memory.</summary>
     public long? AuthoringBudget { get; init; }
+    /// <summary>Gets the most bytes the authoring pool's budget has held over the account's life, across its carvings and
+    /// the growth while slots were held (<see cref="PoolResizes"/>); host memory only.</summary>
+    public long AuthoringBudgetPeak { get; init; }
     /// <summary>Gets the authoring pool's slots as <c>size:free/carved</c> by class, then whether the progress slot is
     /// free; empty while no carving stands, and outside host memory.</summary>
     public string AuthoringSlots { get; init; } = "";
     /// <summary>Gets the times the authoring pool was carved over the account's life: once each time a slot was asked
     /// for with none held; host memory only.</summary>
     public long Carvings { get; init; }
+    /// <summary>Gets the times the authoring pool grew or shrank while slots were held: grown when the OS's free memory
+    /// came back past the carving, shrunk by retiring slots as they came back free when it fell; host memory only.</summary>
+    public long PoolResizes { get; init; }
+    /// <summary>Gets the finishing jobs that ran past the pool: a job larger than the progress slot and every free byte
+    /// it could add, started once every other job holding a slot waited on it; host memory only.</summary>
+    public long PastPool { get; init; }
+    /// <summary>Gets the most bytes one job ran past the pool by (<see cref="PastPool"/>); host memory only.</summary>
+    public long PastPoolLargest { get; init; }
+    /// <summary>Gets what the host held at the sample that read <see cref="PrivateResidentPeak"/>; zero without a bar and
+    /// outside host memory.</summary>
+    public MemoryPeakSplit PrivateResidentPeakSplit { get; init; }
+    /// <summary>Gets what the host held at the sample that read the most native allocator commit; zero without a bar and
+    /// outside host memory.</summary>
+    public MemoryPeakSplit AllocatorPeakSplit { get; init; }
     /// <summary>Gets who took the pool's over-limit grants (<see cref="OverLimitGrants"/>), most bytes first: the
     /// device family or host owner each grant was charged to, with its grants and bytes over the account's life.</summary>
     public IReadOnlyList<MemoryOverLimitTaker> OverLimitTakers { get; init; } = [];
@@ -262,6 +279,26 @@ public readonly record struct MemorySegmentLimit(GpuMemorySegment Segment, long 
 /// <param name="NegativeResiduals">The readings, over the account's life, in which a row held less than its owners
 /// named, which sampling skew causes; each read such a residual as zero.</param>
 public sealed record MemoryPoolsReading(MemoryPoolReading Host, MemoryPoolReading Device, GpuMemoryReading DeviceReading, IReadOnlyList<MemorySegmentLimit> SegmentLimits, IReadOnlyList<MemorySegmentAdmission> SegmentAdmissions, HostMemorySample? Sample, TimeSpan? SampleAge, long NegativeResiduals);
+/// <summary>What the host held at one sample of the bytes the process holds as its own, split by who names them, so a
+/// peak past the pool's budget names its part: authoring's owners and the slot bytes they had not yet allocated, play's
+/// owners, the host-placed device blocks, the native allocator's commit against what owners name in it, and the
+/// collector's commit. All figures are bytes.</summary>
+/// <param name="Held">The bytes the process held as its own (<see cref="HostMemory.HeldBytes"/>).</param>
+/// <param name="Authoring">The bytes authoring's owners held.</param>
+/// <param name="AuthoringPromised">The slot bytes authoring's owners held reserved and had not allocated.</param>
+/// <param name="Play">The bytes play's owners held in the host pool.</param>
+/// <param name="HostDeviceBlocks">The device blocks placed in host memory.</param>
+/// <param name="AllocatorCommitted">The native allocator's committed bytes, or zero where it reports none.</param>
+/// <param name="AllocatorNamed">The bytes owners named in the native allocator.</param>
+/// <param name="ManagedCommitted">The collector's committed bytes.</param>
+public readonly record struct MemoryPeakSplit(long Held, long Authoring, long AuthoringPromised, long Play, long HostDeviceBlocks, long AllocatorCommitted, long AllocatorNamed, long ManagedCommitted) {
+    /// <summary>Gets the held bytes no owner names: the allocator's slack, the collector's heap, the runtime's and the
+    /// driver's private memory and mapped files.</summary>
+    public long Unnamed => (Held - ((Authoring + Play) + HostDeviceBlocks));
+    /// <summary>Gets the native allocator's committed bytes no owner names: its slack and any allocation made with no
+    /// owner.</summary>
+    public long AllocatorUnnamed => (AllocatorCommitted - AllocatorNamed);
+}
 /// <summary>One sample of the host rows the account cannot count itself: the native allocator's commit as its own
 /// statistics count it, the collector's committed bytes as its last collection left them, and optionally a walk of the
 /// process's address space, which alone reads what is resident. The figures are read one after another, so they

@@ -227,22 +227,28 @@ demand and priority rather than creating executors.
   authoring pool, and from then on the account grants every charge it makes:
   a charge past its slot is an estimate error, counted
   (`MemoryAdmissionReading.Overrun`) and never refused
-  (`MemoryAccount.Owner.TryAcquire`). The pool's budget is read once, when no
-  slot is held: the machine's free memory, after the process gave back its
-  own garbage, less the authoring margin and what the host pool holds and has
-  promised (`MemoryAccount.CarveIfIdle`). It is carved into slots of five size
-  classes, 4 MiB to 1 GiB, each four times the last, split evenly in bytes
-  with at least one of each, and one 1 GiB progress slot only finishing work
-  takes (`TryReserve` with `finishing: true`). A job takes the smallest free
-  slot that holds its peak or waits; it moves down to a smaller free slot as
-  its peak narrows, and up only by taking a free slot. A bake is two jobs: a
-  group's sampling job holds a slot for its final lattice, which it allocates
-  before its first slab is submitted, and its finishing job (the refinement,
-  sized by its plan, through the contour and the landing) takes a slot at the
-  refinement queue's door, giving the sampling slot back in the same step.
-  The progress slot makes the queue always move: while a finishing job holds a
-  slot it will end, and while none does, the progress slot is free for the
-  head. The account's forced allowance and its passed total, the bake's
+  (`MemoryAccount.Owner.TryAcquire`). The pool is carved when no slot is
+  held: the machine's free memory, after the process gave back its own
+  garbage, less the authoring margin and what the host pool holds and has
+  promised (`MemoryAccount.CarveIfIdle`). It is carved, holding that budget
+  and no more, into whole slots of five size classes, 4 MiB to 1 GiB, each
+  four times the last, and one 1 GiB progress slot only finishing work takes
+  (`TryReserve` with `finishing: true`). While slots are held the pool follows
+  the machine without taking a slot back: a refused job that finds the free
+  memory come back grows it, and memory that falls retires slots only as they
+  come back free. A job takes the smallest free slot that holds its peak or
+  waits; it moves down to a smaller free slot as its peak narrows, and up only
+  by taking a free slot. A bake is two jobs: a group's sampling job holds a
+  slot for its final lattice, which it allocates before its first slab is
+  submitted, and its finishing job (the refinement, sized by its plan, through
+  the contour and the landing) takes a slot at the refinement queue's door,
+  giving the sampling slot back in the same step. The progress slot makes the
+  queue always move: while a finishing job holds a slot it will end, and while
+  none does, the progress slot is free for the head. A finishing job past
+  1 GiB grows the progress slot by free slots and waits for the rest, which
+  the jobs still running give back; a job larger than the whole pool runs once
+  every other holder waits on it, past the pool and counted
+  (`MemoryAdmissionReading.PastPool`). The account's forced allowance and its passed total, the bake's
   forced first admissions and its readmission of a group whose stage was
   refused were each the answer to a refusal of admitted work; with no such
   refusal, none remains. In a player's build (authoring on the play bar,

@@ -57,10 +57,13 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// whose class cannot give way (<see cref="MemoryClasses.GivesWay"/>), since refusing it would end the presentation.
 /// </para>
 /// <para>
-/// Authoring work apart from play is admitted by the authoring pool: a budget read once from the OS's free memory, less
+/// Authoring work apart from play is admitted by the authoring pool: a budget read from the OS's free memory, less
 /// <see cref="AuthoringMargin"/>, when a slot is asked for while none is held, carved into slots of
 /// <see cref="SlotClasses"/> size classes (<see cref="SlotBytesOf"/>) and one progress slot that only finishing work
-/// takes. A reservation takes a slot or waits; nothing past it is admitted.
+/// takes, and grows past the largest class by free slots. The pool grows when a refused slot finds the OS's free memory
+/// come back past the carving, and shrinks only by retiring slots as they come back free. A reservation takes a slot or
+/// waits; nothing past it is admitted, except a finishing job larger than the whole pool, which runs once every other
+/// job waits on it and is counted (<see cref="MemoryAdmissionReading.PastPool"/>).
 /// </para>
 /// <para>
 /// Invariant: nothing admitted is refused. A reservation is the one place work is refused, and a refused job holds
@@ -470,6 +473,8 @@ public sealed class MemoryAccount {
                     m_preAuthoringBeyond = null;
                     m_barPeak = 0L;
                     m_privateResidentPeak = 0L;
+                    m_residentPeakSplit = default;
+                    m_allocatorPeakSplit = default;
                 }
                 lowered = HostBudget < before;
             }
@@ -919,10 +924,20 @@ public sealed class MemoryAccount {
             long hostOwnersBefore;
             lock (m_gate) { hostOwnersBefore = m_bytes.Sum(); }
             if (HostMemory.HeldBytes(processId: Environment.ProcessId) is not { } bytes) { return; }
+            var committed = (ReturningAllocator?.ReadStatistics().Committed ?? 0L);
+            var managed = GC.GetGCMemoryInfo().TotalCommittedBytes;
+
             lock (m_gate) {
                 // A bar lifted while the read ran leaves nothing to record against (SetHostBar cleared it).
                 if (m_hostBar is null) { return; }
                 RecordBeyond(beyond: Math.Max(0L, ((bytes - Math.Min(hostOwnersBefore, m_bytes.Sum())) - m_deviceBlocks[((int)PhysicalMemory.Host)])));
+                // Each peak keeps who held what at its sample, so a peak past the budget names its part.
+                if ((bytes > m_privateResidentPeak) || (committed > m_allocatorPeakSplit.AllocatorCommitted)) {
+                    var split = new MemoryPeakSplit(AllocatorCommitted: committed, AllocatorNamed: Named(backing: MemoryBacking.NativeAllocator, pool: PhysicalMemory.Host), Authoring: AuthoringHeld, AuthoringPromised: AuthoringPromised, Held: bytes, HostDeviceBlocks: m_deviceBlocks[((int)PhysicalMemory.Host)], ManagedCommitted: managed, Play: PlayHeldOf(pool: PhysicalMemory.Host));
+
+                    if (bytes > m_privateResidentPeak) { m_residentPeakSplit = split; }
+                    if (committed > m_allocatorPeakSplit.AllocatorCommitted) { m_allocatorPeakSplit = split; }
+                }
                 m_privateResidentPeak = Math.Max(val1: m_privateResidentPeak, val2: bytes);
                 NotePressure(pool: PhysicalMemory.Host);
             }
@@ -952,9 +967,10 @@ public sealed class MemoryAccount {
     // since the bar was set; zero without one.
     private long m_barPeak;
     private long m_privateResidentPeak;
+    private MemoryPeakSplit m_residentPeakSplit;
+    private MemoryPeakSplit m_allocatorPeakSplit;
     // Under m_gate.
-    private long Named(PhysicalMemory pool, MemoryBacking backing) => m_named[((((int)pool) * Backings) + ((int)backing))];
-    private static int ClassIndex(PhysicalMemory pool, MemoryClass memoryClass) => ByClass(major: ((int)pool), memoryClass: memoryClass);
+    private long Named(PhysicalMemory pool, MemoryBacking backing) => m_named[((((int)pool) * Backings) + ((int)backing))];    private static int ClassIndex(PhysicalMemory pool, MemoryClass memoryClass) => ByClass(major: ((int)pool), memoryClass: memoryClass);
     // The index of a class within one row of an array kept by row (a pool, an allowance) and class.
     private static int ByClass(int major, MemoryClass memoryClass) => ((major * MemoryClasses.Count) + ((int)memoryClass));
     // Under m_gate: a row and what its owners name in it; a residual skew makes negative is counted.
@@ -1023,14 +1039,12 @@ public sealed class MemoryAccount {
         return (m_lowMemory ? Math.Min(val1: 0L, val2: room) : room);
     }
 
-    /// <summary>The size classes of the authoring pool's slots: six, each four times the last
-    /// (<see cref="SlotBytesOf"/>). A carving splits its budget across the first five (<see cref="CarvedClasses"/>); a
-    /// slot of the largest exists only where free slots merge into it, for a job too large for any carved class.</summary>
-    public const int SlotClasses = 6;
-    /// <summary>The classes a carving splits its budget across, each keeping at least one slot: 4 MiB to 1 GiB.</summary>
-    public const int CarvedClasses = 5;
+    /// <summary>The size classes of the authoring pool's slots: five, each four times the last
+    /// (<see cref="SlotBytesOf"/>). A carving holds its budget and no more, as whole slots of each class, unless the budget
+    /// is under one slot of each class and the progress slot, when it carves exactly those and says it is short.</summary>
+    public const int SlotClasses = 5;
     /// <summary>Returns the bytes a slot of the authoring pool holds in a size class: 4 MiB in the smallest, four times
-    /// as many in each class after it, 4 GiB in the largest. The pool's progress slot holds the largest carved class's
+    /// as many in each class after it, 1 GiB in the largest. The pool's progress slot starts at the largest class's
     /// (<see cref="ProgressBytes"/>).</summary>
     /// <param name="sizeClass">The class, from zero to <see cref="SlotClasses"/> less one.</param>
     /// <returns>The bytes.</returns>
@@ -1040,11 +1054,13 @@ public sealed class MemoryAccount {
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: sizeClass, other: SlotClasses);
         return ((4L << 20) << (2 * sizeClass));
     }
-    /// <summary>The bytes the authoring pool's progress slot holds: 1 GiB, the largest carved class's.</summary>
-    public static long ProgressBytes => SlotBytesOf(sizeClass: (CarvedClasses - 1));
+    /// <summary>The bytes the authoring pool's progress slot holds before it grows: 1 GiB, the largest class's. Its holder
+    /// grows it by free slots for a finishing job past that (<see cref="Owner.TryReserve(long, bool)"/>).</summary>
+    public static long ProgressBytes => SlotBytesOf(sizeClass: (SlotClasses - 1));
     // The bytes the least carving holds: one slot of each carved class and the progress slot.
     private static long LeastCarving => (((4L << 20) * 341L) + ProgressBytes);
-    // The smallest class whose slot holds a peak; the largest for a peak past every class, whose job overruns its slot.
+    // The smallest class whose slot holds a peak; the largest for a peak past every class, whose job overruns its slot
+    // unless it is finishing work, which grows the progress slot instead (TakeProgressLocked).
     private static int ClassOf(long peak) {
         var sizeClass = 0;
 
@@ -1052,18 +1068,29 @@ public sealed class MemoryAccount {
         return sizeClass;
     }
 
-    // The authoring pool, under m_gate: whether it is carved, the budget it was carved from, each class's slots and the
-    // free ones among them, whether the progress slot is free, and the slots held, the progress slot's included.
-    // Invariant: the slots are carved only while none is held (CarveIfIdle), so a slot is never taken from a carving it
-    // was not counted in, and every slot an owner holds is given back exactly once (ReturnSlotLocked, from
-    // ReleaseReservation, the one door an owner's reservation ends by).
+    // The authoring pool, under m_gate: whether it is carved, the budget it was carved from (moved by each resize), each
+    // class's slots and the free ones among them, whether the progress slot is free, the slots each class lent the
+    // progress slot's holder to grow it by, and the holders: every owner holding a slot, the progress slot's included,
+    // those of them waiting at the finishing door (DoorWaiting), and those holding for jobs rather than running one
+    // (Standing).
+    // Invariant: the pool is carved afresh only while no slot is held (CarveIfIdle), and resized while slots are held
+    // only by adding slots or retiring free ones (ResizeLocked), so a slot held is never taken back; every slot an owner
+    // holds is given back exactly once (ReturnSlotLocked, from ReleaseReservation, the one door an owner's reservation
+    // ends by), the progress slot with what it grew by.
     private bool m_poolCarved;
     private long m_poolBudget;
+    private long m_poolBudgetPeak;
     private readonly int[] m_slots = new int[SlotClasses];
     private readonly int[] m_slotsFree = new int[SlotClasses];
+    private readonly int[] m_progressGrowth = new int[SlotClasses];
     private bool m_progressFree;
     private int m_slotsHeld;
+    private int m_doorWaiting;
+    private int m_standing;
     private long m_carvings;
+    private long m_poolResizes;
+    private long m_pastPool;
+    private long m_pastPoolLargest;
 
     // Carves the authoring pool when no slot is held and it is not carved: gives back the process's own garbage, reads
     // the OS's free memory afresh, and splits the room the margin leaves into the progress slot and, evenly in bytes, the
@@ -1082,20 +1109,34 @@ public sealed class MemoryAccount {
             if (m_poolCarved || (m_slotsHeld != 0)) { return; }
 
             var budget = Math.Max(val1: 0L, val2: AuthoringRoomLocked());
-            var share = (Math.Max(val1: 0L, val2: (budget - ProgressBytes)) / CarvedClasses);
+            var share = (Math.Max(val1: 0L, val2: (budget - ProgressBytes)) / SlotClasses);
+            var isShort = (budget < LeastCarving);
 
-            // Every carved class keeps one slot whatever the budget, so a job of any size that is not finishing work (a
-            // sampling job, a bake's readback window) always has a slot to wait for, as finishing work has the progress
-            // slot. The largest class starts empty: its slots are merged from free ones (TakeClassLocked).
+            // The slots hold the budget and no more: each class its share in whole slots, and what the shares leave over
+            // in slots of the largest classes it holds. A job of a class with no slot splits a larger free one or merges
+            // smaller ones (TakeClassLocked), and a budget at least the least carving holds the largest class's bytes
+            // past the progress slot, so a job of any size that is not finishing work (a sampling job, a bake's readback
+            // window) can always come to run, as finishing work has the progress slot. Under the least carving, every
+            // class keeps one slot whatever the budget, past it: the carving is short, and says so.
+            var left = (budget - ProgressBytes);
+
             for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) {
-                m_slots[sizeClass] = ((sizeClass < CarvedClasses) ? ((int)Math.Clamp(value: (share / SlotBytesOf(sizeClass: sizeClass)), min: 1L, max: int.MaxValue)) : 0);
-                m_slotsFree[sizeClass] = m_slots[sizeClass];
+                m_slots[sizeClass] = (isShort ? 1 : (int)(share / SlotBytesOf(sizeClass: sizeClass)));
+                left -= (m_slots[sizeClass] * SlotBytesOf(sizeClass: sizeClass));
             }
+            for (var sizeClass = (SlotClasses - 1); ((sizeClass >= 0) && !isShort); sizeClass--) {
+                var more = (int)(left / SlotBytesOf(sizeClass: sizeClass));
+
+                m_slots[sizeClass] += more;
+                left -= (more * SlotBytesOf(sizeClass: sizeClass));
+            }
+            for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { m_slotsFree[sizeClass] = m_slots[sizeClass]; }
             m_progressFree = true;
             m_poolBudget = budget;
+            m_poolBudgetPeak = Math.Max(val1: m_poolBudgetPeak, val2: budget);
             m_poolCarved = true;
             m_carvings++;
-            line = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[memory.pool] budget={budget} margin={AuthoringMargin} available={m_available?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} low-memory={(m_lowMemory ? "yes" : "no")} slots=[{DescribeSlotsLocked()}]{((budget < LeastCarving) ? " short: the budget is under the least carving, a slot of each class and the progress slot, so the bake runs a job of each size at a time and may page" : string.Empty)}");
+            line = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[memory.pool] budget={budget} margin={AuthoringMargin} available={m_available?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} low-memory={(m_lowMemory ? "yes" : "no")} slots=[{DescribeSlotsLocked()}]{(isShort ?" short: the budget is under the least carving, a slot of each class and the progress slot, so the bake runs a job of each size at a time and may page" : string.Empty)}");
         }
         EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: line);
     }
@@ -1107,35 +1148,171 @@ public sealed class MemoryAccount {
             _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{(SlotBytesOf(sizeClass: sizeClass) >> 20)}MiB:{m_slotsFree[sizeClass]}/{m_slots[sizeClass]},");
         }
         _ = text.Append(value: (m_progressFree ? "progress:free" : "progress:held"));
+        if (ProgressGrowthLocked is > 0L and var grown) { _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"+{(grown >> 20)}MiB"); }
         return text.ToString();
     }
-    // Under m_gate: gives an owner a slot of the smallest class that holds its peak, in place of the slot it holds;
-    // finishing work takes the progress slot when no ordinary slot can be had. An owner moving down always gets its
-    // class, since the slot it gives back can be split into it; one moving up keeps its slot when no larger one can be
-    // had. False, changing nothing, when the owner holds no slot and none can be had.
-    internal bool TakeSlotLocked(Owner owner, long peak, bool finishing) {
-        var wanted = ClassOf(peak: Math.Max(val1: peak, val2: owner.HeldLocked));
+    // Under m_gate: the bytes of the slots lent the progress slot's holder.
+    private long ProgressGrowthLocked {
+        get {
+            var bytes = 0L;
+
+            for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { bytes += (m_progressGrowth[sizeClass] * SlotBytesOf(sizeClass: sizeClass)); }
+            return bytes;
+        }
+    }
+    // Under m_gate: the bytes of the pool's free slots, the progress slot's when free included.
+    private long FreeSlotBytesLocked {
+        get {
+            var bytes = (m_progressFree ? ProgressBytes : 0L);
+
+            for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { bytes += (m_slotsFree[sizeClass] * SlotBytesOf(sizeClass: sizeClass)); }
+            return bytes;
+        }
+    }
+    // Under m_gate: counts an owner as holding a slot, or no longer.
+    private void CountHolderLocked(Owner owner, int change) {
+        m_slotsHeld += change;
+        if (owner.Standing) { m_standing += change; }
+    }
+    // Under m_gate: marks whether an owner holding a slot waits at the finishing door: its finishing ask refused, so it
+    // gives nothing back until the pool gives it room.
+    internal void SetDoorWaitingLocked(Owner owner, bool waiting) {
+        waiting &= (owner.Slot >= 0);
+        if (owner.DoorWaiting == waiting) { return; }
+        owner.DoorWaiting = waiting;
+        m_doorWaiting += (waiting ? 1 : -1);
+    }
+    // Under m_gate: whether every slot holder but this one waits at the finishing door or holds for jobs rather than
+    // running one (a bake's readback window), so no slot will come back until this one's job runs.
+    private bool NothingElseRunsLocked(Owner owner) {
+        var others = (m_slotsHeld - 1);
+        var waiting = (m_doorWaiting - (owner.DoorWaiting ? 1 : 0));
+        var standing = (m_standing - (owner.Standing ? 1 : 0));
+
+        return ((others - waiting - standing) <= 0);
+    }
+    // Under m_gate: gives back the slots the progress slot's holder grew it by.
+    private void ReturnProgressGrowthLocked() {
+        for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) {
+            m_slotsFree[sizeClass] += m_progressGrowth[sizeClass];
+            m_progressGrowth[sizeClass] = 0;
+        }
+    }
+    // Under m_gate: gives finishing work past the progress slot's own bytes the progress slot, grown by free slots,
+    // largest first, until it holds the job's peak. The growth is kept while the job waits for the rest, since the
+    // finishing door holds back every new admission and the room coming back goes to it. A job the pool cannot grow the
+    // slot for runs once every other slot holder waits on it (NothingElseRunsLocked): it is larger than the pool, and
+    // waiting would hold every job at the door for good, so it runs alone past the pool and is counted (m_pastPool) with
+    // what it ran past by. False when the progress slot is another's, or the growth is short and other jobs still run.
+    private bool TakeProgressLocked(Owner owner, long peak) {
         var held = owner.Slot;
+
+        if (held != SlotClasses) {
+            if (!m_progressFree) { return false; }
+            if (held >= 0) { m_slotsFree[held]++; } else { CountHolderLocked(owner: owner, change: 1); }
+            m_progressFree = false;
+            m_aloneAdmissions++;
+            owner.Slot = SlotClasses;
+        }
+        ReturnProgressGrowthLocked();
+
+        var remaining = (peak - ProgressBytes);
+
+        for (var sizeClass = (SlotClasses - 1); ((sizeClass >= 0) && (remaining > 0L)); sizeClass--) {
+            var bytes = SlotBytesOf(sizeClass: sizeClass);
+
+            while (((remaining >= bytes) || ((sizeClass == 0) && (remaining > 0L))) && TakeClassLocked(sizeClass: sizeClass)) {
+                m_progressGrowth[sizeClass]++;
+                remaining -= bytes;
+            }
+        }
+        owner.HoldSlot(slot: SlotClasses);
+        if (remaining <= 0L) { return true; }
+        if (!NothingElseRunsLocked(owner: owner)) { return false; }
+        m_pastPool++;
+        m_pastPoolLargest = Math.Max(val1: m_pastPoolLargest, val2: remaining);
+        return true;
+    }
+    // Under m_gate: grows the carved pool by the room the machine has come back with past the slots it holds free, or
+    // retires free slots while the room has fallen under them, largest first. Only free slots are retired,
+    // so a pool shrinks by waiting for slots to come back and nothing admitted is taken back. It grows only by a 256 MiB
+    // slot or more and shrinks only past a 64 MiB one, so it does not chase the reading's noise. Whether the pool grew.
+    private bool ResizeLocked() {
+        if (!m_poolCarved) { return false; }
+
+        var spare = (AuthoringRoomLocked() - FreeSlotBytesLocked);
+
+        if (spare >= SlotBytesOf(sizeClass: 3)) {
+            for (var sizeClass = (SlotClasses - 1); (sizeClass >= 0); sizeClass--) {
+                var count = (int)(spare / SlotBytesOf(sizeClass: sizeClass));
+                var bytes = (count * SlotBytesOf(sizeClass: sizeClass));
+
+                m_slots[sizeClass] += count;
+                m_slotsFree[sizeClass] += count;
+                m_poolBudget += bytes;
+                spare -= bytes;
+            }
+            m_poolBudgetPeak = Math.Max(val1: m_poolBudgetPeak, val2: m_poolBudget);
+            m_poolResizes++;
+            SignalRoom();
+            return true;
+        }
+        if (spare > -SlotBytesOf(sizeClass: 2)) { return false; }
+
+        var retired = false;
+        var carved = 0L;
+
+        for (var sizeClass = 0; (sizeClass < SlotClasses); sizeClass++) { carved += (m_slots[sizeClass] * SlotBytesOf(sizeClass: sizeClass)); }
+        for (var sizeClass = (SlotClasses - 1); ((sizeClass >= 0) && (spare < 0L)); sizeClass--) {
+            var bytes = SlotBytesOf(sizeClass: sizeClass);
+
+            // The classes keep the largest class's bytes between them, so a job of any class can still come to run.
+            while ((spare < 0L) && (m_slotsFree[sizeClass] > 0) && ((carved - bytes) >= ProgressBytes)) {
+                m_slots[sizeClass]--;
+                m_slotsFree[sizeClass]--;
+                m_poolBudget -= bytes;
+                carved -= bytes;
+                spare += bytes;
+                retired = true;
+            }
+        }
+        if (retired) { m_poolResizes++; }
+        return false;
+    }
+    // Under m_gate: gives an owner a slot of the smallest class that holds its peak, in place of the slot it holds;
+    // finishing work takes the progress slot when no ordinary slot can be had, and finishing work past the largest class
+    // grows it (TakeProgressLocked). An owner moving down always gets its class, since the slot it gives back can be split
+    // into it; one moving up keeps its slot when no larger one can be had. False, changing nothing, when the owner holds no
+    // slot and none can be had.
+    internal bool TakeSlotLocked(Owner owner, long peak, bool finishing) {
+        var need = Math.Max(val1: peak, val2: owner.HeldLocked);
+        var held = owner.Slot;
+
+        if ((need > ProgressBytes) && (finishing || (held == SlotClasses))) { return TakeProgressLocked(owner: owner, peak: need); }
+
+        var wanted = ClassOf(peak: need);
 
         if (held == wanted) {
             owner.HoldSlot(slot: held);
             return true;
         }
         if (held == SlotClasses) {
-            // The progress slot holds it: move to an ordinary slot when one can be had, giving the progress slot back.
+            // The progress slot holds it: give back what it grew by, and move to an ordinary slot when one can be had,
+            // giving the progress slot back.
+            ReturnProgressGrowthLocked();
             if (TakeClassLocked(sizeClass: wanted)) {
                 m_progressFree = true;
                 owner.HoldSlot(slot: wanted);
-                SignalRoom();
             } else {
                 owner.HoldSlot(slot: held);
             }
+            SignalRoom();
             return true;
         }
         // The slot held is given back first, so a job moving down splits it and one moving up may merge it.
         if (held >= 0) { m_slotsFree[held]++; }
         if (TakeClassLocked(sizeClass: wanted)) {
-            if (held < 0) { m_slotsHeld++; }
+            if (held < 0) { CountHolderLocked(owner: owner, change: 1); }
             owner.HoldSlot(slot: wanted);
             if (held > wanted) { SignalRoom(); }
             return true;
@@ -1143,7 +1320,7 @@ public sealed class MemoryAccount {
         if (finishing && m_progressFree) {
             m_progressFree = false;
             m_aloneAdmissions++;
-            if (held < 0) { m_slotsHeld++; }
+            if (held < 0) { CountHolderLocked(owner: owner, change: 1); }
             owner.HoldSlot(slot: SlotClasses);
             return true;
         }
@@ -1188,20 +1365,25 @@ public sealed class MemoryAccount {
         m_slots[sizeClass]++;
         return true;
     }
-    // Under m_gate: frees the slot an owner holds, keeping the count of slots held as the caller leaves it.
-    private void ReleaseHeldSlotLocked(Owner owner) {
+    // Under m_gate: gives back the slot an owner holds (ReleaseReservation), the progress slot with what it grew by, and
+    // retires free slots while the machine's room has fallen under them (ResizeLocked); uncarves the pool once none is
+    // held, so the next slot asked for reads the machine again.
+    internal void ReturnSlotLocked(Owner owner) {
         var held = owner.Slot;
 
         if (held < 0) { return; }
-        if (held == SlotClasses) { m_progressFree = true; } else { m_slotsFree[held]++; }
-        m_slotsHeld--;
-        owner.Slot = -1;
-    }
-    // Under m_gate: gives back the slot an owner holds (ReleaseReservation), and uncarves the pool once none is held, so
-    // the next slot asked for reads the machine again.
-    internal void ReturnSlotLocked(Owner owner) {
-        ReleaseHeldSlotLocked(owner: owner);
-        if (m_slotsHeld == 0) { m_poolCarved = false; }
+        SetDoorWaitingLocked(owner: owner, waiting: false);
+        if (held == SlotClasses) {
+            ReturnProgressGrowthLocked();
+            m_progressFree = true;
+        } else {
+            m_slotsFree[held]++;
+        }
+        CountHolderLocked(owner: owner, change: -1);
+        // The reservation ends with the slot, before the resize reads the room, which would otherwise count the slot's
+        // bytes as both promised and free.
+        owner.HoldSlot(slot: -1);
+        if (m_slotsHeld == 0) { m_poolCarved = false; } else { _ = ResizeLocked(); }
         SignalRoom();
     }
     // Under m_gate: a pool's spend limit, or null where nothing bounds it (a device pool no reading names). The host
@@ -1438,6 +1620,7 @@ public sealed class MemoryAccount {
             AuthoringWaits = (host ? m_authoringWaits : 0L),
             OverrunCharges = (host ? m_overrunCharges : 0L),
             AuthoringBudget = ((host && m_poolCarved) ? m_poolBudget : null),
+            AuthoringBudgetPeak = (host ? m_poolBudgetPeak : 0L),
             AuthoringSlots = ((host && m_poolCarved) ? DescribeSlotsLocked() : string.Empty),
             Carvings = (host ? m_carvings : 0L),
             AuthoringRoom = (host ? (m_authoringOnPlayBar ? 0L : Math.Max(val1: 0L, val2: AuthoringRoomLocked())) : null),
@@ -1453,6 +1636,11 @@ public sealed class MemoryAccount {
             BarHeld = ((host && (m_hostBar is not null)) ? BarHeld : 0L),
             BarPeak = (host ? m_barPeak : 0L),
             PrivateResidentPeak = (host ? m_privateResidentPeak : 0L),
+            PrivateResidentPeakSplit = (host ? m_residentPeakSplit : default),
+            AllocatorPeakSplit = (host ? m_allocatorPeakSplit : default),
+            PoolResizes = (host ? m_poolResizes : 0L),
+            PastPool = (host ? m_pastPool : 0L),
+            PastPoolLargest = (host ? m_pastPoolLargest : 0L),
             StepDowns = state.StepDowns,
         };
     }
@@ -1795,9 +1983,16 @@ public sealed class MemoryAccount {
             ArgumentOutOfRangeException.ThrowIfNegative(peak);
             if (Pooled) {
                 m_account.CarveIfIdle();
+                m_account.RefreshAvailable();
                 lock (m_account.m_gate) {
                     ObjectDisposedException.ThrowIf(condition: m_closed, instance: this);
-                    return (m_account.TakeSlotLocked(finishing: finishing, owner: this, peak: peak) || RefusePeak(peak));
+                    // A refused slot asks the pool to grow by the room the machine has come back with since it was carved.
+                    if (m_account.TakeSlotLocked(finishing: finishing, owner: this, peak: peak) || (m_account.ResizeLocked() && m_account.TakeSlotLocked(finishing: finishing, owner: this, peak: peak))) {
+                        m_account.SetDoorWaitingLocked(owner: this, waiting: false);
+                        return true;
+                    }
+                    if (finishing) { m_account.SetDoorWaitingLocked(owner: this, waiting: true); }
+                    return RefusePeak(peak);
                 }
             }
             return (ReserveOnce(alone: false, peak: peak) || (alone && ReserveOnce(alone: true, peak: peak)));
@@ -1820,9 +2015,28 @@ public sealed class MemoryAccount {
                 return true;
             }
         }
-        // The class of the authoring pool's slot the owner holds (SlotClasses for the progress slot), or -1 for none.
-        // Under the account's lock.
+        // The class of the authoring pool's slot the owner holds (SlotClasses for the progress slot), or -1 for none; whether
+        // its last finishing ask was refused while it held one (MemoryAccount.SetDoorWaitingLocked); and whether it holds
+        // its slot for jobs rather than running one (TryReserveStanding). Under the account's lock.
         internal int Slot = -1;
+        internal bool DoorWaiting;
+        internal bool Standing;
+        /// <summary>Reserves a slot of the authoring pool as <see cref="TryReserve(long)"/> does, for storage held for as
+        /// long as the jobs it serves run rather than for a job of its own (a bake's readback window). The pool counts it
+        /// as waiting on those jobs, so a finishing job larger than the pool starts when every other holder waits on it
+        /// (<see cref="MemoryAdmissionReading.PastPool"/>).</summary>
+        /// <param name="peak">The most bytes the owner's storage holds at once.</param>
+        /// <returns><see langword="true"/> when the reservation is held.</returns>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="peak"/> is negative.</exception>
+        /// <exception cref="ObjectDisposedException">The owner is disposed.</exception>
+        /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
+        public bool TryReserveStanding(long peak) {
+            lock (m_account.m_gate) {
+                if (!Standing && (Slot >= 0)) { m_account.m_standing++; }
+                Standing = true;
+            }
+            return Reserve(alone: false, finishing: false, peak: peak);
+        }
         // Under the account's lock: the most bytes the owner held, and held past its reservation, since TakeSpanPeaks last
         // read them.
         private long m_spanPeak;
@@ -1846,7 +2060,7 @@ public sealed class MemoryAccount {
         internal void HoldSlot(int slot) {
             Slot = slot;
             m_refusedPeak = -1L;
-            SetPeak(peak: ((slot < 0) ? 0L : ((slot == SlotClasses) ? ProgressBytes : SlotBytesOf(sizeClass: slot))));
+            SetPeak(peak: ((slot < 0) ? 0L : ((slot == SlotClasses) ? (ProgressBytes + m_account.ProgressGrowthLocked) : SlotBytesOf(sizeClass: slot))));
         }
         // Under the account lock. Repeat requests for the same refused peak are a single wait. An authoring reservation
         // refused is work that waits, nothing done without, so it counts as a wait (MemoryAdmissionReading.AuthoringWaits)
@@ -1865,6 +2079,8 @@ public sealed class MemoryAccount {
         }
         /// <summary>Releases the future promise after work ends; any still-owned storage remains accounted.</summary>
         public void ReleaseReservation() {
+            // A slot coming back may be retired, which reads the machine's room (ReturnSlotLocked).
+            if (Pooled) { m_account.RefreshAvailable(); }
             lock (m_account.m_gate) {
                 if (Slot >= 0) { m_account.ReturnSlotLocked(owner: this); }
                 if (m_kind == OwnerKind.Admitted) { SetPeak(peak: 0); }

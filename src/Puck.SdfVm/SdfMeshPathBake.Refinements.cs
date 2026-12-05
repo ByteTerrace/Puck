@@ -22,9 +22,12 @@ public sealed partial class SdfMeshPathBake {
     // Invariant: the queue always moves. Every entry holds a slot it took earlier (its sampling slot, or its finishing
     // slot growing for its contour), so the door asks every entry in order and starts each one whose peak it can reserve,
     // leaving a refused entry in its place: an entry waiting behind a refused head may hold the very slot the head waits
-    // for. A finishing reservation may take the pool's progress slot, which nothing else takes, and an entry holding it
-    // is always granted (it holds the largest class): so while the progress slot is free the first refused entry takes
-    // it, and while an entry holds it that entry runs. No admission is ever forced.
+    // for. A finishing reservation may take the pool's progress slot, which nothing else takes, and an entry past the
+    // largest class grows it by the free slots, keeping what it has while it waits for the rest: no group is admitted
+    // while it waits, so the jobs still running end and their slots come to it. It runs once it holds its peak, or once
+    // every other slot holder waits at this door or holds a readback window, when no slot can come back: it is then
+    // larger than the pool, and runs past it, counted (MemoryAdmissionReading.PastPool). So while the progress slot is
+    // free the first refused entry takes it, and an entry holding it always comes to run. No admission is ever forced.
     //
     // The queue is one for every bake in the process, served by its bake's weight (SdfMeshPathBake.Weight) and then in
     // arrival order, so the residencies' bakes draw on one pool in one order, the world the player sees first. A large
@@ -103,37 +106,11 @@ public sealed partial class SdfMeshPathBake {
             List<Refinement>? started = null;
 
             lock (Gate) {
-                var at = 0;
-
-                while (at < Queue.Count) {
-                    var next = Queue[at];
-                    var group = next.Group;
-
-                    if (!RefinementIsCurrent(group: group, final: next.Final)) {
-                        Queue.RemoveAt(index: at);
-                        (dropped ??= []).Add(item: next);
-                        continue;
-                    }
-
-                    var peak = next.Peak;
-
-                    // A refused entry stays in its place and the door asks the next: every entry holds a slot it took
-                    // earlier, so one waiting behind a refused head could hold the very slot the head waits for.
-                    if (!group.Memory.TryReserve(finishing: true, peak: peak)) {
-                        if (!next.m_reported) {
-                            next.m_reported = true;
-                            _ = Interlocked.Increment(location: ref next.Bake.m_accounts.RefinementWaits);
-                            SdfMeshBakeReport.RefinementDeferred(account: next.Bake.HostAccount, peak: peak, refining: RefiningCount, residency: next.Bake.Residency, selector: group.Selector, waiting: Queue.Count);
-                        }
-                        at++;
-                        continue;
-                    }
-                    Queue.RemoveAt(index: at);
-                    RefiningCount++;
-                    next.m_hold(group);
-                    next.Started = true;
-                    (started ??= []).Add(item: next);
-                }
+                // A pass that starts nothing and refuses an entry for the first time runs once more: that entry now waits
+                // at the door, and an entry asked before it in the pass may hold the progress slot, which starts past the
+                // pool once every other holder waits (Owner.TryReserve with finishing), with no later call here to ask
+                // it again.
+                if (Pass(dropped: ref dropped, started: ref started) && (started is null)) { _ = Pass(dropped: ref dropped, started: ref started); }
                 Volatile.Write(location: ref WaitingCount, value: Queue.Count);
             }
             if (dropped is not null) {
@@ -142,6 +119,44 @@ public sealed partial class SdfMeshPathBake {
             if (started is not null) {
                 foreach (var refinement in started) { refinement.m_run(refinement); }
             }
+        }
+        // Under Gate: asks every entry in order, starting each one whose peak the account reserves and dropping those whose
+        // groups their bakes no longer hold. Whether an entry was refused for the first time.
+        private static bool Pass(ref List<Refinement>? dropped, ref List<Refinement>? started) {
+            var at = 0;
+            var newlyRefused = false;
+
+            while (at < Queue.Count) {
+                var next = Queue[at];
+                var group = next.Group;
+
+                if (!RefinementIsCurrent(group: group, final: next.Final)) {
+                    Queue.RemoveAt(index: at);
+                    (dropped ??= []).Add(item: next);
+                    continue;
+                }
+
+                var peak = next.Peak;
+
+                // A refused entry stays in its place and the door asks the next: every entry holds a slot it took
+                // earlier, so one waiting behind a refused head could hold the very slot the head waits for.
+                if (!group.Memory.TryReserve(finishing: true, peak: peak)) {
+                    if (!next.m_reported) {
+                        next.m_reported = true;
+                        newlyRefused = true;
+                        _ = Interlocked.Increment(location: ref next.Bake.m_accounts.RefinementWaits);
+                        SdfMeshBakeReport.RefinementDeferred(account: next.Bake.HostAccount, peak: peak, refining: RefiningCount, residency: next.Bake.Residency, selector: group.Selector, waiting: Queue.Count);
+                    }
+                    at++;
+                    continue;
+                }
+                Queue.RemoveAt(index: at);
+                RefiningCount++;
+                next.m_hold(group);
+                next.Started = true;
+                (started ??= []).Add(item: next);
+            }
+            return newlyRefused;
         }
         // Drops a bake's waiting refinements, for its residency released. Off the bake's gate.
         public static void Drop(SdfMeshPathBake bake) {

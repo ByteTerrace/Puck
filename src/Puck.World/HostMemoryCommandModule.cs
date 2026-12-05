@@ -125,6 +125,9 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
     // The most takers of a pool's over-limit grants a reading names, most bytes first; the rest are counted.
     private const int OverLimitTakerRows = 8;
 
+    // What the host held at a peak's sample, by who names it (MemoryPeakSplit).
+    private static void AppendSplit(StringBuilder text, string name, MemoryPeakSplit split) =>
+        text.Append(CultureInfo.InvariantCulture, $" {name}=[held:{split.Held},authoring:{split.Authoring},authoring-promised:{split.AuthoringPromised},play:{split.Play},host-device-blocks:{split.HostDeviceBlocks},unnamed:{split.Unnamed},allocator-committed:{split.AllocatorCommitted},allocator-unnamed:{split.AllocatorUnnamed},managed:{split.ManagedCommitted}]");
     // One pool and its physical rows: each row's bytes, the part its owners name and its residual.
     private static void AppendPool(StringBuilder text, MemoryPoolReading pool, string note) {
         var admission = pool.Admission;
@@ -137,6 +140,11 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
             var commit = Puck.Hosting.HostMemory.CommitBytes();
 
             text.Append(CultureInfo.InvariantCulture, $" bar={Bytes(bytes: admission.Bar)} bar-held={admission.BarHeld} bar-peak={admission.BarPeak} private-resident-peak={admission.PrivateResidentPeak} private-beyond-held={admission.PrivateBeyondHeld} play-beyond-held={admission.PlayBeyondHeld} machine-limit={Bytes(bytes: admission.MachineLimit)} machine-low-memory={(admission.MachineLowMemory ? "yes" : "no")} commit-charge={Bytes(bytes: commit?.Charge)} commit-limit={Bytes(bytes: commit?.Limit)} authoring={(admission.AuthoringOnPlayBar ? "on-play-bar" : "apart")} authoring-held={admission.AuthoringHeld} authoring-promised={admission.AuthoringPromised} authoring-room={Bytes(bytes: admission.AuthoringRoom)} authoring-margin={MemoryAccount.Shared.AuthoringMargin} authoring-budget={Bytes(bytes: admission.AuthoringBudget)} authoring-slots=[{admission.AuthoringSlots}] authoring-carvings={admission.Carvings} authoring-reclaims={MemoryAccount.Shared.Reclaims}");
+        }
+        if (pool.Pool == PhysicalMemory.Host) {
+            text.Append(CultureInfo.InvariantCulture, $" authoring-budget-peak={admission.AuthoringBudgetPeak} pool-resizes={admission.PoolResizes} past-pool={admission.PastPool} past-pool-largest={admission.PastPoolLargest}");
+            AppendSplit(text: text, name: "private-resident-peak-split", split: admission.PrivateResidentPeakSplit);
+            AppendSplit(text: text, name: "allocator-peak-split", split: admission.AllocatorPeakSplit);
         }
         if (admission.LastRefusedOwner is { } owner) { text.Append(CultureInfo.InvariantCulture, $" last-refused-owner={owner}"); }
         if (admission.RefusedBy.Count > 0) {

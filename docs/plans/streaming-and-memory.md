@@ -284,8 +284,9 @@ is the smaller of `MemoryAccount.DefaultBudget` and what the host has
 available plus what Puck already holds, less the headroom: the machine's limit,
 which play and authoring share. Authoring apart from play reserves slots of the
 authoring pool, whose budget is the machine's free memory less its margin
-(`MemoryAccount.AuthoringMargin`, an eighth of what is installed), read once
-when no slot is held ([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)). A device
+(`MemoryAccount.AuthoringMargin`, an eighth of what is installed), read when
+no slot is held and followed, without taking a slot back, while slots are held
+([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)). A device
 profile also holds play to its authored host bar, less play's part of the
 bytes the process holds outside the host pool's holdings
 (`HostMemory.HeldBytes`, which counts the resident sections a driver maps
@@ -440,8 +441,9 @@ promise is taken under the account's lock before either allocates.
 progress slot only finishing work takes (`MemoryAccount.Owner.TryReserve` with
 `finishing: true`): while a finishing job holds a slot it ends and gives it
 back, and while none does, the progress slot is free for the head of the
-refinement queue. Nothing is admitted past the pool, and nothing admitted is
-refused a charge ([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)).
+refinement queue. Nothing is admitted past the pool but a finishing job larger
+than all of it, which runs once every other job waits on it and is counted, and
+nothing admitted is refused a charge ([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)).
 
 **Evidence.** Each residency reads its own limit and budgets alone, and its
 budget is unbounded until the first limit is read

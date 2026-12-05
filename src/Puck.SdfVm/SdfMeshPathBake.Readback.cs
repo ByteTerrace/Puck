@@ -58,7 +58,7 @@ public sealed partial class SdfMeshPathBake {
         var epoch = HostAccount.RoomEpoch;
 
         if (epoch == m_readbackRefusedEpoch) { return false; }
-        if (!ReadbackOwner.TryReserve(peak: ReadbackBytes)) {
+        if (!ReadbackOwner.TryReserveStanding(peak: ReadbackBytes)) {
             m_readbackRefusedEpoch = epoch;
             if (!m_readbackReported) { SdfMeshBakeReport.ReadbackDeferred(account: HostAccount, residency: Residency, bytes: ReadbackBytes); m_readbackReported = true; }
             m_accounts.ReadbackWaits++;
