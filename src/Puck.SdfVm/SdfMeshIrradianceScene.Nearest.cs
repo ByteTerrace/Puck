@@ -41,7 +41,7 @@ public sealed partial class SdfMeshIrradianceScene {
 
     private bool TryNearestSurface(Vector3 point, float radius, Func<int, int, Vector3, bool>? accept, out Vector3 surface, out int instance, out int triangle, out int leaf) {
         var content = m_content;
-        var nearest = new NearestSurface { Squared = radius * radius, Instance = -1, Triangle = -1, Accept = accept };
+        var nearest = new NearestSurface { Squared = radius * radius, Instance = -1, Triangle = -1, Accept = accept, Skip = -1 };
         if (content.NodeCount > 0 && float.IsFinite(nearest.Squared) && radius >= 0 && float.IsFinite(point.LengthSquared())) {
             NearestNode(new FloatNodes(nodes: content.Nodes), 0, -1, point, ref nearest);
         }
@@ -58,6 +58,12 @@ public sealed partial class SdfMeshIrradianceScene {
         public int Instance;
         public int Triangle;
         public Func<int, int, Vector3, bool>? Accept;
+        // A draw whose triangles never answer (-1 for none), and, when Faces is set, the unit direction every answering
+        // triangle's wound normal must lie within Cosine of.
+        public int Skip;
+        public bool Faces;
+        public Vector3 Facing;
+        public float Cosine;
     }
 
     // Reuse both levels of the ray scene's hierarchy. Transform node boxes conservatively, then test triangles in world
@@ -79,6 +85,7 @@ public sealed partial class SdfMeshIrradianceScene {
         if (instanceIndex < 0) {
             for (var i = first; i < first + count; i++) {
                 var entry = m_content.Entries[i];
+                if (entry.Instance == nearest.Skip) { continue; }
                 var held = m_content.Instances[entry.Instance].Geometry;
                 NearestNode(new PackedNodes(frame: held.Frames[entry.Braid], nodes: held.Nodes), entry.Node, entry.Instance, point, ref nearest);
             }
@@ -95,10 +102,13 @@ public sealed partial class SdfMeshIrradianceScene {
             var a = Vector3.Transform(v0, instance.ObjectToWorld);
             var b = Vector3.Transform(v0 + e1, instance.ObjectToWorld);
             var c = Vector3.Transform(v0 + e2, instance.ObjectToWorld);
-            if (Vector3.Cross(b - a, c - a).LengthSquared() == 0) { continue; }
+            var wound = Vector3.Cross(b - a, c - a);
+            if (wound.LengthSquared() == 0) { continue; }
             var closest = SdfMeshTriangle.Closest(point, a, b, c);
             var squared = Vector3.DistanceSquared(point, closest);
             if (!float.IsFinite(squared) || squared > nearest.Squared) { continue; }
+            // The world edges' cross carries the transform's determinant, so it faces as Instance.NormalOf does.
+            if (nearest.Faces && (Vector3.Dot(Vector3.Normalize(wound), nearest.Facing) < nearest.Cosine)) { continue; }
             if ((nearest.Accept is { } accept) && !accept(instanceIndex, geometry.Triangles[i], closest)) { continue; }
             nearest.Squared = squared;
             nearest.Point = closest;

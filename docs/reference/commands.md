@@ -985,7 +985,18 @@ revisions and causal findings are not recipient observations.
 Run `world.debug-view report colliders --json` or
 `world.debug-view report contacts --json` to inspect a world without enabling
 an overlay. `report all` evaluates both categories. These commands also work
-headless. Each finding names its snapshot, tick, view, subject and revision;
+headless.
+
+`world.debug-view report coincident [<tolerance-mm>]` finds surfaces that
+z-fight. It scans every drawn static mesh for two draws whose surfaces lie on
+one another facing the same way, within the tolerance (2 mm by default). It
+needs a windowed or offscreen World with its bakes settled. Each finding names
+both creations, the area they share, a witness point on it, and each draw's
+piece and tier. `coincident-surfaces` findings are authoring overlaps between
+two creations, such as a trim's face lying in a wall's cut. `goto <id>` frames
+the witness. `piece-seam-duplicates` findings are two pieces of one baked
+mesh holding the same triangles: they draw twice but don't fight, and the
+bake's chunking owns them. `report all` leaves this scan out. Each finding names its snapshot, tick, view, subject and revision;
 its expected relation, separation in metres, precision components and
 witness; its first/last seen ticks and resolved state; and its authored stamp,
 creation, node and operation. The report carries tested/eligible counts and

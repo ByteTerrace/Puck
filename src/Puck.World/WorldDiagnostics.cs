@@ -114,6 +114,12 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
     public Task<Evaluation> BeginReport(string view, TextAnswerDeadline? deadline = null) {
         if (m_pending.TryGetValue(key: view, value: out var pending)) { return pending; }
         deadline ??= new TextAnswerDeadline(TimeProvider.System, ReportBudget);
+        if (view == CoincidentView) {
+            var scan = BeginCoincident(deadline: deadline);
+
+            m_pending.Add(key: view, value: scan);
+            return scan;
+        }
         PrepareField();
         var field = m_field;
         var fieldRefusal = m_fieldRefusal;
@@ -153,6 +159,89 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
 
         m_pending.Add(key: view, value: job);
         return job;
+    }
+    /// <summary>The report of draws whose surfaces lie on one another facing the same way, which fight wherever both
+    /// are seen (<see cref="SdfMeshIrradianceScene.Coincidences"/>).</summary>
+    public const string CoincidentView = "coincident";
+
+    /// <summary>Gets or sets how far apart, in metres, two draws' surfaces may stand and still coincide.</summary>
+    public float CoincidentTolerance { get; set; } = 0.002f;
+
+    // The least cosine between two coincident surfaces' normals, and the spacing in metres between a triangle's samples.
+    private const float CoincidentCosine = 0.98f;
+    private const float CoincidentSpacing = 0.2f;
+
+    // Scans the drawn static meshes' trace scene on a worker, under the claim it takes here on the host thread.
+    private Task<Evaluation> BeginCoincident(TextAnswerDeadline deadline) {
+        var view = CoincidentView;
+        var tick = Tick;
+        var snapshot = ++m_snapshot;
+        var revision = Revision;
+        var instance = Instance;
+        var tolerance = CoincidentTolerance;
+        var sourcePath = (sourceDocument?.SourcePath is { } rawSourcePath ? Puck.Abstractions.PuckPaths.Slashed(path: rawSourcePath) : null);
+        var frame = render?.Residency?.Frame;
+
+        if (render is null) {
+            return Task.FromResult(result: new Evaluation(Unfinished(view, snapshot, tick, instance, revision, HeadlessMeshReason), static _ => false));
+        }
+
+        if ((render.Residency is not { } residency) || (frame is null) || !Equals(objA: frame.DiagnosticSource, objB: server.DocumentVersion) || residency.MeshPathBake.Pending) {
+            return Task.FromResult(result: new Evaluation(Unfinished(view, snapshot, tick, instance, revision, MeshUnsettledReason), static _ => false));
+        }
+        return Task.Run(function: async () => {
+            using var cancel = new CancellationTokenSource();
+            var remaining = deadline.Remaining;
+
+            if (remaining <= TimeSpan.Zero) { cancel.Cancel(); } else { cancel.CancelAfter(delay: remaining); }
+
+            // The drawn meshes' scene builds on the pool on first asking; the scan waits for it within the deadline.
+            var scene = residency.MeshIrradiance.DiagnosticScene(frame: frame);
+
+            while ((scene is null) && !cancel.IsCancellationRequested) {
+                try { await Task.Delay(delay: TimeSpan.FromMilliseconds(value: 100), cancellationToken: cancel.Token); } catch (OperationCanceledException) { break; }
+                scene = residency.MeshIrradiance.DiagnosticScene(frame: frame);
+            }
+            if (scene is null) {
+                return new Evaluation(Unfinished(view, snapshot, tick, instance, revision, MeshUnsettledReason), static _ => false);
+            }
+            using (scene) {
+                IReadOnlyList<SdfMeshCoincidence> pairs;
+
+                try {
+                    pairs = scene.Coincidences(cosine: CoincidentCosine, spacing: CoincidentSpacing, token: cancel.Token, tolerance: tolerance);
+                } catch (OperationCanceledException) {
+                    return new Evaluation(Unfinished(view, snapshot, tick, instance, revision, "TextAnswerDeadline reached while scanning the drawn meshes"), static _ => false);
+                }
+
+                string Name(SdfMeshDraw draw) => (frame!.DrawName(identity: draw.Identity) ?? "unnamed");
+                static string Drawn(SdfMeshDraw draw) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"piece={draw.Piece} tier={draw.Tier} band={draw.Band.Role}");
+                var findings = pairs.Select(selector: pair => {
+                    var first = Name(draw: pair.First);
+                    var second = Name(draw: pair.Second);
+                    // Two pieces of one baked mesh share their seam's triangles: the same triangles at the same depth and
+                    // material, which draw twice but fight nowhere; the bake's chunking owns that, not the author.
+                    var source = SdfFrame.DrawInstance(identity: pair.First.Identity);
+                    var seam = ((source >= 0) && (source == SdfFrame.DrawInstance(identity: pair.Second.Identity)));
+                    var (check, expected) = (seam
+                        ? ("piece-seam-duplicates", "no two pieces of one baked mesh hold the same triangles")
+                        : ("coincident-surfaces", "no two draws' surfaces lie on one another facing the same way"));
+
+                    return new WorldDiagnosticFinding("", view, "red", $"mesh/{first}|{second}", check,
+                        expected, null, new(0, 0, tolerance), pair.Witness, pair.Normal,
+                        new(Creation: second, Frame: null, Instance: instance, Node: "", Operation: "", Revision: revision, Snapshot: snapshot, Stamp: first, Subject: first, Tick: tick) { SourceFile = sourcePath },
+                        Details: new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
+                            ["with"] = second,
+                            ["area"] = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pair.Area:0.###}m2"),
+                            ["witnesses"] = pair.Witnesses.ToString(provider: CultureInfo.InvariantCulture),
+                            ["drawn"] = $"({Drawn(draw: pair.First)})|({Drawn(draw: pair.Second)})",
+                        });
+                }).ToArray();
+                var coverage = new WorldDiagnosticCoverage(scene.DrawCount, scene.DrawCount, new Dictionary<string, int>(), true);
+
+                return new Evaluation(new WorldDiagnosticReport(snapshot, view, tick, findings, coverage), static _ => true);
+            }
+        });
     }
     // Polling and publication stay on the host. At most one worker per view may own a witness cache.
     public WorldDiagnosticReport Report(string view, TextAnswerDeadline? deadline = null) {

@@ -623,8 +623,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var rows = frame.DrawRows;
             var input = new List<SdfMeshDraw>();
 
+            // The draws Draws compares a scene against: a group's floor beside its finer tier stands outside it.
             for (var row = 0; (row < rows.Count); row++) {
-                if (rows[row] is { IsStatic: true } draw) { input.Add(item: draw); }
+                if (rows[row] is { InStaticScene: true } draw) { input.Add(item: draw); }
             }
             m_drawnClaims.Update(draws: input);
 
