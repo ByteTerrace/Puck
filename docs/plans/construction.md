@@ -135,18 +135,85 @@ against the engine, and from the engine's own decisions.
   SDF delta needs a design; the bake lattice gives it only approximately.
 - **The look of an edit.** Seams, thin detail and material at a cut are judged
   on a settled scene from every side.
-- **Research.** Before the build, a research pass across model families, with
-  citations, weighs the techniques: snapping grids and sockets, sparse brick
-  and page maps, narrow-band distance editing, cross-level seams, and how
-  shipped games in the genre bound edit cost and network them.
+- **Whether contact may read a compacted edit.** A long pile of overlapping
+  strokes in one place makes analytic contact cost grow with the pile. Folding
+  old strokes into fixed-point narrow-band bricks held as simulation state would
+  bound it, but contact would then read a sampled grid, which "contact stays
+  analytic" forbids. It is put to the owner only if the stroke-pile measurement
+  below shows the analytic path breaching the tick.
+
+## What the research found
+
+A research pass in three model families (Claude, Codex and Gemini), each
+reading this plan and the code, agreed on the following. Their sources are in
+the commit that recorded this section.
+
+- **Most of the moon's triangles may not be ground anyone sees.** A source tile
+  is emitted when a shape's box reaches it (`WorldPlacementStamper.SourceTilesOf`),
+  never refused because its field is wholly solid or wholly empty. Each moon
+  sector subtracts a hollow sphere inside an 80 m shell and is cut to its octant,
+  so the bake contours the buried hollow and the octant and tile cut faces with
+  full relief refinement. Refusing tiles the field's interval bound proves solid
+  or empty, and not refining buried faces, is the first and cheapest leap; it
+  helps every world, and it is measured before a height grid takes credit for
+  the moon's bake time.
+- **A tile chooses its producer.** Where an interval bound on the field's
+  derivative along the chart's up direction (the plane's, or the sphere's
+  radius) proves one crossing per column, the tile is sampled column by column
+  into a grid of heights drawn by displacing one shared grid on the GPU, with
+  exact morphs between levels. Elsewhere it keeps the contoured lattice. Tiles
+  keep their identity, residency and keys; contact stays on the analytic field.
+  The proof needs interval derivatives (`FixedDual` over `FixedInterval`), which
+  field programs' safe-step certification needs too: one primitive in
+  `Puck.Maths`. Whether the proof stays tight through several octaves of noise
+  is the open risk.
+- **One height-lattice mechanism.** `WorldFields`' height rows (networked fixed
+  point, delivered as cell deltas), the water's `SdfHeightField` and ground grids
+  each answer what height a surface has over a column, so they become one
+  lattice with a hole mask. `SdfHeightField`'s baked column mesh goes, ending the
+  wet and dry rekey. Its sampled publication and displaced-vertex plumbing stay.
+- **One record of what an edit reaches; each consumer narrows its own set.** A
+  placement or shape change today installs whole (`WorldInstallKind.Full`),
+  rebuilding the population and input; the indirect lighting relights the whole
+  box of a changed draw; the distant shadow map redraws whole on any static
+  change; and navigation rebakes its whole domain because a field collider
+  cannot answer `IRegionalContactField.TryDifference`. One door installs a
+  surface edit and publishes its padded box, dirty pages and certificate change,
+  computed by one pure function on each trust side.
+- **Edits travel as quantized operations; a joiner gets state, not history.**
+  Shipped games hit the limits of replaying every edit (Teardown disables late
+  join after many edits; Valheim replaced per-stroke modifiers). An edit is a
+  quantized operation through the existing grant, journal and budget path; the
+  seat predicts and the authority acknowledges; a joiner receives each page's
+  folded state inside its disclosure window.
+- **Snapping sends the attachment, not the pose:** a parent socket, a child
+  socket and a rotation, or a grid cell, from which the authority derives the
+  fixed-point pose.
+- **An edit's volume is exact for a defined measure.** On a height grid it is
+  the sum of height changes times cell area, exact in fixed point. In general it
+  is a certified interval counted by interval subdivision, sampling only the
+  cells the bounds cannot decide; rules credit its lower bound for a cut and
+  charge its upper bound for a fill.
+- **Rejected:** transition cells between detail levels (Transvoxel) and a
+  shared octree across tiles, which tie a tile's mesh to its neighbours' levels;
+  a global ring of edits that forgets old ones.
 
 ## Order
 
-1. The research pass, and this page's open questions answered in it.
-2. The lab with the stock path: placing modules, digging and filling through
-   the authority, contact and undo, local and remote. Measure it.
-3. The edit's own cost: the category-wide rebuild narrowed to what an edit
-   changes.
-4. The dirty-page cache in the bake's lattice, only if the matched runs earn
-   it.
-5. Integration into the gallery waits for the owner to say how.
+1. Attribute the moon's triangles and crossing and contouring time by surface
+   (outer ground, the hollow, cut faces, wholly solid or empty tiles), and count
+   the tiles a derivative certificate would pass. CPU only.
+2. Refuse tiles the interval bound proves solid or empty, and stop refining
+   buried faces. Measure the cold bake on every machine.
+3. Interval derivatives in `Puck.Maths`, shared with field programs.
+4. The lab with the stock path: placing modules, digging and filling through
+   the authority, contact and undo, local and remote. Measure edit to contact
+   and edit to first correct frame, split by consumer.
+5. The surface-edit door and its one reach record, replacing the whole
+   install for edits, with each consumer narrowed by it.
+6. The height-grid producer on certified tiles, merged with `WorldFields` and
+   the water's height field, judged against the contoured bake at matched
+   error.
+7. The dirty-page cache in the bake's lattice, only if the matched runs earn
+   it; then the stroke-pile measurement, which decides the contact question.
+8. Integration into the gallery waits for the owner to say how.
