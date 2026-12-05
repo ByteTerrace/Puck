@@ -111,14 +111,16 @@ public sealed class WorldColorFeed : IWorldUploadFeed, IImageSourceReference {
         return true;
     }
 }
-/// <summary>What a session screen past the presentation's nesting depth shows: its fallback colour
-/// (<see cref="WorldScreenSource.Session.Fallback"/>, black when it authors none) through the <c>color</c> producer, the
-/// one rule for every face past the depth, so two portals facing each other end on a colour the author chose.</summary>
+/// <summary>What a session screen shows when it has no view to draw: its fallback colour
+/// (<see cref="WorldScreenSource.Session.Fallback"/>, black when it authors none) through the <c>color</c> producer. It is
+/// the one rule for every face past the presentation's nesting depth, so two portals facing each other end on a colour
+/// the author chose, and for every face whose session its authority refused, so a window whose destination will not
+/// admit it shows the author's colour rather than a dark slot.</summary>
 public static class WorldPortalFallback {
-    /// <summary>The colour a session shows past the depth when it authors none.</summary>
+    /// <summary>The colour a session shows when it authors none: the neutral engine default.</summary>
     public const string DefaultColor = "#000000";
 
-    /// <summary>Returns the source a session screen past the nesting depth shows.</summary>
+    /// <summary>Returns the source a session screen with no view to draw shows.</summary>
     /// <param name="session">The screen's session.</param>
     /// <returns>A <c>color</c> producer source of the session's fallback colour.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="session"/> is <see langword="null"/>.</exception>

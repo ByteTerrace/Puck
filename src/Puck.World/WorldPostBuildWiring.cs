@@ -255,6 +255,8 @@ public static class WorldPostBuildWiring {
         };
 
         services.GetRequiredService<WorldSourceWatch>().Report = report;
+        // A session screen its authority refused tells the author why, once, in the same place a reload's refusal does.
+        services.GetRequiredService<WorldScreenBinder>().Report = report;
         var consoleOutput = services.GetRequiredService<BufferedConsoleOutput>();
 
         // A bound value a presentation clamps into its field's domain reaches the same fan-out as a document reload's

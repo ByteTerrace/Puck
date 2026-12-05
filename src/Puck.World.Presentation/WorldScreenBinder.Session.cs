@@ -101,6 +101,11 @@ public sealed partial class WorldScreenBinder {
 
             EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {slot.Index} -> destination '{feed.Destination}' instance '{feed.InstanceName}' retired — its picture is withdrawn]");
         }
+
+        // A screen whose session was refused, or admitted again, changes what its glass shows (its fallback colour).
+        if (m_darkMoved) {
+            ReconcileMappings();
+        }
     }
     // The session the boot world's authority holds for a screen, when it holds one for this very source, or, for a face
     // that carries routes, for any route the face shows (WorldFaceRouting.Shows): the authority's door scan, never the
@@ -111,6 +116,43 @@ public sealed partial class WorldScreenBinder {
     ) is { } hosted) && ((hosted.Source == source) || ShowsRoute(definition: BootDefinition(), index: index, session: hosted.Source)))
         ? hosted
         : null);
+    /// <summary>Gets or sets where the binder tells the author, once per reason, why a session screen of the boot world
+    /// does not show the destination it declares (the host's overlay toast and console fan-out); the message, and whether
+    /// it reports a fault. <see langword="null"/> reports nothing.</summary>
+    public Action<string, bool>? Report { get; set; }
+
+    /// <summary>Reads why a session screen of the boot world does not show the destination it declares, from the session
+    /// its authority last published (<see cref="WorldObservedSession.Why"/>): the destination's refusal while it
+    /// observes nothing, or the refusal it shows its own world's mirror in place of. It reads the published table, not
+    /// the frame's binding, so every boot shape answers it.</summary>
+    /// <param name="index">The engine screen-surface index.</param>
+    /// <returns>The reason, or <see langword="null"/> when the screen shows its destination, awaits its authority or
+    /// shows no session.</returns>
+    public string? SessionWhy(int index) => (m_slots.TryGetValue(key: index, value: out var slot) && (slot.DeclaredSource is WorldScreenSource.Session declared))
+        ? HostedSession(index: index, source: declared)?.Why
+        : null;
+
+    // Tells the author once, where they look, why a session screen does not show its destination and what it shows in its
+    // place; again only when the reason or the source changes. Held until a report is wired, so a reason the binder met
+    // before the host attached its fan-out is still said.
+    private void ReportWhy(ScreenSlot slot, WorldScreenSource.Session session, string shows) {
+        if (slot.Why is not { } why) {
+            slot.Reported = null;
+            return;
+        }
+        if ((Report is not { } report) || ((slot.Reported is { } was) && (was.Source == session) && string.Equals(a: was.Why, b: why, comparisonType: StringComparison.Ordinal))) {
+            return;
+        }
+        slot.Reported = (session, why);
+
+        var where = ((BootDefinition() is { } definition) && WorldFaceCatalog.For(definition: definition).TryFindScreen(row: out var row, screenIndex: slot.Index))
+            ? $"placement '{row.PlacementId}' face '{row.FaceName}' (screen {slot.Index})"
+            : $"screen {slot.Index}";
+        var line = $"[world.screen: {where} {shows}: {why}]";
+
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: line);
+        report(arg1: line, arg2: true);
+    }
     // Whether a world's face on a screen carries routes and shows a session on one of them.
     private static bool ShowsRoute(WorldDefinition? definition, int index, WorldScreenSource.Session session) => (
         (definition is not null) &&
@@ -220,16 +262,23 @@ public sealed partial class WorldScreenBinder {
             (hosted.Observation is null) ||
             (hosted.InstanceName is not { } instanceName)
         ) {
-            slot.DeclaredFault = (hosted.Refusal ?? $"destination '{session.Destination}' is not observed");
-            if (slot.RefusedSession is { } refused && ReferenceEquals(refused.Token, hosted.Token) && refused.Source == session && refused.Refusal == hosted.Refusal) { return null; }
-            slot.RefusedSession = (hosted.Token, session, hosted.Refusal);
+            var why = (hosted.Why ?? $"destination '{session.Destination}' is not observed");
 
-            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {slot.Index} refused ({slot.DeclaredFault})]");
+            slot.DeclaredFault = why;
+            slot.Why = why;
+            // The authority reopens a refused session whenever something its refusal rests on may have moved, each a new
+            // token: the slot follows the reason, not the token.
+            m_darkMoved |= (slot.RefusedSession is null);
+            slot.RefusedSession = (session, why);
+            ReportWhy(slot: slot, session: session, shows: "shows its fallback colour");
 
             return null;
         }
 
+        m_darkMoved |= (slot.RefusedSession is not null);
         slot.RefusedSession = null;
+        slot.Why = hosted.Declined;
+        ReportWhy(slot: slot, session: session, shows: "shows this world's mirror");
         var effectiveCamera = ResolveEffectiveCameraName(
             destinationDefinition: hosted.Mirror.Definition,
             requested: session.CameraName,

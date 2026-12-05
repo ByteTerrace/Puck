@@ -32,8 +32,16 @@ public sealed record WorldObservationAdmission(object Token, Principal Session, 
 /// <param name="Refusal">Why the surface observes nothing, or <see langword="null"/> while it observes.</param>
 /// <param name="Mirror">The mirror the session's observation feeds, the same object for the session's whole life.</param>
 /// <param name="Observation">The current admission, or <see langword="null"/> when the destination refused one.</param>
+/// <param name="Declined">Why the surface's own destination gave it nothing, when it observes its own world in that
+/// destination's place (a routed face's mirror), or <see langword="null"/> when it observes what it declares or the
+/// authority relayed no reason.</param>
 public sealed record WorldObservedSession(object Token, WorldScreenSource.Session Source, string? InstanceName, ulong GenerationId,
-    string? Refusal, WorldSessionMirror Mirror, WorldObservationAdmission? Observation);
+    string? Refusal, WorldSessionMirror Mirror, WorldObservationAdmission? Observation, string? Declined = null) {
+    /// <summary>Gets why the surface does not show the destination it declares: <see cref="Refusal"/> (or that it is not
+    /// observed) while it observes nothing, else <see cref="Declined"/>; <see langword="null"/> while it shows its
+    /// destination.</summary>
+    public string? Why => (Observation is null) ? (Refusal ?? $"destination '{Source.Destination}' is not observed") : Declined;
+}
 
 /// <summary>
 /// What a frame reads of the sessions every running world's screens and infinity layers observe, of the instances this
