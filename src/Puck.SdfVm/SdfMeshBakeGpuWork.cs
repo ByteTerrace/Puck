@@ -610,11 +610,9 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         }
         return true;
     }
-    // Records one kernel's dispatch over its groups as a step of the job named by its kernel (SdfGpuWorkRecording.Step),
-    // so a queue that stalls inside the job names the kernel it stands at.
+    // Records one kernel's dispatch over its groups; the recorder names it as a step of the job by its kernel
+    // (GpuRecorderSteps.DebugScope), so a queue that stalls inside the job names the kernel it stands at.
     private void Dispatch(in SdfGpuWorkRecording recording, SdfKernel kernel, nint pass, nint world, uint groups) {
-        using var step = recording.Step(label: SdfKernelSet.StemOf(kernel: kernel));
-
         Bind(commandBuffer: recording.CommandBuffer, pass: pass, pipeline: m_tables.Pipeline(kernel: kernel), recorder: recording.Recorder, world: world);
         recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
     }

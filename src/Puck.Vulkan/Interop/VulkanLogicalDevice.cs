@@ -287,6 +287,10 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     /// <summary>Gets the group each of the device's descriptor sets belongs to, which the device's bindings, recorder and
     /// grouped pipelines share.</summary>
     public VulkanDescriptorSetGroups SetGroups { get; } = new();
+    /// <summary>Gets the name each live compute pipeline of the device was created with
+    /// (<see cref="GpuComputePipelineDescription.Name"/>), by its <c>VkPipeline</c> handle: what the recorder names a
+    /// dispatch's step for. A pipeline records its name for as long as it lives. Safe to use from several threads.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<nint, string> PipelineLabels { get; } = new();
 
     /// <summary>Initializes a new instance of the <see cref="VulkanLogicalDevice"/> class, taking ownership of an existing native device.</summary>
     /// <param name="device">The command table of the native device to own.</param>

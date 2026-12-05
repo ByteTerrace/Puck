@@ -2466,21 +2466,20 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
-- [high] **WARP cannot compile the field walk's kernels in practical time**,
-  so a `--software-gpu` World never finishes its first mesh bake
-  ([upstream](../upstream/warp-jit-quadratic.md)). WARP's JIT is quadratic in
-  its IR, and its IR grows with loop depth (`puck shaders loop-weight`
-  measures it). `mapCore` is now one walk loop with one shape site, which
-  took the value kernel's depth-weighted size from about 94,000 to 24,563;
-  the bake's hardware cost moved with it, so measure the bake on the 4070
-  against the build before. The gradient, surface and field-view kernels
-  call `mapCore` inside loops of their own (stencil taps, the root search,
-  a tile's entries per query) and still weigh 92,000 to 111,000. The next
-  structural step folds those sample loops into the walk, as phases that
-  restart it at the caller's next point, so every kernel's walk sits at
-  depth one. A newer WARP, which may not be quadratic, needs the Agility SDK
-  (the next item). Done when the far disclosure lab bakes and draws a first
-  frame under `--software-gpu`.
+- [parked] **WARP**: blocked: WARP crashes executing the first views frame,
+  clean under GBV ([upstream](../upstream/warp-jit-quadratic.md)). The
+  system's WARP (`d3d10warp` 10.0.26100.9818) with the one-walk field walk
+  crashes in `ID3D12CommandQueue::ExecuteCommandLists` on the first frame
+  whose views run, with heap corruption (`0xC0000374`) or an access violation,
+  and full GBV reports no messages; WARP 1.0.23 loses its device instead.
+  WARP is no longer a dependency for any verification: no look, run or
+  measurement waits on a `--software-gpu` World, and the work to make WARP
+  compile the field walk's kernels (folding the gradient, surface and
+  field-view kernels' sample loops into the walk, whose depth-weighted size
+  `puck shaders loop-weight` measures at 92,000 to 111,000 against the value
+  kernel's 24,563) is not scheduled. The one-walk `mapCore` stays for its
+  hardware cost; measure the bake on the 4070 against the build before.
+  Resumes when a WARP that runs the first frame exists (the next item).
 - [medium] **Load the D3D12 Agility SDK.** Puck creates its D3D12 device on
   the operating system's runtime, which refuses a redistributed WARP: NuGet
   `Microsoft.Direct3D.WARP` 1.0.23 and 1.65535.23-preview, placed beside the

@@ -812,7 +812,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var cache = m_tables.Pipeline(SdfKernel.ProbeCache);
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: cache.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: cache.LayoutHandle);
-            using (recording.Step(label: SdfKernelSet.StemOf(kernel: SdfKernel.ProbeCache))) { recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1); }
+            recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: hits.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
@@ -825,7 +825,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var compact = m_tables.Pipeline(SdfKernel.ProbeCompact);
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: compact.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: compact.LayoutHandle);
-            using (recording.Step(label: SdfKernelSet.StemOf(kernel: SdfKernel.ProbeCompact))) { recorder.Dispatch(command, 1, 1, 1); }
+            recorder.Dispatch(command, 1, 1, 1);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: work.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.IndirectCommandRead, destinationStageMask: GpuStage.ComputeShader | GpuStage.DrawIndirect);
@@ -838,19 +838,17 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, index: (uint)m_sceneExport!.Prefix,
             pipelineLayoutHandle: traced.LayoutHandle, stageFlags: GpuShaderStage.Compute);
         if (relight) {
-            using (recording.Step(label: SdfKernelSet.StemOf(kernel: tracedKernel))) { recorder.DispatchIndirect(command, work!.BufferHandle, 0); }
+            recorder.DispatchIndirect(command, work!.BufferHandle, 0);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: hits.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
             var combine = m_tables.Pipeline(SdfKernel.ProbeCombine);
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: combine.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: combine.LayoutHandle);
-            using (recording.Step(label: SdfKernelSet.StemOf(kernel: SdfKernel.ProbeCombine))) { recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1); }
+            recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1);
         } else {
-            using (recording.Step(label: SdfKernelSet.StemOf(kernel: tracedKernel))) {
-                recorder.Dispatch(commandBufferHandle: command,
-                    groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1);
-            }
+            recorder.Dispatch(commandBufferHandle: command,
+                groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1);
         }
         recording.CopyToReadback(hits, bytes + 4);
         if (!query.CacheSlots.IsEmpty) {

@@ -88,11 +88,20 @@ ones. As `puck shaders loop-weight` counts them:
 | `sdf-mesh-bake-surface` | 18,904, 6, 225,783 | 18,837, 4, 110,887 |
 | `sdf-world-field` | 16,350, 7, 355,586 | 9,859, 5, 92,106 |
 
-The value kernel is now near a quarter of its old size; whether WARP compiles it in practical time
-is a run on WARP, not yet taken. The other three call `mapCore` inside loops of their own: the
+The value kernel is now near a quarter of its old size. The other three call `mapCore` inside loops of their own: the
 gradient kernel's stencil taps (the surface kernel's root search around those), and the field
 view's loop over a tile's entries inside its loop over a pixel's queries, so their walk sits one or two levels down and they stay four times the value kernel
 or more. Folding those sample loops into the walk, as phases that restart it at the next point,
 would lift them the same way; it is open in [open items](../plans/open-items.md).
+
+**What the one-walk kernels do on WARP.** They compile, and then WARP crashes. On the system's WARP
+(`d3d10warp.dll` 10.0.26100.9818) the far disclosure lab runs its first views frame and crashes
+inside `ID3D12CommandQueue::ExecuteCommandLists`, right after the `sdf-world-views-shade` pipeline
+is created, as heap corruption (`0xC0000374`) or an access violation; full GPU-based validation
+reports no messages. WARP 1.0.23 loses its device instead. The crash kills the process through a
+native fail-fast, so no managed handler runs and no breadcrumb is written out; the queue's
+breadcrumbs name the dispatch that was recording (each dispatch, copy and clear is a step) only
+while a thread waits on a stalled fence. WARP is parked: it is no longer a dependency for any
+verification ([open items](../plans/open-items.md)).
 
 **Report.** Not filed yet. The draft is this page's reproduction and profile.
