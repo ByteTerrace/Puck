@@ -1109,14 +1109,16 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     uint2 render = passGroup.imageExtent;
     float2 jitter = passGroup.jitter;
     // Whether the view runs the temporal fragment, whose history color is the picture the composite reads, and whether
-    // this frame resolves over it: a debug view that does not preserve the scene shows the spatial path alone.
+    // this frame resolves over it: a debug view that does not preserve the scene shows the spatial path alone. These
+    // dispatch-wide choices use and(), never &&, which branches on scalars: with that branch ahead of the tile fill,
+    // NVIDIA's Turing compiler miscompiles the fill (docs/upstream/nvidia-turing-resolve-fill.md).
     bool keeps = (passGroup.temporal != 0u);
-    bool temporal = (keeps && sdfDebugPreservesScene(passGroup.debugMode));
+    bool temporal = and(keeps, sdfDebugPreservesScene(passGroup.debugMode));
     bool glassOutput = (passGroup.resolveGlassOutput != 0u);
 
     // The group's glass window slot, claimed while any of its pixels' footprints shows glass; the choice to look is the
     // dispatch's, so every lane reaches each barrier.
-    bool glassWindowed = (temporal && glassOutput);
+    bool glassWindowed = and(temporal, glassOutput);
     uint glassTiles = sdfGlassWindowTiles(extent);
     uint glassBase = 0u;
     bool glassFresh = true;
