@@ -8,7 +8,7 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
-    // The replacements in flight: a settle rebake (Rebake), a finer tier (Retier) or a ladder's rung (FillLadders). The
+    // The replacements in flight: another tier (Retier), an evicted detail's floor (Evict) or a ladder's rung (FillLadders). The
     // replaced group draws until the replacement lands and its words stand in the mesh region (FinishReplacements).
     //
     // Invariant: a listed group with a group it replaces (Group.Replaces) is on this list. StartReplacement is the one
@@ -57,6 +57,8 @@ public sealed partial class SdfMeshPathBake {
     private int m_tiersSpare;
     private int m_tiersHeldBack;
     private int m_coarsened;
+    // The spare tiers given back with the budget's room once the demand had moved away for SdfMeshTier.SpareKeptFrames.
+    private int m_sparesGiven;
     private int m_bias;
     // The residency's part of its presentation's selector, from the tables that observe the bake (ObserveResidency):
     // the budget its meshes fill and the bias its demand is coarsened by. Null for a bake no residency observes, which
@@ -497,7 +499,17 @@ public sealed partial class SdfMeshPathBake {
                     return;
                 }
                 spares++;
+                if (group.SpareFrames == 0) {
+                    group.SpareMovedFrames = 0;
+                    group.SpareMovedPixel = pixel;
+                }
                 group.SpareFrames += elapsed;
+                // A measure moves the pixel only when a demand point or the group's box moved, so a still view leaves it
+                // as it was and the keep stands where the demand last moved.
+                if (pixel != group.SpareMovedPixel) {
+                    group.SpareMovedFrames = group.SpareFrames;
+                    group.SpareMovedPixel = pixel;
+                }
                 if (!group.Done || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
 
                 var bytes = group.PlacedBytes;
@@ -631,20 +643,23 @@ public sealed partial class SdfMeshPathBake {
             // budget rather than waiting on steps that change nothing.
             pressing = (anySpare || (spare.Count > 0) || (coarsening > 0) || !floored);
         } else {
-            // A tier no demand has asked for SdfMeshTier.SpareKeptFrames is given back though the budget has room: a
-            // viewer who comes back within that time finds it, and past it the detail is unobserved storage, which the
-            // library or the store brings again. Nothing presses, so it lands no coarser than the tier asked (DemandRung):
-            // a rung past the demand would owe the finer tier back, and the two would cycle.
+            // A tier the demand has moved away from for SdfMeshTier.SpareKeptFrames is given back though the budget has
+            // room: a viewer who comes back within that time finds it, and past it the detail is unobserved storage, which
+            // the library or the store brings again. The keep counts only up to the decision that last found the group's
+            // demand moved (Group.SpareMovedFrames), so a still view keeps its tiers and a settled scene owes no giveback.
+            // Nothing presses, so it lands no coarser than the tier asked (DemandRung): a rung past the demand would owe
+            // the finer tier back, and the two would cycle.
             foreach (var (saving, index, tier) in spare) {
                 if (inFlight >= SdfMeshTier.MaxInFlight) { break; }
 
                 var old = m_groups[index];
 
-                if (old.SpareFrames < SdfMeshTier.SpareKeptFrames) { continue; }
+                if (old.SpareMovedFrames < SdfMeshTier.SpareKeptFrames) { continue; }
 
                 var started = Retier(delta: -saving, frame: frame, index: index, old: old, tier: tier);
 
                 if (started == TierStart.None) { continue; }
+                m_sparesGiven++;
                 if (started == TierStart.Baking) {
                     inFlight++;
                     replaced = true;
