@@ -29,11 +29,21 @@ D3D_FEATURE_LEVEL
 D3D12_COMMAND_QUEUE_DESC
 D3D12_DESCRIPTOR_HEAP_DESC
 
+// Direct3D 12: the runtime a device is created from (DirectXRuntime). The SDK configuration makes a device factory over
+// a redistributed D3D12Core; the factory creates devices, hands out their debug and DRED settings, and each device's
+// configuration serializes root signatures in the runtime that created it.
+D3D12GetInterface
+CLSID_D3D12SDKConfiguration
+CLSID_D3D12Debug
+CLSID_D3D12DeviceRemovedExtendedData
+ID3D12SDKConfiguration1
+ID3D12DeviceFactory
+ID3D12DeviceConfiguration
+D3D12_VERSIONED_ROOT_SIGNATURE_DESC
+
 // Direct3D 12: root signatures, pipeline state, and geometry rendering.
 ID3DBlob
 D3D12SerializeRootSignature
-D3D12CreateRootSignatureDeserializer
-ID3D12RootSignatureDeserializer
 ID3D12RootSignature
 ID3D12PipelineState
 D3D12_GRAPHICS_PIPELINE_STATE_DESC
@@ -141,7 +151,6 @@ D3D12_COMMAND_LIST_SUPPORT_FLAGS
 D3D12_FEATURE_DATA_FORMAT_SUPPORT
 
 // Direct3D 12: debug layer + info queue (validation message surfacing), and the live-object report at teardown.
-D3D12GetDebugInterface
 ID3D12Debug
 ID3D12DebugDevice
 ID3D12InfoQueue

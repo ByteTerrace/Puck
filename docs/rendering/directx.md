@@ -182,8 +182,8 @@ it like any other Puck handle owner.
 | Concern | Interface | Native call(s) | Result |
 |---------|-----------|----------------|--------|
 | Adapter enumeration | `IDirectXAdapterApi` | `CreateDXGIFactory2`, `IDXGIFactory4::EnumAdapters1` | `IReadOnlyList<DirectXAdapterDescription>` |
-| Device creation | `IDirectXDeviceApi` | `D3D12CreateDevice` | `DirectXDevice` (owns `ID3D12Device`) |
-| Software fallback | `IDirectXDeviceApi` | `IDXGIFactory4::EnumWarpAdapter` + `D3D12CreateDevice` | `DirectXDevice` (WARP) |
+| Device creation | `IDirectXDeviceApi` | `ID3D12DeviceFactory::CreateDevice` (Agility runtime) or `D3D12CreateDevice` | `DirectXDevice` (owns `ID3D12Device`) |
+| Software fallback | `IDirectXDeviceApi` | `IDXGIFactory4::EnumWarpAdapter`, then device creation | `DirectXDevice` (WARP) |
 | Memory profile | `IDirectXDeviceApi` | `ID3D12Device::CheckFeatureSupport` (architecture, options 16), `IDXGIAdapter1::GetDesc1` | `GpuMemoryProfile` |
 | Binding capabilities | `IDirectXDeviceApi` | `ID3D12Device::CheckFeatureSupport` (options, root signature, shader model, options 19) | `GpuDeviceCapabilities` |
 
@@ -205,6 +205,49 @@ guarantees, the version and model queries to the next one down, the
 architecture query to the default memory profile, and the Shader Model floor to
 below. A bring-up that fails after its device exists releases the device and
 everything created with it, so the context's next use creates the device again.
+
+### The runtime
+
+A process creates every device from one Direct3D 12 runtime, chosen at its first
+device (`DirectXRuntime`) and written once to stderr:
+
+- `[d3d12] runtime agility 1.621 from <folder>`: the Agility SDK's
+  `D3D12Core.dll` in the `D3D12` folder beside the executable. Puck reaches it
+  through a device factory (`D3D12GetInterface(CLSID_D3D12SDKConfiguration)`,
+  then `ID3D12SDKConfiguration1::CreateDeviceFactory`), which needs neither
+  developer mode nor the `D3D12SDKVersion` and `D3D12SDKPath` executable
+  exports a .NET apphost cannot carry. The SDK version passed is the core's
+  own, read from its file version (`1.<version>`); the factory refuses any
+  other.
+- `[d3d12] runtime os <version> (<why>)`: the operating system's runtime. This
+  is the default build's path, since the Agility SDK is an opt-in vendor
+  package ([vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries)),
+  and the fallback whenever the folder is missing, Windows has no device
+  factory, or the factory refuses the core. The reason names which.
+
+What a device is created under comes from the same runtime: the debug layer
+and GPU-based validation (`CLSID_D3D12Debug`) and DRED's settings
+(`CLSID_D3D12DeviceRemovedExtendedData`) are the factory's configuration
+interfaces under the Agility runtime and `D3D12GetInterface`'s under the
+operating system's. The Agility runtime loads `d3d12SDKLayers.dll` from its own
+folder for `--debug-layers`. Root signatures are serialized by the device's own
+runtime (`ID3D12DeviceConfiguration::SerializeVersionedRootSignature`, falling
+back to `D3D12SerializeRootSignature` on a runtime whose devices lack it), so a
+process on the Agility runtime never loads the system's `D3D12Core.dll`.
+Feature queries need nothing extra: the shader model query asks from 6.15 down,
+so a newer runtime reports its newest model (6.10 under the Agility runtime on
+WARP 1.0.23).
+
+A software device runs on the redistributed WARP when a development build put
+one in the `WARP` folder beside the executable. Neither runtime looks there by
+itself: `DirectXRuntime.PrepareWarp` loads `WARP/d3d10warp.dll` by its full
+path before the first software device, and the runtime then uses the module
+already loaded under that name. It works under both runtimes. Placed beside the
+executable instead, the redistributed WARP fails its own initialization and
+the device creation that found it by name reports `DXGI_ERROR_UNSUPPORTED`
+(`0x887A0004`). A software device's first creation writes `[d3d12] warp
+<version> from <path>` for each WARP module the process has loaded. Hardware
+adapters keep their drivers under either runtime.
 
 ---
 
@@ -595,6 +638,17 @@ contracts it implements) and, build-only, `Microsoft.Windows.CsWin32`
 consumer). `Puck.DirectX.Presentation`, `Puck.World` and `Puck.Launcher.Windows`
 depend on it for the Direct3D 12 backend; presentation, windowing, and shader
 compilation live upstream in `Puck.DirectX.Presentation`.
+
+The project also carries the Direct3D 12 vendor binaries into the outputs that
+reference it, restored from nuget.org at build (`PackageDownload`, an exact
+version) and never committed:
+
+- `WARP/d3d10warp.dll` from `Microsoft.Direct3D.WARP`, in every Windows build
+  and never in a publish, so development and CI get it and no player build does.
+- `D3D12/D3D12Core.dll` and `D3D12/d3d12SDKLayers.dll` from
+  `Microsoft.Direct3D.D3D12`, only with `-p:PuckDirect3DAgility=true`, in build
+  and publish output alike. `puck world player --direct3d-agility` sets it for a
+  release.
 
 ## Documentation
 

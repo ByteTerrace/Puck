@@ -651,13 +651,26 @@ licence obliges nobody beyond whoever chose it (the owner's ruling, from the
 rendering plan's GPU capabilities round; the licence files were read, not
 summarized):
 
-- **Microsoft's Agility SDK** may ship in Windows builds whenever a feature
-  needs a newer Direct3D 12 runtime than Windows provides. Its licence makes
-  the runtime DLL distributable code inside an application, on condition
-  that the application adds significant functionality, its end users accept
-  terms that protect Microsoft at least as much as the SDK's own licence (an
-  end-user licence agreement), and the distributor indemnifies Microsoft. It
-  is restored from NuGet at build time and never committed.
+- **Microsoft's Agility SDK** (approved by the owner: "Agility SDK
+  approved.") is an opt-in vendor package. Its licence makes `D3D12Core.dll`
+  and `d3d12SDKLayers.dll` distributable code inside an application, on
+  condition that the application adds significant functionality, its end
+  users accept terms that protect Microsoft at least as much as the SDK's own
+  licence (an end-user licence agreement), and the distributor indemnifies
+  Microsoft. Those duties go beyond a notice, so the default build and the
+  default player install carry none of it: an author or release enables it
+  (`-p:PuckDirect3DAgility=true`, or `puck world player --direct3d-agility`),
+  which places it in a `D3D12` folder beside the engine. Without it, every
+  device comes from the operating system's runtime, the default path, and the
+  engine says which runtime it loaded ([the
+  runtime](../rendering/directx.md#the-runtime)).
+- **Microsoft's redistributable WARP** (`Microsoft.Direct3D.WARP`, approved by
+  the owner: "Newer WARP approved.") carries the same duties as the Agility
+  SDK. It is for development and CI only: every Windows development build
+  places it in a `WARP` folder beside the engine, where software devices load
+  it under either runtime, and no publish, and so no player build, carries it.
+- Both are restored from nuget.org at build time at an exact version and never
+  committed.
 - **AMD's FSR 3.1** is the engine's default optional upscaler: its source is
   open under the MIT licence and it runs on every backend and vendor.
 - **AMD's FSR 4 and Intel's XeSS** may ship as engine-optional upscalers,

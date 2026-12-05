@@ -495,9 +495,11 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
     // Enables the debug layer and, at the full level, GPU-based validation (state tracking stays on, its default) and
-    // synchronized command-queue validation. A runtime without the layer leaves it off, and the live line says so.
+    // synchronized command-queue validation, in the runtime the device is created from (DirectXRuntime): the Agility
+    // runtime loads the SDK layers shipped beside its core. A runtime without the layer leaves it off, and the live line
+    // says so.
     private static void EnableDebugLayer(bool full) {
-        if (PInvoke.D3D12GetDebugInterface(ppvDebug: out ID3D12Debug* debug).Failed) {
+        if (!DirectXRuntime.Current.TryGetConfiguration(clsid: PInvoke.CLSID_D3D12Debug, configuration: out ID3D12Debug* debug)) {
             return;
         }
 
@@ -511,17 +513,12 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
 
         _ = ((IUnknown*)debug)->Release();
     }
-    // Turns on DRED's auto-breadcrumbs, their PIX-event contexts and page-fault reporting for every device created from
-    // here on. A runtime without DRED settings, or a host with no Direct3D 12 runtime at all, records nothing, and a
-    // removal then reports only its reason; the missing runtime itself is the bring-up's to report as unavailable.
+    // Turns on DRED's auto-breadcrumbs, their PIX-event contexts and page-fault reporting for every device the runtime
+    // creates from here on. A runtime without DRED settings, or a host with no Direct3D 12 runtime at all, records
+    // nothing, and a removal then reports only its reason; the missing runtime itself is the bring-up's to report as
+    // unavailable.
     private static void EnableRemovalRecord() {
-        ID3D12DeviceRemovedExtendedDataSettings1* dred;
-
-        try {
-            if (PInvoke.D3D12GetDebugInterface(ppvDebug: out dred).Failed) {
-                return;
-            }
-        } catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException) {
+        if (!DirectXRuntime.Current.TryGetConfiguration(clsid: PInvoke.CLSID_D3D12DeviceRemovedExtendedData, configuration: out ID3D12DeviceRemovedExtendedDataSettings1* dred)) {
             return;
         }
 
