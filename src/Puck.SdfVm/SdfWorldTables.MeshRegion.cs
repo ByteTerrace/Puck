@@ -222,14 +222,12 @@ public sealed partial class SdfWorldTables {
     private long[] m_stagedCasterState = [];
     private const long CasterNeverStood = long.MinValue;
     private const long CasterStands = -1;
-    // One more for every recording of a pass that draws the static casters alone (the distant shadow map, the far
-    // cascade's static layer).
+    // One more for every recording of a pass that draws the static casters alone (the distant shadow map).
     private long m_castersRead;
 
-    /// <summary>Records that a pass drawing the static casters alone and holding them (the distant shadow map, the far
-    /// cascade's static layer) recorded over the staged records as they stand now: a caster absent now and landing later
-    /// is a caster change the map is owed, since the map may have been drawn without it. Called on the frame thread by
-    /// the recording.</summary>
+    /// <summary>Records that a pass drawing the static casters alone and holding them (the distant shadow map) recorded
+    /// over the staged records as they stand now: a caster absent now and landing later is a caster change the map is
+    /// owed, since the map may have been drawn without it. Called on the frame thread by the recording.</summary>
     internal void CastersRead() => m_castersRead++;
 
     private SdfMeshDraws m_currentDrawRows;

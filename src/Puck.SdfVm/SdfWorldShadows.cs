@@ -1660,9 +1660,10 @@ internal sealed class SdfWorldShadows : IDisposable {
             if (m_admitted) {
                 Draw(commandBuffer: commandBuffer, frame: frame, slot: slot, kind: WholeKind, camera: in m_work.Camera, motion: motion,
                     share: m_work.Share, slices: m_work.Slices, pair: target, area: whole, clear: (m_work.Share == 0), tag: m_work.Tag);
-                // A layer drawn now may miss a caster absent from the records, whose landing must then move the static
-                // revision.
-                m_owner.m_tables.CastersRead();
+                // A layer of the static casters alone drawn now may miss a caster absent from the records, whose landing
+                // must then be owed to it (CasterChanged). An entry that follows motion hears every landing through the
+                // records' motion, so its drawing is no such read.
+                if (!FollowsMotion) { m_owner.m_tables.CastersRead(); }
                 m_slicesDrawn = m_work.Slices;
                 Rest(commandBuffer: commandBuffer, layer: target.Depth);
                 Rest(commandBuffer: commandBuffer, layer: target.Exit);
