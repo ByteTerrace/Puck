@@ -4148,9 +4148,10 @@ these lines alone, with no bake.
   as such. A stored-mesh audit has no record of the discarded air surfaces.
   Its header line counts the collapse's work over every mesh it levelled
   (`SdfMeshCollapse.ProcessWork`: levels run, kept and stopped early, passes
-  and those of levels not kept, places priced,
-  collapses tried and taken), which is how a change to the levels is costed in
-  bake work.
+  and those of levels not kept, places priced and left out quiet, collapses
+  tried and taken, the tries each test refused (shape, fold, facing, links,
+  samples, lines, strays), and the samples listed and measured), which is how a change
+  to the levels is costed in bake work.
 - `--tier <n>` plans every group at that detail tier (`SdfMeshTier`: tier
   `n`'s cell is 1 mm times two to the `n`), held to the rungs that change each
   group's mesh. With `--cpu` the bake refines no finer than the tier's cell,
