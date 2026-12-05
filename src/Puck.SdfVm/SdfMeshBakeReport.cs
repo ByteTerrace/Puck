@@ -176,18 +176,8 @@ internal static class SdfMeshBakeReport {
         // The collapse's process-wide work (SdfMeshCollapse.ProcessWork) as the bake started, kind by kind, which the done
         // line subtracts so it reports this bake's levels and passes. Another bake collapsing at once counts in both.
         private readonly long[] m_collapseAtStart = new long[SdfMeshCollapse.ProcessWork.WorkKinds.Length];
-        // The collapse's work since the bake started, each kind by its counter's name less the set's.
-        private string DescribeCollapse() {
-            var kinds = SdfMeshCollapse.ProcessWork.WorkKinds;
-            var prefix = (SdfMeshCollapse.ProcessWork.Name.Length + 1);
-            var text = new System.Text.StringBuilder();
-
-            for (var kind = 0; (kind < kinds.Length); kind++) {
-                if (kind > 0) { text.Append(value: ','); }
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"{kinds[kind].Name[prefix..]}:{(SdfMeshCollapse.ProcessWork.Read(kind: kinds[kind]) - m_collapseAtStart[kind])}");
-            }
-            return text.ToString();
-        }
+        // The collapse's work since the bake started.
+        private string DescribeCollapse() => WorkCounterReport.AppendInline(builder: new System.Text.StringBuilder(), since: m_collapseAtStart, source: SdfMeshCollapse.ProcessWork).ToString();
         private int m_gen0AtStart;
         private int m_gen1AtStart;
         private int m_gen2AtStart;

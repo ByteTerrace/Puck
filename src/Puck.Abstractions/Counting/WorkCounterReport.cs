@@ -53,6 +53,38 @@ public static class WorkCounterReport {
 
         return builder;
     }
+    /// <summary>Appends a source's kinds on one line, as <c>&lt;kind&gt;:&lt;value&gt;</c> joined by commas, each kind
+    /// named without the source's name and its dot, and each total counted since a baseline.</summary>
+    /// <param name="builder">The text to append to.</param>
+    /// <param name="source">The source to write.</param>
+    /// <param name="since">The totals to subtract, one per kind in the source's order, or empty to print every total
+    /// as it stands. A peak always prints as it stands.</param>
+    /// <returns><paramref name="builder"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="source"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="since"/> is neither empty nor one total per kind.</exception>
+    public static StringBuilder AppendInline(StringBuilder builder, IWorkCounterSource source, ReadOnlySpan<long> since = default) {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(source);
+
+        var kinds = source.WorkKinds;
+
+        if (!since.IsEmpty && (since.Length != kinds.Length)) {
+            throw new ArgumentException(message: $"Work source '{source.Name}' counts {kinds.Length} kinds, not {since.Length}.", paramName: nameof(since));
+        }
+
+        var prefix = (source.Name.Length + 1);
+
+        for (var index = 0; (index < kinds.Length); index++) {
+            var kind = kinds[index];
+
+            _ = source.TryRead(kind: kind, value: out var value);
+            _ = builder.Append(value: ((index > 0) ? "," : string.Empty))
+                .Append(value: ((kind.Name.Length > prefix) && Matches(filter: source.Name, name: kind.Name) ? kind.Name.AsSpan(start: prefix) : kind.Name.AsSpan()))
+                .Append(provider: CultureInfo.InvariantCulture, handler: $":{(value - ((kind.IsPeak || since.IsEmpty) ? 0L : since[index]))}");
+        }
+
+        return builder;
+    }
     /// <summary>Writes every kind a source declares as the members of one JSON object, the kind's name mapped to its
     /// total so far.</summary>
     /// <param name="writer">The writer to write to.</param>

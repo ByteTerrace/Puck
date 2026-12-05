@@ -454,15 +454,20 @@ public static class SdfMeshCollapse {
         // as m_rejected's links are: each stands while both fans stand, and only through the level that made it, since
         // the copy a face takes follows the level's normal bound. Run clears it as each level starts.
         private readonly OwnedLongMap<long> m_copiedRejected;
-        // The refusals one triangle of the place's fan decided alone, folding, vanishing or thinning to a sliver as the
-        // place moves onto the neighbour (TryCollapse): keyed by the directed edge and holding that triangle and its
-        // stamp, packed high then low. The test reads only the triangle's three places' fixed positions, so the refusal
-        // stands, at every level, while the triangle does: Commit restamps every triangle whose corners it moves or
-        // removes, and a restamped triangle's places are all restamped too, which wakes the refused place.
-        private readonly OwnedLongMap<long> m_foldRejected;
+        // The refusals a few triangles of the place's fan decided (TriangleKeep), keyed by the directed edge: a fold reads
+        // one triangle, a facing test that triangle and the collapsed edge's two. Each stands, at every level its word
+        // allows, while every triangle it read keeps its stamp: Commit, the one writer of corners and of liveness,
+        // restamps every triangle whose corners it moves or removes, and a restamped triangle's places are all restamped
+        // too, which wakes the refused place.
+        private readonly OwnedLongMap<TriangleKeep> m_triangleRejected;
         private readonly OwnedBuffer<int> m_triangleStamps;
-        // The triangle whose fold refused the try under way (RefusedBy ByFold).
-        private int m_foldTriangle;
+        // The try under way's refusal when its triangles alone decided it (RefusedBy ByFold or ByFacing): the triangle
+        // that refused, the collapsed edge's two triangles a facing refusal also read (-1 for a fold), and whether the
+        // refusal may be kept by their stamps (m_triangleRejected) rather than by the place's revision.
+        private int m_refusedTriangle;
+        private int m_refusedFirst;
+        private int m_refusedSecond;
+        private bool m_keptByTriangles;
 
         private int m_revision;
         private int m_budget;
@@ -736,7 +741,7 @@ public static class SdfMeshCollapse {
 
             m_rejected = scope.LongMap<long>(capacity: m_places);
             m_copiedRejected = scope.LongMap<long>();
-            m_foldRejected = scope.LongMap<long>();
+            m_triangleRejected = scope.LongMap<TriangleKeep>();
             m_triangleStamps = scope.Buffer<int>(length: m_triangles, clear: true);
             m_fanStart = scope.Buffer<int>(length: (m_places + 1));
             m_fan = scope.Buffer<int>(length: (3 * m_triangles));
@@ -1194,8 +1199,8 @@ public static class SdfMeshCollapse {
         // listed place stood quiet. Enforced by the one revision writer, Commit, calling Wake, and by TryPlace alone
         // making a place quiet. Where it stops: a new input a kept refusal reads beyond the place's revision and the
         // budget (a link or copied refusal reads the target's revision, so a place holding one never goes quiet; a fold
-        // refusal reads its triangle's stamp, which moves only beside the place's revision) must wake or disqualify the
-        // place here.
+        // or facing refusal reads triangles of the place's fan and their order in it, and every change to those moves
+        // the place's revision) must wake or disqualify the place here.
 
         // Takes the woken places whose turn comes before `before`, cheapest first.
         private int TakeWoken(in (double Cost, int Place) before, double error, double cosine, ref long tried) {
@@ -1259,14 +1264,29 @@ public static class SdfMeshCollapse {
                     quiet = false;
                     continue;
                 }
-                if (m_refusedBy == ByFold) { m_foldRejected.Set(key: PackedIntPair.Pack(high: place, low: target), value: PackedIntPair.Pack(high: m_foldTriangle, low: m_triangleStamps[m_foldTriangle])); }
-                // Only the link test reads the neighbour's fan; every other refusal reads the place's own fan, its
-                // samples and lines, and the neighbour's fixed position, so it stands until the place's revision moves.
-                m_rejected.Set(key: PackedIntPair.Pack(high: place, low: target), value: PackedIntPair.Pack(high: m_revisions[place], low: outcome switch {
+                var word = outcome switch {
                     Outcome.RefusedLinks => m_revisions[target],
                     Outcome.RefusedMeasure => MeasuredAt(budget: m_refusedThrough),
                     _ => AnyRevision,
-                }));
+                };
+
+                // A fold or facing refusal stands while the triangles it read do (m_triangleRejected). Only the link test
+                // reads the neighbour's fan; every other refusal reads the place's own fan, its samples and lines, and
+                // the neighbour's fixed position, so it stands until the place's revision moves.
+                if (m_keptByTriangles) {
+                    m_triangleRejected.Set(key: PackedIntPair.Pack(high: place, low: target), value: new TriangleKeep(
+                        Triangle: m_refusedTriangle,
+                        Stamp: m_triangleStamps[m_refusedTriangle],
+                        First: m_refusedFirst,
+                        FirstStamp: ((m_refusedFirst < 0) ? 0 : m_triangleStamps[m_refusedFirst]),
+                        Second: m_refusedSecond,
+                        SecondStamp: ((m_refusedSecond < 0) ? 0 : m_triangleStamps[m_refusedSecond]),
+                        Word: word
+                    ));
+                }
+                else {
+                    m_rejected.Set(key: PackedIntPair.Pack(high: place, low: target), value: PackedIntPair.Pack(high: m_revisions[place], low: word));
+                }
                 quiet &= (outcome != Outcome.RefusedLinks);
                 through = ((outcome == Outcome.RefusedMeasure) ? Math.Min(val1: through, val2: m_refusedThrough) : through);
             }
@@ -1329,11 +1349,41 @@ public static class SdfMeshCollapse {
             // A copied refusal's word is the neighbour's revision, which keeps the place listed (TryPlace) as a link's does.
             if (m_copiedRejected.TryGetValue(key: key, value: out rejected) && (PackedIntPair.High(value: rejected) == m_revisions[from]) && (PackedIntPair.Low(value: rejected) == m_revisions[to])) { return true; }
 
-            // A fold refusal reads no budget and no neighbour's fan, and every change to its triangle moves the place's
-            // revision, so its word is a shape refusal's, which lets the place go quiet.
-            rejected = PackedIntPair.Pack(high: m_revisions[from], low: AnyRevision);
-            return (m_foldRejected.TryGetValue(key: key, value: out var fold) && (m_triangleStamps[PackedIntPair.High(value: fold)] == PackedIntPair.Low(value: fold)));
+            // A fold or facing refusal reads no neighbour's fan, and every change to the triangles it read moves the
+            // place's revision, so it is worded as a shape or measured refusal of the place, which lets the place go quiet.
+            if (!m_triangleRejected.TryGetValue(key: key, value: out var kept) || !Stands(from: from, kept: kept, to: to)) { return false; }
+            rejected = PackedIntPair.Pack(high: m_revisions[from], low: kept.Word);
+            return true;
         }
+        // Whether a refusal its triangles decided would be refused again (TriangleKeep). Every triangle it read keeps
+        // its stamp, so its corners and liveness are unchanged; a facing refusal's edge triangles are still the ones
+        // TryCollapse would choose (the last of the place's fan, in its order, with the edge on each side), so the try
+        // reaches the refusing triangle with the same vertices at the neighbour, or is refused before it; and the
+        // level's budget is within the refusal's word.
+        private bool Stands(int from, int to, in TriangleKeep kept) {
+            if ((m_triangleStamps[kept.Triangle] != kept.Stamp) || ((kept.Word < AnyRevision) && (MeasuredAt(budget: m_budget) < kept.Word))) { return false; }
+            if (kept.First < 0) { return true; }
+            if ((m_triangleStamps[kept.First] != kept.FirstStamp) || (m_triangleStamps[kept.Second] != kept.SecondStamp)) { return false; }
+
+            var (first, second) = (-1, -1);
+
+            for (var at = m_fanStart[from]; (at < m_fanStart[(from + 1)]); at++) {
+                var triangle = m_fan[at];
+
+                if (!m_alive[triangle]) { continue; }
+
+                var (_, next, after) = Around(place: from, triangle: triangle);
+
+                if (next == to) { first = triangle; }
+                if (after == to) { second = triangle; }
+            }
+
+            return ((first == kept.First) && (second == kept.Second));
+        }
+        // A refusal kept by the triangles it read (m_triangleRejected): the refusing triangle and its stamp, the collapsed
+        // edge's two triangles and theirs (First -1 where only the refusing triangle was read), and the neighbour word
+        // the refusal would carry in m_rejected (AnyRevision, or MeasuredAt the budget it stands through).
+        private readonly record struct TriangleKeep(int Triangle, int Stamp, int First, int FirstStamp, int Second, int SecondStamp, int Word);
         // The neighbour word of a refusal the level's distance and normal budgets decided, standing through a budget:
         // below every other word.
         private static int MeasuredAt(int budget) => (AnyRevision - budget);
@@ -1553,6 +1603,7 @@ public static class SdfMeshCollapse {
             var secondAt = -1;
 
             m_refusedBy = ByShape;
+            m_keptByTriangles = false;
             for (var index = 0; (index < fan.Count); index++) {
                 ref readonly var original = ref m_previous[index];
 
@@ -1612,7 +1663,11 @@ public static class SdfMeshCollapse {
                 if (!(newLength > (1e-12 * oldLength)) ||
                     ((oldLength >= (0.05 * oldLongest)) && (newLength < (0.05 * newLongest))) ||
                     ((((ox * nx) + (oy * ny)) + (oz * nz)) < ((FlipCosine * oldLength) * newLength))) {
-                    m_foldTriangle = triangle;
+                    // The fold reads this triangle alone. It is kept by the triangle's stamp unless the triangle also has
+                    // the collapsed edge (a non-manifold edge), where another commit could make it the edge's triangle,
+                    // which the try passes over.
+                    (m_refusedTriangle, m_refusedFirst, m_refusedSecond) = (triangle, -1, -1);
+                    m_keptByTriangles = ((original.Next != to) && (original.After != to));
                     return RefusedBy(outcome: Outcome.Refused, test: ByFold);
                 }
 
@@ -1627,8 +1682,14 @@ public static class SdfMeshCollapse {
 
                 var dotBefore = original.DotBefore;
                 var dotAfter = (((nx * after.X) + (ny * after.Y)) + (nz * after.Z));
+                // The facing test reads this triangle and, through Map, the vertex its moved corner takes at the
+                // neighbour: on either side of the edge, the edge's triangles' (kept by the three triangles' stamps), or
+                // else a copy CopyAt chose from the neighbour's fan at the level's normal bound (kept as a copied refusal).
+                var copied = ((vertex != fromFirst) && (vertex != fromSecond));
 
-                if ((dotBefore > 0.0) != (dotAfter > 0.0)) { return RefusedBy(outcome: Refusal(outcome: Outcome.Refused), test: ByFacing); }
+                (m_refusedTriangle, m_refusedFirst, m_refusedSecond) = (triangle, first, second);
+                m_keptByTriangles = !copied;
+                if ((dotBefore > 0.0) != (dotAfter > 0.0)) { return RefusedBy(outcome: (copied ? Outcome.RefusedCopied : Outcome.Refused), test: ByFacing); }
                 if (dotBefore > 0.0) {
                     var beforeLen = original.NormalSumLength;
                     var afterLen = after.Length();
@@ -1641,10 +1702,11 @@ public static class SdfMeshCollapse {
                         // floor still refuses this triangle.
                         if (alignAfter < AlignFloor(before: alignBefore, cosine: cosine)) {
                             m_refusedThrough = AlignedLevel(align: alignAfter, before: alignBefore);
-                            return RefusedBy(outcome: Refusal(outcome: Outcome.RefusedMeasure), test: ByFacing);
+                            return RefusedBy(outcome: (copied ? Outcome.RefusedCopied : Outcome.RefusedMeasure), test: ByFacing);
                         }
                     }
                 }
+                m_keptByTriangles = false;
             }
             // The link test walks the neighbour's fan, so it follows the turn and facing tests over the place's own fan,
             // which refuse most collapses; its refusal reads no other copy, so it is kept by the neighbour's revision.

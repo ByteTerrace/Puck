@@ -246,7 +246,7 @@ public static class MeshCommand {
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  tiers: {(eye.HasValue ? "the tier the eye demands of each group" : ((request.Tier == 0) ? "each group's finest" : $"tier {request.Tier}, held to each group's rungs"))}\n")));
         if (request.Level > 0) { output.Append(provider: CultureInfo.InvariantCulture, handler: $"  rendered level {request.Level}, thresholds from level zero\n"); }
         output.Append(value: (request.Cpu
-            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  baked offline on the CPU through the field evaluator; collapse: {string.Join(separator: ", ", values: SdfMeshCollapse.ProcessWork.WorkKinds.ToArray().Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{kind.Name[(SdfMeshCollapse.ProcessWork.Name.Length + 1)..]} {SdfMeshCollapse.ProcessWork.Read(kind: kind)}")))}\n")
+            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  baked offline on the CPU through the field evaluator; collapse=[{WorkCounterReport.AppendInline(builder: new StringBuilder(), source: SdfMeshCollapse.ProcessWork)}]\n")
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  store {meshes}, bake identity {identity:x32} ({((request.Identity is null) ? $"{request.Backend}, build {buildDirectory}" : "named")})\n")));
         output.Append(value: work);
         WriteProgramCoverage(output: output, scene: scene);
