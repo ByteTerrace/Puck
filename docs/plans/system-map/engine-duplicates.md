@@ -14,7 +14,7 @@ Entries are ranked by payoff: bugs closed, lines deleted, and what they unblock 
 
 | Rank | Question | Kind | Payoff |
 |---|---|---|---|
-| 1 | What does `7 / 2` mean in a document? | Disagreement, reproduced | Moving an expression from a rule into a `let` changes its value or refuses it, against the owner's "ergonomic is optimal" ruling. Being fixed on `steam/let-division`. |
+| 1 | What does `7 / 2` mean in a document? | Disagreement, reproduced | Moving an expression from a rule into a `let` changes its value or refuses it, against the owner's "ergonomic is optimal" ruling. Fixed: a constant folds once, in the kind of the place it lands (`RuleCompiler.TryFoldConstant`). |
 | 2 | Is this build current with its checkout? | Disagreement, argued | Three answers (git, revision only, file times). Closes a false "restart owed" in the edit loop and deletes about 60 lines, including three of four repository-root searches. |
 | 3 | Were these stored bytes written in the layout I read? | Disagreement in mechanism, argued | The wire format's identity is generated; checkpoint, replay, journal, root and compiled-world formats use hand-bumped numbers nothing enforces. Matters to the wave's checkpoint-restore work. |
 | 4 | Is the process that wrote this still the same process? | Disagreement, argued | Three readings of a process's start time, two against the rule `ProcessInspection` documents. |
@@ -46,7 +46,7 @@ Evidence:
 - `src/Puck.State/Expressions/Runtime/ExpressionArithmetic.cs:9-10`: "Integer division truncates toward zero".
 - `src/Puck.State.Rules/Compiler/RuleCompiler.Conversions.cs:6-14`: Fixed into Int is refused.
 
-**The ruling:** a `let` is a spelling, so it lowers to the form written in place. It carries its expression, and the one run-time arithmetic evaluates it in the kind of the place it lands. The fix is on `steam/let-division`.
+**The ruling:** a `let` is a spelling, so it lowers to the form written in place. It carries its expression, and the one run-time arithmetic evaluates it in the kind of the place it lands. Fixed through `RuleCompiler.TryFoldConstant`; the document's own places (counts, indices, bounds) stay real arithmetic and refuse a fraction rather than truncate it.
 
 ## 2. Three answers to "is this build current with its checkout?" (disagreement, argued)
 
