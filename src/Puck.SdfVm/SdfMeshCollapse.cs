@@ -112,6 +112,9 @@ public static class SdfMeshCollapse {
     public static readonly WorkKind Listed = new(name: "sdf.collapse.listed", unit: "samples", workClass: WorkClass.Pacing);
     /// <summary>Counts the surface samples the collapses tried measured against their laid-out triangles.</summary>
     public static readonly WorkKind Measured = new(name: "sdf.collapse.measured", unit: "samples", workClass: WorkClass.Pacing);
+    /// <summary>Counts the corners whose vertex at the neighbour the collapses tried chose by walking the neighbour's fan
+    /// for the nearest normal.</summary>
+    public static readonly WorkKind Copies = new(name: "sdf.collapse.copies", unit: "corners", workClass: WorkClass.Pacing);
     /// <summary>Counts the tries refused by the edge's shape, which would leave no closed ring of triangles about the
     /// neighbour, a part of <see cref="Tried"/>.</summary>
     public static readonly WorkKind RefusedShape = new(name: "sdf.collapse.refused-shape", unit: "edges", workClass: WorkClass.Pacing);
@@ -134,7 +137,7 @@ public static class SdfMeshCollapse {
     /// <see cref="Tried"/>.</summary>
     public static readonly WorkKind RefusedStrays = new(name: "sdf.collapse.refused-strays", unit: "edges", workClass: WorkClass.Pacing);
     /// <summary>Gets the collapse's work, process-wide: what building every baked mesh's levels costs, counted, never timed.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Stopped, Passes, DroppedPasses, Priced, Quiet, Tried, Taken, RefusedShape, RefusedFold, RefusedFacing, RefusedLinks, RefusedSamples, RefusedLines, RefusedStrays, Listed, Measured]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Stopped, Passes, DroppedPasses, Priced, Quiet, Tried, Taken, RefusedShape, RefusedFold, RefusedFacing, RefusedLinks, RefusedSamples, RefusedLines, RefusedStrays, Listed, Measured, Copies]);
 
     /// <summary>Returns a mesh with its coarser levels of detail.</summary>
     /// <param name="mesh">The merged mesh.</param>
@@ -531,9 +534,11 @@ public static class SdfMeshCollapse {
 
         private int m_source;
         private int m_sourcesListed;
-        // The samples this collapser listed and measured, which Levels adds to the process's work (CountSamples).
+        // The samples this collapser listed and measured and the copies it chose (CopyAt), which Levels adds to the
+        // process's work (CountSamples).
         private long m_listedSamples;
         private long m_measuredSamples;
+        private long m_copies;
         // The tries each test refused, indexed as Refusals, and the test that refused the try TryCollapse ran last.
         private readonly long[] m_refusals = new long[Refusals.Length];
         private int m_refusedBy;
@@ -1299,10 +1304,11 @@ public static class SdfMeshCollapse {
             return 0;
         }
 
-        // Adds the samples this collapser listed and measured to the process's work.
+        // Adds the samples this collapser listed and measured, its copies and its refusals to the process's work.
         public void CountSamples() {
             ProcessWork.Add(amount: m_listedSamples, kind: Listed);
             ProcessWork.Add(amount: m_measuredSamples, kind: Measured);
+            ProcessWork.Add(amount: m_copies, kind: Copies);
             for (var at = 0; (at < Refusals.Length); at++) { ProcessWork.Add(amount: m_refusals[at], kind: Refusals[at]); }
         }
         // The kinds counting a try's refusal, indexed by the test that refused it (m_refusedBy).
@@ -1641,11 +1647,6 @@ public static class SdfMeshCollapse {
                 var triangle = original.Surface.Triangle;
                 var corner = original.Corner;
                 var vertex = m_corners[corner];
-
-                if ((vertex != fromFirst) && (vertex != fromSecond) && (OtherCopy(vertex: vertex) < 0)) {
-                    m_otherCopies.Add(item: (vertex, CopyAt(cosine: cosine, place: to, vertex: vertex)));
-                }
-
                 ref readonly var old = ref original.Surface;
 
                 var (ax, ay, az, bx, by, bz, cx, cy, cz) = (old.Ax, old.Ay, old.Az, old.Bx, old.By, old.Bz, old.Ex, old.Ey, old.Ez);
@@ -1669,6 +1670,10 @@ public static class SdfMeshCollapse {
                     (m_refusedTriangle, m_refusedFirst, m_refusedSecond) = (triangle, -1, -1);
                     m_keptByTriangles = ((original.Next != to) && (original.After != to));
                     return RefusedBy(outcome: Outcome.Refused, test: ByFold);
+                }
+                // The copy is chosen after the fold test, which reads no copy, so a folding triangle walks no neighbour's fan.
+                if ((vertex != fromFirst) && (vertex != fromSecond) && (OtherCopy(vertex: vertex) < 0)) {
+                    m_otherCopies.Add(item: (vertex, CopyAt(cosine: cosine, place: to, vertex: vertex)));
                 }
 
                 // The face keeps the side of its vertices' normals it had, or the opaque pass, which culls back faces,
@@ -2083,6 +2088,7 @@ public static class SdfMeshCollapse {
             var best = -1;
             var bestCosine = cosine;
 
+            m_copies++;
             foreach (var triangle in Alive(fan: m_to, place: place)) {
                 var copy = m_corners[CornerAt(place: place, triangle: triangle)];
                 var normal = Normal(vertex: copy);
