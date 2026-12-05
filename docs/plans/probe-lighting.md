@@ -104,34 +104,45 @@ Bounds:
 
 ### One publication door
 
-`Accept` is the only place a job's result becomes the published record. It runs
-under the gate once the device has answered. It decides per cell:
+Publication is one transaction with two halves, decided by the host before the
+device writes anything:
 
-- **The job's era, layout and device attachment must stand.** Each of these
-  replaces the feedback table, so a result made under an old one is gone on the
-  device too. Otherwise the whole job is refused.
-- **A cell still inside its level's window is accepted** whether or not the
-  window moved or the geometry advanced since the snapshot. The device committed
-  it (admission checked the snapshot, and the commit scatter is unconditional
-  after that), so the host now says what the device holds. The result keeps the
-  geometry serial it was traced under. The next listing measures it against the
-  changes since, as it would any older probe.
-- **A cell outside its window is refused.** Its slot belongs to another cell,
-  which readers find by the cell tag.
+- **Decide** (`PromiseBatch`, under the gate, before the relight is submitted).
+  Each cell gets its volume slot as its destination, or -1 where its probe
+  failed, its cell has left its level's window, or its level's cache cannot
+  promise room for it (`ProbeCache.Promise`). The device commits exactly the
+  destinations named; a -1 row writes nothing.
+- **Install** (`Accept`, in one hold of the gate once the device has answered).
+  If the batch's publication no longer stands, the batch is refused whole. Every
+  job of that publication is cancelled, and its feedback table is retired with
+  it, since the table's identity is the publication (`HoldsFeedbackOf`).
+  Otherwise exactly the destinations named are installed: the cache entry (with
+  the room promised, so it cannot be refused), the hit owner for a trace, and the
+  slot key, written in the same hold. A cell whose window moved since keeps the
+  record the device wrote at its slot.
 
-Accepting a trace is the one place its hit slot becomes the cell's owner.
-`BeginRelightGpu` gives the trace a token but changes no ownership. `Accept`
-frees the slot the cell owned before. A refused trace's fresh slot is freed
-there too. A superseded or refused result therefore leaves the published record
-and its hits as they stood.
+A trace's hit slot becomes the cell's owner only at `Accept`. `BeginRelightGpu`
+gives the trace a token but changes no ownership. A refused trace's fresh slot
+is freed when its batch ends, and its relight's cached output is inert: the
+next relight reuses it only when its revision matches the host's record.
 
 Invariant: the host's record of a cell (cache entry, slot key, hit owner) and
-the device's feedback slot for that cell change together, at `Accept`. What
-enforces it: `m_hitOwners` is written only by `Accept` and by
-`ForgetPublication`, which runs only with the worker stopped, and the cache and
-key are written only by `Accept` and by the refill. Where it stops: a job that
-faults after the device committed leaves the host one batch behind, and its
-cells are listed again.
+the device's feedback for that cell change together, decided at `PromiseBatch`
+and installed at `Accept`. What enforces it:
+
+- the destinations are the one list both halves read;
+- the cache's promised room makes an install unrefusable;
+- the feedback table's identity is the publication.
+
+Where it stops:
+
+- `FitGpuHits` and `TrimGpuHits` also clear hit owners, for a resized cache or
+  cells that left the windows, whose slots the device no longer names for them.
+- A job that faults after the device committed leaves the host one batch
+  behind. Its cells are listed again.
+- A cache write refused because a block it names has retired is not covered.
+  The design holds that a landing whose window stood never meets one; nothing
+  checks it.
 
 ### One readiness, published through residency's record
 
@@ -188,12 +199,22 @@ The relight's verdict is read live. It comes from the earliest deadline among:
   bound.
 
 The verdict therefore turns at the deadline, not at the next listing. A probe
-that lands takes its deadline with it.
+that lands takes its deadline with it. A deadline that passes while no term
+holds (a probe deferred by phase, whose wake a later staging turns into work)
+still keeps the volume from settled (`relight-due`). The listed lighting and its
+deadline are published together, under the gate the verdict reads them under.
 
 The geometry's verdict is read the same way. Each geometry event (a window
 move, a scene install, a layout change) is stamped with its time in a short
-ring. A listing whose traces have all landed, with no refill owed, pays every
-event up to the one it was listed under. The geometry debt's age is the age of
+ring. A listing pays every event up to the one it was listed under once all of
+these hold:
+
+- its traces have all landed and been published, with no cell refused for room
+  since the listing;
+- it holds no check entry that could still become a trace;
+- no refill is owed.
+
+A listing with a check pays only when a later listing finds nothing owed. The geometry debt's age is the age of
 the oldest unpaid event. A chain of quick moves each paid promptly is therefore
 never behind.
 
@@ -242,7 +263,9 @@ every hit standing, so the edit costs a relight and no retrace.
 ### Lockstep
 
 A drain lists every probe of the windows. Its first pass relights each from no
-correction, history or draw count, whatever the bounce setting. A lockstep
+correction, history or draw count, whatever the bounce setting. A pass that
+publishes fewer cells than it listed (a cache with no room yet) certifies
+nothing: the drain waits for the upkeep and the volume stays owed. A lockstep
 frame's light is then a function of its scene, lighting and window alone.
 
 ### Lights a probe's centre tests
@@ -286,7 +309,7 @@ joins the local key, since the masks read it.
 | A check charge past the bank | One batch's probes of debt |
 | Geometry event ring | 64 events; the oldest two merge, keeping the older time |
 | Camera and medium sample | One sample a volume in flight, cut into jobs of the frame allowance, each origin priced by its mode (`CameraSampleRays`) |
-| Retained cache tables | Two tables a write grew, plus one a drain grew; no table allocated under the gate |
+| Retained cache tables | Two: writes and drains never grow the chain, and the upkeep publishes a growth or a retention only while no drain stands. Table storage is never allocated under the gate. The managed queues and the reader epochs' lists can still grow under it (open) |
 | Retired cache storage | Unbounded: reader epochs retire tables and blocks with no byte limit or backpressure (open) |
 | A light rank change | Rekeys the slots of each level whose table changed, priced a unit a slot; masks take the volume's slots times `MostMaskWords` |
 | A level's light table | `MostLights` lights, nearest the window first |

@@ -3003,7 +3003,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                         Report(snapshot: in snapshot);
                         return;
                     }
-                    if (!candidates[0].Trace) {
+                    // A check (ClassifyHits) may still turn into a trace (SelectBatch): a listing that holds one pays its
+                    // geometry only once a later listing finds nothing owed.
+                    m_listChecks = candidates.Exists(match: static candidate => candidate.ValidateHits);
+                    m_listRefused = m_refusedCells;
+                    if (!candidates[0].Trace && !m_listChecks) {
                         m_traceOwed = false;
                         PayGeometry(serial: snapshot.GeometryEvent);
                     }
@@ -3105,10 +3109,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (trace) {
                 m_listTraceCursor += take;
                 m_listTraceTicks += (Stopwatch.GetTimestamp() - began);
-                // The list's traces have all landed: every geometry event it was listed under is paid.
+                // The list's traces have all landed, each published (no cell refused for room since the listing), no check
+                // can still become a trace and no refill is owed: every geometry event it was listed under is paid.
                 if (m_listTraceCursor >= m_listTraces) {
                     lock (m_gate) {
-                        if (Stands(snapshot: in snapshot)) { PayGeometry(serial: snapshot.GeometryEvent); }
+                        if (Stands(snapshot: in snapshot) && !m_listChecks && (m_refusedCells == m_listRefused) && !m_refillOwed) { PayGeometry(serial: snapshot.GeometryEvent); }
                     }
                 }
             } else {
@@ -3155,6 +3160,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         try { _ = List(all: true, candidates: candidates, snapshot: snapshot); } finally { EndUnit(); }
         var filling = false;
         var fillPasses = 0;
+        long refused;
+
+        lock (m_gate) { refused = m_refusedCells; }
 
         for (var pass = 0; (filling ? (fillPasses < SdfMeshProbeRelight.HistoryLimit) : (pass < MaxSweeps)); pass++) {
             bool moved;
@@ -3182,6 +3190,23 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 throw;
             } finally {
                 FinishAhead(faulted: faulted);
+            }
+            // A pass that published fewer cells than it listed (a cache with no room yet, PromiseBatch) certifies nothing:
+            // the drain stops before it prunes or keys anything, waits for the upkeep to make the room, and the volume stays
+            // owed, so the next drain lists every cell again and a cold drain lights what a warm one would.
+            Task? upkeep = null;
+            var shortPass = false;
+            lock (m_gate) {
+                if (m_refusedCells != refused) {
+                    shortPass = true;
+                    OweUpkeep();
+                    upkeep = m_cacheUpkeep;
+                }
+            }
+            if (shortPass) {
+                // The upkeep's own fault is reported where the volume reads its task; the drain only waits for the room.
+                try { upkeep?.Wait(); } catch (AggregateException) { }
+                return;
             }
             // A probe with no front hit reads no neighbour. Its first pass already computed its final light.
             if (pass == 0) {
@@ -3510,6 +3535,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 }
             }
         } finally {
+            // Room a batch that never reached Accept, or that Accept refused, still holds goes back to its caches.
+            lock (m_gate) { ReleasePromises(batch: batch); }
+            batch.Destined = false;
             if (batch.Seen) { Volatile.Write(location: ref m_seenRelightCursor, value: (batch.First + batch.Count)); }
             (batch.Hits, batch.Lights, batch.Service, batch.Candidates, batch.Snapshot) = (null, null, null, null, default);
             m_freeBatches.Push(item: batch);
@@ -3536,6 +3564,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public int Era;
         // The earliest deadline among its probes, which the readiness verdict holds while the batch waits on the device.
         public long Deadline;
+        // The writes each level's cache promised the batch (ProbeCache.Promise), which Accept spends or gives back, and
+        // whether the device was told its destinations (BeginRelightGpu): then Accept installs exactly the cells it named.
+        public readonly int[] Promised = new int[SdfMeshIrradianceProbe.Levels];
+        public bool Destined;
         public Snapshot Snapshot;
         public ReaderEpochs<Reclaimable>.Hold Hold;
         public ProbeBlock? Hits;
@@ -3628,16 +3660,59 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
         return false;
     }
+    // Decides, under the gate and before the device writes anything, which of a batch's cells it publishes: each gets its
+    // volume slot as its destination, or -1 where its probe failed, its cell has left its level's window, or its level's
+    // cache promised no room for it (ProbeCache.Promise). The device commits exactly the destinations named, and Accept
+    // installs exactly them. The volume gate is held.
+    private void PromiseBatch(BatchState batch, Span<int> destinations) {
+        var (candidates, first, count, results) = (batch.Candidates!, batch.First, batch.Count, batch.Results);
+        Span<int> wanted = stackalloc int[SdfMeshIrradianceProbe.Levels];
+
+        for (var i = 0; (i < count); i++) {
+            var candidate = candidates[first + i];
+            destinations[i] = (((results[i].Geometry == 0) || !InWindow(level: candidate.Level, cell: candidate.Cell)) ? -1 : VolumeSlot(level: candidate.Level, cell: candidate.Cell));
+            if (destinations[i] >= 0) { wanted[candidate.Level]++; }
+        }
+        for (var level = 0; (level < SdfMeshIrradianceProbe.Levels); level++) {
+            if (m_levels[level].Cache.Promise(count: wanted[level])) {
+                batch.Promised[level] = wanted[level];
+                continue;
+            }
+            for (var i = 0; (i < count); i++) {
+                if ((candidates[first + i].Level == level) && (destinations[i] >= 0)) {
+                    destinations[i] = -1;
+                    m_refusedCells++;
+                }
+            }
+        }
+    }
+    // The cells PromiseBatch has refused for want of cache room, ever: a drain whose passes saw it move certifies nothing,
+    // and a listing that saw it move pays no geometry early. Under the gate.
+    private long m_refusedCells;
+    // The latest listing's count of refused cells as it began, and whether it holds a check entry. The worker's.
+    private long m_listRefused;
+    private bool m_listChecks;
+    // Gives back what a batch's promises did not spend. The volume gate is held.
+    private void ReleasePromises(BatchState batch) {
+        for (var level = 0; (level < SdfMeshIrradianceProbe.Levels); level++) {
+            m_levels[level].Cache.Unpromise(count: batch.Promised[level]);
+            batch.Promised[level] = 0;
+        }
+    }
     // The one door a job's results become the published record through: the cache entry, the slot key and, for a trace on
-    // the device, the hit slot's ownership change here together, under the gate, and nowhere else.
-    // Invariant: the host's record of a cell says what the device's feedback holds for it. The device committed every
-    // destination the batch named once its commit was admitted (KeepsGpuCommit), whatever moved after, so the batch is
-    // refused whole only where what it wrote into no longer stands (its publication or era); otherwise each cell still in
-    // its level's window is accepted with the geometry it was traced under, which the next listing measures against the
-    // changes since, and a cell outside is refused, its slot now another cell's, which readers tell by the cell tag.
+    // the device, the hit slot's ownership change here together, in one hold of the gate, and nowhere else.
+    // Invariant: the host's record of a cell says what the device's feedback holds for it. Enforced by deciding first: the
+    // destinations PromiseBatch chose are the only cells the device commits and the only cells this installs, with the
+    // room their caches promised, so no install is refused for a cell the device wrote. The batch is refused whole only
+    // where its publication no longer stands, and then the device table it wrote is retired with that publication
+    // (SdfMeshProbeGpuWork.HoldsFeedbackOf). A cell whose window moved since keeps what the device wrote at its slot: the
+    // key names it there, and a reader or listing of the window's own cell finds the tag another cell's. The CPU volume,
+    // which has no device to agree with, decides and installs here in the same hold.
     private void Accept(BatchState batch) {
         var (candidates, first, count, pass, results) = (batch.Candidates!, batch.First, batch.Count, batch.Pass, batch.Results);
         ref readonly var snapshot = ref batch.Snapshot;
+        var device = batch.Destined;
+        var destinations = (device ? batch.Destinations : null);
 
         m_landed.Clear();
         lock (m_gate) {
@@ -3645,6 +3720,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 Array.Clear(array: results, index: 0, length: count);
                 return;
             }
+            if (!device) { PromiseBatch(batch: batch, destinations: (destinations = ArrayCapacity.EnsureScratch(ref batch.Destinations, count))); }
             var traced = 0;
             var relit = 0;
             var outsideTraced = 0;
@@ -3661,8 +3737,17 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 // A trace of a cell its slot already holds changes a published probe's surface map, offset or validity:
                 // the next publication moves the geometry serial (Publish). A cell no slot held answered no gather yet.
                 var held = (candidate.Trace && Holds(level: candidate.Level, cell: candidate.Cell));
-                if ((result.Geometry == 0) || !InWindow(level: candidate.Level, cell: candidate.Cell) || !m_levels[candidate.Level].Cache.TrySet(key: candidate.Cell, value: in result)) { continue; }
-                if (candidate.Trace && (GpuTrace is not null)) { AdoptGpuHits(candidate: candidate, slot: result.GpuSlot, token: result.GpuToken); }
+                var destination = destinations![index];
+                if (destination < 0) { continue; }
+                batch.Promised[candidate.Level]--;
+                if (!m_levels[candidate.Level].Cache.TrySet(key: candidate.Cell, value: in result)) { continue; }
+                if (device) {
+                    if (candidate.Trace) { AdoptGpuHits(candidate: candidate, slot: result.GpuSlot, token: result.GpuToken); }
+                    // The device wrote the cell's record and tag at its destination: the key says so, in this hold.
+                    if (InWindow(level: candidate.Level, cell: candidate.Cell) && !Holds(level: candidate.Level, cell: candidate.Cell)) { NoteLanded(level: candidate.Level, slot: destination); }
+                    m_volume.StoreKey(destination, candidate.Cell);
+                    _ = m_levels[candidate.Level].Changed.Add(destination);
+                }
                 relit++;
                 if (!candidate.Visible) {
                     outsideRelit++;
@@ -3677,7 +3762,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_geometryOwed |= held;
                 moved |= result.Moved;
                 young |= Young(probe: in result);
-                m_landed.Add(item: (candidate.Level, candidate.Cell));
+                if (!device) { m_landed.Add(item: (candidate.Level, candidate.Cell)); }
             }
             m_traced += traced;
             m_tracedSinceScene += traced;
@@ -3700,31 +3785,22 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Array.Clear(array: results, index: 0, length: count);
         StoreLanded();
     }
-    // Writes the landed probes into the volume, with no borrowing from neighbours. The worker composes them outside the
-    // gate, from the cache, so the frame that publishes the volume composes nothing, and writes them under it unless the
-    // window moved meanwhile, when it composes the cells the moved window holds again.
+    // Writes the CPU volume's landed probes into its words, with no borrowing from neighbours. The worker composes them
+    // outside the gate, from the cache, so the frame that publishes the volume composes nothing, and writes them under it
+    // unless the window moved meanwhile, when it composes the cells the moved window holds again, or the volume's
+    // publication changed, when what landed belongs to a volume no longer published. A device volume's keys are written
+    // by Accept itself.
     private void StoreLanded() {
         if (m_landed.Count == 0) { return; }
-        if (GpuTrace is not null) {
-            lock (m_gate) {
-                foreach (var (level, cell) in m_landed) {
-                    if (!InWindow(level, cell)) { continue; }
-                    var slot = VolumeSlot(level, cell);
-                    if (!Holds(level, cell)) { NoteLanded(level: level, slot: slot); }
-                    m_volume.StoreKey(slot, cell);
-                    _ = m_levels[level].Changed.Add(slot);
-                }
-                m_landed.Clear();
-            }
-            return;
-        }
 
         while (true) {
             int version;
+            int publication;
 
             m_restoreCells.Clear();
             lock (m_gate) {
                 version = m_windowVersion;
+                publication = m_publication;
                 foreach (var (level, cell) in m_landed) {
                     if (InWindow(cell: cell, level: level) && m_levels[level].Cache.ContainsKey(key: cell)) { m_restoreCells.Add(item: (level, cell)); }
                 }
@@ -3736,6 +3812,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var composed = ComposeCells(cells: m_restoreCells, words: words);
 
             lock (m_gate) {
+                if (publication != m_publication) {
+                    m_landed.Clear();
+                    return;
+                }
                 if (version != m_windowVersion) { continue; }
 
                 for (var index = 0; (index < composed); index++) {

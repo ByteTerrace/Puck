@@ -67,17 +67,18 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private readonly List<(uint Geometry, int Walks)> m_selectNewer = [];
     private bool m_disposed;
     private bool m_stopping;
-    // The feedback table, made for one volume size (m_feedbackWords) and one epoch era (m_feedbackEra,
-    // SdfMeshIrradiance.EraOf); and whether its first clear is still owed.
-    // Invariant: a table holds probes of its own era alone, and no reader of it waits on a clear. Enforced at TryTake,
-    // the one door a query is admitted through: a relight of another size or era retires the table (the relayout below)
-    // and its own first relight makes a new one, which no view or job has read, so the clear that relight records needs
-    // no ordering after earlier reads; a camera sample or record read of another size or era is cancelled. A relight's
-    // era is its lighting's, and the jobs a past era began carry a publication StartEra has advanced past, so they are
-    // cancelled before they reach the comparison (KeepsGpuCommit): the table never moves back to an era.
+    // The feedback table, made for one volume size (m_feedbackWords) and one publication of the volume
+    // (m_feedbackPublication, SdfMeshIrradiance.m_publication, which every new volume, era start and forgotten
+    // publication advances); and whether its first clear is still owed.
+    // Invariant: a table holds records of its own publication alone, and no reader of it waits on a clear. Enforced at
+    // TryTake, the one door a query is admitted through: a relight of another size or publication retires the table
+    // (the relayout below) and its own first relight makes a new one, cleared, which no view or job has read; a camera
+    // sample or record read of another size or publication is cancelled. A job of a past publication is cancelled before
+    // it reaches the comparison (KeepsGpuCommit), so the table never moves back, and no record of an earlier volume of
+    // the same size can be read as the new one's.
     private GpuRegion? m_feedback;
     private bool m_feedbackClearOwed;
-    private int m_feedbackEra;
+    private int m_feedbackPublication;
     // Whether a relayout's old feedback table waits in the tables' retirement, and the callback that clears this when the
     // retirement releases it.
     private bool m_feedbackRetiring;
@@ -223,7 +224,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // (RecordLights).
     internal Call Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, Vector4[] lighting,
         int volumeWords, uint hitCapacity, ReadOnlyMemory<long> rays, ReadOnlyMemory<int> destinations, int publication,
-        OwnedBuffer<uint> rows, Answers answer, SdfMeshProbeLightTables lightTables, int era) {
+        OwnedBuffer<uint> rows, Answers answer, SdfMeshProbeLightTables lightTables) {
         var batch = new RelightBatch(Probes: origins.Length);
 
         return Begin(count: origins.Length, parts: answer.Parts, rows: rows, rowWords: SdfMeshProbeRelight.ResultWords, next: start => {
@@ -240,7 +241,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 Input = input.Slice(start: (start * SdfMeshProbeRelight.InputWords), length: ((end - start) * SdfMeshProbeRelight.InputWords)),
                 Lighting = lighting, VolumeWords = volumeWords, HitCapacity = hitCapacity, Rays = taken,
                 Batch = batch, Commits = last, Destinations = (last ? destinations : default), CacheInput = (last ? input : default), Publication = publication,
-                LightTables = (last ? lightTables : null), Era = era,
+                LightTables = (last ? lightTables : null),
             };
         });
     }
@@ -307,7 +308,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // live frame allowance at the measured rate, at least one each; a job's origins keep their cache slots, its first
     // origin's index the one word of its input. The task ends once every job answered, or with the first job's failure or
     // cancellation, every job's admission being the volume's publication (`publication`, SdfMeshIrradiance.KeepsGpuCommit).
-    internal async Task CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, Vector4[] lighting, int words, int publication, int era, uint[] result) {
+    internal async Task CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, Vector4[] lighting, int words, int publication, uint[] result) {
         var parts = new List<(int Start, int Count, Task<Memory<uint>> Answer)>();
         var bound = m_rates[(int)JobKind.CameraSample].UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
         var predicted = rays.Span;
@@ -319,7 +320,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             for (; (end < origins.Length) && ((taken + predicted[end]) <= bound); end++) { taken += predicted[end]; }
             var count = (end - start);
             parts.Add(item: (start, count, SubmitAsync(job: new Job(scene.Acquire(), origins[start..end]) {
-                Input = new uint[] { (uint)start }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication, Era = era,
+                Input = new uint[] { (uint)start }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication,
                 Rays = taken, Result = new uint[(count * SdfMeshProbeRelight.CameraSampleOutputWords) + 1],
             })));
             start = end;
@@ -339,12 +340,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // (ReadListWord), copied from the volume's list plane.
     internal const int ReadRecordWords = ReadListWord + SdfMeshIrradianceProbe.LightWords;
     internal const int ReadListWord = SdfMeshProbeRelight.OutputWords + SdfMeshIrradianceProbe.ProbeWords;
-    internal Task<Memory<uint>> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int publication, int era, uint[]? result = null) {
+    internal Task<Memory<uint>> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int publication, uint[]? result = null) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(slots.Length, ReadRecordLimit);
         if (slots.Length != cacheSlots.Length) { throw new ArgumentException("Each record names its cached lighting slot."); }
         if (result is not null && result.Length < slots.Length * ReadRecordWords + 1) { throw new ArgumentException("The readback must hold every requested record.", nameof(result)); }
         return SubmitAsync(new Job(scene.Acquire(), new Vector4[slots.Length]) {
-            RecordSlots = slots, CacheSlots = cacheSlots, VolumeWords = words, Publication = publication, Era = era,
+            RecordSlots = slots, CacheSlots = cacheSlots, VolumeWords = words, Publication = publication,
             Result = result ?? new uint[slots.Length * ReadRecordWords + 1],
         });
     }
@@ -674,7 +675,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 }
                 m_feedback = replacement;
                 m_feedbackWords = pending.VolumeWords;
-                m_feedbackEra = pending.Era;
+                m_feedbackPublication = pending.Publication;
                 m_feedbackClearOwed = true;
             }
             m_feedbackRefusedAt = null;
@@ -727,7 +728,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         return false;
     }
     // Whether the feedback table stands for a query's volume: made for its size and its era. Under the gate.
-    private bool HoldsFeedbackOf(Job query) => ((m_feedback is not null) && (m_feedbackWords == query.VolumeWords) && (m_feedbackEra == query.Era));
+    private bool HoldsFeedbackOf(Job query) => ((m_feedback is not null) && (m_feedbackWords == query.VolumeWords) && (m_feedbackPublication == query.Publication));
     // The bytes of the service's caches: the one statement of their sizes, which the residency's lighting reservation
     // reads too (SdfMeshIrradiance.Reserve).
     internal static ulong HitCacheBytes(uint capacity) => (ulong)capacity * SdfMeshProbeRelight.CacheWords * sizeof(uint);
@@ -1076,12 +1077,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var (first, count) = query.LightTables!.SlotsOf(level: level);
             Dispatch(mode: ((uint)first << 2), threads: count);
         }
-        Dispatch(mode: 1u, threads: destinations.Length);
+        Dispatch(mode: (1u | ((uint)destinations.Length << 2)), threads: destinations.Length);
         if (trailing is not null) {
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: trailing.BufferHandle,
                 sourceAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), sourceStageMask: (SdfWorldTables.TableReaders | GpuStage.ComputeShader),
                 destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader);
-            Dispatch(mode: 3u, threads: destinations.Length);
+            Dispatch(mode: (3u | ((uint)destinations.Length << 2)), threads: destinations.Length);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: trailing.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: SdfWorldTables.TableReaders);
@@ -1090,9 +1091,16 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
             destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: SdfWorldTables.TableReaders);
 
+        // Each mask has one writer at a time: a dispatch's threads key distinct slots, and every dispatch's writes reach the
+        // masks before the next one reads or clears a mask (a level's overshoot and a destination can name one slot), so no
+        // read-or-write of a mask word interleaves with another's.
         void Dispatch(uint mode, int threads) {
             if (threads <= 0) { return; }
             recorder.DispatchStep(commandBufferHandle: command, pipelineLayoutHandle: pipeline.LayoutHandle, index: mode, groupCountX: (uint)threads.CeilingDivide(divisor: LightsGroupSize));
+            var written = (((mode & 2u) != 0u) ? trailing! : lights);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: written.BufferHandle,
+                sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader);
         }
     }
     // The slots a keying under `tables` rebuilds over the masks as keyed now: none where they are the tables keyed.
@@ -1427,9 +1435,6 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // or null for the software walk.
         public long Serial;
         public Top? Top;
-        // The epoch era (SdfMeshIrradiance.EraOf) of the volume a relight writes or a camera sample or record read reads:
-        // the feedback table it records against is made for it (HoldsFeedbackOf).
-        public int Era;
     }
     // One relight batch's jobs share it: its probes, and whether a job of it was cancelled or handed back, which cancels
     // the batch's commit (TryTake), so the commit never copies a row no job of the batch wrote.

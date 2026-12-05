@@ -14,11 +14,12 @@ public sealed partial class SdfMeshIrradiance {
     // A growth (TrySet) or a retention (BeginRetain) publishes its successor at once, linked to the table it replaces
     // (Table.Older), and the volume's upkeep moves the older table's entries into the newest one StepSlots slots a hold
     // (Step); a table unlinked from the chain (drained, or cleared) releases the blocks its unmoved entries name the same
-    // way before it retires. Every table is allocated outside the gate: Upkeep reserves the next growth once the newest
-    // table's arena is three quarters full, and a level's first table once a write asked for it. A write that finds none
-    // reserved, or whose growth would lengthen a chain still draining, is refused (TrySet false, CacheTablesUnreserved),
-    // and its cell stays owed. So the chain holds at most two tables a write grew, and a third only where a drain itself
-    // fills the newest table, which takes only a reserved one.
+    // way before it retires. Writes never grow the chain. A batch claims room in the head before its job is submitted
+    // (Promise); the room counts what the head's older table may still move in (Room), so a drain never takes a promised
+    // entry, and a promised write (TrySet) cannot fail for room. A claim the head cannot hold is refused
+    // (CacheTablesUnreserved), and the batch commits nothing for those cells. Every table is allocated outside the gate,
+    // and only the upkeep publishes one (PublishReserved): a level's first once a claim asked for it, and a growth or a
+    // retention only while no drain stands. So the chain holds at most two tables.
     //
     // Readers walk the chain newest first and take the first entry of their key. Every write goes to the newest table,
     // and an older entry moves only where no newer table holds its key, so a newer table always holds a value as new as
@@ -48,7 +49,8 @@ public sealed partial class SdfMeshIrradiance {
         // measures holds none.
         private bool m_firstWanted;
         // The tables no chain names whose unmoved entries still name blocks, released StepSlots slots a hold, oldest first.
-        private readonly Queue<Table> m_unlinked = new();
+        // Sized so the unlinks a chain of two tables and a clear make need no growth under the gate.
+        private readonly Queue<Table> m_unlinked = new(capacity: 8);
         // The box the latest window move keeps (AskRetain), and whether its retention is still to begin.
         private bool m_retainOwed;
         private (int X, int Y, int Z) m_retainLow;
@@ -159,14 +161,36 @@ public sealed partial class SdfMeshIrradiance {
 
                 lock (gate) { if (!Reserve(table: table)) { Recycle(table: table); } }
             }
+            lock (gate) { PublishReserved(); }
             for (var step = 0; (step < StepsPerRound); step++) {
                 int visited;
 
                 lock (gate) { visited = Step(budget: StepSlots); }
-                if (visited == 0) { return; }
+                if (visited == 0) { break; }
                 counters.Add(amount: visited, kind: CacheSlots);
                 counters.Count(kind: CacheSteps);
             }
+            lock (gate) { PublishReserved(); }
+        }
+        // Publishes the reserved table where it is wanted: as the level's first table, or as the head a low head grows into
+        // once no drain stands, so the chain never holds more than two tables. The volume gate is held.
+        private void PublishReserved() {
+            if (m_reserved is not { } reserved) { return; }
+            if (m_table is null) {
+                if (!m_firstWanted || (reserved.Capacity != m_capacity) || (reserved.Values.Capacity != (m_capacity / 2))) { return; }
+                m_reserved = null;
+                m_firstWanted = false;
+                Volatile.Write(location: ref m_table, value: reserved);
+                return;
+            }
+            var table = m_table;
+            if ((table.Older is not null) || !GrowthWanted(table: table)) { return; }
+            GrowthOf(table: table, capacity: out var capacity, entries: out var entries);
+            if ((reserved.Capacity != capacity) || (reserved.Values.Capacity != entries)) { return; }
+            m_reserved = null;
+            table.Cursor = 0;
+            reserved.Older = table;
+            Volatile.Write(location: ref m_table, value: reserved);
         }
 
         // Whether a retention may begin now, and its table's size: the box's cells, plus one, in the arena. One waits while
@@ -187,9 +211,9 @@ public sealed partial class SdfMeshIrradiance {
                 m_retainOwed = false;
                 return false;
             }
-            // Reserve the incoming window's cells even after a teleport keeps few or no old probes: an arena sized from
-            // the kept cells alone would grow again at once while the window refills.
-            entries = checked(((int)cells) + 1);
+            // Room for the box's kept cells and as many more: the drain moves at most the box's cells in (Room counts them),
+            // and the incoming window's writes take the rest, so the window refills without waiting on a growth.
+            entries = checked((((int)cells) * 2) + 1);
             capacity = Math.Max(val1: InitialCapacity, val2: checked((int)(((ulong)entries) * 2UL).NextPowerOfTwo()));
             return true;
         }
@@ -211,7 +235,7 @@ public sealed partial class SdfMeshIrradiance {
             return true;
         }
         // Whether a table is wanted reserved and the reserved one is not of its size, and its size: the level's first, once
-        // a write asked for it, or the newest table's next growth, once the newest arena is three quarters full. The volume
+        // a promise asked for it, or the head's next growth, once its free room is under a quarter of its arena. The volume
         // gate is held.
         private bool GrowthDue(out int capacity, out int entries) {
             capacity = 0;
@@ -222,10 +246,27 @@ public sealed partial class SdfMeshIrradiance {
                 capacity = m_capacity;
                 entries = (m_capacity / 2);
             } else {
-                if ((((long)table.Count) * 4L) < (((long)table.Values.Capacity) * 3L)) { return false; }
+                if (!GrowthWanted(table: table)) { return false; }
                 GrowthOf(table: table, capacity: out capacity, entries: out entries);
             }
             return ((m_reserved is not { } reserved) || (reserved.Capacity != capacity) || (reserved.Values.Capacity != entries));
+        }
+        private bool GrowthWanted(Table table) => (Room(table: table) < (table.Values.Capacity / 4));
+        // The head's entries no write or drain has claimed: its free arena less the writes promised (Promise) and the
+        // entries its older table may still move in: its unmoved entries, and for a retention at most the box's cells it has
+        // not moved yet, the box holding one entry a cell. Each move adds one entry to the head and takes one from this, so
+        // a drain never eats room a promise holds. The volume gate is held.
+        private long Room(Table table) {
+            var older = 0L;
+
+            if (table.Older is { } drained) {
+                older = (drained.Count - drained.Moved);
+                if (drained.Filtered) {
+                    var cells = ((((long)(drained.KeepHigh.X - drained.KeepLow.X)) * (drained.KeepHigh.Y - drained.KeepLow.Y)) * (drained.KeepHigh.Z - drained.KeepLow.Z));
+                    older = Math.Min(val1: older, val2: (cells - drained.Moved));
+                }
+            }
+            return (((long)table.Values.Capacity - table.Count) - m_promised - older);
         }
         // The size of the table a full table grows into: twice the hash table once a full arena would leave it more than
         // half full, and twice the arena within half the hash table.
@@ -241,16 +282,6 @@ public sealed partial class SdfMeshIrradiance {
             m_reserved = table;
             return true;
         }
-        // The reserved table when it has the size asked for, else null: nothing is allocated under the gate. The volume gate
-        // is held.
-        private Table? TakeTable(int capacity, int entries) {
-            if ((m_reserved is { } reserved) && (reserved.Capacity == capacity) && (reserved.Values.Capacity == entries)) {
-                m_reserved = null;
-                return reserved;
-            }
-            return null;
-        }
-
         private static bool Inside((int X, int Y, int Z) key, (int X, int Y, int Z) low, (int X, int Y, int Z) high) =>
             ((key.X >= low.X) && (key.X < high.X) && (key.Y >= low.Y) && (key.Y < high.Y) && (key.Z >= low.Z) && (key.Z < high.Z));
 
@@ -272,25 +303,35 @@ public sealed partial class SdfMeshIrradiance {
             return false;
         }
 
-        // Writes a cell's entry into the newest table, naming its blocks first; false, writing nothing, when a block it
-        // names was already retired, which a landing whose window stood never meets, or when the table it needs is not
-        // reserved or its growth would lengthen a chain still draining (CacheTablesUnreserved), which leaves the upkeep
-        // owing the table. An older table's entry of the key is left to its drain, which drops it. The volume's gate is
-        // held.
-        public bool TrySet((int X, int Y, int Z) key, in ProbeData value) {
-            var table = m_table;
-
-            if (table is null) {
-                if (TakeTable(capacity: m_capacity, entries: (m_capacity / 2)) is not { } first) { return Refuse(first: true); }
-                m_firstWanted = false;
-                table = first;
-                Volatile.Write(location: ref m_table, value: table);
+        // The head's entries promised to writes not yet made (Promise, TrySet). The volume gate is held.
+        private long m_promised;
+        // Claims room in the head for `count` writes, before the job that makes them is submitted: false, claiming nothing,
+        // when the level has no table yet (the upkeep then reserves its first) or the head's room (Room) holds fewer, which
+        // CacheTablesUnreserved counts and the upkeep answers by growing the head once no drain stands. A promise is spent
+        // by TrySet or given back by Unpromise, so a promised write never fails for room. The volume gate is held.
+        public bool Promise(int count) {
+            if (count <= 0) { return true; }
+            if ((m_table is not { } table) || (Room(table: table) < count)) {
+                m_firstWanted |= (m_table is null);
+                counters.Count(kind: CacheTablesUnreserved);
+                return false;
             }
+            m_promised += count;
+            return true;
+        }
+        // Gives back promised room no write will take. The volume gate is held.
+        public void Unpromise(int count) => m_promised = Math.Max(val1: 0L, val2: (m_promised - count));
+        // Writes a cell's entry into the head, spending one promise (Promise) and naming its blocks first; false, writing
+        // nothing, when a block it names was already retired, or when the level holds no table (a clear since the promise,
+        // which only a new publication of the volume makes). An older table's entry of the key is left to its drain, which
+        // drops it. Nothing here grows the chain or allocates. The volume's gate is held.
+        public bool TrySet((int X, int Y, int Z) key, in ProbeData value) {
+            Unpromise(count: 1);
+            if (m_table is not { } table) { return false; }
 
             var slot = Find(key: key, table: table);
-            var grows = ((slot < 0) && ((table.Count + 1) > table.Values.Capacity));
 
-            if (grows && ((table.Older is not null) || !CanGrow(table: table))) { return Refuse(first: false); }
+            if ((slot < 0) && ((table.Count + 1) > table.Values.Capacity)) { return false; }
             if (!ProbeStorage.TryAddReferences(epochs: blocks, probe: in value)) { return false; }
             if (slot >= 0) {
                 var held = table.Values.TrySnapshot(entry: table.Entries[slot], value: out var previous);
@@ -300,35 +341,8 @@ public sealed partial class SdfMeshIrradiance {
 
                 return true;
             }
-            if (grows) {
-                table = Grow(table: table);
-                slot = Find(key: key, table: table);
-            }
-
             Insert(key: key, slot: ~slot, table: table, value: value);
             return true;
-        }
-        private bool Refuse(bool first) {
-            m_firstWanted |= first;
-            counters.Count(kind: CacheTablesUnreserved);
-            return false;
-        }
-        // Whether the table a full table grows into is reserved. The volume gate is held.
-        private bool CanGrow(Table table) {
-            GrowthOf(table: table, capacity: out var capacity, entries: out var entries);
-            return ((m_reserved is { } reserved) && (reserved.Capacity == capacity) && (reserved.Values.Capacity == entries));
-        }
-        // Publishes the reserved table a full newest table grows into (CanGrow), linked to it, so its entries move a step
-        // at a time. The volume gate is held.
-        private Table Grow(Table table) {
-            GrowthOf(table: table, capacity: out var capacity, entries: out var entries);
-
-            var grown = TakeTable(capacity: capacity, entries: entries)!;
-
-            table.Cursor = 0;
-            grown.Older = table;
-            Volatile.Write(location: ref m_table, value: grown);
-            return grown;
         }
 
         // Visits up to a budget of slots: first the oldest drained table's (unlinking it once every slot is visited), then
@@ -386,12 +400,9 @@ public sealed partial class SdfMeshIrradiance {
 
                 var newest = m_table!;
 
-                // A drain that fills the newest table waits for its growth's reservation, which the upkeep's next round
-                // makes, rather than allocating under the gate.
-                if ((newest.Count + 1) > newest.Values.Capacity) {
-                    if (!CanGrow(table: newest)) { break; }
-                    newest = Grow(table: newest);
-                }
+                // The head's room counts every entry this table may still move (Room), so it never fills here; the test
+                // keeps the arena whole should that bound be broken, and the drain then waits.
+                if ((newest.Count + 1) > newest.Values.Capacity) { break; }
                 Insert(key: key, slot: ~Find(key: key, table: newest), table: newest, value: value);
                 Volatile.Write(location: ref table.Used[slot], value: Moved);
                 table.Moved++;

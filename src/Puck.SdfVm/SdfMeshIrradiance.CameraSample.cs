@@ -119,7 +119,7 @@ public sealed partial class SdfMeshIrradiance {
             m_gpuCameraSampleAskedOf = client;
             m_gpuCameraSampleAt = Time.GetTimestamp();
         }
-        var answer = gpu.CameraSample(snapshot.Scene, origins, rays, lighting, words, snapshot.Publication, snapshot.Era, result);
+        var answer = gpu.CameraSample(snapshot.Scene, origins, rays, lighting, words, snapshot.Publication, result);
         lock (m_gate) {
             m_gpuCameraSampleAnswer = answer;
             m_gpuCameraSampleTask = ReadCameraSample(gpu, snapshot, answer, positions, rows, cuts, result);

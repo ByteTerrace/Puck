@@ -93,9 +93,13 @@ public sealed partial class SdfMeshIrradiance {
             earliest = Math.Min(val1: earliest, val2: candidates[index].Deadline);
             m_listDeadlines[index] = earliest;
         }
-        m_debtListed = true;
-        Volatile.Write(location: ref m_debtLighting, value: lighting);
-        PublishDebt();
+        // The listed lighting and its deadline are published together, under the gate the verdict reads them under, so no
+        // reader pairs the new lighting with the old deadline.
+        lock (m_gate) {
+            m_debtListed = true;
+            m_debtLighting = lighting;
+            PublishDebt();
+        }
     }
     // Publishes the debt's deadline from where the worker stands: its cursors over its listing (m_candidates), the batches
     // waiting on the device and the deferred probes. With no list standing only the deferred probes and waiting batches
@@ -112,8 +116,10 @@ public sealed partial class SdfMeshIrradiance {
     }
     // Clears the debt: a drain or a finished list leaves every readable probe current but the deferred ones.
     private void ClearDebt(int lighting) {
-        Volatile.Write(location: ref m_debtLighting, value: lighting);
-        Volatile.Write(location: ref m_debtDeadline, value: m_listDeferredDeadline);
+        lock (m_gate) {
+            m_debtLighting = lighting;
+            m_debtDeadline = m_listDeferredDeadline;
+        }
     }
     // The earliest deadline the relight owes: the debt's, or a capture newer than the listing's, from its time plus the
     // finest measured level's bound. Under the gate.
@@ -183,6 +189,11 @@ public sealed partial class SdfMeshIrradiance {
             names.Add(item: "history-fill");
         } else if (!moving && m_historyOwed) {
             names.Add(item: "history-fill-owed");
+        } else if (m_debtListed && (Time.GetTimestamp() >= RelightDeadline())) {
+            // A readable probe's deadline has passed with no term holding: a probe the listing deferred by phase, whose wake
+            // only a later staging turns into work. The deadline holds the verdict, not the empty terms.
+            behind = moving;
+            names.Add(item: "relight-due");
         }
         return new SdfProbeReadiness(Behind: behind, Lit: lit, Pending: ((names.Count > 0) ? string.Join(separator: ',', values: names) : null));
     }

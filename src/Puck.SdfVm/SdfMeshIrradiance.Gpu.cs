@@ -198,6 +198,11 @@ public sealed partial class SdfMeshIrradiance {
         var selected = GpuTrace!.Select(snapshot.Scene, origins.AsMemory(0, selections),
             input.AsMemory(0, selections * SdfMeshProbeRelight.SelectionInputWords), m_gpuSelectionRows, GpuHitCapacity,
             publication: snapshot.Publication, answer: GpuAnswer);
+        // An answer read under a publication since replaced decides nothing: the batch's own publication check refuses it
+        // (BeginRelightGpu), and it debits no trace from the replacement's grant.
+        lock (m_gate) {
+            if (!PublicationStands(publication: snapshot.Publication, era: EraOf(epoch: snapshot.Lighting.Epoch))) { throw new OperationCanceledException(); }
+        }
         for (var i = 0; i < selections; i++) {
             var index = indices[i];
             candidates[index] = candidates[index] with { Trace = selected[i] != 0, ValidateHits = false };
@@ -348,18 +353,18 @@ public sealed partial class SdfMeshIrradiance {
         int volumeWords;
         lock (m_gate) {
             if (!PublicationStands(publication: snapshot.Publication, era: batch.Era)) { return false; }
-            // A cell a window move has already left commits nothing: its slot is another cell's (Accept refuses it too).
-            for (var i = 0; i < count; i++) {
-                var candidate = candidates[first + i];
-                destinations[i] = ((probes[i].Geometry == 0) || !InWindow(level: candidate.Level, cell: candidate.Cell)) ? -1 : VolumeSlot(candidate.Level, candidate.Cell);
-            }
+            // The host decides here, before the device writes, which cells this batch publishes: a cell a window move has
+            // already left commits nothing (its slot is another cell's), nor does one its level's cache has no room for.
+            // Accept then installs exactly the cells given a destination, whatever moved since.
+            PromiseBatch(batch: batch, destinations: destinations);
+            batch.Destined = true;
             volumeWords = m_volume.Length;
         }
         var service = (batch.Service = GpuTrace!);
         batch.Call = service.Relight(snapshot.Scene, origins.AsMemory(0, count), input.AsMemory(0, inputWords), lightingRows,
             volumeWords, GpuHitCapacity, rays: relightRays.AsMemory(0, count), destinations: destinations.AsMemory(0, count),
             publication: snapshot.Publication, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer,
-            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows), era: batch.Era);
+            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows));
         return true;
     }
     // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer: false when what it wrote into no longer

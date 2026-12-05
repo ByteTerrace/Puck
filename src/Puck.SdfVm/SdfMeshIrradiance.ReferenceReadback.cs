@@ -29,7 +29,7 @@ public sealed partial class SdfMeshIrradiance {
                     }
                     if (!SdfMeshProbeDepth.TryHit(hits, texel, out var distance, out var normal, out _, out var back) || back) { continue; }
                     var point = origin + SdfMeshProbeDepth.RayDirections[texel] * distance;
-                    await ReadFeedbackCage(gpu, scene, layout, lows, key.Geometry, publication, EraOf(epoch: lighting.Epoch), point, normal, scratch).ConfigureAwait(false);
+                    await ReadFeedbackCage(gpu, scene, layout, lows, key.Geometry, publication, point, normal, scratch).ConfigureAwait(false);
                     feedback[texel] = ReadFeedback(point, normal, layout, lows, lighting.Epoch, scratch.Probes);
                 }
             }
@@ -60,11 +60,11 @@ public sealed partial class SdfMeshIrradiance {
     }
 
     private static async Task ReadFeedbackCage(SdfMeshProbeGpuWork gpu, SdfMeshIrradianceScene scene, Layout layout,
-        (int X, int Y, int Z)[] lows, int geometry, int publication, int era, Vector3 point, Vector3 normal, FeedbackScratch scratch) {
+        (int X, int Y, int Z)[] lows, int geometry, int publication, Vector3 point, Vector3 normal, FeedbackScratch scratch) {
         scratch.Probes.Clear();
         LocateCages(layout, lows, point, normal, scratch.Cells, scratch.Slots);
         var result = await gpu.ReadRecords(scene, scratch.Slots, scratch.CacheSlots, layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords,
-            publication, era, scratch.Result).ConfigureAwait(false);
+            publication, scratch.Result).ConfigureAwait(false);
         for (var i = 0; i < scratch.Slots.Length; i++) {
             if (scratch.Slots[i] < 0) { continue; }
             var record = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords + SdfMeshProbeRelight.OutputWords, SdfMeshIrradianceProbe.ProbeWords);
