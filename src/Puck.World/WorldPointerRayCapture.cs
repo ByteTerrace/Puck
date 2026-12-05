@@ -40,9 +40,9 @@ namespace Puck.World;
 /// the frame source also publishes the seat views.</para>
 /// <para>What a seat's ray and pointer context are therefore depends on which frames the host presented: a frame's
 /// camera sits at that frame's interpolation between two ticks, and a frame whose reticle crosses a pointer surface
-/// switches the seat's binding group, which cancels its held controls. That is a player's input, recorded by the
-/// snapshot it enters. A seat a program plays (a route, <see cref="YieldSeat"/>) takes no such input: its input at a
-/// tick is the program's alone, the same on every device and at every frame rate.</para>
+/// switches the seat's binding group, releasing any held action the new context no longer binds. That is a player's
+/// input, recorded by the snapshot it enters. A seat a program plays (a route, <see cref="YieldSeat"/>) takes no such
+/// input: its input at a tick is the program's alone, the same on every device and at every frame rate.</para>
 /// </remarks>
 public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
     private readonly WorldContacts? m_contacts;

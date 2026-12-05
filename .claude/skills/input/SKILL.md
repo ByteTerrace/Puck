@@ -19,7 +19,7 @@ description: "Maps Puck input channels, modes, sub-tick ingress, inputPatterns, 
 - Use `inputPatterns` for authority-judged taps, holds, chords and axis-crossing sequences. A binding activator is a host mapping. Give competing gestures one consumption group. `inputMatch` reads, and `consumeInput` claims the span only with a committed firing.
 - Binding contexts are selected per seat. Keep page composition in `WorldBindingComposer`. Use `IAlwaysActiveInputBindings` for commands that must reach the host across pages.
 - A pointer press retains the context it landed in until release. Follow `WorldPointerRayCapture` for when the authored view aims from the eye or uses the cursor.
-- `WorldPointerRayCapture` is the one producer that turns a presented frame into a seat's input (its ray, its contacts and its `pointer` context, whose flip resets held controls), so what it sends depends on frame timing. A seat a program plays must yield from it (`YieldSeat`, called by the route player as it arms) so that program's input at tick N is a function of the document, the program and N alone.
+- `WorldPointerRayCapture` is the one producer that turns a presented frame into a seat's input (its ray, its contacts and its `pointer` context, whose flip releases held actions the new context no longer binds), so what it sends depends on frame timing. A seat a program plays must yield from it (`YieldSeat`, called by the route player as it arms) so that program's input at tick N is a function of the document, the program and N alone.
 
 ## See it work
 

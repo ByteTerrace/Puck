@@ -1,6 +1,7 @@
 using Xunit;
 
 using Puck.Commands;
+using Puck.World.Protocol;
 
 namespace Puck.World.Client.Tests;
 
@@ -476,5 +477,126 @@ public sealed class WorldSeatModeLawTests {
             ),
             userMessage: controlReason
         );
+    }
+    [Fact]
+    public void ContextChangeThroughWorldSeatBindingsKeepsSharedHeldActionsAndReleasesUnboundOnes() {
+        var definition = Fixtures.BuildDocument() with {
+            ChannelsRaw = [
+                new WorldChannel(Name: "run", Shape: ChannelShape.Binary),
+                new WorldChannel(Name: "tap", Shape: ChannelShape.Binary),
+            ],
+            BindingOverlaysRaw = [
+                new WorldBindingOverlay(
+                    Id: "held-across-contexts-law",
+                    Document: new BindingProfileDocument(
+                        Version: BindingProfileDocument.CurrentVersion,
+                        Modifiers: [],
+                        Chords: [
+                            new BindingChordDefinition(
+                                Group: "play",
+                                Page: new BindingPageDefinition(
+                                    Id: "base",
+                                    Entries: [
+                                        new BindingPageEntryDefinition(Sources: ["keyboard.shiftLeft"], Channel: new ChannelRef.Name(Value: "run"), Scale: 1f),
+                                        new BindingPageEntryDefinition(Sources: ["gamepad.leftStickPress"], Channel: new ChannelRef.Name(Value: "run"), Mode: BindingEntryMode.Toggle, Scale: 1f),
+                                        new BindingPageEntryDefinition(Sources: ["mouse.button1"], Command: "player.orbit"),
+                                    ]
+                                )
+                            ),
+                            new BindingChordDefinition(
+                                Group: "pointer",
+                                Page: new BindingPageDefinition(
+                                    Id: "pointer",
+                                    Inherits: "base",
+                                    Entries: [
+                                        new BindingPageEntryDefinition(Sources: ["mouse.button1"], Channel: new ChannelRef.Name(Value: "tap"), Scale: 1f),
+                                    ]
+                                )
+                            ),
+                            new BindingChordDefinition(
+                                Group: "tabletop",
+                                Page: new BindingPageDefinition(
+                                    Id: "board",
+                                    Entries: []
+                                )
+                            ),
+                        ],
+                        Contexts: [
+                            new BindingContextDefinition(Family: WorldContextFamilies.Engagement, State: WorldContextFamilies.EngagementTabletop, Group: "tabletop"),
+                            new BindingContextDefinition(Family: WorldContextFamilies.Pointer, State: WorldContextFamilies.PointerSurface, Group: "pointer"),
+                        ]
+                    )
+                ),
+            ],
+        };
+        var bindings = new WorldSeatBindings(definition: definition);
+
+        Assert.True(condition: bindings.Channels(slot: 0).TryGetLogicalId(name: "run", logical: out var runOrdinal));
+        Assert.True(condition: bindings.Channels(slot: 0).TryGetLogicalId(name: "tap", logical: out var tapOrdinal));
+
+        var runCommand = Puck.World.Client.PlayerCommandNames.RoutedChannelCommandName(ordinal: runOrdinal);
+        var tapCommand = Puck.World.Client.PlayerCommandNames.RoutedChannelCommandName(ordinal: tapOrdinal);
+        var registry = new CommandRegistry(modules: [new ContextHoldTestModule([runCommand, tapCommand])]);
+        using var router = new InputRouter(
+            bindings: bindings,
+            principalResolver: new ConsolePrincipal(),
+            registry: registry
+        );
+
+        router.Capture(signal: InputSignal.Press(source: "gamepad.leftStickPress"));
+        router.Capture(signal: InputSignal.Release(source: "gamepad.leftStickPress"));
+        router.Capture(signal: InputSignal.Press(source: "mouse.button1"));
+        _ = router.SnapshotForTick(tick: 1UL, windowEndTick: ulong.MaxValue);
+
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: runCommand));
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: "player.orbit"));
+
+        // Pointer context flips play -> pointer -> play: run toggle survives both flips, while orbit cancels.
+        bindings.SetContextState(family: WorldContextFamilies.Pointer, slot: 0, state: WorldContextFamilies.PointerSurface);
+        _ = router.SnapshotForTick(tick: 2UL, windowEndTick: ulong.MaxValue);
+
+        Assert.Equal(expected: "pointer", actual: bindings.PageView(slot: 0).Group);
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: runCommand));
+        Assert.False(condition: router.IsCommandHeld(slot: 0, command: "player.orbit"));
+
+        bindings.SetContextState(family: WorldContextFamilies.Pointer, slot: 0, state: WorldContextFamilies.PointerNone);
+        _ = router.SnapshotForTick(tick: 3UL, windowEndTick: ulong.MaxValue);
+
+        Assert.Equal(expected: "play", actual: bindings.PageView(slot: 0).Group);
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: runCommand));
+
+        // Engagement context flips play -> tabletop (which does not bind run): run toggle cancels cleanly.
+        bindings.SetContextState(family: WorldContextFamilies.Engagement, slot: 0, state: WorldContextFamilies.EngagementTabletop);
+        _ = router.SnapshotForTick(tick: 4UL, windowEndTick: ulong.MaxValue);
+
+        Assert.Equal(expected: "tabletop", actual: bindings.PageView(slot: 0).Group);
+        Assert.False(condition: router.IsCommandHeld(slot: 0, command: runCommand));
+    }
+
+    private sealed class ConsolePrincipal : IPrincipalResolver {
+        public Principal PrincipalOf(int slot) => Principal.Console;
+    }
+    private sealed class ContextHoldTestModule(string[] channels) : ICommandModule {
+        public IEnumerable<CommandDefinition> GetCommands() {
+            yield return CommandDefinition.Verb(
+                audience: CommandAudience.Anyone,
+                bindability: CommandBindability.Bindable,
+                description: "Orbit probe.",
+                handler: static _ => CommandResult.None,
+                name: "player.orbit",
+                valueKind: CommandValueKind.Digital
+            );
+
+            foreach (var channel in channels) {
+                yield return CommandDefinition.Verb(
+                    audience: CommandAudience.Anyone,
+                    bindability: CommandBindability.Bindable,
+                    description: "Channel probe.",
+                    handler: static _ => CommandResult.None,
+                    name: channel,
+                    valueKind: CommandValueKind.Axis1D
+                );
+            }
+        }
     }
 }

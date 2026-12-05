@@ -194,6 +194,7 @@ public sealed partial class InputRouter : IDisposable {
 
         if (bindings is IInputBindingsReloadSource reloadSource) {
             reloadSource.Reloading += OnBindingsReloading;
+            reloadSource.ContextChanged += OnBindingsContextChanged;
         }
         // The console text door, built once here so nothing outside can mint one bound to a principal of its choosing.
         // Slot 0 is the local lane a console impulse rides; the Console principal is what makes it NOT that seat.
@@ -1370,6 +1371,117 @@ public sealed partial class InputRouter : IDisposable {
             : m_registry.DefaultModality
         );
     }
+    private bool IsBindingRetained(int slot, string? source, ushort commandId, string commandName) {
+        if (string.IsNullOrEmpty(value: source)) {
+            return false;
+        }
+
+        if (m_bindings.Binds(slot: slot, source: source, command: commandName)) {
+            return true;
+        }
+
+        if (
+            (m_alwaysActiveBindings is not null) &&
+            !source.StartsWith(value: '$') &&
+            (m_bindings.Resolve(slot: slot, source: source) is not { Count: > 0 })
+        ) {
+            foreach (var resolved in ResolveBindings(bindings: m_alwaysActiveBindings.Resolve(slot: slot, source: source))) {
+                if (resolved.CommandId == commandId) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+    private void OnBindingsContextChanged(int slot) {
+        ArgumentOutOfRangeException.ThrowIfNegative(slot);
+
+        List<CommandInjection>? cancellations = null;
+
+        if (m_heldBySlot.TryGetValue(key: slot, value: out var held)) {
+            List<ushort>? commandsToDrop = null;
+
+            foreach (var (commandId, state) in held) {
+                var commandName = m_registry.GetName(id: commandId);
+
+                if (state.Contributions is { } contributions) {
+                    for (var index = (contributions.Count - 1); (index >= 0); index--) {
+                        var contribution = contributions[index];
+
+                        if (!IsBindingRetained(slot: slot, source: contribution.Entry.Source, commandId: commandId, commandName: commandName)) {
+                            (cancellations ??= []).Add(item: CancellationFor(entry: contribution.Entry, slot: slot));
+                            contributions.RemoveAt(index: index);
+                        }
+                    }
+                }
+
+                if (state.Controls is { Count: > 0 } controls) {
+                    for (var index = (controls.Count - 1); (index >= 0); index--) {
+                        if (!IsBindingRetained(slot: slot, source: controls[index].Source, commandId: commandId, commandName: commandName)) {
+                            controls.RemoveAt(index: index);
+                        }
+                    }
+
+                    if ((controls.Count == 0) && state.HasEntry) {
+                        (cancellations ??= []).Add(item: CancellationFor(entry: state.Entry, slot: slot));
+                        state.Entry = default;
+                        state.HasEntry = false;
+                    } else if (
+                        state.HasEntry &&
+                        !IsBindingRetained(slot: slot, source: state.Entry.Source, commandId: commandId, commandName: commandName)
+                    ) {
+                        state.Entry = state.Entry with {
+                            Device = controls[0].Device,
+                            Source = controls[0].Source,
+                        };
+                    }
+                } else if (
+                    state.HasEntry &&
+                    !IsBindingRetained(slot: slot, source: state.Entry.Source, commandId: commandId, commandName: commandName)
+                ) {
+                    (cancellations ??= []).Add(item: CancellationFor(entry: state.Entry, slot: slot));
+                    state.Entry = default;
+                    state.HasEntry = false;
+                }
+
+                if (state.IsEmpty) {
+                    (commandsToDrop ??= []).Add(item: commandId);
+                }
+            }
+
+            if (commandsToDrop is not null) {
+                for (var index = 0; (index < commandsToDrop.Count); index++) {
+                    DropHeld(commandId: commandsToDrop[index], slot: slot);
+                }
+            }
+        }
+
+        List<(int Slot, ushort CommandId)>? latchesToDrop = null;
+
+        foreach (var (key, _) in m_toggleLatches) {
+            if (key.Slot != slot) {
+                continue;
+            }
+
+            var commandName = m_registry.GetName(id: key.CommandId);
+            var toggleSource = BindingSourceIdentity.ForCommand(command: commandName, mode: BindingEntryMode.Toggle);
+
+            if (!IsBindingRetained(slot: slot, source: toggleSource, commandId: key.CommandId, commandName: commandName)) {
+                (latchesToDrop ??= []).Add(item: key);
+            }
+        }
+
+        if (latchesToDrop is not null) {
+            for (var index = 0; (index < latchesToDrop.Count); index++) {
+                _ = m_toggleLatches.Remove(key: latchesToDrop[index]);
+            }
+        }
+
+        if (cancellations is not null) {
+            QueueCancellations(cancellations: cancellations, discardCapturedSignals: false);
+        }
+    }
     private void OnBindingsReloading(int? slot) {
         m_resolvedBindingLists.Clear();
 
@@ -1978,6 +2090,7 @@ public sealed partial class InputRouter : IDisposable {
 
         if (m_bindings is IInputBindingsReloadSource reloadSource) {
             reloadSource.Reloading -= OnBindingsReloading;
+            reloadSource.ContextChanged -= OnBindingsContextChanged;
         }
 
         if (m_inputSlotResolver is not null) {

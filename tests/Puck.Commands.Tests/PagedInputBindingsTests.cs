@@ -357,78 +357,308 @@ public sealed class PagedInputBindingsTests {
         Assert.Empty(collection: bindings.DrainChordEdges(slot: 0).ToArray());
     }
     [Fact]
-    public void AGroupFlipLeavesAnArmedCommandChordToReleaseAgainstTheRowThatPressedIt() {
-        var bindings = new PagedInputBindings(profile: GroupProfile());
-
-        _ = bindings.Resolve(
-            pressesWithheld: false,
-            signal: InputSignal.Press(source: "key.left"),
-            slot: 0
-        );
-        _ = bindings.Resolve(
-            pressesWithheld: false,
-            signal: InputSignal.Press(source: "key.right"),
-            slot: 0
-        );
-        _ = bindings.DrainChordEdges(slot: 0);
-        Assert.True(condition: bindings.SetActiveGroup(
-            group: "editor",
-            slot: 0
+    public void AGroupFlipKeepsBoundArmedChordAndDisarmsUnboundOne() {
+        var profile = BindingProfile.Compile(document: new BindingProfileDocument(
+            Version: BindingProfileDocument.CurrentVersion,
+            Modifiers: [
+                new BindingModifierDefinition(Id: "left", Sources: ["key.left"]),
+                new BindingModifierDefinition(Id: "right", Sources: ["key.right"]),
+            ],
+            Chords: [
+                new BindingChordDefinition(
+                    Group: "play",
+                    Chord: [],
+                    Page: new BindingPageDefinition(Id: "base", Entries: [])
+                ),
+                new BindingChordDefinition(
+                    Group: "play",
+                    Chord: ["left", "right"],
+                    Command: new BindingCommandDefinition(Command: LongChordCommand, HoldRelease: true)
+                ),
+                // Inherited chord survives into pointer; editor binds key.left/key.right so it takes the chord over.
+                new BindingChordDefinition(
+                    Group: "pointer",
+                    Chord: [],
+                    Page: new BindingPageDefinition(Id: "pointer", Inherits: "base", Entries: [])
+                ),
+                new BindingChordDefinition(
+                    Group: "editor",
+                    Chord: [],
+                    Page: new BindingPageDefinition(
+                        Id: "edit",
+                        Entries: [
+                            new BindingPageEntryDefinition(Sources: ["key.left"], Command: EditorCommand),
+                            new BindingPageEntryDefinition(Sources: ["key.right"], Command: EditorCommand),
+                        ]
+                    )
+                ),
+            ]
         ));
-        Assert.Null(@object: bindings.Resolve(
-            pressesWithheld: false,
-            signal: InputSignal.Release(source: "key.right"),
-            slot: 0
-        ));
+        var kept = new PagedInputBindings(profile: profile);
 
-        var release = Assert.Single(collection: bindings.DrainChordEdges(slot: 0).ToArray());
+        _ = kept.Resolve(pressesWithheld: false, signal: InputSignal.Press(source: "key.left"), slot: 0);
+        _ = kept.Resolve(pressesWithheld: false, signal: InputSignal.Press(source: "key.right"), slot: 0);
+        _ = kept.DrainChordEdges(slot: 0);
+        Assert.True(condition: kept.SetActiveGroup(group: "pointer", slot: 0));
+        Assert.Null(@object: kept.Resolve(pressesWithheld: false, signal: InputSignal.Release(source: "key.right"), slot: 0));
 
-        Assert.Equal(
-            expected: LongChordCommand,
-            actual: release.Command
-        );
-        Assert.Equal(
-            expected: CommandPhase.Completed,
-            actual: release.Phase
-        );
+        var release = Assert.Single(collection: kept.DrainChordEdges(slot: 0).ToArray());
+
+        Assert.Equal(expected: LongChordCommand, actual: release.Command);
+        Assert.Equal(expected: CommandPhase.Completed, actual: release.Phase);
+
+        var dropped = new PagedInputBindings(profile: profile);
+
+        _ = dropped.Resolve(pressesWithheld: false, signal: InputSignal.Press(source: "key.left"), slot: 0);
+        _ = dropped.Resolve(pressesWithheld: false, signal: InputSignal.Press(source: "key.right"), slot: 0);
+        _ = dropped.DrainChordEdges(slot: 0);
+        Assert.True(condition: dropped.SetActiveGroup(group: "editor", slot: 0));
+        Assert.Null(@object: dropped.Resolve(pressesWithheld: false, signal: InputSignal.Release(source: "key.right"), slot: 0));
+        Assert.Empty(collection: dropped.DrainChordEdges(slot: 0).ToArray());
     }
     [Fact]
-    public void AModeFlipTouchesNeitherTheLatchesNorTheChordTracker() {
-        var bindings = new PagedInputBindings(profile: GroupProfile());
-
-        _ = bindings.Resolve(
-            pressesWithheld: false,
-            signal: InputSignal.Press(source: "key.left"),
-            slot: 0
-        );
-        Assert.True(condition: bindings.SetActiveGroup(
-            group: "editor",
-            slot: 0
+    public void AGroupFlipKeepsTheChordTrackerAndOnlyStillBoundLatches() {
+        var profile = BindingProfile.Compile(document: new BindingProfileDocument(
+            Version: BindingProfileDocument.CurrentVersion,
+            Modifiers: [new BindingModifierDefinition(Id: "left", Sources: ["key.left"])],
+            Chords: [
+                new BindingChordDefinition(
+                    Group: "play",
+                    Chord: [],
+                    Page: new BindingPageDefinition(
+                        Id: "base",
+                        Entries: [
+                            new BindingPageEntryDefinition(Sources: ["key.left"], Command: ActionCommand),
+                            new BindingPageEntryDefinition(Sources: ["key.shared"], Command: ShortChordCommand),
+                        ]
+                    )
+                ),
+                new BindingChordDefinition(
+                    Group: "editor",
+                    Chord: [],
+                    Page: new BindingPageDefinition(
+                        Id: "edit",
+                        Entries: [
+                            new BindingPageEntryDefinition(Sources: ["key.left"], Command: EditorCommand),
+                            new BindingPageEntryDefinition(Sources: ["key.right"], Command: EditorCommand),
+                            new BindingPageEntryDefinition(Sources: ["key.shared"], Command: ShortChordCommand),
+                        ]
+                    )
+                ),
+                new BindingChordDefinition(
+                    Group: "editor",
+                    Chord: ["left"],
+                    Page: new BindingPageDefinition(Id: "edit-left", Entries: [])
+                ),
+            ]
         ));
+        var bindings = new PagedInputBindings(profile: profile);
+
+        _ = bindings.Resolve(pressesWithheld: false, signal: InputSignal.Press(source: "key.left"), slot: 0);
+        _ = bindings.Resolve(pressesWithheld: false, signal: InputSignal.Press(source: "key.shared"), slot: 0);
+        Assert.True(condition: bindings.SetActiveGroup(group: "editor", slot: 0));
 
         // The tracker survived: the new group re-resolves against the SAME held modifiers.
+        Assert.Equal(expected: "edit-left", actual: bindings.ViewFor(slot: 0).PageId);
+        // The still-bound latch survived even while a held modifier selects an empty sub-page.
         Assert.Equal(
-            expected: "edit-left",
-            actual: bindings.ViewFor(slot: 0).PageId
+            expected: ShortChordCommand,
+            actual: Assert.Single(collection: bindings.Resolve(pressesWithheld: false, signal: InputSignal.Release(source: "key.shared"), slot: 0)!).Command
         );
-        // The latch survived: a held action stays itself across the flip.
+        // The unbound latch (key.left -> ActionCommand) was pruned, so releasing key.left leaves edit-left and resolves
+        // against editor's resting page instead of returning the retired ActionCommand.
         Assert.Equal(
-            actual: Assert.Single(collection: bindings.Resolve(
-                pressesWithheld: false,
-                signal: InputSignal.Release(source: "key.left"),
-                slot: 0
-            )!).Command,
-            expected: ActionCommand
+            expected: EditorCommand,
+            actual: Assert.Single(collection: bindings.Resolve(pressesWithheld: false, signal: InputSignal.Release(source: "key.left"), slot: 0)!).Command
         );
         // A new press uses the new group's page.
         Assert.Equal(
-            actual: Assert.Single(collection: bindings.Resolve(
-                pressesWithheld: false,
-                signal: InputSignal.Press(source: "key.right"),
-                slot: 0
-            )!).Command,
-            expected: EditorCommand
+            expected: EditorCommand,
+            actual: Assert.Single(collection: bindings.Resolve(pressesWithheld: false, signal: InputSignal.Press(source: "key.right"), slot: 0)!).Command
         );
+    }
+    [Fact]
+    public void AContextSwitchThroughInputRouterKeepsStillBoundHoldsAndTogglesAndCancelsUnboundOnes() {
+        const string RunChannel = "channel.run";
+        const string JumpChannel = "channel.jump";
+        const string OrbitCommand = "player.orbit";
+        const string TapChannel = "channel.tap";
+        const string MoveCommand = "player.move";
+
+        var profile = BindingProfile.Compile(
+            channelCommandName: static channel => $"channel.{((ChannelRef.Name)channel).Value}",
+            document: new BindingProfileDocument(
+                Version: BindingProfileDocument.CurrentVersion,
+                Modifiers: [],
+                Chords: [
+                    new BindingChordDefinition(
+                        Group: "play",
+                        Chord: [],
+                        Page: new BindingPageDefinition(
+                            Id: "base",
+                            Entries: [
+                                new BindingPageEntryDefinition(Sources: ["keyboard.shiftLeft"], Channel: new ChannelRef.Name(Value: "run"), Scale: 1f),
+                                new BindingPageEntryDefinition(Sources: ["gamepad.leftStickPress"], Channel: new ChannelRef.Name(Value: "run"), Mode: BindingEntryMode.Toggle, Scale: 1f),
+                                new BindingPageEntryDefinition(Sources: ["gamepad.buttonSouth"], Channel: new ChannelRef.Name(Value: "jump"), Scale: 1f),
+                                new BindingPageEntryDefinition(Sources: ["gamepad.leftStick"], Command: MoveCommand),
+                                new BindingPageEntryDefinition(Sources: ["mouse.button1"], Command: OrbitCommand),
+                            ]
+                        )
+                    ),
+                    new BindingChordDefinition(
+                        Group: "pointer",
+                        Chord: [],
+                        Page: new BindingPageDefinition(
+                            Id: "pointer",
+                            Inherits: "base",
+                            Entries: [
+                                new BindingPageEntryDefinition(Sources: ["mouse.button1"], Channel: new ChannelRef.Name(Value: "tap"), Scale: 1f),
+                            ]
+                        )
+                    ),
+                    new BindingChordDefinition(
+                        Group: "tabletop",
+                        Chord: [],
+                        Page: new BindingPageDefinition(
+                            Id: "board",
+                            Entries: [
+                                new BindingPageEntryDefinition(Sources: ["gamepad.leftStick"], Command: MoveCommand),
+                            ]
+                        )
+                    ),
+                ]
+            )
+        );
+        var bindings = new PagedInputBindings(profile: profile);
+        using var router = Router(
+            bindings: bindings,
+            definitions: [
+                (RunChannel, CommandValueKind.Axis1D),
+                (JumpChannel, CommandValueKind.Axis1D),
+                (TapChannel, CommandValueKind.Axis1D),
+                (MoveCommand, CommandValueKind.Axis2D),
+                (OrbitCommand, CommandValueKind.Digital),
+            ]
+        );
+
+        // Toggle run on gamepad, hold shiftLeft run, hold leftStick movement, and hold mouse.button1 orbit.
+        router.Capture(signal: InputSignal.Press(source: "gamepad.leftStickPress"));
+        router.Capture(signal: InputSignal.Release(source: "gamepad.leftStickPress"));
+        router.Capture(signal: InputSignal.Press(source: "keyboard.shiftLeft"));
+        router.Capture(signal: new InputSignal(
+            DeviceId: default,
+            Source: "gamepad.leftStick",
+            Value: CommandValue.Axis(value: new System.Numerics.Vector2(x: 0f, y: 1f)),
+            Phase: CommandPhase.Active
+        ));
+        router.Capture(signal: InputSignal.Press(source: "mouse.button1"));
+        _ = router.SnapshotForTick(tick: 1UL, windowEndTick: ulong.MaxValue);
+
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: RunChannel));
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: MoveCommand));
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: OrbitCommand));
+
+        // Flip to pointer: run (both toggle and shiftLeft) and move survive; orbit is unbound and cancels.
+        Assert.True(condition: bindings.SetActiveGroup(group: "pointer", slot: 0));
+        var pointerTick = router.SnapshotForTick(tick: 2UL, windowEndTick: ulong.MaxValue);
+        var pointerEntries = Assert.Single(collection: pointerTick.Lanes).Entries.ToArray();
+
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: RunChannel));
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: MoveCommand));
+        Assert.False(condition: router.IsCommandHeld(slot: 0, command: OrbitCommand));
+        Assert.Contains(collection: pointerEntries, filter: entry => ((entry.Phase == CommandPhase.Canceled) && (entry.Source == "mouse.button1")));
+        Assert.DoesNotContain(collection: pointerEntries, filter: entry => ((entry.Phase == CommandPhase.Canceled) && ((entry.Source == "keyboard.shiftLeft") || (entry.Source == "$toggle:channel.run"))));
+
+        // Releasing shiftLeft drops only shiftLeft's contribution; the gamepad run toggle still holds run.
+        router.Capture(signal: InputSignal.Release(source: "keyboard.shiftLeft"));
+        _ = router.SnapshotForTick(tick: 3UL, windowEndTick: ulong.MaxValue);
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: RunChannel));
+
+        // Returning to play keeps the gamepad run toggle active.
+        Assert.True(condition: bindings.SetActiveGroup(group: "play", slot: 0));
+        _ = router.SnapshotForTick(tick: 4UL, windowEndTick: ulong.MaxValue);
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: RunChannel));
+
+        // Switching to tabletop (which binds move but not run) cancels the run toggle and keeps move.
+        Assert.True(condition: bindings.SetActiveGroup(group: "tabletop", slot: 0));
+        var tabletopTick = router.SnapshotForTick(tick: 5UL, windowEndTick: ulong.MaxValue);
+        var tabletopEntries = Assert.Single(collection: tabletopTick.Lanes).Entries.ToArray();
+
+        Assert.False(condition: router.IsCommandHeld(slot: 0, command: RunChannel));
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: MoveCommand));
+        Assert.Contains(collection: tabletopEntries, filter: entry => ((entry.Phase == CommandPhase.Canceled) && (entry.Source == "$toggle:channel.run")));
+
+        // Returning to play and pressing leftStickPress turns run back ON (its latch was cleared when tabletop cancelled it).
+        Assert.True(condition: bindings.SetActiveGroup(group: "play", slot: 0));
+        router.Capture(signal: InputSignal.Press(source: "gamepad.leftStickPress"));
+        _ = router.SnapshotForTick(tick: 6UL, windowEndTick: ulong.MaxValue);
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: RunChannel));
+    }
+    [Fact]
+    public void AContextSwitchSplitsAMultiBindingSourceAndIsolatesOtherSlots() {
+        const string RiseChannel = "channel.rise";
+        const string JumpChannel = "channel.jump";
+
+        var profile = BindingProfile.Compile(
+            channelCommandName: static channel => $"channel.{((ChannelRef.Name)channel).Value}",
+            document: new BindingProfileDocument(
+                Version: BindingProfileDocument.CurrentVersion,
+                Modifiers: [],
+                Chords: [
+                    new BindingChordDefinition(
+                        Group: "play",
+                        Chord: [],
+                        Page: new BindingPageDefinition(
+                            Id: "base",
+                            Entries: [
+                                new BindingPageEntryDefinition(Sources: ["gamepad.buttonSouth"], Channel: new ChannelRef.Name(Value: "rise"), Scale: 1f),
+                                new BindingPageEntryDefinition(Sources: ["gamepad.buttonSouth"], Channel: new ChannelRef.Name(Value: "jump"), Scale: 1f),
+                            ]
+                        )
+                    ),
+                    new BindingChordDefinition(
+                        Group: "hover",
+                        Chord: [],
+                        Page: new BindingPageDefinition(
+                            Id: "hover",
+                            Entries: [
+                                new BindingPageEntryDefinition(Sources: ["gamepad.buttonSouth"], Channel: new ChannelRef.Name(Value: "rise"), Scale: 1f),
+                            ]
+                        )
+                    ),
+                ]
+            )
+        );
+        var bindings = new PagedInputBindings(profile: profile);
+        using var router = Router(
+            bindings: bindings,
+            definitions: [
+                (RiseChannel, CommandValueKind.Axis1D),
+                (JumpChannel, CommandValueKind.Axis1D),
+            ]
+        );
+
+        router.Capture(signal: InputSignal.Press(deviceId: InputDeviceId.FromKey(key: "pad:1"), source: "gamepad.buttonSouth") with { Slot = 0 });
+        router.Capture(signal: InputSignal.Press(deviceId: InputDeviceId.FromKey(key: "pad:2"), source: "gamepad.buttonSouth") with { Slot = 1 });
+        _ = router.SnapshotForTick(tick: 1UL, windowEndTick: ulong.MaxValue);
+
+        Assert.True(condition: bindings.SetActiveGroup(group: "hover", slot: 0));
+        _ = router.SnapshotForTick(tick: 2UL, windowEndTick: ulong.MaxValue);
+
+        // Slot 0 keeps rise and drops jump; slot 1 is untouched.
+        Assert.True(condition: router.IsCommandHeld(slot: 0, command: RiseChannel));
+        Assert.False(condition: router.IsCommandHeld(slot: 0, command: JumpChannel));
+        Assert.True(condition: router.IsCommandHeld(slot: 1, command: RiseChannel));
+        Assert.True(condition: router.IsCommandHeld(slot: 1, command: JumpChannel));
+
+        // Releasing buttonSouth on slot 0 releases only rise (never emits a duplicate release for jump).
+        router.Capture(signal: InputSignal.Release(deviceId: InputDeviceId.FromKey(key: "pad:1"), source: "gamepad.buttonSouth") with { Slot = 0 });
+        var releaseTick = router.SnapshotForTick(tick: 3UL, windowEndTick: ulong.MaxValue);
+        var slot0Entries = Assert.Single(collection: releaseTick.Lanes.ToArray(), predicate: static lane => (lane.Slot == 0)).Entries.ToArray();
+
+        Assert.False(condition: router.IsCommandHeld(slot: 0, command: RiseChannel));
+        Assert.Contains(collection: slot0Entries, filter: entry => ((entry.Phase == CommandPhase.Completed) && (entry.Source == "gamepad.buttonSouth")));
+        Assert.Equal(expected: 1, actual: slot0Entries.Count(predicate: static entry => (entry.Phase == CommandPhase.Completed)));
     }
     [Fact]
     public void AModifierReleaseThatSatisfiesAShorterRowKeepsItsOwnAuthoredBinding() {
