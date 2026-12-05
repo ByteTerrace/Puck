@@ -207,28 +207,15 @@ Admission decides only when a job runs, never what it computes. The deleted `Rea
 
 ## Checked against the audit
 
-A findings-only audit of the same code, by another model family, was read against this inventory. Each finding is closed by the model, or kept with its reason:
+A findings-only audit of the same code, by another model family, was read against this inventory; the commit that builds the model lists the findings it settles. These stand, each for its reason:
 
-| Finding | Here |
-|---|---|
-| Decode loses finished GPU work | Closed: the lattice is allocated at admission, and authoring charges are never refused |
-| A spare reservation checked and not held | Closed: the spare is deleted; a slot is held whole |
-| Refusal as the route to a second budget | Closed: no forced allowance |
-| Play storage committing past what reservation would decline (`FitsHostBar` alone) | Kept: play storage that cannot give way is admitted past its limit and counted, the play floor; the pool's next carving reads what it took |
-| A parked copy holding its product | Kept as play's, and named under open work |
-| Readmission's learned peak missing the first door | Closed: readmission is deleted |
-| Reclaim and native page return on different signals | Closed: both run at the carving, the native return every time |
-| A hold never teaching the tracker | Closed: a hold's tree reports its working set and is recorded live and when it ends |
-| No process-wide bound on admitted and finishing work | Closed: the pool's slots and the progress slot (the limits table) |
-| Native and managed growth with no shared door | Kept: managed allocation on the bake's paths is small (see departures); the allocator's slack is returned at each stage and each carving |
-| CPU audit output growing with the world | Open work |
-| The sample cache's read reserving its payload on two owners | Kept: the second reservation is the read's own workspace, a play owner's; the double count costs a cache miss, never admitted work |
-| `OwnedBuffer.Grow` charging both buffers on a discard growth | Kept: for authoring it now only inflates `overrun`, which the done line attributes; the estimate absorbs it |
-| A readback window held for an idle answer path | Kept: one 64 MiB slot a bake, the limit on its answers in flight |
-| CPU answers held twice (managed and native) | Kept: the managed copy lives for one batch |
-| Two answers to how much machine room there is | Closed for the margin (one `AuthoringMarginOf`); the CLI still judges commit separately, since a start's commit precedes its residency |
-| Two answers to how much a process holds | Closed: the CLI reads `HeldBytes`, as the account does |
-| Comments promising protections the code does not enforce | Rewritten with the code they describe |
+- **Play storage that cannot give way commits past what a reservation would decline** (`FitsHostBar` alone): that is the play floor, admitted past its limit and counted, and the pool's next carving reads what it took.
+- **Native and managed growth share no door:** managed allocation on the bake's paths is small (see departures), and the allocator's slack is returned at each stage and each carving.
+- **The sample cache's read reserves its payload on two owners:** the second reservation is the read's own workspace, a play owner's, and the double count costs a cache miss, never admitted work.
+- **`OwnedBuffer.Grow` charges both buffers on a discard growth:** for authoring it now only adds to `overrun`, which the done line attributes to its stage.
+- **A readback window is held for an idle answer path:** it is one 64 MiB slot a bake, the limit on its answers in flight.
+- **CPU answers are held twice, managed and native:** the managed copy lives for one batch.
+- **The CLI judges commit apart from free memory:** a start's commit comes before its residency, so the two are different questions; the margin they leave is one (`AuthoringMarginOf`).
 
 ## Open work
 
