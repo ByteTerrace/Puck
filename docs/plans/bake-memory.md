@@ -53,95 +53,155 @@ The bake had no `work failed` lines and 11 `readmitted` lines, and finished in a
 - **The RTX 4070's thrash.** Admission came in two parts: a small one at the take, and the refinement's at a second door (`Refinement`) once the plan was known. Each part could be refused, and each refusal had a force path: up to four groups a bake admitted as forced jobs, and the refinement door's own forced job. So a group asked, was refused and was forced through at both doors, and a forced step handed the allowance on through a passed total with a cap. The 3,761 refusals and 2,345 forced jobs are those two doors answering every take.
 - **The Steam Machine's audit.** A hold (a heavy verb under `WorldAdmission.HoldHeavy`) is followed by `HostStartTracker` while it runs, but dropped without a recorded observation when it ends, so an offline bake's profile never leaves its fixed fallback.
 
-## The design
+## Inventory: every memory mechanism the bake and host admission use
 
-### The invariant and its door
+Each row is a mechanism as the code had it, the question it answered, and what it overrode or contradicted. The model below replaces the ones it names.
 
-**Nothing admitted is refused.** A reservation is the only place memory refuses work, and a refused job holds nothing and waits. Once work is admitted, every allocation it makes is granted, whatever the room says.
+| Mechanism | The question it answered | What it fought |
+|---|---|---|
+| `MemoryAccount` play limit (`LimitOf`, `Fits` for play) | May play storage take more of the host pool? | The authoring room: both read the same free memory, each less the other's bytes |
+| The authored host bar (`SetHostBar`, `FitsHostBar`) | Does play stay inside the device profile's budget? | Authoring on the play bar (`SetAuthoringOnPlayBar`), and the forced job, which spent the bar's headroom |
+| The machine-derived budget and operator cap (`DefaultBudget`, `SetBudget`) | What may the host pool spend with no bar? | The machine's room, which a cap subtracts the private bytes from and a reading does not |
+| Headroom (`Headroom`) | What does play never spend? | The authoring floor, a second, different floor for the same machine |
+| The authoring margin (`AuthoringMargin`) | What free memory does a bake leave the machine? | The working set and the floor, which let authoring go past it |
+| The authoring working set and floor (`AuthoringWorkingSet`, `AuthoringFloor`) | May a bake always keep a little in flight, whatever other programs take? | The margin: they admitted past it, and charges past a reservation were held to the floor, not the margin |
+| The authoring and play split (`MemoryAllowance`, `Apart`) | Whose budget does storage draw on? | Itself: a player's build moves authoring onto the bar, so one owner answered to two rules by build |
+| The forced job (`TryReserveForced`) | How does work progress when nothing fits? | Every refusal: the refused work was forced through, so a refusal stopped nothing |
+| The passed and finishing totals, the progress allowance (`PassForced`, `ProgressAllowance`) | How does the forced allowance move on without deadlocking? | The room: passed reservations stood past it by a cap that only grew, and a holder could pin the allowance |
+| The take's forced admissions (`ForcedAdmissions`, four a bake) | Does a bake always keep its refinement door fed? | The account's refusal of the same group a moment before |
+| The refinement door (`Refinement`) | Is a group's refinement admitted once its plan is known? | The take's admission, which the same group had already passed; both could force |
+| Readmission (`Readmit`, `PeakFloor`) | What happens when an admitted stage is refused? | Admission itself: admitted work was refused, its storage freed and its lattice started over |
+| The readback window and its waits (`ReadbackOwner`, `PromiseReadback`) | Do a bake's GPU answers always have room? | The groups' admissions, which the window had to come before, and the forced job it borrowed |
+| The decode's lazy allocation (`FinalLattice.Values` on first use) | Where does a slab's answer land? | Admission: it allocated after the GPU work, on the reader thread, outside every reservation |
+| The sample cache's drops (`SdfMeshStore.KeepSamples`, `TryReadSamples`) | May a sample set be kept or read? | Nothing: a cache miss is derived again. It stays |
+| The library copy's park (`Park`, `ResumeParked`) | What happens when play's room refuses a landed mesh's copy? | Nothing: the copy waits for play's room. It stays |
+| A store read's wait (`TryReserveWithin`) | May a store read take workspace, and how long does it wait? | The forced job, which it fell back to |
+| Reclaim (`ReclaimForAuthoring`) | Is the room short only because of the process's own garbage? | Nothing, but it ran at every refusal |
+| Pressure and trims (`NotePressure`, `ServicePressure`) | When do play's caches give back? | Authoring standing past the room, which the forced totals were subtracted from to keep it quiet |
+| `HostMemory.HeldBytes` and the beyond figure (`ReadBeyond`) | What does the process hold that no owner names? | Nothing; it reads what the OS's free memory already counts |
+| `HostLoadThresholds` | May the CLI start another process? | The account: its pressure floor was a separate eighth of the machine |
+| `HostStartTracker` | How much will a start grow? | Holds: followed while they ran and never recorded, so an audit stayed on its fallback |
+| `HostProbe` | What does each running Puck process hold? | The account: it read the private working set, where the account reads held bytes |
 
-- **The door:** `MemoryAccount.Owner.TryAcquire`, which every metered allocation reaches (`OwnedBuffer`, `RentedScope`, `OwnedLongMap`, `AllocateArray` all charge through `IAllocationObserver.Acquire`). For an owner of the authoring allowance it never returns false. A charge past the owner's reservation is an estimate error: it is granted and counted (`MemoryAdmissionReading.Overrun`, the bytes charged past reservations over the account's life), so it shows in `host.memory` and is fixed in the estimate, not refused in the work.
-- **So:** a `HostMemoryRefusedException` can no longer come from authoring storage, which makes `Readmit`, `PeakFloor` and the reader's refused decode unreachable. They are deleted.
-- **Where it stops:** play storage that gives way still refuses: a cache, elastic storage past the play bar, a store read's workspace. Those callers do without, or wait, as they did. They are not admitted jobs. A bake's copy into the library is play storage, and it waits parked for room (`Park`), as before.
-- **A second door, for the answer path:** an admitted group's GPU answers never allocate. The take allocates the final lattice's samples (`FinalLattice.Allocate`) right after its reservation, before the slab is submitted. `Values` and `Materials` then read that storage and never grow it, so the reader thread does no allocation at all.
+The known fights are refusal against force, readmission against admission, and the play bar against authoring. A fourth sits under them: every admission read the OS's free memory at the moment it asked, so the budget moved under the bake with every allocation, the bake's own included.
 
-### The budget
+## The model
 
-The bake plans to one figure: the account's authoring room.
+One rule set, after TigerBeetle's ("TigerStyle"): a budget read once, carved into fixed slots, a limit on everything, and nothing allocated after admission. The bake's workload cannot be sized when the process starts, so the budget is read when a bake starts, and the places the bake departs from static allocation are stated below.
 
-- **The formula:** the OS's admissible memory (free physical memory, no more than what is left of the commit limit, `HostMemory.AdmissibleBytes`), plus what the account's owners held when it was read, less the margin (`MemoryAccount.AuthoringMargin`: an eighth of installed memory, at least the headroom), less what every owner holds and has promised now. While the system signals low memory (`HostMemory.LowMemorySignaled`), the room is zero.
-- **Memory the process cannot refuse comes out first, by construction.** The driver's shader cache mapped whole, mapped files, images, code, the runtime's heaps, the collector's heap and the allocator's slack are all resident before the reading. The OS's free memory already leaves them out. The account credits back only what its own owners hold, since only that comes back when they finish, so no unrefusable byte is ever planned as room. On the RTX 4070 the 8 GB cache is gone from the 18.3 GB the machine has free at boot before any group asks.
-- **The walk** (`HostMemory.WalkProcess`, from the mapped-memory change) names those bytes in `host.memory`'s `mapped` and `runtime-and-driver` rows. It is what explains the room, not what computes it: the walk costs a system call per region, and the OS's figure costs one call.
-- **Deleted:** `AuthoringFloor` and the authoring working set (`AuthoringWorkingSet`), a second, lower floor that let authoring take a bounded set past the margin. Progress no longer needs a second floor (see "When a job cannot be admitted"). There is one margin.
+### The invariant and its doors
+
+**Nothing admitted is refused.** A slot is the only place memory refuses work, and a refused job holds nothing and waits.
+
+- **The admission door:** `MemoryAccount.Owner.TryReserve` for an owner of the authoring allowance. It takes a slot from the authoring pool, or returns false and the job waits. No authoring reservation is admitted any other way: there is no forced job and no admission past the pool.
+- **The charge door:** `MemoryAccount.Owner.TryAcquire`, which every metered allocation reaches (`OwnedBuffer`, `RentedScope`, `OwnedLongMap`, `AllocateArray` all charge through `IAllocationObserver.Acquire`). For an authoring owner it never returns false. A charge past the owner's slot is an estimate error, granted and counted (`MemoryAdmissionReading.Overrun`).
+- **So** a `HostMemoryRefusedException` can no longer come from authoring storage. `Readmit`, `PeakFloor` and the reader's refused decode are unreachable, and are deleted.
+- **The answer path allocates nothing.** The take allocates the final lattice's samples (`FinalLattice.Allocate`) right after the group's slot is taken, before the slab is submitted. `Values` and `Materials` read that storage and never grow it, so the GPU reader thread does no allocation.
+- **Where it stops:** play storage that gives way still refuses (a cache, elastic storage past the play bar, a store read's workspace). Those callers do without or wait, as before. They are play's, not admitted bake jobs.
+
+### The budget, read once
+
+- **When:** a pool is carved when the first authoring slot is asked for while no slot is held. It stays fixed while any slot is held, so a cold bake runs to one carving. The next bake, once every slot has come back, reads again.
+- **What:** the OS's admissible memory (free physical memory, no more than what is left of the commit limit), read fresh at the carving, plus what the account's owners held at that reading, less the margin (`AuthoringMargin`: an eighth of installed memory, at least the headroom), less what the host pool holds and has promised. The process's own garbage is given back first (`ReclaimForAuthoring`), since a carving that counted it as used would keep the bake small for its whole run.
+- **Memory the process cannot refuse comes out first, by construction.** The driver's mapped shader cache, mapped files, images, code, the runtime's and collector's heaps and the allocator's slack are all resident when the carving reads the OS, so its free memory already leaves them out. The account credits back only its own owners' bytes. On the RTX 4070 the 8 GB cache is gone from the 18.3 GB free at boot before the bake's carving reads anything.
+- **The walk** (`HostMemory.WalkProcess`) names those bytes in `host.memory`'s `mapped` and `runtime-and-driver` rows. It explains the budget and does not compute it.
+- **The carving prints one line:** `[memory.pool]` with the budget, the margin and the slots of each class.
+
+### Slots by size class
+
+- **Classes:** five, each four times the last: 4, 16, 64, 256 and 1,024 MiB (`MemoryAccount.SlotBytes`). A request takes the smallest class that holds it, or a larger one when its own has none free.
+- **The progress slot:** one 1,024 MiB slot that only work finishing an admitted job may take (`TryReserve(peak, finishing: true)`: a group's refinement). It exists in every carving, even one whose budget is smaller. It is why no admission is ever forced: while any finishing job is admitted it will end and give its slot back, and while none is, the progress slot is free for the head of the queue. The largest finishing job is bounded (`SdfSampledLattice.MaxFineSamples` fine samples and `SdfWorldPackage.MeshBakeMaxSamples` lattice samples come to about 0.55 GB), so it fits the progress slot.
+- **The rest of the budget** is split evenly in bytes across the five classes, each class getting as many whole slots as its share holds.
+- **A slot is a reservation, not a region.** Taking one sets the owner's reservation to the slot's size, which the account counts as promised, so play's limit sees it. Allocation still goes through the process's allocator (see "Departures").
+- **A slot moves down, never up, without asking.** A job that narrows its peak (a plan known, a stage finished) moves to a smaller class if one is free and gives the larger slot back. A job that needs more takes a larger slot only through the admission door, where it may wait.
+
+### Jobs
+
+A group's bake is two jobs, because its second job's size is not known until its first job's GPU work answers.
+
+1. **Sampling.** Admitted at the take that dispatches its final lattice's first slab. Its slot holds what the group already holds plus the lattice's samples and its refinement plan (`AdmissionPeakOf`). The samples are allocated at admission, before the submit. The job ends when the last slab lands and the refinement is planned.
+2. **Finishing.** Admitted at the refinement door, sized exactly from the plan (`PeakOf` with the planned fine samples), before the fine samples are submitted. It takes its slot with `finishing: true`, giving the sampling slot back in the same step. It runs through the refinement, the surface rows, the creases, the material points, the contour and the landing, and narrows its slot as each stage ends.
+
+A refinement waiting at the door holds back every new sampling admission, so the room that comes back goes to finishing work first. A bake's readback window (`ReadbackBytes`, 64 MiB) is a slot of its own, taken before any group is admitted and held while any is.
+
+### Limits
+
+| Count | Its limit |
+|---|---|
+| Admitted jobs at once, every bake together | The pool's slots, plus the progress slot |
+| Finishing jobs at once | The slots of their classes and above, plus the progress slot |
+| Readback windows | One a bake, each a 64 MiB-class slot |
+| Answers in flight | A bake's readback window (`ReadbackRoom`) |
+| GPU batches in flight | `SdfGpuWork.SlotCount` |
+| Refinements waiting at the door | The groups holding a sampling slot |
+| Parked library copies | The groups that held a slot when they finished |
+| Stages queued on the bake's workers | One a group at a time, except a mesh's pieces (`LandPieces`): admitted jobs times their pieces |
+| Groups waiting for admission | No limit: they hold a lattice's description and no storage |
+
+### Departures from static allocation
+
+- **The budget is read per bake, not per process.** A World runs for hours, play's memory grows and shrinks, and other programs come and go. A budget read once at boot would be wrong by the first edit.
+- **A slot is a reservation, not a preallocated region.** The bake's storage is a dozen growable structures (lattices, contours, cuts, mesh levels) whose sizes follow the geometry. Carving physical regions would need an allocator inside each slot, and fragmentation inside it would need slack the slot does not have. The process's allocator (mimalloc) already gives each worker its own heap. A reservation gives what static allocation is for here: a known peak and no refusal mid-job.
+- **A job's estimate can be wrong.** A charge past the slot is granted and counted (`overrun`), because refusing it would lose admitted work. A count that grows is a defect in the estimate (`PeakOf`, `AdmissionPeakOf`), fixed there.
+- **The progress slot can overcommit a small machine.** On a machine whose budget is under 1 GiB, the one finishing job in the progress slot may take the machine below its margin, and the OS pages. That is the floor the scene sets, and the carving line says so.
+- **Managed allocations on the bake's paths** (a closure per scheduled stage, the take's lists) are outside this change. They are listed under open work.
 
 ### Accounting
 
-- **What the account holds is what the process holds.** The account's held bytes are its owners' charges. Beside them it samples the process's own bytes (`HostMemory.HeldBytes`, the private resident pages and the sections it maps) every quarter second, off the frame's thread (`ReadBeyond`). The difference, `private-beyond-held`, is now read in every process, not only under a host bar.
-  - So `held + private-beyond-held = HeldBytes` at each sample, exactly, and drifts between samples by at most one `AvailableInterval` (a quarter second) of growth.
-  - The physical rows (`native-allocator`, `managed`, `runtime-and-driver`, `mapped`) name where those bytes lie, and add up to private resident by construction.
-  - That drift is the tolerance. Admission never depends on the unnamed part being named, because the OS's figure counts it.
-- **The allocator's slack is returned promptly, not measured around.** Freed workspace sits in the freeing thread's mimalloc heap until that thread returns it. A bake worker now returns its thread's freed pages as each stage ends (`MemoryAccount.ReturnThreadMemory`, the existing door, at most every half second a thread), and a GPU reader returns them as each batch's answers end. Before, this happened only when a worker went idle (`WaitIdle`), and a saturated pool never goes idle. On the RTX 4070 that left up to 1.5 GB of `native-allocator` residual mid-bake.
-- **The managed heap** (1.7 GB, almost none of it named) is the World's own managed state, not the bake's. It stays a measured row (`managed`). The room already counts it, and naming it would add an owner for every subsystem without changing an admission.
-
-### Admission: once, for the job's whole life
-
-- **One reservation, before the GPU submit.** A group is admitted at the take that dispatches its final lattice's first slab, for everything through to its landing: what it holds already, plus the larger of the slab-sampling peak (`AdmissionPeakOf`) and its whole bake (`PeakOf`).
-  - `PeakOf` counts its fine samples by the bound its lattice and factor allow (`SdfSampledLattice.FineSampleBound`, at most four million samples), which is known before any sample is taken.
-  - When the last slab lands and the refinement is planned, the reservation narrows to the planned count. A narrowing is always granted. There is no second door, so the refinement queue (`Refinement`), its forced job and its pass rules are deleted.
-- **A bake's readback window** (`ReadbackBytes`) is reserved before any group is admitted, as before, by the same rules, minus the force.
-- **When the head cannot be admitted, it waits.** A group refused at the take holds nothing but its lattice's description. It stays at the head (no group behind it is admitted first), and the take asks for it again only once the account's room epoch has moved (`MemoryAccount.RoomEpoch`). So a wait costs one ask per change of room, not one per take.
-  - A refused authoring reservation is counted as a wait (`MemoryAdmissionReading.AuthoringWaits`), not a refusal: nothing is done without.
-  - The bake's own line counts deferrals and the seconds the deferred groups waited.
-- **When nothing could free room, the head runs alone.** If no group of any bake in the process holds an admission (`SdfMeshPathBake.AdmissionsHeld` is zero), waiting cannot make room. So the head is admitted alone: past the room, counted (`MemoryAdmissionReading.Alone`) and reported once per group (`[sdf.mesh-bake] admitted alone`).
-  - This is the only admission past the room. It replaces the forced job, the forced allowance, its passed and finishing totals and the progress allowance, which are all deleted.
-  - A heavier residency's bake wanting room (`HeavierWantsRoom`, `WantsRoom`) still holds a lighter bake back, here as before.
-  - A store read's workspace (`Owner.TryReserveWithin`) is admitted alone on the same rule, read inside the account: no other owner holds a promise in the host pool.
-- **Refusals become a schedule.** Admission is one ask per group, a wait at the head, and a single run alone when the process holds nothing. The 4070's thousands of refusals and forced jobs become a count of waits and a handful of alone admissions.
+- **What the account holds is what the process holds.** In a World (which always sets a host bar), the account samples the process's own bytes (`HostMemory.HeldBytes`) every quarter second off the frame's thread. So `held + private-beyond-held` equals the process's held bytes at each sample, and drifts by at most a quarter second of growth between samples. The physical rows (`native-allocator`, `managed`, `runtime-and-driver`, `mapped`) name where those bytes lie.
+- **The pool does not depend on the unnamed bytes.** Its budget is read from the OS, which counts them.
+- **The allocator's slack is returned promptly.** A bake worker returns its thread's freed pages as each stage ends (`MemoryAccount.ReturnThreadMemory`, the existing door, at most every half second a thread), not only when it goes idle (`WaitIdle`), which a saturated pool never does. On the RTX 4070 that left up to 1.5 GB of `native-allocator` residual mid-bake.
+- **The managed heap** (1.7 GB, almost none of it named) is the World's own state, not the bake's. It stays a measured row.
 
 ### One answer for every admission
 
-- **The margin.** `HostLoadThresholds`' pressure floor (`PressureRamGb`) is the account's margin (`MemoryAccount.AuthoringMarginOf`), not a separate eighth of the machine. The CLI's start admission and a process's own admissions leave the machine the same free memory.
-- **What a process holds.** `HostProbe` reads each start and each hold by `HostMemory.HeldBytes`, the figure the account samples, in place of the private working set alone. A driver whose host views are sections (one of the readings on the 4070) no longer hides them from the next start's admission.
-- **What an audit reaches.** A hold teaches `HostStartTracker` its peak as a start does: each reading records a live hold's tree as an observation of its profile, and a hold that ends records its last peaks. An offline bake's admission then uses a learned window, not `HostLoadThresholds.DefaultPeakGb`.
-- **The CPU audit** (`MeshCpuBake`) runs the same `SdfMeshPathBake` on `MemoryAccount.Shared`, so its groups are admitted by the same door and rules as a World's.
+- **The margin.** `HostLoadThresholds`' pressure floor (`PressureRamGb`) is the account's margin (`MemoryAccount.AuthoringMarginOf`). The CLI's start admission and a process's own pool leave the machine the same free memory.
+- **What a process holds.** `HostProbe` reads each start and each hold by `HostMemory.HeldBytes`, the figure the account samples, not the private working set alone.
+- **What an audit reaches.** A hold teaches `HostStartTracker` its peak as a start does: live holds are recorded as observations of their profile, and a hold that ends records its last peaks. An offline bake's admission then uses a learned window, not `HostLoadThresholds.DefaultPeakGb`.
+- **The CPU audit** (`MeshCpuBake`) runs the same `SdfMeshPathBake` on `MemoryAccount.Shared`, so its groups take slots from the same pool by the same rules as a World's.
 
 ### Degrading
 
-- **What the bake does with less memory than the scene wants:** it bakes fewer groups at once, never different groups. Concurrency falls to what the room holds, and at the bottom to one group alone.
-- **The output does not change with memory.** No tier is stepped down for memory's sake, because a tier chosen by memory would make a mesh's bytes depend on the machine and on admission order. A mesh's bytes depend only on its group's plan, lattice and samples, none of which reads the account.
-- **How it says so:**
-  - each group admitted alone prints `[sdf.mesh-bake] admitted alone` with its peak and the room;
-  - the done line counts `alone`, `deferred` and the admission wait;
-  - `host.memory` carries `alone`, `authoring-waits` and `overrun`.
-  - A machine that pages under one group alone is short of the scene's largest group. That is the floor the scene sets, and the alone line names the group and its peak.
+- **With less memory than the scene wants, the bake runs fewer jobs at once, never different jobs.** Fewer slots means fewer groups in flight, down to the progress slot's one finishing job.
+- **The output does not change with memory.** No tier is stepped down for memory, because a tier chosen by memory would make a mesh's bytes depend on the machine and on admission order. A mesh's bytes depend only on its group's plan, lattice and samples, none of which reads the pool.
+- **How it says so:** the `[memory.pool]` carving line; `host.memory`'s `authoring-waits` and `overrun`; the bake's done line, with `deferred`, `refine-waits` and the admission wait.
 
 ### Determinism
 
-A bake's output must not depend on admission order or the machine's memory.
-- Admission decides only when a group runs, never what it computes.
-- The deleted `Readmit` was the one path that started a group's lattice over. It still produced the same bytes, but it threw away GPU work to do it, and it is gone.
-- A change that moved a mesh's bytes here would be a defect. The verification request below compares the cold bake's mesh store with the previous build's.
+Admission decides only when a job runs, never what it computes. The deleted `Readmit` was the one path that started a group's lattice over. It produced the same bytes, but it threw away GPU work to do it. A change here that moved a mesh's bytes would be a defect, and the readings below compare the mesh store with the base build's.
 
 ## What each system becomes
 
 | System | Becomes |
 |---|---|
-| `MemoryAccount` and its rows | The one owner of the answer. Keeps the play bar, device pools and ladders. Loses the forced allowance (`TryReserveForced`, `PassForced`, `HoldsForced`, the passed and finishing totals, `ProgressAllowance`, `FitsMachine`), the authoring working set and floor, and the spare reservation (`TryReserve(peak, spare)`). Gains `TryReserve(peak, alone)`, never-refused authoring charges and the `Alone`, `Overrun` and `AuthoringWaits` counts. |
-| `HostMemory.HeldBytes` | The one figure for what a process holds, read by the account (`ReadBeyond`, now in every process) and the CLI (`HostProbe`). |
-| `HostMemory.PrivateResidentBytes` | Stays as a row input and a reading in `host.memory` and the startup bench. No admission reads it. |
-| `AuthoringMargin` | The one margin, read by the account and the CLI. |
-| `AuthoringFloor` | Deleted. |
-| `HostLoadThresholds` | Reads the one margin. Keeps the commit reserve, CPU and disk thresholds, which are the CLI's alone. |
+| `MemoryAccount` authoring room, margin, working set and floor | One margin, read at the carving. The working set and floor are deleted. |
+| The forced job, the passed and finishing totals, `ProgressAllowance`, `FitsMachine`, the spare reservation | Deleted. The progress slot replaces them. |
+| The authoring and play split | Stays: play is held to its bar and the machine's limit, authoring to the pool. |
+| The take's forced admissions, the readback's forced reservation, `WantsRoom` as a force gate | Deleted. `HeavierWantsRoom` still gives a heavier residency's bake the first claim on freed slots. |
+| The refinement door (`Refinement`) | Stays as the finishing job's admission, with no force: it takes its slot with `finishing: true`. |
+| Readmission (`Readmit`, `PeakFloor`, `Readmitted`) | Deleted. |
+| The lazy decode allocation | Deleted. `FinalLattice.Allocate` runs at admission. |
+| The readback window | A slot. |
+| The sample cache's drops, the library copy's park | Stay, as play's. |
+| A store read's wait | Stays. With no forced job, a store read waits, or is admitted alone while no other host owner holds a promise. |
+| Reclaim | Runs once, before a carving. |
+| Pressure and trims | Stay, for play. |
+| `HostMemory.HeldBytes` | The one figure for what a process holds, read by the account and the CLI. |
+| `HostMemory.PrivateResidentBytes` | A row input and a reading; no admission reads it. |
+| `HostLoadThresholds` | Reads the one margin. |
 | `HostStartTracker` | Learns from holds as from starts. |
 | `HostProbe` | Reads `HeldBytes`. |
 | `OwnedBuffer.Grow` | Unchanged. Its refusal can no longer come from authoring storage. |
-| The bake's readmission (`Readmit`, `PeakFloor`, `Readmitted`) | Deleted. |
-| The bake's forced jobs (`ForcedAdmissions`, the take's and the readback's forced reservations) | Deleted. Replaced by the alone rule. |
-| The refinement queue (`Refinement`, `RefinementsHeld`, `RefinementDeferred`) | Deleted. The refinement runs as an ordinary stage under the group's one admission. |
-| `SdfMeshPathBakeRoomLawTests` | Rewritten for the new rules: a bake on an account with no room meshes every group alone, and gives every reservation back. |
+| `SdfMeshPathBakeRoomLawTests` | Rewritten for the pool. |
+
+## Open work
+
+- **Managed allocation on the bake's hot paths.** Each scheduled stage allocates a closure (`ScheduleStage`'s lambdas), and a take fills lists and arrays per batch. They become pooled work items and reused buffers, in their own change.
+- **Slots as regions.** If the overrun count stays at zero across the debug world, the official world and the gallery, a slot can become a mimalloc arena (`mi_reserve_os_memory_ex` with an exclusive arena and a heap in it), and the bake's allocations then come from the slot itself.
 
 ## Mechanical checks per step
 
-1. Account: `Puck.Hosting` builds, and `MemoryAdmissionLawTests` and the other account laws build and pass. Forced-allowance laws are deleted, and a law shows an authoring charge past its reservation is granted and counted.
+1. Account: `Puck.Hosting` builds. The account laws build; laws pinning the forced allowance are deleted, and a law shows an authoring charge past its slot is granted and counted.
 2. Bake: `Puck.SdfVm` builds, and `SdfMeshPathBakeRoomLawTests` builds.
 3. CLI: `Puck.Cli` builds, and the host-admission laws build.
 4. The whole: Release builds of `Puck.World` (with SPIR-V) and `Puck.Cli`, `puck scan --only duplicates` and `puck docs links`.
@@ -149,11 +209,12 @@ A bake's output must not depend on admission order or the machine's memory.
 
 ## Readings that decide it
 
-A cold D3D12 bake of `worlds/debug/debug.puck` into an empty `--cache-dir` on the RTX 4070, with `host.memory` at 40 s, mid-bake (about 110 s) and at settle. It passes when:
-- **the account sees what the process holds:** `held` plus `private-beyond-held` is within 5% of `HeldBytes` (`process-held`) at all three points, and the `native-allocator` row's residual is at most 10% of what its owners name, plus 256 MiB, mid-bake and at settle;
-- **admission schedules:** `refusals` (play) and `alone` are each under 50, and the bake's done line reads `alone` under 50 with `deferred` counting the waits;
+A cold D3D12 bake of `worlds/debug/debug.puck` into an empty `--cache-dir` on the RTX 4070, with `host.memory` at 40 s, mid-bake (about 110 s) and at settle, and the `[memory.pool]` line. It passes when:
+- **the account sees what the process holds:** `held` plus `private-beyond-held` is within 5% of the process's held bytes at all three points, and the `native-allocator` row's residual is at most 10% of what its owners name, plus 256 MiB, mid-bake and at settle;
+- **admission schedules:** play `refusals` are under 50, and `overrun` is under 5% of the authoring bytes held at the bake's peak;
 - **nothing admitted fails:** no `work failed` and no `readmitted` line, and `discarded` in the done line is 0;
-- **the machine keeps its floor:** the OS's available memory never falls below the margin (an eighth of installed memory, 3.9 GB on 31 GB) at the readings, apart from what a group admitted alone took;
+- **the machine keeps its floor:** the OS's available memory at the readings is at least the margin (an eighth of installed memory, 3.9 GB on 31 GB) less the progress slot;
 - **the output is unchanged:** the mesh store's entries for the debug world have the same bytes as a cold bake of the base build.
 
 The RTX 2060 machine repeats the cold bake. It passes with no `work failed` lines and the same five figures.
+
