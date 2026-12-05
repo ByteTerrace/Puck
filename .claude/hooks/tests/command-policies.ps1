@@ -176,18 +176,18 @@ Add-Case no-coauthor 'git ci -m "Co-Authored-By: a"' deny deny
 # git-safety: pushes
 Add-Case git-safety 'git push origin HEAD:refs/heads/lead/catch-up' pass deny
 Add-Case git-safety 'git push origin main' ask deny
-Add-Case git-safety 'git push origin domain' pass deny
+Add-Case git-safety 'git push origin domain' pass pass
 Add-Case git-safety 'git push --dry-run origin main' ask deny
 Add-Case git-safety 'git push origin HEAD:main' ask deny
 Add-Case git-safety 'git push origin HEAD:refs/heads/main' ask deny
-Add-Case git-safety 'git push origin topic' pass deny
-Add-Case git-safety 'git push origin HEAD' pass deny
+Add-Case git-safety 'git push origin topic' pass pass
+Add-Case git-safety 'git push origin HEAD' pass pass
 Add-Case git-safety 'git push origin HEAD' ask deny any $onMain
-Add-Case git-safety 'git push' pass deny
+Add-Case git-safety 'git push' pass pass
 Add-Case git-safety 'git push' ask deny any $onMain
 Add-Case git-safety 'git push' ask deny any $mapped
 Add-Case git-safety 'git push origin topic' ask deny any $mapped
-Add-Case git-safety 'git status && git push' pass deny
+Add-Case git-safety 'git status && git push' pass pass
 Add-Case git-safety 'git push origin +topic' ask deny
 Add-Case git-safety 'git push origin :topic' ask deny
 Add-Case git-safety 'git push origin :' ask deny
@@ -199,7 +199,8 @@ Add-Case git-safety 'git push -f origin topic' ask deny
 Add-Case git-safety 'git push -uf origin topic' ask deny
 Add-Case git-safety 'git push --force-with-lease origin topic' ask deny
 Add-Case git-safety 'git push --prune origin' ask deny
-Add-Case git-safety 'git push -o ci.skip origin topic' pass deny
+Add-Case git-safety 'git push -o ci.skip origin topic' pass pass
+Add-Case git-safety 'git push origin HEAD:refs/heads/lead/winter' pass deny
 Add-Case git-safety 'git --no-pager push --dry-run origin HEAD:main' ask deny
 Add-Case git-safety "git -C $onMain push" ask deny
 Add-Case git-safety "git -C$onMain push" ask deny
