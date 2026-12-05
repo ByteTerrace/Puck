@@ -1337,6 +1337,12 @@ internal sealed class SdfWorldShadows : IDisposable {
             if (m_redraw is { Started: true }) {
                 return;
             }
+            // The distant map's changed casters are drawn by a whole redraw spread over its shares, rather than by
+            // rectangles one upload would draw at once, when those rectangles are expected to cost more than an upload's
+            // rectangles may; it follows no motion, so its changes can wait the frames the shares take.
+            if (!FollowsMotion && !m_owed.IsEmpty && !m_owed.All && ((RectangleDensity * m_owed.Area) > RectangleVertices)) {
+                m_owed.OweAll();
+            }
 
             var held = (
                 holds &&

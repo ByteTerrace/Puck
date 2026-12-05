@@ -2003,7 +2003,9 @@ without. Each owes the rectangles of the box the caster held and the box it
 holds, drawn as the other entries draw theirs, so a construction edit or a
 thinned copy redraws its own part of the map. A tier swap, an eviction and a
 moving body owe it nothing. A caster the host cannot box (one riding a slot)
-owes the whole layer.
+owes the whole layer, and rectangles expected to cost more than one upload's
+rectangles may (`SdfWorldShadows.RectangleVertices`) are drawn instead by a
+whole redraw spread over its shares.
 
 A shadow handoff (`SdfShadowHandoff`) is a pass value: while one runs, the
 outgoing light fades from its stable slot's cascade by the handoff's weight, and
