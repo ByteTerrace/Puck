@@ -100,8 +100,8 @@ public sealed class VulkanFrameSynchronization : IDisposable {
         InFlightFenceHandle = 0;
         m_disposed = true;
     }
-    /// <summary>Waits for the in-flight fence to become signaled, for at most <see cref="VulkanFenceWait.TimeoutNanoseconds"/>.</summary>
-    /// <returns><see cref="VkResult.Success"/> if the fence became signaled, <see cref="VkResult.ErrorDeviceLost"/> if the device was lost or the fence did not signal in time, or an error code.</returns>
+    /// <summary>Waits for the in-flight fence to become signaled, however long the device takes (<see cref="VulkanFenceWait"/>).</summary>
+    /// <returns><see cref="VkResult.Success"/> if the fence became signaled, <see cref="VkResult.ErrorDeviceLost"/> if the driver reported the device lost, or another error code.</returns>
     /// <exception cref="ObjectDisposedException">The synchronization object has been disposed.</exception>
     public VkResult WaitForInFlightFence() {
         ObjectDisposedException.ThrowIf(

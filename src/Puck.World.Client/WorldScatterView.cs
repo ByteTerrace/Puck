@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Jobs;
-using Puck.Abstractions.Waiting;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Physics.Fields;
@@ -348,9 +347,7 @@ public sealed class WorldScatterView {
     private bool JoinGeneration() {
         if (!m_forkOpen) { return false; }
         try {
-            if ((m_forkPool is { } pool) && (pool.Join(deadline: WaitDeadline.Synchronous(), fork: ref m_fork) != WaitOutcome.Completed)) {
-                throw new TimeoutException(message: "A scatter generation outran the synchronous join budget.");
-            }
+            m_forkPool?.Join(fork: ref m_fork);
         } catch when (m_fork.Equals(default(JobPool.ForkOperation))) {
             ReleaseGeneration();
             throw;
