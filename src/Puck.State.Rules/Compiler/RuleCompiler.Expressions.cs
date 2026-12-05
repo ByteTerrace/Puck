@@ -324,6 +324,8 @@ public static partial class RuleCompiler {
         var inputs = new int[authored.Count][];
         var producers = new Stack<int>();
         Stack<int>? pendingFixed = null;
+        // Each read of a literal cell its row does not declare, by instruction, with the refusal it stands under.
+        Dictionary<int, RuleException>? undeclared = null;
         var changed = false;
         var current = 0;
         var inferLiterals = resultKind is null || authored.Any(static instruction => instruction?.Operation is ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Not);
@@ -383,6 +385,14 @@ public static partial class RuleCompiler {
             }
         } while (changed);
 
+        // A read of a literal cell the row does not declare is admitted only where its consumer answers an absent cell:
+        // the left side of `??`, or `isAbsent`. Anywhere else it never reads a value until a write mints the cell.
+        if (undeclared is not null) {
+            foreach (var (read, refused) in undeclared) {
+                if (!AbsenceAnswered(read: read)) { throw refused; }
+            }
+        }
+
         result = kinds[0];
 
         return FoldConstants(
@@ -390,6 +400,14 @@ public static partial class RuleCompiler {
             tokens: ShortCircuit(tokens: WithPromotions())
         );
 
+        bool AbsenceAnswered(int read) {
+            for (var consumer = (read + 1); (consumer < authored.Count); consumer++) {
+                if ((inputs[consumer] is { Length: > 0 } operands) && (Array.IndexOf(array: operands, value: read) is var slot and >= 0)) {
+                    return ((tokens[consumer].Operation is ExpressionOp.IsAbsent) || ((tokens[consumer].Operation is ExpressionOp.Coalesce) && (slot == 0)));
+                }
+            }
+            return false;
+        }
         CompiledExpressionToken[] WithPromotions() {
             if (!promotions.Contains(true)) { return tokens; }
             var lowered = new List<CompiledExpressionToken>(tokens.Length + promotions.Count(static promote => promote));
@@ -842,12 +860,26 @@ public static partial class RuleCompiler {
                 RuleName: ruleName,
                 Verb: verb
             );
-            var resolved = ResolveOperand(
-                context: context,
-                cell: state.Key,
-                operand: state.Name,
-                site: in site
-            );
+            ResolvedOperand resolved;
+
+            try {
+                resolved = ResolveOperand(
+                    context: context,
+                    cell: state.Key,
+                    operand: state.Name,
+                    site: in site
+                );
+            } catch (RuleException refused) when (refused.Refusal is RuleRefusal.StateCellUndeclared) {
+                // Only the finished walk knows the read's consumer, so the read compiles as one that stays absent until
+                // a write mints its cell, and the refusal stands unless that consumer answers the absence.
+                resolved = ResolveOperand(
+                    context: context,
+                    cell: state.Key,
+                    operand: state.Name,
+                    site: (site with { AbsenceAnswered = true })
+                );
+                (undeclared ??= [])[current] = refused;
+            }
 
             // Reads retain their own encoding. Arithmetic checks matching kinds; truth conversion
             // can consume Int and Fixed subexpressions independently without coercing either.

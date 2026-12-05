@@ -126,8 +126,12 @@ nothing is refused where it is built. Inside brackets nothing is reserved, so
 refers to.
 
 A read of a cell the row doesn't declare is refused at compile time with
-`RuleRefusal.StateCellUndeclared`, because an undeclared cell would read zero
-forever. A row declares its authored cells, every cell of its topology, and
+`RuleRefusal.StateCellUndeclared`, because an undeclared cell reads absent
+until a write mints it, and a comparison never matches an absent value. A read
+whose absence its own expression answers is exempt: the left side of `??` and
+the operand of `isAbsent`. So `(open[0] ?? 0) == 1` compiles over a row keyed
+by body that declares no cell, and reads the resting value 0 until a rule
+writes cell 0. A row declares its authored cells, every cell of its topology, and
 every key its token domain row declares, so a pile that starts empty still
 answers `hand["c"]` when the pile's domain row declares `c`. A declared cell
 that the row doesn't currently hold reads zero at run time. How each dynamic key resolves during an evaluation is described in

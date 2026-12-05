@@ -11,9 +11,10 @@ namespace Puck.State;
 /// <para><b>Addressing is a (row, key) pair.</b> A <c>setState</c>/<c>addState</c>/<c>compareState</c> names the row
 /// in <c>State</c> and the cell in <c>Key</c>; a null key means the row's slot cell, which a keyed row does not have
 /// and is refused for rather than silently reading the row's first cell. A read operand (a gate subject, a comparand,
-/// a <c>fromState</c>) must additionally address a cell the row declares — an undeclared cell would read 0 forever
-/// with no refusal anywhere, so it refuses at compile as <see cref="RuleRefusal.StateCellUndeclared"/>; write
-/// destinations mint their cells and stay exempt.</para>
+/// a <c>fromState</c>) must additionally address a cell the row declares — an undeclared cell reads absent until a
+/// write mints it, which a comparison never matches, so it refuses at compile as
+/// <see cref="RuleRefusal.StateCellUndeclared"/>; write destinations mint their cells and stay exempt, and so does a
+/// read whose absence its expression answers (the left side of <c>??</c>, or <c>isAbsent</c>).</para>
 /// <para><b>Every N ticks is a moving threshold against <c>$tick</c>.</b> Gate <c>$tick &gt;= nextBeat</c> against an
 /// <c>int</c> schedule row the rule's own effect advances by N on fire (<c>addState nextBeat += N</c>),
 /// <see cref="ActionTriggerMode.Edge"/>. The advance lands synchronously inside the same evaluation pass, so for

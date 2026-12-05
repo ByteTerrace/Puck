@@ -382,9 +382,19 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // A build packs, validates and analyses the emitted builder, which owns everything it reads, so it runs on any thread.
     // Handed the program it replaces, it derives no field the builder holds unchanged: an emission whose field stands
     // takes that program's derivation with its own appearance, or is that program (SdfProgram.Of).
+    // Every program a frame carries comes through here, so its GPU words are packed here, on the build's thread: the
+    // residency that uploads them (FieldWords, ShadingWords, WordCount) reads them on the frame thread, which must never
+    // pack a whole world's program nor wait on the pack lock behind a build.
     private SdfProgram Build(SdfProgramBuilder builder, SdfProgram? replaces) {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var program = builder.Build(replaces: replaces, storage: m_storage);
+
+        try {
+            program.Pack();
+        } catch {
+            program.Release();
+            throw;
+        }
 
         Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
         return program;
