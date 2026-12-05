@@ -17,6 +17,9 @@
         <!-- Puck.State is the one engine the LANGUAGE itself reads: an operand span is handed to
              ExpressionSpelling rather than re-parsed here. No document schema is named. -->
         <ProjectReference Include="../Puck.State/Puck.State.csproj" />
+        <!-- Puck.State.Rules owns the constant folder, the rule evaluator's arithmetic run at compile time: a value
+             landing in an Int or a Fixed place folds through it, so the language has one arithmetic. -->
+        <ProjectReference Include="../Puck.State.Rules/Puck.State.Rules.csproj" />
         <!-- Puck.Assets owns the content pin a compile records for each file it read. -->
         <ProjectReference Include="../Puck.Assets/Puck.Assets.csproj" />
     </ItemGroup>
