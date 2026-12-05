@@ -283,7 +283,7 @@ each change once and each reader takes the view it shows:
   a group's floor where the floor stands and leaves out meshes whose words do
   not stand. That set is not the staged casters, so the light stays apart until
   its trace scene is built incrementally
-  ([change record](change-record.md#steps), step 2).
+  ([change record](change-record.md#steps), step 1).
 
 **The same field: agree, already one door.** `SdfProgram.Of` is where a
 program is kept or replaced. After it, `SharesField` (the same storage) is what

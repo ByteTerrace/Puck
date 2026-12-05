@@ -128,7 +128,7 @@ through its own trace (below).
 | Scene emitters' revisions (`RevisionComponentCount`, `WriteRevision`) | Left out | They say a program must be composed again, which is the field-identity question |
 | `SdfMovedTransforms` | Reader and writer of the row journal | Already one mechanism |
 | `SdfWorldTables.NoteMotion` | The box door's selection view | Named once at the staging, read by scopes and cascades |
-| `SdfWorldTables.StaticDrawRevision` | Deleted | The box door's caster view replaces it: the distant map owes the changed casters' rectangles rather than redrawing whole on a counter |
+| The static casters' revision (a counter in `SdfWorldTables`) | Deleted | The box door's caster view (`SdfWorldShadows.CasterChanged`) replaces it: the distant map owes the changed casters' rectangles rather than redrawing whole when the counter moved, and a view signs with what it reads of the shadow layers |
 | `SdfMeshIrradiance.ChangedBoxes` | Left out, for now | It compares what the light traced, which holds a group's floor where the floor stands and leaves out meshes whose words do not stand (`TraceDraws`); the staged casters are another set. The diff runs beside a whole scene build on the worker, so it costs no more than the build it rides |
 | `SdfProgram.Of`, `SharesField` | Left out | Identity, not change |
 | `WorldDocumentInputs` | Left out, as the authority's edit door | Document parts, on the authority |
@@ -136,30 +136,22 @@ through its own trace (below).
 
 ## Steps
 
-1. **Built: the distant map follows caster changes.** The box door names each
-   static caster change with its boxes (`SdfWorldShadows.CasterChanged`), and
-   the distant entry takes owed rectangles as the other entries do, drawing
-   static casters alone. `StaticDrawRevision` and the revision it put into each
-   view's still signature are deleted; a view signs with what it reads of the
-   shadow layers instead (`SdfWorldShadows.ContentRevisionOf`). Check: in the
-   construction lab at a quality whose preset draws a distant map, a cut
-   shows `static=` caster changes in `world.residency`'s `shadows` line, the
-   distant entry's `rect-tri` counts rectangles and its `ended-static` stays
-   still, and the shadow of the cut reads correctly from every side once
-   settled.
-2. **The light reads the box door.** Once the trace scene is built
+How the distant map reads the box door is
+[frame rendering's](../rendering/sdf/handbook/frame-rendering.md#the-distant-shadow-map).
+
+1. **The light reads the box door.** Once the trace scene is built
    incrementally rather than whole, its changed boxes come from the staging's
    own view of what the light traces (a draw's `Trace`, and the standing of its
    words), named at the same door, and `ChangedBoxes` is deleted. Check: the
    `sdf.mesh-gi` scene line's `changed=` counts equal the diff's on the gallery
    route before the diff is removed.
-3. **The edit's reach, one function on each side.** A pure function from a
+2. **The edit's reach, one function on each side.** A pure function from a
    delivered edit to the boxes it reaches, which clearance, the light and the
    bake's dirty set call on their own data, narrows a relit or redrawn tile to
    the edit's padded box. It earns its place only with a second reader, so it
-   is built with step 2 or with the dirty-page cache
+   is built with step 1 or with the dirty-page cache
    ([construction](construction.md), order step 5).
-4. **The authority's install narrows.** An edit takes the full install today
+3. **The authority's install narrows.** An edit takes the full install today
    (`WorldInstallKind.Full`): the solid field is compiled again whole, which
    hands the population a new field and so rebuilds it and reconfigures input.
    A field built from its predecessor and the edit, and a population that keeps
@@ -170,7 +162,8 @@ through its own trace (below).
 ## Not yet known
 
 - **What an edit costs, split by consumer.** The edit-cost factorial in the
-  construction lab, before and after step 1, decides which step comes next.
+  construction lab, before and after the distant map read the box door,
+  decides which step comes next.
 - **Whether any emitter draws a static mesh riding a slot that moves.** Such a
   draw moves without a staging, so the box door names no change for it, and
   whether the light's scene key follows it is unread. If one exists, either it
