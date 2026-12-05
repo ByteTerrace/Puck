@@ -74,10 +74,13 @@ let labBoardPalette = [
   { color: "#2B2A28", roughness: 0.7, specular: 0.02 }
 ]
 
-// A sign's creation: a cream board 3 m by 1.5 m on two posts, its face toward +Z, with a title and a plain line about the
-// station. A run's position is its first baseline, and each further line steps down from it. A lab that expands the
-// standard's `interText()` (../../standard/inter.puck) can letter it.
-template labSignBoard(title, note) {
+// A sign's creation: a cream board 3 m by 1.7 m on two posts, its face toward +Z, with a title and a plain line about the
+// station. The two runs share a seam at y 2.47 and each grows away from it by its own line count: the title anchors on
+// the bottom of its box so a title that wraps grows upward, and the note anchors on the top of its box so a long note
+// grows downward, so neither can reach the other whatever the text wraps to. A title is `titleEm` tall (0.22 sets an
+// 18-capital title in one line of the board's 2.8 m; a longer one wraps to two lines, which the board holds). A lab
+// that expands the standard's `interText()` (../../standard/inter.puck) can letter it.
+template labSignBoard(title, note, titleEm = 0.22) {
   palette: labBoardPalette
   for side in [-1, 1] {
     shape Box $"post-{(side < 0) ? "left" : "right"}" {
@@ -88,30 +91,32 @@ template labSignBoard(title, note) {
   }
   shape Box "board" {
     material: 1
-    position [0, 2.25, 0]
-    scale [1.5, 0.75, 0.03]
+    position [0, 2.2, 0]
+    scale [1.5, 0.85, 0.03]
   }
   textRuns [
     {
       text: title
-      position [0, 2.6, 0.03]
+      position [0, 2.5, 0.03]
       rotation [0, 0, 0, 1]
-      emHeight: 0.26
+      emHeight: titleEm
       depth: 0.006
       mode: "emboss"
       material: 2
       align: "center"
+      anchor: "bottom"
       maxWidth: 2.8
     }
     {
       text: note
-      position [0, 2.36, 0.03]
+      position [0, 2.44, 0.03]
       rotation [0, 0, 0, 1]
       emHeight: 0.13
       depth: 0.004
       mode: "emboss"
       material: 2
       align: "center"
+      anchor: "top"
       maxWidth: 2.8
       lineSpacing: 1.15
     }
@@ -120,13 +125,13 @@ template labSignBoard(title, note) {
 
 // One sign standing at `x`, `z` on the floor, turned by `yaw` (0 faces its text toward +z, 180 toward -z): a lab's plaque
 // saying where it is and what to do there. A lab expands `interText()` beside it.
-template labSign(id, title, note, x, z, yaw = 0) {
+template labSign(id, title, note, x, z, yaw = 0, titleEm = 0.22) {
   prototypes {
     prototype $"{id}" {
       document {
         name: id
         schema: "puck.creation.v2"
-        labSignBoard(title: title, note: note)
+        labSignBoard(title: title, note: note, titleEm: titleEm)
       }
     }
   }
