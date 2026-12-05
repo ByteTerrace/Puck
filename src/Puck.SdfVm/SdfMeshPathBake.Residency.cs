@@ -506,7 +506,7 @@ public sealed partial class SdfMeshPathBake {
             exception: exception,
             geometry: group.Sealed,
             high: group.High,
-            lattice: ((group.Final is { } final) ? (final.Lattice, FactorOf(final: final)) : null),
+            lattice: ((group.Final is { } final) ? (final.Lattice, FactorOf(final: final).Split) : null),
             low: group.Low,
             refinements: group.Refinements,
             residency: Residency,
