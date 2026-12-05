@@ -38,10 +38,11 @@ public readonly record struct FixedBodyShaping(
     FixedQ4816 TurnScale
 );
 /// <summary>The fixed-point compilation of a <see cref="WorldFacing"/>.</summary>
-/// <param name="Rate">How fast the heading turns toward the travel, radians per second; zero turns it at once.</param>
+/// <param name="Rate">The fastest the heading turns toward the travel, radians per second; zero sets no limit.</param>
+/// <param name="HalfLifeTicks">The engine ticks in which the angle to the travel halves; zero closes it at once.</param>
 /// <param name="AtOnceBelow">The planar speed, world units per second, below which it turns at once.</param>
 /// <param name="TurnAround">The turn-around, or <see langword="null"/> for none.</param>
-public readonly record struct FixedFacing(FixedQ4816 Rate, FixedQ4816 AtOnceBelow, FixedTurnAround? TurnAround = null);
+public readonly record struct FixedFacing(FixedQ4816 Rate, ulong HalfLifeTicks, FixedQ4816 AtOnceBelow, FixedTurnAround? TurnAround = null);
 /// <summary>The fixed-point compilation of a <see cref="WorldTurnAround"/>.</summary>
 /// <param name="TimerSlot">The ordinal of the body timer register the move runs on.</param>
 /// <param name="Beyond">The angle, radians, between push and heading past which a push turns the body round.</param>

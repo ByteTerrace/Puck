@@ -372,6 +372,11 @@ public static partial class WorldDefinitionValidator {
                 name: new Subject(Member: ".facing.atOnceBelow", Path: path),
                 errors: errors
             );
+            RequireNonNegative(
+                value: facing.HalfLife,
+                name: new Subject(Member: ".facing.halfLife", Path: path),
+                errors: errors
+            );
 
             if (facing.TurnAround is { } around) {
                 if (string.IsNullOrWhiteSpace(value: around.Timer) || !stateSlots.TryGetValue(key: around.Timer, value: out var timerSlot)) {

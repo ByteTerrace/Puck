@@ -1874,8 +1874,8 @@ public sealed partial class WorldBody {
         var phase = TurnAroundPhaseOf(facing: in facing);
 
         // Mid-skid the heading holds while the shaping brakes the body; mid-pivot it swings an even share of what
-        // remains each step the timer has left, so it faces the push as the move ends; otherwise it turns at the kit's
-        // rate, at once when that is zero or the body is slower than its at-once speed.
+        // remains each step the timer has left, so it faces the push as the move ends; otherwise it closes the kit's
+        // half-life share of the angle, no faster than its rate, and at once below its at-once speed.
         if (phase == TurnAroundPhase.Skid) {
             return;
         }
@@ -1886,17 +1886,24 @@ public sealed partial class WorldBody {
             var stepsLeft = (((StateTimer(slot: facing.TurnAround!.Value.TimerSlot) + scratch.StepTicks) - 1UL) / scratch.StepTicks);
 
             turn = (turn / FixedQ4816.FromInteger(value: checked((long)stepsLeft)));
-        } else if ((facing.Rate > FixedQ4816.Zero) && (scratch.PlanarSpeedBefore >= (facing.AtOnceBelow * MotionFactor(m_tuning.Factors.Speed)))) {
-            var step = FixedTickConversion.ShareOfStep(
-                perSecond: facing.Rate,
+        } else if (scratch.PlanarSpeedBefore >= (facing.AtOnceBelow * MotionFactor(m_tuning.Factors.Speed))) {
+            turn *= FixedTickConversion.HalfLifeShare(
+                halfLifeTicks: facing.HalfLifeTicks,
                 stepTicks: scratch.StepTicks
             );
 
-            turn = FixedQ4816.Clamp(
-                value: turn,
-                minimum: -step,
-                maximum: step
-            );
+            if (facing.Rate > FixedQ4816.Zero) {
+                var step = FixedTickConversion.ShareOfStep(
+                    perSecond: facing.Rate,
+                    stepTicks: scratch.StepTicks
+                );
+
+                turn = FixedQ4816.Clamp(
+                    value: turn,
+                    minimum: -step,
+                    maximum: step
+                );
+            }
         }
 
         SnapYaw(
