@@ -172,7 +172,8 @@ public static class MeshCommand {
 
         if (!request.Cpu && !TryIdentity(build: request.Build, buildDirectory: buildDirectory, extension: extension, identity: out identity, named: request.Identity, verb: Verb)) { return 2; }
 
-        var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
+        // Named prototypes are composed alone, so the rest of the world is never emitted or planned.
+        var scene = RestScene.Compose(definition: definition, prototypes: request.Prototypes, sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye: eye, scene: scene, tier: request.Tier, viewHeight: request.ViewHeight);
         var groups = scene.Plan(farDistance: farDistance, tier: tier);
@@ -205,38 +206,67 @@ public static class MeshCommand {
         var work = new StringBuilder();
         var window = new WorkCounterWindow();
 
-        window.Open(sources: MeshCpuBake.WorkSources);
-        var baked = (request.Cpu ? MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, refinements: refinements, scene: scene, taps: taps, tier: tier) : null);
-
-        if (request.Cpu) {
-            MeshCpuBake.AppendWork(heading: "cpu bake", output: work, window: window);
-            window.Open(sources: MeshCpuBake.WorkSources);
-        }
-        // A CPU bake can share one geometry between several selectors. Its closure evidence is in that geometry's frame.
-        var byGeometry = new Dictionary<SdfMeshGeometry, SdfRefinementMap>();
-
-        foreach (var group in selected) {
-            if (refinements.TryGetValue(key: group.Selector, value: out var map)) { _ = byGeometry.TryAdd(key: group.Sealed, value: map); }
-        }
+        // A CPU bake can share one geometry between several selectors. Its closure evidence is in that geometry's frame:
+        // the map of whichever selected group of the geometry contoured it, observed before any group of it lands.
+        var geometrySelectors = selected.GroupBy(keySelector: static group => group.Sealed).ToDictionary(keySelector: static shared => shared.Key, elementSelector: static shared => shared.Select(selector: static group => group.Selector).ToArray());
         // An operand's pose was planned into its group's geometry, so that group's mesh is posed by no member pose.
         IReadOnlyDictionary<int, Puck.SignedDistance.DynamicTransform> MemberPoses(SdfMeshBakeGroup group) => (group.Geometry.ReadsOperands ? NoPoses : poses);
         // A posed mesh is no longer in the lattice's frame, so no map reads its cells.
-        SdfRefinementMap? RefinementOf(SdfMeshBakeGroup group) => ((MemberPoses(group: group).Count == 0) ? byGeometry.GetValueOrDefault(key: group.Sealed) : null);
+        SdfRefinementMap? RefinementOf(SdfMeshBakeGroup group) {
+            if ((MemberPoses(group: group).Count > 0) || !geometrySelectors.TryGetValue(key: group.Sealed, value: out var sharing)) { return null; }
+            foreach (var selector in sharing) {
+                if (refinements.TryGetValue(key: selector, value: out var map)) { return map; }
+            }
+            return null;
+        }
 
         // Only a report that reads a group's mesh and field again keeps them past its own audit line.
         var keepMeshes = (request.History || request.FieldLevels || (request.Images is not null));
+        var ordinals = new Dictionary<int, int>(capacity: selected.Length);
         var selectedSet = selected.ToHashSet();
+        Dictionary<int, SdfMesh>? baked = null;
 
-        _ = Parallel.For(fromInclusive: 0, toExclusive: groups.Count, body: ordinal => {
+        for (var ordinal = 0; (ordinal < groups.Count); ordinal++) {
+            if (selectedSet.Contains(item: groups[ordinal])) { ordinals[groups[ordinal].Selector] = ordinal; }
+        }
+        void AuditAt(int ordinal) {
             var group = groups[ordinal];
 
-            if (!selectedSet.Contains(item: group)) { return; }
             results[ordinal] = (Audit(baked: baked, group: group, options: options, owner: scene.Owner(group: group), poses: MemberPoses(group: group), refinement: RefinementOf(group: group), scene: scene, store: store, identity: identity) with { Operands = Operands(group: group) }).Sealed(keep: keepMeshes);
             if ((baked is not null) && !keepMeshes) {
                 lock (baked) { _ = baked.Remove(key: group.Selector); }
             }
+        }
+
+        window.Open(sources: MeshCpuBake.WorkSources);
+        if (request.Cpu) {
+            // Each group is audited as its mesh lands, while the bake goes on, and its mesh is let go once its line is
+            // sealed, so the run holds the meshes still landing or still being read, never the whole selection's. The
+            // bake's and the audit's work overlap, so one window counts both.
+            // Each audit is its own pool task started as its mesh lands: no worker blocks waiting for the next landing,
+            // which would hold pool threads the bake's own stages run on.
+            baked = [];
+            var auditing = new List<Task>();
+
+            void Land(int selector, SdfMesh mesh) {
+                var ordinal = ordinals[selector];
+
+                lock (baked) { baked[selector] = mesh; }
+                auditing.Add(item: Task.Run(action: () => AuditAt(ordinal: ordinal)));
+            }
+            try {
+                foreach (var (selector, mesh) in MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, landed: Land, refinements: refinements, scene: scene, taps: taps, tier: tier)) {
+                    Land(selector: selector, mesh: mesh);
+                }
+            } finally {
+                Task.WaitAll(tasks: auditing);
+            }
+        }
+        // What the bake landed no mesh for, and every group of a run that reads the store.
+        _ = Parallel.For(fromInclusive: 0, toExclusive: groups.Count, body: ordinal => {
+            if ((results[ordinal] is null) && ordinals.ContainsKey(key: groups[ordinal].Selector)) { AuditAt(ordinal: ordinal); }
         });
-        MeshCpuBake.AppendWork(heading: "audit", output: work, window: window);
+        MeshCpuBake.AppendWork(heading: (request.Cpu ? "cpu bake and audit" : "audit"), output: work, window: window);
 
         var audited = results.Count(predicate: static result => (result?.Report is not null));
         var stored = results.Count(predicate: static result => (result is { Stored: true }));

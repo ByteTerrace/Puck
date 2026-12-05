@@ -678,6 +678,32 @@ public sealed partial class SdfMeshPathBake {
         mesh = null;
         return false;
     }
+    /// <summary>Hands an offline consumer (the mesh audit's CPU bake) the mesh of each group that has landed one and that
+    /// no follower still waits to take from it, and lets go of the bake's own hold on that mesh: the group stays done,
+    /// drawing nothing, so the bake holds only the meshes still landing rather than every mesh it has made. A follower
+    /// takes its leader's mesh from the library, never from the leader's group (<see cref="TakeLanded"/>), so a leader
+    /// whose followers are handed over may let go. A residency, whose frames draw what it lands, never calls it.</summary>
+    /// <param name="landed">Receives each handed group's selector and mesh; the caller holds the claim the group held.</param>
+    /// <returns>How many groups were handed.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="landed"/> is <see langword="null"/>.</exception>
+    public int HandOverLanded(List<(int Selector, SdfMesh Mesh)> landed) {
+        ArgumentNullException.ThrowIfNull(argument: landed);
+
+        var handed = 0;
+
+        using (EnterGate(site: BakeGate.Read)) {
+            foreach (var group in m_groups) {
+                // Done and its own: not a stand-in, not landing ahead of the draws, not a replacement, and no follower
+                // still to visit (Follow empties Followers when it hands them over).
+                if (!group.Done || group.Retired || group.Ahead || (group.Replaces is not null) || (group.Followers is { Count: > 0 }) || (group.Mesh is not { } mesh) || !group.DrawsOwn) { continue; }
+                landed.Add(item: (group.Selector, mesh.Acquire()));
+                group.Mesh = null;
+                handed++;
+            }
+        }
+
+        return handed;
+    }
 
     /// <summary>Gets whether a group still owes a lattice the frame can dispatch, a contour still runs, a field slice
     /// (<see cref="Probe"/>) still samples, a newer plan of a resampled group waits to start, or a landed mesh has not

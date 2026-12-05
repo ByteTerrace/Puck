@@ -64,6 +64,8 @@ public sealed partial class WorldScreenBinder : IWorldScreenImages {
     // their source instances standing, so a delivery that changed no screen (a placement's response swap) composes no
     // new render-graph set.
     private void ReconcileMappings() {
+        m_darkMoved = false;
+        DarkSessionScreens(into: m_dark);
         if (MappingsStand()) {
             ReconcileViews();
 
@@ -72,6 +74,7 @@ public sealed partial class WorldScreenBinder : IWorldScreenImages {
 
         Mappings.Reconcile(
             cameras: m_cameras,
+            fallbacks: m_dark,
             live: m_live,
             screens: m_rows,
             sessionsPastDepth: (m_nestingDepth == 0)
@@ -79,6 +82,8 @@ public sealed partial class WorldScreenBinder : IWorldScreenImages {
         m_mappedRows = m_rows;
         m_mappedCameras = m_cameras;
         m_mappedDepth = m_nestingDepth;
+        m_mappedDark.Clear();
+        m_mappedDark.UnionWith(other: m_dark);
         m_mappedLive.Clear();
 
         foreach (var (index, source) in m_live) {
@@ -98,6 +103,7 @@ public sealed partial class WorldScreenBinder : IWorldScreenImages {
             (m_mappedRows is not { } rows) ||
             !(m_mappedCameras ?? []).SequenceEqual(second: m_cameras) ||
             (m_mappedDepth != m_nestingDepth) ||
+            !m_mappedDark.SetEquals(other: m_dark) ||
             (m_mappedLive.Count != m_live.Count) ||
             !(ReferenceEquals(objA: rows, objB: m_rows) || rows.SequenceEqual(second: m_rows))
         ) {
@@ -117,6 +123,23 @@ public sealed partial class WorldScreenBinder : IWorldScreenImages {
     private IReadOnlyList<WorldCamera>? m_mappedCameras;
     private readonly Dictionary<int, WorldScreenSource> m_mappedLive = [];
     private int m_mappedDepth = -1;
+    // The session screens whose authority refused their session, which show their fallback colour (DarkSessionScreens):
+    // as they stand now, and as the mappings were last reconciled with. A slot's refusal moving sets m_darkMoved, which
+    // the frame's session reconcile answers by reconciling the mappings.
+    private readonly HashSet<int> m_dark = [];
+    private readonly HashSet<int> m_mappedDark = [];
+    private bool m_darkMoved;
+
+    // Collects the session screens that show nothing because their authority refused the session: no feed of their own,
+    // and a refusal standing. A slot that keeps a previous feed across a refused re-point still shows that feed.
+    private void DarkSessionScreens(HashSet<int> into) {
+        into.Clear();
+        foreach (var (index, slot) in m_slots) {
+            if ((slot.Session is null) && (slot.RefusedSession is not null)) {
+                _ = into.Add(item: index);
+            }
+        }
+    }
     // The source a screen shows: the one a live presentation verb bound over its row, or its row's.
     private WorldScreenSource? ShownOf(int screen) {
         if (m_live.TryGetValue(

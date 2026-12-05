@@ -136,9 +136,10 @@ public abstract record WorldScreenSource {
     /// <c>DefaultSessionHeight</c>). Each axis is validated within
     /// <c>1..WorldDefinitionValidator.MaxSurfaceDimension</c>. Refused under <see cref="WorldScreenProjection.Window"/>,
     /// which renders at the extent its glass covers on screen. Omitted from the wire when null.</param>
-    /// <param name="Fallback">The colour the face shows, as <c>#RRGGBB</c>, when the screen is as many screens deep as
-    /// the presentation nests (<c>views.nestingDepth</c>), so two portals facing each other end on it; or
-    /// <see langword="null"/> for black. Omitted from the wire when null.</param>
+    /// <param name="Fallback">The colour the face shows, as <c>#RRGGBB</c>, whenever it has no view of its destination to
+    /// draw: when the screen is as many screens deep as the presentation nests (<c>views.nestingDepth</c>), so two
+    /// portals facing each other end on it, and while the destination refuses the session (<c>world.screens</c> names
+    /// why); or <see langword="null"/> for black. Omitted from the wire when null.</param>
     /// <param name="Ripple">The opening's authored refraction and contact-ring style (<see cref="WorldOpeningRipple"/>).
     /// Presentation only (the shading reads the contacts and clock; nothing in the simulation depends on it). Requires
     /// <see cref="WorldScreenProjection.Window"/>. Absent disables rippling.</param>
