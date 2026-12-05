@@ -209,7 +209,44 @@ the commit that recorded this section.
 3. Interval derivatives in `Puck.Maths`, shared with field programs.
 4. The lab with the stock path: placing modules, digging and filling through
    the authority, contact and undo, local and remote. Measure edit to contact
-   and edit to first correct frame, split by consumer.
+   and edit to first correct frame, split by consumer. Its design follows.
+
+   - **Sockets.** A creation row declares `sockets`: each a named frame in the
+     creation (a point and a heading), a `kind` it plugs in as, the kinds it
+     `accepts`, how many `turns` a module may take in it, and optional `cells`,
+     a lattice of mounting points (a grid is one socket with cells). A socket
+     cell holds one module. A socket's `clear` asks the authority to refuse a
+     module that would meet a body. Every default refuses nothing and accepts
+     nothing, so a creation without sockets is what it was.
+   - **Placing is an attachment.** A placed module is an ordinary placement with
+     its parent, its stock solid, and a `mount`: the parent's socket and cell,
+     its own plug socket, and a turn. The seat sends `WorldMutation.Attach`
+     with that row and no pose. The authority derives the pose in fixed point
+     from the two sockets (`WorldSocketMount`) and writes it into the row; the
+     validator refuses a mounted row whose pose is not its mount's, whose plug
+     the socket does not accept, whose cell is outside the lattice or already
+     held, or whose id is taken. The client draws its preview from the same
+     function. `Attach` is its own mutation kind so an admission row can grant
+     building (`kindMask: "Attach"`) without granting authoring.
+   - **Digging is a stroke.** A creation row's `dig` makes it diggable: a
+     quantum, a box the strokes stay inside, a list of brushes, the material cut
+     faces and fills show, how many strokes it holds, and `clear`. The seat
+     sends `WorldMutation.Stroke` (cut or fill, a cell of the quantum, a brush);
+     the authority appends the brush as a generated shape after the authored
+     ones (a subtraction for a cut, a union for a fill), so the authored ground
+     is untouched and undo drops exactly the stroke. The creation reinstalls
+     whole and rebakes; contact reads the new shapes analytically.
+   - **One path.** Both kinds compose, validate, journal, undo, redo and reach a
+     remote seat as every mutation does. A refused edit never reaches the
+     journal, so it leaves no undo depth. Clearance compares the installed and
+     the staged solid fields at each body's volumes and refuses an install that
+     closes material onto one; it runs for a fresh edit and for an undo or redo
+     that toggles one.
+   - **Reused, not built.** The aim and surface probes of the editor, the seat
+     contexts and binding pages of the standard, the grant kind masks, the
+     generated names of `GeneratedName`, the creation canonicalizer and the one
+     install door. Not built here: the surface-edit door, a reach record, height
+     grids and a dirty-page cache (steps 5 to 7).
 5. The surface-edit door and its one reach record, replacing the whole
    install for edits, with each consumer narrowed by it.
 6. The height-grid producer on certified tiles, merged with `WorldFields` and

@@ -175,6 +175,26 @@ public abstract record WorldMutation(Principal Principal) {
     /// <param name="Id">The placement id to remove.</param>
     [MutationKind(ordinal: 20, section: WorldSection.Placements)]
     public sealed record RemovePlacement(Principal Principal, string Id) : WorldMutation(Principal);
+    /// <summary>Adds a module attached to a socket: a new placement row carrying its parent and its
+    /// <see cref="WorldPlacement.Mount"/>, whose pose the authority derives from the two sockets
+    /// (<see cref="WorldSocketMount.TryMount"/>) and writes into the row, whatever pose the row carried. Refused when the id
+    /// is taken (an attachment never replaces a row), when the mount derives no pose, and, when the socket asks for
+    /// <see cref="WorldSocket.Clear"/>, when the module would meet a body. A kind of its own, so an admission row can
+    /// grant building (<c>kindMask: "Attach"</c>) without granting the placement upserts that author a world.</summary>
+    /// <param name="Principal">The acting identity.</param>
+    /// <param name="Placement">The module's row: its id, creation, parent, mount and facets.</param>
+    [MutationKind(ordinal: 84, section: WorldSection.Placements)]
+    public sealed record Attach(Principal Principal, WorldPlacement Placement) : WorldMutation(Principal);
+    /// <summary>Cuts into or fills a diggable creation with one quantized stroke: the authority appends the stroke's
+    /// brush to the creation's shapes after the authored ones (<see cref="WorldDig.TryStroke"/>), so undoing the edit
+    /// removes exactly the stroke. Refused when the creation authors no <see cref="WorldPrototype.Dig"/>, the brush or
+    /// cell leaves it, the creation holds its strokes, and, when the dig asks for <see cref="WorldPrototypeDig.Clear"/>,
+    /// when a fill would close material onto a body.</summary>
+    /// <param name="Principal">The acting identity.</param>
+    /// <param name="Creation">The diggable creation's id.</param>
+    /// <param name="Edit">The stroke: cut or fill, its cell and its brush.</param>
+    [MutationKind(ordinal: 85, section: WorldSection.Creations)]
+    public sealed record Stroke(Principal Principal, string Creation, WorldStroke Edit) : WorldMutation(Principal);
     /// <summary>Upserts a placeable speaker addressed by <see cref="WorldSpeaker.Name"/> (the camera pair's audio
     /// sibling — whole-row, <c>$type fixed|anchored|bed</c>).</summary>
     /// <param name="Principal">The acting identity.</param>
