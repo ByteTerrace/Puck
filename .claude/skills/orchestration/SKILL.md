@@ -155,6 +155,7 @@ Pick the cheapest model that does the job well and state why in the brief. The f
 ## No bad loops
 
 - Retry an unchanged failing step once. If it fails again, stop, record what failed, and take the next authorised item.
+- (owner) A run the harness or the OS stops for low memory is a defect signal, not an interruption. Restart it without asking the owner, and record what each process held while it ran (per-process working set and commit beside free memory, sampled every few seconds into the lead's scratch). Then route the cause as a wave row: an estimate that admitted too little, an unpriced holder, or a leak. A second kill of the same run goes to a lane before any third attempt.
 - Every wait has a deadline. Start a long run in the background and take its exit notice; start each lane as its own background task.
 - **One review pass per change**, run beside the next work. Findings are fixed in the next batch or filed, never bounced between reviewer and author. A trust or determinism boundary whose re-review is still unsound after its second fix round stops being patched: it gets one owner and a short design that names the invariant and the single door that enforces it, and the next fix rebuilds the boundary around that door. A running Codex or Antigravity lane takes no messages; a finding against it goes to its next brief, and a finding that overturns its invariant stops and relaunches it.
 - **Stop a stalled lane** and save its tree as a WIP commit:
