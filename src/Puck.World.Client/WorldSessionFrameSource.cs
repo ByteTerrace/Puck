@@ -18,9 +18,11 @@ namespace Puck.World.Client;
 /// use the requested capture extent. It fixes the camera aspect from the first capture, independently of a residency's
 /// largest previously requested extent.</param>
 /// <param name="resolveResolution">Dresses the session view's saved quality and live pin, or null for unchanged views.</param>
+/// <param name="rateBy">Rates the body's next pose against the final views when the source carries a stamp pool.</param>
 public sealed class WorldSessionFrameSource(SdfCompositionFrameSource inner, Action captureHostFirst, WorldScreenResolution? resolution = null,
-    Func<SdfViewSnapshot, uint, uint, SdfViewSnapshot>? resolveResolution = null) : ISdfFrameSource {
+    Func<SdfViewSnapshot, uint, uint, SdfViewSnapshot>? resolveResolution = null, Action<SdfFrame>? rateBy = null) : ISdfFrameSource {
     private readonly List<SdfViewSnapshot> m_views = [];
+    private SdfDisplayDemand m_displayDemand = SdfDisplayDemand.Empty;
 
     /// <inheritdoc/>
     public float FarDistance => ((ISdfFrameSource)inner).FarDistance;
@@ -50,17 +52,20 @@ public sealed class WorldSessionFrameSource(SdfCompositionFrameSource inner, Act
             width: ((uint)(resolution?.Width ?? ((int)width)))
         );
 
-        if ((frame is null) || (resolveResolution is null)) {
-            return frame;
+        if (frame is null) { return null; }
+        var fittedWidth = (uint)(resolution?.Width ?? (int)width);
+        var fittedHeight = (uint)(resolution?.Height ?? (int)height);
+        if (resolveResolution is not null && frame.Views.Count != 0) {
+            m_views.Clear();
+            m_views.Add(resolveResolution(frame.Views[0], fittedWidth, fittedHeight));
+            for (var index = 1; index < frame.Views.Count; index++) { m_views.Add(frame.Views[index]); }
+            frame = m_frameWriter.CopyFrom(content: frame.WithViews(m_views), source: frame);
         }
-        m_views.Clear();
-        for (var index = 0; (index < frame.Views.Count); index++) {
-            // Only the session's own snapshot is dressed here: the views after it are cameras the binder filmed, each
-            // already dressed under its own name.
-            m_views.Add(item: ((index == 0) ? resolveResolution(frame.Views[index], ((uint)(resolution?.Width ?? ((int)width))), ((uint)(resolution?.Height ?? ((int)height)))) : frame.Views[index]));
+        if (rateBy is not null) {
+            m_displayDemand = frame.CaptureDisplayDemand(fittedHeight, m_displayDemand);
+            rateBy(frame);
         }
-        // The composition's frame is borrowed until its next capture; this source answers with its own copy.
-        return m_frameWriter.CopyFrom(content: (frame.Content with { Views = m_views }), source: frame);
+        return frame;
     }
 
     private readonly SdfFrame.Writer m_frameWriter = new();

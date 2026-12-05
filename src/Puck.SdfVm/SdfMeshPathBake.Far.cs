@@ -80,25 +80,42 @@ public sealed partial class SdfMeshPathBake {
 
     private Group? FarCpuProduct(Group group, int far) {
         var identity = Identity.Value;
-        if (group.CpuOutcome is SdfProductOutcome.Ready or SdfProductOutcome.Empty && group.Identity == identity && group.Tier <= far) { return group; }
-        return group.Replaces is { CpuOutcome: SdfProductOutcome.Ready or SdfProductOutcome.Empty } previous &&
-            previous.Shape == group.Shape && previous.Identity == identity && previous.Tier <= far ? previous : null;
+        if (!group.Fill && Uses(group, withinFarTier: true)) { return group; }
+        var previous = group.Replaces;
+        var terminal = group.CpuOutcome is SdfProductOutcome.Refused or SdfProductOutcome.Failed;
+        if (previous is not null && previous.Shape == group.Shape && Uses(previous, withinFarTier: !terminal)) { return previous; }
+
+        // A completed budget decision or a rung that meshed nothing settles at the best available result.
+        if (previous is not null || !(group.RetierRefused || group.FarHeldBack || group.EmptyResult || DetailSettled)) { return null; }
+        return Uses(group, withinFarTier: false) ? group : null;
+
+        bool Uses(Group candidate, bool withinFarTier) =>
+            candidate.CpuOutcome is SdfProductOutcome.Ready or SdfProductOutcome.Empty &&
+            candidate.Identity == identity && (!withinFarTier || candidate.Tier <= far);
     }
 
     // Collects each CPU product with the material offset from its numbering into the current plan.
-    internal void DescribeFarMeshes(Dictionary<int, SdfFarShown> into) {
+    internal bool DescribeFarMeshes(Dictionary<int, SdfFarShown> into, SdfMeshClaims claims) {
         using (EnterGate(site: SdfMeshBakeReport.Gate.Observe)) {
+            var degraded = false;
             foreach (var group in m_groups) {
                 if (group.Retired || !group.Listed || !SdfFarProduct.Places(group: group)) { continue; }
                 if (FarTierOf(group: group) is { } far) {
-                    if (FarCpuProduct(group: group, far: far) is { Mesh: { } result } product &&
+                    if (FarCpuProduct(group: group, far: far) is { CpuOutcome: SdfProductOutcome.Ready, Mesh: { } result } product &&
                         product.ProductNumbering.ShiftTo(to: group.MaterialOrder) is { } shift) {
-                        into[group.Selector] = new SdfFarShown(Mesh: result, Shift: shift);
+                        Add(group.Selector, result, shift);
+                        degraded |= product.Tier > far;
                     }
                 } else if (group.Shown is { } shown && group.ShownNumbering.ShiftTo(to: group.MaterialOrder) is { } shift) {
-                    into[group.Selector] = new SdfFarShown(Mesh: shown, Shift: shift);
+                    Add(group.Selector, shown, shift);
                 }
             }
+            return degraded;
+        }
+
+        void Add(int selector, SdfMesh mesh, int shift) {
+            claims.Claim(mesh);
+            into[selector] = new SdfFarShown(Mesh: mesh, Shift: shift);
         }
     }
 }

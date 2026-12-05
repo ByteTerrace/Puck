@@ -68,11 +68,6 @@ public sealed partial class SdfMeshPathBake {
         public float Focal;
         public float Clearance;
         public float PlaneSlack;
-        public float PlaneReach;
-        public float Priority;
-        public bool Visible;
-        public double FrustumShift;
-        public double FrustumTurn;
         public long DeferredAt;
         public DemandReadings Dues;
         public DemandEpochs Epochs;
@@ -225,6 +220,7 @@ public sealed partial class SdfMeshPathBake {
                 m_lane?.Dispose();
                 m_lane = null;
                 owner.m_readings.Free();
+                owner.m_frustums.Clear();
             }
         }
         // Throws when the demand watch's state is touched off the measure while a measure is posted (the invariant above).
@@ -317,8 +313,15 @@ public sealed partial class SdfMeshPathBake {
     private readonly List<Group> m_chosen = [];
     private readonly OwnedBuffer<DemandReading> m_readings = new(allocator: null);
     private int m_chosenBias;
-    private double m_frustumShift;
-    private double m_frustumTurn;
+    private readonly Dictionary<SdfMeshDemand.FrustumMotion, CameraWatches> m_frustums = [];
+    private SdfMeshDemand.FrustumBound[] m_frustumBounds = [];
+    private readonly List<SdfMeshDemand.FrustumMotion> m_retiredFrustums = [];
+
+    private sealed class CameraWatches {
+        public PriorityQueue<(Group Group, long Stamp), double> Shift = new();
+        public PriorityQueue<(Group Group, long Stamp), double> Turn = new();
+        public long Seen;
+    }
 
 
     // What one measure read of a group (MeasureDemands' Measure): its pixel, its band's slack and the pixel that band is
@@ -335,8 +338,6 @@ public sealed partial class SdfMeshPathBake {
         public Vector3 Center;
         public Vector3 Half;
         public SdfMeshDemand.Bounds Bounds;
-        public float Priority;
-        public bool Visible;
     }
 
     // Measures again the groups whose demand may have moved since the frame before, as the header says, from the inputs
@@ -445,14 +446,27 @@ public sealed partial class SdfMeshPathBake {
                 if (Measure(group: group)) { due++; dueBy[clock]++; }
             }
         }
-        if (Demand.FrustumShift != m_frustumShift || Demand.FrustumTurn != m_frustumTurn) {
-            m_frustumShift = Demand.FrustumShift;
-            m_frustumTurn = Demand.FrustumTurn;
-            foreach (var group in m_groups) {
-                ref readonly var watch = ref group.Watch;
-                if (!watch.Measured || watch.Stamp == stamp || !float.IsFinite(watch.PlaneSlack)) { continue; }
+        for (var index = 0; index < Demand.Count; index++) {
+            if (Demand.MotionOf(index) is not { } motion || !m_frustums.TryGetValue(motion, out var queues)) { continue; }
+            queues.Seen = stamp;
+            Drain(ref queues.Shift, motion.Shift);
+            Drain(ref queues.Turn, motion.Turn);
+        }
+        foreach (var (camera, queues) in m_frustums) {
+            if (queues.Seen != stamp) { m_retiredFrustums.Add(camera); }
+        }
+        foreach (var camera in m_retiredFrustums) { m_frustums.Remove(camera); }
+        m_retiredFrustums.Clear();
+
+        void Drain(ref PriorityQueue<(Group Group, long Stamp), double> queue, double clock) {
+            while (queue.TryPeek(out var entry, out var at) && at < clock) {
+                queue.Dequeue();
                 watched++;
-                if (FrustumMoved(in watch) && Measure(group: group)) { due++; framed++; }
+                if (entry.Stamp == entry.Group.Watch.Stamp && Measure(group: entry.Group)) { due++; framed++; }
+            }
+            if (queue.Count > 2 * m_groups.Count + 64) {
+                queue = new(queue.UnorderedItems.Where(static entry =>
+                    entry.Element.Group.Listed && !entry.Element.Group.Retired && entry.Element.Stamp == entry.Element.Group.Watch.Stamp));
             }
         }
         // The groups a change could only coarsen, a share a frame: a pixel that only rises asks a coarser tier, which the
@@ -554,8 +568,8 @@ public sealed partial class SdfMeshPathBake {
             for (var index = 0; (index < changes.Count); index++) {
                 var change = changes[index];
 
-                if (change.HasAfter && (ReachOf(group: group, point: change.After) < top)) { return ChangeReach.Finer; }
-                if (change.HadBefore && (ReachOf(group: group, point: change.Before) < top)) { reach = ChangeReach.Coarser; }
+                if (change.HasAfter && (ReachOf(group: group, point: change.After) <= top)) { return ChangeReach.Finer; }
+                if (change.HadBefore && (ReachOf(group: group, point: change.Before) <= top)) { reach = ChangeReach.Coarser; }
             }
 
             return reach;
@@ -579,7 +593,7 @@ public sealed partial class SdfMeshPathBake {
 
             // A point that did not count could come to: the box moved as far as the nearest of them stood past the top.
             if (metres >= watch.Clearance) { return true; }
-            if (FrustumMoved(in watch, metres)) { return true; }
+            if (metres > watch.PlaneSlack * FrustumSlackShare) { return true; }
             // A scale past a whole rung moves the group's finest tier (FinestTierNow), which no slack measured at the old
             // one bounds.
             if (SdfMeshTier.ScaleRungs(units: units) != SdfMeshTier.ScaleRungs(units: watch.Units)) { return true; }
@@ -619,10 +633,20 @@ public sealed partial class SdfMeshPathBake {
         m_chosen.Clear();
     }
 
-    private bool FrustumMoved(in DemandWatch watch, float metres = 0f) {
-        var shift = (Demand.FrustumShift - watch.FrustumShift) + metres;
-        var turn = Demand.FrustumTurn - watch.FrustumTurn;
-        return shift + (turn * (watch.PlaneReach + shift)) > watch.PlaneSlack * 0.999f;
+    // Translation, rotation and box drift each spend at most one third of the same plane slack. Rotation uses
+    // the farthest corner plus the two other allowances as its lever arm.
+    private const double FrustumSlackShare = 0.333;
+
+    private void WatchFrustums(Group group, ReadOnlySpan<SdfMeshDemand.FrustumBound> bounds) {
+        for (var index = 0; index < bounds.Length; index++) {
+            var (slack, reach) = bounds[index];
+            if (!float.IsFinite(slack) || Demand.MotionOf(index) is not { } motion) { continue; }
+            if (!m_frustums.TryGetValue(motion, out var queues)) { m_frustums.Add(motion, queues = new()); }
+            var allowance = Math.Max(0d, slack * FrustumSlackShare);
+            var entry = (group, group.Watch.Stamp);
+            queues.Shift.Enqueue(entry, motion.Shift + allowance);
+            queues.Turn.Enqueue(entry, motion.Turn + allowance / Math.Max(0.001, reach + slack));
+        }
     }
 
     // Takes one chosen group's readings: its pixel, the band it leaves under the bias, and how its boxes stand toward the
@@ -644,26 +668,26 @@ public sealed partial class SdfMeshPathBake {
             (reading.Boxes, reading.Units) = (1, UnitsOf(group: group));
             var displayPixel = Demand.PixelAt(center: center, half: half);
             pixel = displayPixel / reading.Units;
-            reading.Priority = SdfMeshDemand.PriorityOf(pixel: displayPixel, half: half);
-            reading.Visible = Demand.Count == 0 || float.IsFinite(displayPixel);
         } else {
             reading.Boxes = Math.Max(val1: 1, val2: copies.Count);
             pixel = CopiesPixel(center: group.DemandCenter, copies: copies, half: group.DemandHalf, point: out _, units: out reading.Units,
-                priority: out reading.Priority);
-            reading.Visible = Demand.Count == 0 || float.IsFinite(pixel);
+                priority: out _);
         }
 
         var slack = DemandSlack(bias: bias, group: group, pixel: pixel);
         var pinned = (float.IsFinite(f: pixel) && !float.IsFinite(f: slack));
         var top = (float.IsFinite(f: pixel) ? (pixel + slack) : CoarsestEdgeOf(bias: bias, group: group));
         var bounds = SdfMeshDemand.Bounds.None;
+        ArrayCapacity.EnsureLength(ref m_frustumBounds, Demand.Count);
+        var frustums = m_frustumBounds.AsSpan(0, Demand.Count);
+        frustums.Fill(new(float.PositiveInfinity, 0f));
 
         if (!pinned && (box is { } one)) {
-            bounds = Demand.BoundsOf(center: one.Center, half: one.Half, top: top, units: reading.Units);
+            bounds = Demand.BoundsOf(center: one.Center, half: one.Half, top: top, units: reading.Units, frustums: frustums);
         } else if (!pinned && (copies is not null)) {
             foreach (var copy in copies) {
                 var (center, half, units) = CopyBox(center: group.DemandCenter, copy: copy, half: group.DemandHalf);
-                bounds = bounds.Join(other: Demand.BoundsOf(center: center, half: half, top: top, units: units));
+                bounds = bounds.Join(other: Demand.BoundsOf(center: center, half: half, top: top, units: units, frustums: frustums));
             }
         }
         reading.Anchor = pixel;
@@ -674,6 +698,7 @@ public sealed partial class SdfMeshPathBake {
         reading.Boxed = (box is not null);
         (reading.Center, reading.Half) = (box ?? default);
         reading.Bounds = bounds;
+        if (float.IsFinite(bounds.PlaneSlack)) { WatchFrustums(group, frustums); }
     }
     // Keeps one chosen group's readings, on the frame's thread: its watch stands on them, it falls due on each clock at
     // half what its band leaves there, its frustums are watched, and a group whose demanded tier stands is not read by
@@ -689,7 +714,6 @@ public sealed partial class SdfMeshPathBake {
         var rungsMoved = (SdfMeshTier.ScaleRungs(units: watch.Units) != SdfMeshTier.ScaleRungs(units: reading.Units));
 
         group.DemandPixel = pixel;
-        (watch.Priority, watch.Visible) = (reading.Priority, reading.Visible);
         watch.Pixel = reading.Anchor;
         watch.Slack = reading.Slack;
         watch.Units = reading.Units;
@@ -697,8 +721,7 @@ public sealed partial class SdfMeshPathBake {
         (watch.Center, watch.Half) = (reading.Center, reading.Half);
         for (var clock = 0; (clock < DemandClocks); clock++) { watch.At[clock] = clocks[clock]; }
         (watch.Top, watch.Focal, watch.Clearance) = (reading.Top, reading.Bounds.Focal, reading.Bounds.Clearance);
-        (watch.PlaneSlack, watch.PlaneReach) = (reading.Bounds.PlaneSlack, reading.Bounds.PlaneReach);
-        (watch.FrustumShift, watch.FrustumTurn) = (Demand.FrustumShift, Demand.FrustumTurn);
+        watch.PlaneSlack = reading.Bounds.PlaneSlack;
         Schedule(group: group, clocks: in clocks);
         if ((bias > 0) && (rungsMoved || float.IsNaN(f: before) || (FinerTierOf(bias: bias, group: group, pixel: before) != FinerTierOf(bias: bias, group: group, pixel: pixel)))) { m_finerDemandRevision++; }
         if (rungsMoved || float.IsNaN(f: before) || (DemandedTierOf(group: group, pixel: before) != DemandedTierOf(group: group, pixel: pixel))) { Attend(group: group); }

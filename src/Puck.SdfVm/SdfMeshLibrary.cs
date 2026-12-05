@@ -66,75 +66,6 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
 
     internal bool SurfaceOnly { get; } = surfaceOnly;
 
-    [Puck.SideTable(reason: "the drawn tiers of each world a presentation draws twice, which leave with the world's key")]
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, TierBoard> m_tiers = [];
-
-    /// <summary>Returns the tiers the residency that draws a world for the presentation draws each of its groups at,
-    /// by the group's shape: what a residency drawing a second scene of that world follows
-    /// (<see cref="SdfFrameContent.DemandWorld"/>).</summary>
-    /// <param name="world">What names the world, compared by reference.</param>
-    /// <returns>The world's board, the same one for every caller.</returns>
-    internal TierBoard TiersOf(object world) => m_tiers.GetValue(key: world, createValueCallback: static _ => new TierBoard());
-
-    /// <summary>The tiers one residency draws each shape of its groups at (<see cref="SdfMeshBakeGroup.Shape"/>), which
-    /// the residencies drawing a second scene of its world read. A shape's mesh at a tier is one mesh however many
-    /// groups draw it, so what a follower must match to share the world's meshes is the set of tiers a shape is drawn
-    /// at, never which copy draws which: a copy's place is no part of the content (a body's pose moves it, and two
-    /// scenes pose their bodies on their own clocks and rates), and keying by it led none of a second scene's moving
-    /// groups. Thread-safe: the publisher writes it whole under a lock the readers take.</summary>
-    internal sealed class TierBoard {
-        private readonly Lock m_gate = new();
-        // Each shape's drawn tiers, one bit a tier.
-        private readonly Dictionary<UInt128, uint> m_tiers = [];
-        private long m_revision;
-
-        /// <summary>Gets a count that moves each time the board is published.</summary>
-        public long Revision => Interlocked.Read(location: ref m_revision);
-
-        /// <summary>Replaces the board's tiers with those a publisher lists.</summary>
-        /// <typeparam name="TState">The publisher's state.</typeparam>
-        /// <param name="state">The publisher's state.</param>
-        /// <param name="list">Lists each group's shape and the tier it draws through the callback it is handed.</param>
-        public void Publish<TState>(TState state, Action<TState, Action<UInt128, int>> list) {
-            lock (m_gate) {
-                m_tiers.Clear();
-                list(arg1: state, arg2: (shape, tier) => {
-                    ref var held = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_tiers, exists: out _, key: shape);
-
-                    held |= (1u << Math.Clamp(value: tier, min: 0, max: SdfMeshTier.Last));
-                });
-                _ = Interlocked.Increment(location: ref m_revision);
-            }
-        }
-        /// <summary>Returns the tier a follower draws a group of a shape at: of the tiers the publisher draws the shape
-        /// at, the one nearest the tier the follower demands, the coarser of two equally near.</summary>
-        /// <param name="shape">The group's shape.</param>
-        /// <param name="demanded">The tier the follower's own demand asks for.</param>
-        /// <param name="tier">The tier, when this returns <see langword="true"/>.</param>
-        /// <returns><see langword="false"/> where the publisher draws no group of the shape.</returns>
-        public bool TryGet(UInt128 shape, int demanded, out int tier) {
-            uint drawn;
-
-            lock (m_gate) {
-                if (!m_tiers.TryGetValue(key: shape, value: out drawn)) {
-                    tier = 0;
-                    return false;
-                }
-            }
-            tier = Nearest(drawn: drawn, demanded: demanded);
-            return true;
-        }
-        // The set bit nearest a tier, the higher (coarser) of two equally near; drawn holds at least one bit.
-        private static int Nearest(uint drawn, int demanded) {
-            demanded = Math.Clamp(value: demanded, min: 0, max: SdfMeshTier.Last);
-            for (var step = 0; (step <= SdfMeshTier.Last); step++) {
-                if (((demanded + step) <= SdfMeshTier.Last) && ((drawn & (1u << (demanded + step))) != 0u)) { return (demanded + step); }
-                if (((demanded - step) >= 0) && ((drawn & (1u << (demanded - step))) != 0u)) { return (demanded - step); }
-            }
-            return System.Numerics.BitOperations.TrailingZeroCount(value: drawn);
-        }
-    }
-
     // The trace judge's verdicts every bake holding the library reads and gives, by bake identity and the two
     // geometries: a verdict is a function of the two meshes and the judge alone, so a floor one residency judged is
     // judged for every other, and the store keeps it between runs.
@@ -211,7 +142,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
 
     // The bake running each geometry under a bake identity, which a group of any bake holding the library waits on rather
     // than bake it again (Share). Under m_gate, which is also the one gate a share is joined, left and resolved under.
-    // Never trimmed: an entry is work in flight, not a cache, and leaves when its leader resolves it or a waiter deserts it.
+    // An entry remains until the leader resolves it and returns its queued work, even if every waiter leaves.
     private readonly Dictionary<(UInt128 Identity, SdfMeshGeometry Geometry), SdfMeshBakeShare> m_baking = [];
 
     /// <summary>Returns the bake of a geometry a group waits on, joining it, or opens one the group leads when no bake of

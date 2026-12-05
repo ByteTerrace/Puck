@@ -108,6 +108,17 @@ public sealed class GpuRangeAllocator {
     /// <summary>Gets the span's size.</summary>
     public ulong Size { get; }
 
+    /// <summary>Takes a private copy for planning a change that must fit in full before it can be committed.</summary>
+    public GpuRangeAllocator Fork() {
+        var copy = (GpuRangeAllocator)MemberwiseClone();
+        copy.m_freeLengths = (ulong[])m_freeLengths.Clone();
+        copy.m_freeStarts = (ulong[])m_freeStarts.Clone();
+        copy.m_liveLengths = (ulong[])m_liveLengths.Clone();
+        copy.m_liveStarts = (ulong[])m_liveStarts.Clone();
+        copy.m_liveTickets = (ulong[])m_liveTickets.Clone();
+        return copy;
+    }
+
     /// <summary>Allocates a range of <paramref name="count"/> from the lowest free range that holds it at
     /// <paramref name="alignment"/>.</summary>
     /// <param name="count">The range's length; at least one.</param>

@@ -218,7 +218,8 @@ public sealed partial class SdfWorldResidency {
         }
         // What each unit's programs' uses need follows the binning and which programs glass runs; a unit that lacks a kernel
         // its uses need now is built again with it, the kernels it holds joining their pipelines in the cache.
-        if (changed || (levers.Bins != m_shadeLevers.Bins)) {
+        var needsChanged = changed || levers.Bins != m_shadeLevers.Bins;
+        if (needsChanged) {
             var needs = ShadeNeeds(frame: frame, bins: levers.Bins);
             foreach (var entry in ShadeUnits()) {
                 entry.Need = NeedOf(programs: entry.Request.Programs, needs: needs);
@@ -230,7 +231,7 @@ public sealed partial class SdfWorldResidency {
         }
 
         // Only launches consume slots. A delayed program stays on the interpreter and can gain priority on a later frame.
-        if (changed || (m_shadeQueuedWork && m_pipelines.Catalog.HasSpecializationRoom)) {
+        if (needsChanged || (m_shadeQueuedWork && m_pipelines.Catalog.HasSpecializationRoom)) {
             changed |= StartQueuedShadeBuilds(device: device, frame: frame);
         }
         return changed;

@@ -84,7 +84,6 @@ public sealed partial class WorldScreenBinder : ISdfScreenSources {
     /// <remarks>A seat's or a camera's view of the world's residency shows the world's screens (<see cref="InstanceOf"/>); a
     /// session of the boot world, or a camera it shows, filmed into the world's frame shows its own level's.</remarks>
     public string? ReadOf(int view, int screen) {
-        if (SharedInfinityScreensOf(scene: null, view: view) is { } sky) { return sky.InstanceOf(screen: screen); }
         var filmed = (view - m_hostViewCount);
 
         return (((((uint)filmed) < ((uint)m_hostLevels.Count)) && (m_hostLevels[filmed] is { } level))

@@ -95,9 +95,15 @@ internal sealed class GpuRegionRunCopy : IDisposable {
     // The runs recorded over the region's life.
     internal long Recorded { get; private set; }
 
-    public void Dispose() {
-        m_requests.Dispose();
+    internal void Cancel() {
         m_runs.Clear();
         m_source = null;
+        m_staged = 0;
+        m_stagedSource = null;
+    }
+
+    public void Dispose() {
+        m_requests.Dispose();
+        Cancel();
     }
 }

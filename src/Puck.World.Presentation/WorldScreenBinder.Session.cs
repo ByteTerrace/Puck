@@ -61,22 +61,11 @@ public sealed partial class WorldScreenBinder {
         for (var at = 0; (at < rows.Count); at++) {
             var row = rows[at];
 
-            // The slot's own feed answers first, so a steady frame reads no face of the catalog.
-            if (
-                (row.Source is not WorldScreenSource.Session declared) ||
-                !m_slots.TryGetValue(
-                key: row.Index,
-                value: out var slot
-            ) ||
-                ((slot.Session is { } bound) && (Observations.Screen(owner: WorldDefinitionLoader.BootInstanceName, screen: row.Index) is { } published) &&
-                ReferenceEquals(objA: bound.Hosted.Token, objB: published.Token)) ||
-                (HostedSession(
-                index: row.Index,
-                source: declared
-            ) is not { } hosted)
-            ) {
-                continue;
-            }
+            if (row.Source is not WorldScreenSource.Session declared || !m_slots.TryGetValue(row.Index, out var slot)) { continue; }
+            var published = Observations.Screen(owner: WorldDefinitionLoader.BootInstanceName, screen: row.Index);
+            if (published is null || ReferenceEquals(slot.AttemptedSession, published) ||
+                ReferenceEquals(slot.Session?.Hosted.Token, published.Token) ||
+                HostedSession(index: row.Index, source: declared) is not { } hosted) { continue; }
 
             // A routed face's session observes the route the authority's door scan chose, so the slot binds the source the
             // authority opened rather than the one the face declares.
@@ -258,6 +247,7 @@ public sealed partial class WorldScreenBinder {
             return null;
         }
 
+        slot.AttemptedSession = hosted;
         if (
             (hosted.Observation is null) ||
             (hosted.InstanceName is not { } instanceName)
@@ -311,30 +301,42 @@ public sealed partial class WorldScreenBinder {
     }
     // The boot world's definition, as the client was delivered it.
     private WorldDefinition? BootDefinition() => m_client.Definition;
-    // The frame's shared scenes: each feed whose authority proved its stream is handed the same scene inputs as
-    // another feed's of the same world, by the first such feed in feed order (its lead, whose mirror the scene
-    // draws), and each group's first feed by its world and scene identity. A singleton uses the same route as its group.
-    private readonly Dictionary<SessionFeed, SessionFeed> m_sharedLeads = new(comparer: ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<(string Instance, Puck.Assets.ContentPin Scene), (SessionFeed Lead, int Count)> m_sharedGroups = [];
+    // Keep the disclosure class's identity when the mirror supplying its deliveries leaves. Only a current proof
+    // naming its mirror's span can lead it; the frame door still checks the deliveries each reader will draw.
+    private readonly Dictionary<SessionFeed, SharedGroup> m_sharedLeads = new(comparer: ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<(string Instance, ulong Generation, Puck.Assets.ContentPin Scene), SharedGroup> m_sharedGroups = [];
+    private readonly List<(string Instance, ulong Generation, Puck.Assets.ContentPin Scene)> m_retiredSharedGroups = [];
+    private long m_sharedGroupSerial;
 
-    // Groups the feeds by the scene their authority proved each is handed, for the frame being prepared.
+    private sealed class SharedGroup(string name) {
+        public string Name { get; } = name;
+        public SessionFeed? Lead;
+    }
+
     private void GroupSharedScenes() {
         m_sharedLeads.Clear();
-        m_sharedGroups.Clear();
+        foreach (var group in m_sharedGroups.Values) { group.Lead = null; }
         foreach (var feed in m_feeds) {
-            if (SharedProofOf(feed: feed) is not { } proof) { continue; }
-            var key = (feed.InstanceName, proof.Scene);
-            var group = m_sharedGroups.GetValueOrDefault(key: key, defaultValue: (Lead: feed, Count: 0));
-            m_sharedGroups[key] = (group.Lead, (group.Count + 1));
-        }
-        foreach (var feed in m_feeds) {
-            if (
-                (SharedProofOf(feed: feed) is { } proof) &&
-                m_sharedGroups.TryGetValue(key: (feed.InstanceName, proof.Scene), value: out var group)
-            ) {
-                m_sharedLeads[feed] = group.Lead;
+            if (SharedProofOf(feed) is not { } proof ||
+                !feed.Mirror.Span.Holds(generation: proof.Generation, stream: proof.Stream)) { continue; }
+            var key = (feed.InstanceName, feed.GenerationId, proof.Scene);
+            if (!m_sharedGroups.TryGetValue(key, out var group)) {
+                group = new SharedGroup(GeneratedName.Append(WorldViewNames.Shared(feed.RegistrationName),
+                    (++m_sharedGroupSerial).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                m_sharedGroups.Add(key, group);
             }
+            group.Lead ??= feed;
         }
+        foreach (var feed in m_feeds) {
+            if (SharedProofOf(feed) is { } proof &&
+                m_sharedGroups.TryGetValue((feed.InstanceName, feed.GenerationId, proof.Scene), out var group) &&
+                group.Lead is not null) { m_sharedLeads[feed] = group; }
+        }
+        foreach (var (key, group) in m_sharedGroups) {
+            if (group.Lead is null) { m_retiredSharedGroups.Add(key); }
+        }
+        foreach (var key in m_retiredSharedGroups) { m_sharedGroups.Remove(key); }
+        m_retiredSharedGroups.Clear();
     }
     // The authority's current proof about a feed's stream, while the instance that issued it is the one the feed's
     // session observes (the collect checked that, WorldInstanceHost.ShareOf).
@@ -343,10 +345,9 @@ public sealed partial class WorldScreenBinder {
     // the span its mirror holds. Which frames of the scene the feed may draw is the frame door's (FrameShared): this binds
     // the route only.
     private WorldSharedScene? SharedSceneOf(SessionFeed feed) {
-        if (!m_sharedLeads.TryGetValue(key: feed, value: out var lead) || (SharedProofOf(feed: lead) is not { } led)) { return null; }
-        if (!lead.Mirror.Span.Holds(generation: led.Generation, stream: led.Stream)) { return null; }
-        return new WorldSharedScene(Authority: feed.InstanceName, Mirror: lead.Mirror, Name: lead.SharedName,
-            Presented: string.Equals(a: feed.InstanceName, b: WorldDefinitionLoader.BootInstanceName, comparisonType: StringComparison.Ordinal));
+        if (!m_sharedLeads.TryGetValue(feed, out var group) || group.Lead is not { } lead) { return null; }
+        return new WorldSharedScene(Authority: feed.InstanceName, Mirror: lead.Mirror, Name: group.Name,
+            Presented: string.Equals(a: feed.InstanceName, b: WorldDefinitionLoader.BootInstanceName, comparisonType: StringComparison.Ordinal)) { Key = group };
     }
     // The routed window a session view renders through this frame, once the presenter's latch includes it.
     private WorldRoutedWindow? RoutedWindowOf(SessionFeed feed) => (
@@ -459,10 +460,7 @@ public sealed partial class WorldScreenBinder {
         public WorldSessionMirror Mirror => Hosted.Mirror;
 
         public string RegistrationName { get; } = registrationName;
-        // The name of the scene this feed leads for the feeds that share it (WorldViewNames.Shared), read every frame.
-        public string SharedName => (m_sharedName ??= WorldViewNames.Shared(lead: RegistrationName));
 
-        private string? m_sharedName;
         public WorldScreenProjection Projection { get; } = projection;
         public WorldScreenResolution? Resolution { get; } = resolution;
         public float WindowAdaptation => ((Projection == WorldScreenProjection.Window) ? Hosted.Source.WindowAdaptation : 0f);
@@ -502,8 +500,8 @@ public sealed partial class WorldScreenBinder {
         public SessionFeed? SharedLead { get; set; }
         // Whether the frame the feed's shared residency draws this frame is covered by the proofs the feed draws it under
         // (FrameShared), and the frame that verdict was taken for.
-        public bool FrameShared { get; set; }
-        public long FrameSharedAt { get; set; } = -1L;
+        public bool FrameShared;
+        public long FrameSharedAt = -1L;
         // What that verdict was taken on (CoversDrawnFrames): the proofs judged, each drawable frame's stamp as it stood
         // when judged, and why the verdict refused before reaching a frame. Value copies, written by the door alone, so
         // reading them back (DescribeFrameDoor) costs the verdict nothing.

@@ -19,6 +19,7 @@ public sealed partial class WorldScreenBinder {
                 captureHostFirst: CaptureHostFirst,
                 inner: source,
                 resolution: resolution,
+                rateBy: feed.Emitter!.RateBy,
                 resolveResolution: (view, width, height) => ResolveResolution(height: height, name: name, view: view, width: width)
             ),
             height: ((uint)resolution.Height),

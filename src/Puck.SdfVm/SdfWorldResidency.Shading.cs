@@ -14,7 +14,6 @@ public sealed partial class SdfWorldResidency {
     internal void RetireShade(SdfShadeSubmission submission) => _ = m_shadeSubmissions.Remove(item: submission);
     // Keep the identities of the lost device generation for quarantine, without retaining its submissions.
     private void LoseShade() {
-        if (m_shadeSubmissions.Count == 0) { return; }
         m_lostShadeIdentities = m_shadeSubmissions.SelectMany(static s => s.Identities).Distinct(StringComparer.Ordinal).ToArray();
         foreach (var submission in m_shadeSubmissions) { submission.Lose(); }
         m_shadeSubmissions.Clear();

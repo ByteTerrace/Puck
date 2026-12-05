@@ -214,7 +214,7 @@ public sealed partial class WorldScreenBinder {
         : (WindowFeedOf(
             scene: scene,
             view: view
-        )?.Nested ?? SharedInfinityScreensOf(scene: scene, view: view) ?? FilmedLevelOf(
+        )?.Nested ?? FilmedLevelOf(
             scene: scene,
             view: view
         )));

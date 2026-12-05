@@ -83,7 +83,6 @@ public static class SdfResidencyWork {
     /// <summary>Replacement jobs outside display demand that an explicit cache fill asked for.</summary>
     public static readonly WorkKind UnseenFillJobs = new(name: "sdf.residency.tiers.unseen-fill-jobs", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Counts staged mesh demand points from cameras occupying zero pixels in the last composed display.</summary>
-    public static readonly WorkKind UndisplayedDemandPoints = new(name: "sdf.residency.demand.undisplayed", unit: "views", workClass: WorkClass.Pacing);
     /// <summary>Counts the rows a staging judged because the slot they ride moved.</summary>
     public static readonly WorkKind MotionRows = new(name: "sdf.residency.motion.rows", unit: "rows", workClass: WorkClass.Pacing);
     /// <summary>Counts the moved rigid slots a staging left unplaced: every motion scope was met, and the pose change
@@ -110,5 +109,5 @@ public static class SdfResidencyWork {
 
     /// <summary>Gets the process's residency counts.</summary>
     public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
-        TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, UndisplayedDemandPoints, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
+        TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
 }

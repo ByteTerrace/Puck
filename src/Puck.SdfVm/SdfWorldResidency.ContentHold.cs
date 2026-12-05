@@ -76,7 +76,7 @@ public sealed partial class SdfWorldResidency {
 
         var writer = CaptureWriter();
 
-        _ = writer.CopyFrom(content: (held.Content with { ProgramChanged = false, Views = views }), source: held);
+        _ = writer.CopyFrom(content: (held.WithViews(views) with { ProgramChanged = false }), source: held);
         m_contentRefits++;
         SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.ContentRefit);
         PublishCaptured(frame: writer.Write(settings: in settings), full: false);

@@ -1328,8 +1328,8 @@ rtx2060`, Direct3D 12, a warm store, `world.benchmark run debug`:
   at 7,163, its region naming 415 MB against the world's 250 MB. The session's
   lighting held 19 MB of hits and 12 MB of feedback, the coarse levels its
   nested table asks for, against the world's 62 MB and 48 MB.
-- The tier board (`SdfMeshLibrary.TierBoard`), through which the second scene
-  follows the tiers the world draws, led 612 of the session's 7,343 groups
+- The former tier board, through which the second scene followed the world's
+  drawn tiers, led 612 of the session's 7,343 groups
   (`board-led`), and 6,731 groups holding 204 MB had no entry. A group's place
   on the board was read from its box after the bake's lattices narrowed it
   (`SdfMeshBakeGroup.Low`), which depends on the tier each residency baked or
@@ -1350,7 +1350,7 @@ rtx2060`, Direct3D 12, a warm store, `world.benchmark run debug`:
 | Option | Gives | Costs |
 |---|---|---|
 | A. One `SdfWorldResidency` a content, each instance an overlay of tables (its draws, transforms and lights) over shared ones | Every content-derived store held once by construction, the tiers decided once | The tables, the bake and the lighting rebuilt around two frames. A session's frame is what its stream discloses, so its overlay must replace the host's dynamic state, never add to it, and disclosure is never traded for a saving |
-| B. Residencies stay a frame each; every content-derived store is keyed by content and consulted at its own door | Meshes once (`SdfMeshRegionStore`, `SdfMeshLibrary`), trace geometries and bottoms once (`SdfMeshIrradianceScene.GeometryKey`, `SdfMeshTraceBottoms`), tiers once (the board) | Each residency keeps its tables, shadows and graphs; a store shares only what is keyed alike, so two programs that group alike are the precondition |
+| B. Residencies stay a frame each; every content-derived store is keyed by content and consulted at its own door | Meshes once (`SdfMeshRegionStore`, `SdfMeshLibrary`), trace geometries and bottoms once (`SdfMeshIrradianceScene.GeometryKey`, `SdfMeshTraceBottoms`), demand shared across scenes | Each residency keeps its tables, shadows and graphs; a store shares only what is keyed alike, so two programs that group alike are the precondition |
 | C. Leave the residencies as they are | Nothing | Every portal and screen to an occupied world pays for that world again |
 
 **Ruling: B now, as the content half of A.** The stores B keys are the stores
@@ -1361,12 +1361,9 @@ store's one door: the region places a mesh once whichever residencies name it
 (`SdfMeshRegionStore.Plan`); the library hands one mesh to every group of one
 geometry and tier; the trace scene takes the geometry another scene built of
 the same positions and level (`SdfMeshIrradianceScene.GeometryKey.Of`), and
-every bottom is claimed by geometry; the board holds each shape's drawn tiers
-and answers a second scene's group with the drawn tier nearest its own demand
-(`SdfMeshLibrary.TierBoard.TryGet`, read by `SdfMeshPathBake.FollowedTiers`). A
-shape's mesh at a tier is one mesh however many copies draw it, so the set of
-tiers a shape is drawn at is all a follower must match to name only meshes the
-world holds; which copy draws which is no part of the content. The guarantee
+every bottom is claimed by geometry. Scenes in the same coordinates share
+observer demand (`SdfFrameContent.BorrowedDemand`) and share geometry at
+each selected tier. The guarantee
 stops at a shape only one program draws, at the lighting, and at the shadows. A world's shadows bind its dynamic casters, which are instance
 state, so they stay per instance; this step makes them cost less instead.
 
@@ -1413,9 +1410,7 @@ Built with it:
    to the first's residency with its own frame as an overlay of tables. The
    moon in the sky and the moon through its portal (`sky$moon`,
    `routed$6~global4~moon`, 13 groups each, 40 MB and 59 MB named) are the
-   first pair: one is an infinity layer's entry, the other a routed scene, and
-   neither follows the other's tiers, since the board leads only a second
-   scene of the world the presentation draws (`SdfFrameContent.DemandWorld`).
+   first pair. Readers with equivalent delivery now share the endpoint scene.
    Check: `world.residency` lists one residency a content.
 
 **Settled with it.**
@@ -1718,7 +1713,7 @@ executor it finds.
 |---|---|---|
 | 0–3 readings ([3](#step-3-one-reservation)) | Quiet-window baseline of `seams` route, per-segment API vs ledger readings on both backends (4070, 2060 player build, Deck), and `MemoryAccount` pressure/trim checks | Built; GPU legs owed |
 | [5. Floor and eviction](#step-5-the-floor-and-eviction) | Complete coverage check (`SdfMeshTraceJudge` against field), out-of-view floors, priority-ordered eviction across residencies, rungs past the floor, and in-device relocation so no missing mesh ever leaves a hole | Step 3; step 7 for physical relief |
-| [4. Staged by demand](#step-4-staged-by-demand) | Plan and stage a residency's meshes from demand points without requiring a render (`SdfFrameContent.DemandViews`), enabling warm portal/seam arrivals and fixing `world.wait residency` | Step 3 |
+| [4. Staged by demand](#step-4-staged-by-demand) | Plan and stage a residency's meshes from demand points without requiring a render (`SdfFrameContent.BorrowedDemand`), enabling warm portal/seam arrivals and fixing `world.wait residency` | Step 3 |
 | [7. Backing and compaction](#step-7-the-backing) | Qualify sparse mapped regions on hardware (D3D12 and Vulkan), add page-only credit, placement policy and physical compaction so memory returns to the OS/driver without buffer replacement | Step 3; GPU leg |
 | [6. CPU copies](#step-6-cpu-copies) | Evictable CPU mesh library/document copies widened through `SdfMesh.Hold`, and static draw rows freed once lighting stops tracing fine meshes | Steps 2, 5, 9 |
 | [8. Observed use](#step-8-observed-use) | Feed `SdfMeshOcclusion` visibility back to `SdfMeshPathBake.Retier` so unseen groups release fine tiers before visible detail coarsens | Step 5 |

@@ -142,7 +142,7 @@ public sealed partial class WorldScreenBinder {
 
             feed.Home = home;
             feed.Audience = audience;
-            feed.SharedLead = ((shared is not null) ? m_sharedLeads[feed] : null);
+            feed.SharedLead = shared is not null ? m_sharedLeads[feed].Lead : null;
             feed.Route.Settle(
                 endpoint: joins,
                 presenter: presenter,

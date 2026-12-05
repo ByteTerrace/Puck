@@ -96,8 +96,9 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
             if (node.ShadePendingSummary is { } shade) {
                 settling.Add(item: $"shaders: {prefix}{shade}");
             }
-            if (node.MeshIrradiance.MeasurementPending(behind: out var behind) is { } lighting) {
-                (behind ? device : settling).Add(item: $"lighting: {prefix}{lighting}");
+            var lighting = node.Readiness.Lighting;
+            if (!lighting.Settled) {
+                (lighting.Behind ? device : settling).Add(item: $"lighting: {prefix}{lighting.Pending}");
             }
         }
         return new WorldMeasurementReasons(Clock: gpuTiming.LowClockReason(), Device: Joined(parts: device), Settling: Joined(parts: settling));

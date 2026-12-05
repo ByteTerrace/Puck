@@ -9,6 +9,15 @@ public enum SdfProductOutcome : byte {
     Failed,
 }
 
+/// <summary>The volume layout generation and lighting era whose milestones are being read.</summary>
+public readonly record struct SdfLightingTicket(long Layout, long Era);
+
+/// <summary>A volume's live readiness. Milestones can regress within a ticket as new readable work becomes due.</summary>
+public readonly record struct SdfLightingReadiness(SdfLightingTicket Ticket, bool Lit, bool Behind, string? Pending,
+    long? OldestReadableDebtDeadline) {
+    public bool Settled => Pending is null;
+}
+
 public enum SdfProductMilestone : byte {
     Requested,
     CpuResult,
@@ -19,7 +28,7 @@ public enum SdfProductMilestone : byte {
 
 /// <summary>Progress of the meshes named by the current tables.</summary>
 public readonly record struct SdfProductReadiness(SdfProductMilestone Milestone, SdfProductOutcome Outcome) {
-    public bool Ready => Outcome is SdfProductOutcome.Ready or SdfProductOutcome.Empty;
+    public bool Ready => Milestone == SdfProductMilestone.RowsPublished && Outcome is SdfProductOutcome.Ready or SdfProductOutcome.Empty;
 }
 
 /// <summary>Milestones of the current scene generation as read by presentation consumers.</summary>
@@ -32,4 +41,5 @@ public readonly record struct SdfResidencyReadiness(
     bool Parked) {
     public SdfProductOutcome GeometryOutcome { get; init; }
     public SdfProductReadiness Device { get; init; }
+    public SdfLightingReadiness Lighting { get; init; }
 }

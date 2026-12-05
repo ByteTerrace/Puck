@@ -329,6 +329,10 @@ public sealed partial class WorldScreenBinder {
 
     private SdfWorldResidency? InfinityResidencyOf(InfinityEntry entry) {
         if (entry.Endpoint is not null) {
+            // An endpoint exposes the whole authority's scene. Charge that access before selecting or creating the
+            // residency, then CoversInfinityFrames checks both of the actual frame deliveries before it can draw.
+            if (!entry.Content.MayMake(access: entry.Access.Level, product: true) ||
+                !ReferenceEquals(entry.Endpoint, WholeEndpointOf(entry.Hosted))) { return null; }
             if (ReferenceEquals(entry.Endpoint, Observations.BootEndpoint)) { return ViewHost; }
             return ViewHost is { } viewHost && entry.Windows.Values.FirstOrDefault(static window => window.Index >= 0) is { } window
                 ? RoutedResidencyOf(host: viewHost, scene: window.Scene)
@@ -458,6 +462,8 @@ public sealed partial class WorldScreenBinder {
         public WorldObservedSession? Hosted => current(arg: hosted);
         public string Name { get; } = name;
         public WorldSessionSceneEmitter? Emitter { get; set; }
+        public long FrameSharedAt = -1L;
+        public bool FrameShared;
         public WorldAuthorityEndpoint? Endpoint { get; init; }
         public Dictionary<int, WorldRoutedWindow> Windows { get; } = [];
         public Dictionary<int, int> HostIndices { get; } = [];

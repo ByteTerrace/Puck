@@ -9,44 +9,91 @@ public enum SdfDisplayDemandKind : byte {
     Anticipated,
 }
 
-/// <summary>A camera mapped into the delivered scene, at the height its display readers can resolve.</summary>
-public readonly record struct SdfDisplayObserver(CameraSnapshot Camera, float PixelHeight, SdfDisplayDemandKind Kind,
-    object? Source, long CutRevision, byte Audience, bool ReadsShadows);
+/// <summary>A camera mapped into the delivered scene, with its display scale and reach.</summary>
+public readonly record struct SdfDisplayObserver(CameraSnapshot Camera, float PixelHeight, float FarDistance,
+    SdfDisplayDemandKind Kind, int View, object? Source, long CutRevision, byte Audience, bool ReadsShadows, long CameraRevision = 0L) {
+    /// <summary>Pixels a metre covers one metre from the eye. With distance, this gives scene work its priority.</summary>
+    public float Priority => MathF.Max(1f, PixelHeight) * 0.5f / Camera.TanHalfFieldOfView;
+}
 
-/// <summary>The display demand published by one scene capture. Consumers can keep this value across captures.</summary>
+/// <summary>The immutable demand of a scene capture.</summary>
 public sealed class SdfDisplayDemand {
-    public static SdfDisplayDemand Empty { get; } = new(observers: []);
+    public static SdfDisplayDemand Empty { get; } = new([], 0L);
     public ImmutableArray<SdfDisplayObserver> Observers { get; }
+    /// <summary>Advances when a reader camera moves, appears or leaves. Display scale and access changes can publish a
+    /// new snapshot at the same camera revision.</summary>
+    public long CameraRevision { get; }
 
-    private SdfDisplayDemand(ImmutableArray<SdfDisplayObserver> observers) => Observers = observers;
+    /// <summary>Whether a view index in this frame reaches a display.</summary>
+    public bool Reads(int view) {
+        foreach (var observer in Observers) {
+            if (observer.Kind != SdfDisplayDemandKind.Rendered || observer.View > view) { break; }
+            if (observer.View == view) { return true; }
+        }
+        return false;
+    }
 
-    public static SdfDisplayDemand Capture(SdfFrame frame, uint height, SdfDisplayDemand? previous = null) {
-        var held = (previous ?? Empty).Observers;
+    private SdfDisplayDemand(ImmutableArray<SdfDisplayObserver> observers, long cameraRevision) =>
+        (Observers, CameraRevision) = (observers, cameraRevision);
+
+    public static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height) =>
+        Capture(views, height, sceneFar: float.PositiveInfinity, Empty, borrowed: null, anticipated: []);
+
+    public static SdfDisplayDemand Capture(SdfFrame frame, uint height, SdfDisplayDemand? previous = null) =>
+        Capture(frame.Views, height, frame.FarDistance, previous ?? Empty, frame.Content.BorrowedDemand, frame.Content.AnticipatedViews);
+
+    private static bool SameView(SdfDisplayObserver left, SdfDisplayObserver right) =>
+        left.Kind == right.Kind && left.View == right.View && ReferenceEquals(left.Source, right.Source);
+
+    private static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height, float sceneFar,
+        SdfDisplayDemand previous, SdfDisplayDemand? borrowed, IReadOnlyList<SdfViewSnapshot> anticipated) {
+        var held = previous.Observers;
         ImmutableArray<SdfDisplayObserver>.Builder? changed = null;
+        var camerasMoved = false;
         var count = 0;
 
-        Read(frame.Views, SdfDisplayDemandKind.Rendered);
-        Read(frame.Content.DemandViews, SdfDisplayDemandKind.Borrowed);
-        Read(frame.Content.AnticipatedViews, SdfDisplayDemandKind.Anticipated);
+        Read(views, SdfDisplayDemandKind.Rendered);
+        if (borrowed is not null) {
+            foreach (var observer in borrowed.Observers) {
+                if (observer.Kind == SdfDisplayDemandKind.Rendered) {
+                    Add(observer with { Kind = SdfDisplayDemandKind.Borrowed });
+                }
+            }
+        }
+        Read(anticipated, SdfDisplayDemandKind.Anticipated);
 
-        if (count == 0) { return Empty; }
-        if (changed is not null) { return new(observers: changed.ToImmutable()); }
-        return count == held.Length ? previous! : new(observers: held[..count]);
+        if (changed is null && count == held.Length) { return previous; }
+        return new(changed?.ToImmutable() ?? held[..count],
+            previous.CameraRevision + (camerasMoved || count != held.Length ? 1 : 0));
 
         void Read(IReadOnlyList<SdfViewSnapshot> views, SdfDisplayDemandKind kind) {
             for (var index = 0; index < views.Count; index++) {
                 var view = views[index];
                 if (!view.HasDisplayDemand || !(view.Camera.TanHalfFieldOfView > 0f) || !float.IsFinite(view.Camera.Position.X)) { continue; }
-                var observer = new SdfDisplayObserver(view.Camera, view.DetailHeight(height), kind, view.Source, view.CutRevision,
-                    view.Audience, view.ReadsShadows);
-
-                if (changed is null && (count >= held.Length || observer != held[count] || !ReferenceEquals(observer.Source, held[count].Source))) {
-                    changed = ImmutableArray.CreateBuilder<SdfDisplayObserver>();
-                    changed.AddRange(held.AsSpan()[..count]);
-                }
-                changed?.Add(observer);
-                count++;
+                Add(new(view.Camera, view.DetailHeight(height), view.FarDistanceOf(sceneFar), kind,
+                    index, view.Source, view.CutRevision, view.Audience, view.ReadsShadows));
             }
+        }
+        void Add(SdfDisplayObserver observer) {
+            if (count >= held.Length || observer.Camera != held[count].Camera) { camerasMoved = true; }
+            var prior = count < held.Length ? held[count] : default;
+            if (!SameView(observer, prior)) {
+                foreach (var found in held) {
+                    if (!SameView(observer, found)) { continue; }
+                    prior = found;
+                    break;
+                }
+            }
+            observer = observer with {
+                CameraRevision = SameView(observer, prior) && prior.Camera == observer.Camera
+                    ? prior.CameraRevision : previous.CameraRevision + 1,
+            };
+            if (changed is null && (count >= held.Length || observer != held[count] || !ReferenceEquals(observer.Source, held[count].Source))) {
+                changed = ImmutableArray.CreateBuilder<SdfDisplayObserver>();
+                changed.AddRange(held.AsSpan()[..count]);
+            }
+            changed?.Add(observer);
+            count++;
         }
     }
 }

@@ -212,10 +212,7 @@ public sealed partial class SdfMeshPathBake {
             var priority = group.Priority;
             var inView = group.InView;
 
-            if (group.Watch.Measured) {
-                priority = group.Watch.Priority;
-                inView = group.Watch.Visible;
-            } else if (group.HasDemandBox) {
+            if (group.HasDemandBox) {
                 boxes = Math.Max(val1: 1, val2: (CopiesOf(group: group)?.Count ?? 1));
                 inView = MeasureSees(group: group);
                 if (measured) { priority = MeasureDemand(group, priority: true); }
@@ -279,11 +276,8 @@ public sealed partial class SdfMeshPathBake {
     private void FollowDone(Group group, Group leader) {
         if (group.Done || !ReferenceEquals(objA: group.Leader, objB: leader)) { return; }
         group.Leader = null;
-        if (leader.CpuOutcome is SdfProductOutcome.Failed or SdfProductOutcome.Refused) {
-            EndUnusable(group, leader.CpuOutcome, leader.Outcome);
-            return;
-        }
-        if (leader.Mesh is null) {
+        if (leader.EmptyResult) {
+            group.ShapeRefused = leader.ShapeRefused;
             group.Outcome = leader.Outcome;
             group.Done = true;
             // A follower rebaking keeps drawing its previous mesh until the result lands; an empty one lands too.
@@ -319,11 +313,6 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             group.Joined = null;
             group.Waiter = null;
-            if (!taken && share is { Outcome: SdfProductOutcome.Failed or SdfProductOutcome.Refused }) {
-                EndUnusable(group, share.Outcome, "shared geometry attempt did not produce a mesh");
-                return;
-            }
-
             var empty = (!taken && Library.HoldsEmpty(geometry: group.Sealed, identity: group.Identity));
 
             if (taken || empty) {
@@ -388,6 +377,14 @@ public sealed partial class SdfMeshPathBake {
         if (how == Started.Joined) { m_accounts.Joined++; }
     }
     internal static void Progressed() => BakeWorkers.Progressed();
+
+    private void EndShapeRefusal(Group group, string reason) {
+        group.ShapeRefused = true;
+        group.Outcome = reason;
+        group.Next = null;
+        Draw(group, mesh: null);
+        group.Done = true;
+    }
     private static void EndUnusable(Group group, SdfProductOutcome outcome, string? reason) {
         group.Failed = outcome == SdfProductOutcome.Failed;
         group.ProductRefused = outcome == SdfProductOutcome.Refused;
@@ -412,6 +409,7 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             group.InFlight = false;
             if (group.Done || !GroupList.Holds(group: group)) { return; }
+            if (group.Replaces is null) { Draw(group, mesh: null); }
             EndUnusable(group, SdfProductOutcome.Failed, $"failed: {exception.GetType().Name}");
         }
     }
@@ -541,10 +539,11 @@ public sealed partial class SdfMeshPathBake {
             }
             // The region's account is read every frame: the next frame's tiers are budgeted by it (Retier).
             m_regionNamedBytes = ((long)tables.MeshRegionNamedBytes);
-            m_regionRefused = tables.MeshRegionRefused;
+            var refused = tables.MeshRegionRefused;
+            m_regionRefused = refused + Volatile.Read(ref m_refusedAhead);
             DecideForms(tables: tables);
             ServeAhead(tables: tables);
-            if (m_regionRefused > 0) {
+            if (refused > 0) {
                 scope.Continue(site: BakeGate.Evict);
                 CollectEvictions(tables: tables);
                 scope.Continue(site: BakeGate.Observe);
@@ -557,7 +556,7 @@ public sealed partial class SdfMeshPathBake {
             while (m_landed.TryDequeue(result: out var landed)) { m_unresident.Add(item: landed); }
 
             var now = Stopwatch.GetTimestamp();
-            var dressed = m_dressedRevision == m_productRevision && tables.MeshReadiness.Ready;
+            var dressed = m_dressedRevision == m_productRevision && tables.MeshReadiness.Outcome != SdfProductOutcome.Pending;
             var holes = Volatile.Read(location: ref m_unshown);
 
             for (var at = (m_unresident.Count - 1); (at >= 0); at--) {
@@ -600,11 +599,60 @@ public sealed partial class SdfMeshPathBake {
     // The standing products take the draws together, once none is still landing or one has waited
     // SdfMeshTier.HandFrames: each hand-over moves the draws every view renders from, so a wave moves them once.
     // A product handed its draws stays named ahead until the next frame's draws name it, so the region keeps its
-    // words between the two. Refused pieces keep the replacement staged while the previous draws stay named.
+    // words between the two. A refused product has a bounded exchange window, then yields to a coarser tier.
     // Under the gate, on the frame's thread.
     // The floors each group keeps while a finer tier draws (Group.KeptFloor) are named ahead with them, so their words
     // stay where a fallen-back draw reads them; the set is named again when a kept floor or the group list changes
     // (m_floorRevision).
+    private const int MostAheadFrames = 4 * SdfMeshTier.HandFrames;
+    private long m_exchanged;
+
+    private readonly List<SdfMeshRegionStore.ExchangeRelease> m_exchangeReleases = [];
+    private readonly List<SdfMesh> m_exchangeSuccessors = [];
+
+    internal void JoinDemandMeasure() => m_measure.JoinMeasure();
+
+    internal bool ExchangeAhead(SdfWorldTables tables, SdfMeshDresser dresser) {
+        using (EnterGate(site: BakeGate.Observe)) {
+            foreach (var group in m_ahead) {
+                if (!group.Done || !group.Listed || group.Retired || !group.Ahead ||
+                    group.Shown is not { } previous || group.Mesh is not { } next ||
+                    !AnyPiece(next, tables, static (region, part) => region.RefusesAhead(part))) { continue; }
+
+                var rows = dresser.RowsFor(group, previous);
+                if (rows.Count == 0) { continue; }
+                var givesFloor = ReferenceEquals(group.KeptFloor, previous) &&
+                    !m_groups.Any(other => !ReferenceEquals(other, group) && other.Listed && !other.Retired &&
+                        ReferenceEquals(other.KeptFloor, previous));
+                tables.MeshStore.CancelExchange(tables, previous, next);
+                m_exchangeReleases.Add(new(previous, rows, givesFloor));
+                m_exchangeSuccessors.Add(next);
+                if (!TryExchange(tables, previous, next)) { return false; }
+                if (givesFloor) { group.ReleaseKeptFloor(); }
+                group.ShowOwn();
+                m_ahead.Remove(group);
+                m_aheadRevision++;
+                m_handed++;
+                m_exchanged++;
+                return true;
+            }
+            var form = ExchangeFormAhead(tables, dresser);
+            if (form is null) { tables.MeshStore.CancelExchange(tables); }
+            if (form == true) { m_exchanged++; }
+            return form == true;
+        }
+    }
+
+    private bool TryExchange(SdfWorldTables tables, object previous, object next) {
+        try { return tables.TryExchangeMeshes(previous, next, m_exchangeReleases, m_exchangeSuccessors); }
+        finally {
+            m_exchangeReleases.Clear();
+            m_exchangeSuccessors.Clear();
+        }
+    }
+
+    private readonly List<Group> m_aheadFallbacks = [];
+
     private void ServeAhead(SdfWorldTables tables) {
         var floorsMoved = (m_floorsNamed != m_floorRevision);
         var dormantMoved = DormantNamesMoved();
@@ -673,15 +721,24 @@ public sealed partial class SdfMeshPathBake {
             m_aheadStates.Add(item: state);
         }
         Volatile.Write(ref m_refusedAhead, refused);
-        if (landing && (waited < SdfMeshTier.HandFrames)) { return; }
+        var hand = !landing || waited >= SdfMeshTier.HandFrames;
         for (var at = (m_ahead.Count - 1); (at >= 0); at--) {
             var state = m_aheadStates[at];
 
-            if (state != AheadState.Stands) { continue; }
-            m_ahead[at].ShowOwn();
+            var group = m_ahead[at];
+            if (state == AheadState.Stands && hand) {
+                group.ShowOwn();
+                m_handed++;
+            } else if (state != AheadState.Stands && group.AheadFrames >= MostAheadFrames && group.Done) {
+                group.GiveUpAhead();
+                EndUnusable(group, SdfProductOutcome.Refused, "mesh replacement did not land");
+                if (group.Replaces is null && group.Tier < group.CoarsestTier) { m_aheadFallbacks.Add(group); }
+                else if (group.Replaces is null) { Draw(group, mesh: null); }
+            } else {
+                continue;
+            }
             m_ahead.RemoveAt(index: at);
             m_aheadRevision++;
-            m_handed++;
         }
     }
 
@@ -892,7 +949,7 @@ public sealed partial class SdfMeshPathBake {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" near-last={lastNear.Selector}{(lastNear.Dynamic ? "/dynamic" : ((lastNear.Instances > 1) ? $"/union{lastNear.Instances}" : "/static"))}/{(lastNear.Mesh?.TriangleCount ?? 0)}tri");
             }
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" bake-age={((start == 0) ? 0d : Stopwatch.GetElapsedTime(startingTimestamp: start).TotalSeconds):0.000}s loads={m_loadsDone}/{m_loadsQueued} load-span={loadSpan:0.000}s plan-ms={m_planMilliseconds:0.0} restart-ms={m_restartMilliseconds:0.0}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed} exchanged={m_exchanged}");
             DescribeForms(line: line);
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" vertex-bytes={vertexBytes}");
             for (var level = 0; (level < levelTriangles.Length); level++) {
@@ -917,7 +974,7 @@ public sealed partial class SdfMeshPathBake {
             var (coarser, finer) = DemandStale();
 
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-stale-coarser={coarser} demand-stale-finer={finer}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} tiers-followed={m_tiersFollowed} board-led={m_boardCensus.Led} board-apart={m_boardCensus.Apart} board-unled={m_boardCensus.Unled} board-unled-bytes={m_boardCensus.UnledBytes}B coarsened={m_coarsened} spares-given={m_sparesGiven} detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} coarsened={m_coarsened} spares-given={m_sparesGiven} detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
             for (var tier = 0; (tier < tierTriangles.Length); tier++) {
                 if (tierTriangles[tier] > 0) { _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tier{tier}={tierTriangles[tier]}tri@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm"); }
             }

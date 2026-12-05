@@ -243,33 +243,36 @@ public sealed partial class WorldScreenBinder {
         return InfinityFramesShared(infinity);
     }
 
-    private bool InfinityFramesShared(InfinityEntry? entry) {
-        if (entry?.Endpoint is not { } endpoint) { return true; }
+    private bool InfinityFramesShared(InfinityEntry? entry) => entry?.Endpoint is null ||
+        FrameShared(ref entry.FrameSharedAt, ref entry.FrameShared, feed: null, infinity: entry);
+
+    private bool CoversInfinityFrames(InfinityEntry entry) {
         if (entry.Hosted?.Observation?.Proof is not { SharesAuthority: true } proof ||
-            !ReferenceEquals(endpoint, WholeEndpointOf(entry.Hosted)) ||
+            !ReferenceEquals(entry.Endpoint, WholeEndpointOf(entry.Hosted)) ||
             InfinityResidencyOf(entry) is not { } residency) { return false; }
-        if (!Covers(residency.Frame)) { return false; }
-        if (Covers(residency.PackedFrame)) { return true; }
-        residency.RefusePackedFrame();
-        return false;
+        if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
+        return Covers(residency.CapturedFrame) && Covers(residency.PackedFrame);
 
         bool Covers(SdfFrame? frame) => frame is null ||
             (frame.Settings.Delivery is WorldFrameDelivery delivery && proof.Names(frame: delivery) && proof.CoversWhole(frame: delivery));
     }
+
     private bool m_bindingFrame;
 
-    private bool FrameShared(SessionFeed feed) {
-        // A capture the verdict forces may read availability again; it reads the verdict being taken's predecessor,
-        // which the verdict replaces before anything draws.
-        if (m_bindingFrame || (feed.FrameSharedAt == m_frameSerial)) { return feed.FrameShared; }
+    private bool FrameShared(SessionFeed feed) =>
+        FrameShared(ref feed.FrameSharedAt, ref feed.FrameShared, feed, infinity: null);
+
+    private bool FrameShared(ref long at, ref bool shared, SessionFeed? feed, InfinityEntry? infinity) {
+        // A capture can ask about its own availability while it fits views. Only the outer verdict may publish.
+        if (m_bindingFrame || at == m_frameSerial) { return shared; }
         m_bindingFrame = true;
         try {
-            feed.FrameShared = CoversDrawnFrames(feed: feed);
+            shared = feed is not null ? CoversDrawnFrames(feed) : CoversInfinityFrames(infinity!);
+            at = m_frameSerial;
+            return shared;
         } finally {
             m_bindingFrame = false;
         }
-        feed.FrameSharedAt = m_frameSerial;
-        return feed.FrameShared;
     }
     // Whether the proofs a routed feed draws under cover every frame its residency may draw this frame: the feed's own,
     // from its first delivery for a window joined to its world's endpoint or its own world's frame, from the start of
@@ -288,7 +291,7 @@ public sealed partial class WorldScreenBinder {
         if (DrawnResidencyOf(feed: feed) is not { } residency) { return Refuse(reason: "no residency"); }
         if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
         feed.DoorRefusal = null;
-        feed.JudgedFrame = Judge(frame: residency.Frame);
+        feed.JudgedFrame = Judge(frame: residency.CapturedFrame);
         if (!feed.JudgedFrame.Covered) { return false; }
         feed.JudgedPacked = Judge(frame: residency.PackedFrame);
         if (!feed.JudgedPacked.Covered) {

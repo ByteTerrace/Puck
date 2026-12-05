@@ -228,6 +228,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     internal void Detach(SdfWorldTables client, List<(SdfMesh Mesh, bool Product)> ahead) {
         lock (m_gate) {
             if (m_disposed || !m_clients.Remove(item: client)) { return; }
+            CancelExchange(client);
             m_scratch.Clear();
             foreach (var (mesh, use) in m_uses) { if (use.IndexOf(client: client) >= 0) { m_scratch.Add(item: mesh); } }
             // Each mesh's own count goes, one name at a time: a mesh a renumbered one draws its geometry from is listed
@@ -675,28 +676,29 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     internal bool Lands(SdfMesh mesh) {
         lock (m_gate) { return (LandsOne(mesh: mesh) || ((mesh.GeometrySource is { } source) && LandsOne(mesh: source))); }
     }
-    private bool LandsOne(SdfMesh mesh) => (m_arena.Placements.ContainsKey(key: mesh) && m_owed.Contains(mesh: mesh));
+    private bool LandsOne(SdfMesh mesh) => m_arena.Placements.ContainsKey(mesh) && m_owed.Contains(mesh) && !m_owed.IsSetAside(mesh);
     /// <summary>Returns whether a draw names a mesh the arena refuses under its limit, so its draws wait out of the frame
     /// until a later plan fits it.</summary>
     /// <param name="mesh">The mesh.</param>
     /// <returns><see langword="true"/> while the arena refuses it.</returns>
     internal bool Refuses(SdfMesh mesh) {
-        lock (m_gate) { return (m_arena.Refused.Contains(item: mesh) || ((mesh.GeometrySource is { } source) && m_arena.Refused.Contains(item: source))); }
+        lock (m_gate) { return RefusesOne(mesh) || (mesh.GeometrySource is { } source && RefusesOne(source)); }
     }
+    private bool RefusesOne(SdfMesh mesh) => m_arena.Refused.Contains(mesh) || m_owed.IsSetAside(mesh) || HasNoBacking(mesh);
+
+    private bool HasNoBacking(SdfMesh mesh) => m_backingRefused && m_arena.Placements.TryGetValue(mesh, out var word) &&
+        !m_region.IsBacked((long)word * sizeof(uint), (long)SdfMeshRegion.PlacedWordsOf(mesh) * sizeof(uint));
+
     /// <summary>Returns whether the region found no room for a mesh named ahead beside the meshes the draws read: the
     /// arena placed it nowhere, or the device refused to back the words it was placed in (a mapped region's chunk).
-    /// Either way it can land only in the memory the mesh it replaces gives up, so it takes the draws first.</summary>
+    /// The bake can exchange it for an exclusive predecessor or settle at a coarser tier.</summary>
     /// <param name="mesh">The mesh.</param>
     /// <returns><see langword="true"/> when the mesh is named ahead and refused.</returns>
     internal bool RefusesAhead(SdfMesh mesh) {
         lock (m_gate) { return (RefusesAheadOne(mesh: mesh) || ((mesh.GeometrySource is { } source) && RefusesAheadOne(mesh: source))); }
     }
-    private bool RefusesAheadOne(SdfMesh mesh) {
-        return (m_arena.AheadRefused.Contains(item: mesh) || (m_backingRefused && m_arena.Placements.TryGetValue(key: mesh, value: out var word) &&
-            !m_region.IsBacked(bytes: (((long)SdfMeshRegion.PlacedWordsOf(mesh: mesh)) * sizeof(uint)), offset: (((long)word) * sizeof(uint)))));
-    }
-    /// <summary>Gets how many meshes draws name that the arena refuses under its limit.</summary>
-    internal int RefusedCount { get { lock (m_gate) { return m_arena.Refused.Count; } } }
+    private bool RefusesAheadOne(SdfMesh mesh) => m_arena.AheadRefused.Contains(mesh) || RefusesOne(mesh);
+    internal bool HasRefusals { get { lock (m_gate) { return m_arena.Refused.Count != 0 || m_owed.HasSetAside || m_backingRefused; } } }
 
     // Called only during a background admission on the frame thread. An owed geometry is never bound. `unplaced` tells a
     // refusal for the scene's own meshes (one the region does not place or whose words do not stand, which only a scene
@@ -804,6 +806,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                     MemoryAccount.Shared.CompleteDeferredTrim();
                 }
             }
+            if (m_exchangeCanceled && m_exchange?.Upload.Pack is { IsCompleted: true }) { FinishCanceledExchange(); }
             if (m_backingRefused) { Cover(); }
         } finally {
             m_gate.Exit();
@@ -838,6 +841,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_disposed = true;
             if (m_trimListening) { MemoryAccount.Shared.TrimRequested -= RequestTrim; m_trimListening = false; }
             if (Interlocked.Exchange(location1: ref m_trimRequested, value: 0) != 0) { MemoryAccount.Shared.CompleteDeferredTrim(); }
+            FinishCanceledExchange();
             DisposeLanding();
             m_owed.Clear();
             m_arena.Dispose();

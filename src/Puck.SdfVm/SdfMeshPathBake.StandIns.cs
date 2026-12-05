@@ -128,7 +128,7 @@ public sealed partial class SdfMeshPathBake {
             for (var at = m_groups.FirstOf(dynamic: dynamic, key: key); (at >= 0); at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
-                if (group.Retired || (settled ? ShowsProduct(group: group) : ((group.Shown is not null) || group.EmptyResult))) { continue; }
+                if (group.Retired || (settled ? ShowsProduct(group: group) : ((group.Shown is not null) || group.SettledAbsent))) { continue; }
                 return group;
             }
         }
@@ -139,7 +139,7 @@ public sealed partial class SdfMeshPathBake {
     // the floor an arrival plans first while it still owes its first detail (FirstDetailOwed). A floor's coarse lattice
     // can sit off a thin face's plane, where the face's paints and lettering do not reach it.
     private static bool ShowsProduct(Group group) =>
-        ((group.Shown is null) ? group.EmptyResult : (group.DrawsOwn && !group.FirstDetailOwed));
+        group.SettledAbsent || (group.Shown is not null && group.DrawsOwn && !group.FirstDetailOwed);
     // The copies at a static template's instance: those the dresser draws there, or those demand reads there (the copies
     // naming it and those standing in on it). Null where the instance is no template's.
     private IReadOnlyList<int>? StandInCopiesOf(int instance, bool drawn) =>

@@ -182,11 +182,19 @@ public sealed class SdfFarProduct : IDisposable {
 
         Dictionary<int, SdfFarShown>? shown = null;
 
-        if (bake is not null) {
-            shown = [];
-            bake.DescribeFarMeshes(into: shown);
+        var claims = new SdfMeshClaims();
+        try {
+            var degraded = false;
+            if (bake is not null) {
+                shown = [];
+                degraded = bake.DescribeFarMeshes(into: shown, claims: claims);
+            }
+            return new Inputs(authored: authored, copies: copies, frame: frame, options: options, shown: shown,
+                claims: claims, degraded: degraded);
+        } catch {
+            claims.Dispose();
+            throw;
         }
-        return new Inputs(authored: authored, copies: copies, frame: frame, options: options, shown: shown);
     }
     /// <summary>Reads the product its inputs name from the library's store, on a worker, deriving nothing. Releases the
     /// inputs' claims whatever happens.</summary>
@@ -225,18 +233,18 @@ public sealed class SdfFarProduct : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: inputs);
 
         using (inputs) {
-            if ((library is not null) && Stored(identity: identity, inputs: inputs, library: library, product: out var stored)) { return stored; }
+            if (!inputs.Degraded && (library is not null) && Stored(identity: identity, inputs: inputs, library: library, product: out var stored)) { return stored; }
 
             var plan = inputs.Plan;
             var geometry = new SdfMeshGeometry(Dynamic: false, Hash: plan.Key);
             var derived = Derive(inputs: inputs, library: library, plan: plan, sourcePieces: out var pieces, sourceTriangles: out var sourceTriangles);
 
             if (derived is null) {
-                library?.StoreEmpty(geometry: geometry, identity: identity, persist: true);
+                if (!inputs.Degraded) { library?.StoreEmpty(geometry: geometry, identity: identity, persist: true); }
                 return null;
             }
             return new SdfFarProduct(derived: true, key: plan.Key, materialIds: plan.Ids, palette: inputs.Materials, sourcePieces: pieces, sourceTriangles: sourceTriangles,
-                mesh: ((library is null) ? derived : library.Store(geometry: geometry, identity: identity, materials: MaterialPlaces(count: plan.Ids.Length), mesh: derived)));
+                mesh: ((library is null || inputs.Degraded) ? derived : library.Store(geometry: geometry, identity: identity, materials: MaterialPlaces(count: plan.Ids.Length), mesh: derived)));
         }
     }
 
@@ -500,11 +508,13 @@ public sealed class SdfFarProduct : IDisposable {
     /// materials; and with a bake, each drawn mesh of a group the product reads, claimed. Its plan, which names the
     /// product, is made on the first read, on the worker that reads or builds it. Only <see cref="Take"/> makes one.</summary>
     public sealed class Inputs : IDisposable {
-        private readonly SdfMeshClaims m_claims = new();
+        private readonly SdfMeshClaims m_claims;
         private SdfProgram? m_program;
         private Planned? m_plan;
 
-        internal Inputs(SdfFrame frame, SdfFarProductOptions options, List<CopyRow> copies, List<SdfMeshDraw> authored, Dictionary<int, SdfFarShown>? shown) {
+        internal Inputs(SdfFrame frame, SdfFarProductOptions options, List<CopyRow> copies, List<SdfMeshDraw> authored, Dictionary<int, SdfFarShown>? shown, SdfMeshClaims claims, bool degraded) {
+            m_claims = claims;
+            Degraded = degraded;
             var program = frame.Program;
 
             SdfProgram.Exchange(held: ref m_program, next: program);
@@ -531,12 +541,6 @@ public sealed class SdfFarProduct : IDisposable {
                         Authored.Add(item: new AuthoredPiece(Material: (copy.Material + copy.MaterialOffset), Mesh: mesh.Piece(index: piece), Placement: copy.Matrix));
                     }
                 }
-                if (shown is not null) {
-                    // Each piece is claimed, as the rows that draw it claim it.
-                    foreach (var drawn in shown.Values) {
-                        for (var piece = 0; (piece < drawn.Mesh.PieceCount); piece++) { m_claims.Claim(mesh: drawn.Mesh.Piece(index: piece)); }
-                    }
-                }
             } catch {
                 Dispose();
                 throw;
@@ -559,6 +563,7 @@ public sealed class SdfFarProduct : IDisposable {
         internal SdfFarProductOptions Options { get; }
         // Each read group's drawn mesh by the group's selector, null for inputs taken without a bake.
         internal Dictionary<int, SdfFarShown>? Shown { get; }
+        internal bool Degraded { get; }
         // The plan, made once on the thread that first reads it while the program's claim stands.
         internal Planned Plan => (m_plan ??= PlanOf(inputs: this));
 

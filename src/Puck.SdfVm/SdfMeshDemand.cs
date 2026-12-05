@@ -53,8 +53,14 @@ public sealed class SdfMeshDemand {
     private int m_heldCount;
     private int[] m_laneOf = new int[4];
     private int m_frustumLanes;
-    internal double FrustumShift { get; private set; }
-    internal double FrustumTurn { get; private set; }
+    // Matching a camera carries its own clocks forward. Replacing it leaves its watch queues behind.
+    internal sealed class FrustumMotion {
+        public double Shift;
+        public double Turn;
+    }
+    private FrustumMotion?[] m_frustum = new FrustumMotion?[4];
+    private FrustumMotion?[] m_heldFrustum = new FrustumMotion?[4];
+    internal FrustumMotion? MotionOf(int index) => m_frustum[index];
     // The changes no odometer bounds since the bake last took them (TakeChanges), and whether they ran past what the list
     // holds, which leaves every answer open.
     private readonly List<Change> m_changes = [];
@@ -156,13 +162,14 @@ public sealed class SdfMeshDemand {
     private long[] m_stagedCuts = new long[4];
     private int m_stagedCount;
     private bool m_stagedOwed;
+    private readonly HashSet<Viewpoint> m_uniqueCameras = [];
     // The points in lanes (Lanes), and one more each time they change, which a kept read (BoxRead) is keyed by.
     private PointLanes m_lanes = new(capacity: 0);
     private long m_version;
 
 
     /// <summary>Reads the demand points from a frame's views, after them from the views of its world another residency
-    /// renders (<see cref="SdfFrameContent.DemandViews"/>), and last from where its views are heading
+    /// renders (<see cref="SdfFrameContent.BorrowedDemand"/>), and last from where its views are heading
     /// (<see cref="SdfFrameContent.AnticipatedViews"/>): each view's eye, and its pixels a metre one metre in front of
     /// it, from the height its sizes are measured in (<see cref="SdfViewSnapshot.DemandHeight"/>) or else its share of
     /// the output's height, and its field of view. A view that demands only inside its frustum
@@ -195,18 +202,23 @@ public sealed class SdfMeshDemand {
             Array.Resize(array: ref m_stagedSources, newSize: capacity);
             Array.Resize(array: ref m_stagedCuts, newSize: capacity);
         }
-        for (var index = 0; (index < total); index++) {
+        m_uniqueCameras.Clear();
+        var count = 0;
+        for (var index = 0; index < total; index++) {
             var view = observers[index];
             var camera = view.Camera;
-            var focal = ((MathF.Max(1f, view.PixelHeight) * 0.5f) / camera.TanHalfFieldOfView);
+            var focal = view.Priority;
             var held = camera with { Near = camera.Near * SdfMeshCull.NearKeeps };
 
-            m_staged[index] = new Viewpoint(Camera: held, Eye: camera.Position, Focal: focal, Framed: true, Within: true);
-            m_stagedSources[index] = view.Source;
-            m_stagedCuts[index] = view.CutRevision;
+            var point = new Viewpoint(Camera: held, Eye: camera.Position, Focal: focal, Framed: true, Within: true);
+            if (!m_uniqueCameras.Add(point)) { continue; }
+            m_staged[count] = point;
+            m_stagedSources[count] = view.Source;
+            m_stagedCuts[count] = view.CutRevision;
+            count++;
         }
-        for (var index = total; (index < m_stagedCount); index++) { m_stagedSources[index] = null; }
-        m_stagedCount = total;
+        Array.Clear(m_stagedSources, count, Math.Max(0, m_stagedCount - count));
+        m_stagedCount = count;
         m_stagedOwed = true;
     }
     // Applies the staged observation to the points, when one is staged: each staged view is matched to the point it held
@@ -220,8 +232,6 @@ public sealed class SdfMeshDemand {
         var count = 0;
         var travel = 0f;
         var scale = 0f;
-        var shift = 0f;
-        var turn = 0f;
         Hold();
         EnsureCapacity(m_stagedCount);
         for (var index = 0; (index < m_stagedCount); index++) {
@@ -232,6 +242,7 @@ public sealed class SdfMeshDemand {
             var held = point.Camera;
             var focal = point.Focal;
             var before = Match(source: source, cut: cut);
+            FrustumMotion? motion = null;
 
             // A point that jumped (a teleport, a cut) is read as one that went and one that came: the boxes either side
             // reaches are measured again, rather than every box a jump's travel would make due.
@@ -243,11 +254,13 @@ public sealed class SdfMeshDemand {
                 // A distance moves no more than the eye does; a pixel at a fixed distance by the focal's ratio.
                 travel = MathF.Max(x: travel, y: (Vector3.Distance(value1: was.Eye, value2: point.Eye) / focal));
                 scale = MathF.Max(x: scale, y: MathF.Abs(x: MathF.Log(x: (focal / was.Focal))));
-                if (within) {
-                    shift = MathF.Max(shift, Vector3.Distance(was.Eye, point.Eye) + MathF.Abs(held.Near - was.Camera.Near));
-                    turn = MathF.Max(turn, held.FrustumTurn(other: was.Camera, margin: WithinViewMargin));
+                motion = m_heldFrustum[before];
+                if (motion is not null && held != was.Camera) {
+                    motion.Shift += Vector3.Distance(was.Eye, point.Eye) + MathF.Abs(held.Near - was.Camera.Near);
+                    motion.Turn += held.FrustumTurn(other: was.Camera, margin: WithinViewMargin);
                 }
             }
+            m_frustum[count] = within ? motion ?? new FrustumMotion() : null;
             m_points[count] = point.Eye;
             m_focal[count] = focal;
             m_within[count] = within;
@@ -264,8 +277,8 @@ public sealed class SdfMeshDemand {
         Array.Clear(m_sources, count, Math.Max(0, m_heldCount - count));
         Travel += travel;
         Scale += scale;
-        FrustumShift += shift;
-        FrustumTurn += turn;
+        Array.Clear(m_frustum, count, Math.Max(0, m_heldCount - count));
+        Array.Clear(m_heldFrustum, 0, m_heldCount);
         Count = count;
         LayFrustums();
         Lanes();
@@ -283,10 +296,12 @@ public sealed class SdfMeshDemand {
         if (m_held.Length < Count) {
             Array.Resize(array: ref m_held, newSize: m_points.Length);
             Array.Resize(array: ref m_nextHeld, newSize: m_points.Length);
+            Array.Resize(ref m_heldFrustum, m_points.Length);
         }
         m_unmatched.Clear();
         for (var index = Count - 1; index >= 0; index--) {
             m_held[index] = PointAt(index: index);
+            m_heldFrustum[index] = m_frustum[index];
             var key = ViewIdentity(source: m_sources[index], cut: m_cuts[index]);
             m_nextHeld[index] = m_unmatched.GetValueOrDefault(key, -1);
             m_unmatched[key] = index;
@@ -329,6 +344,7 @@ public sealed class SdfMeshDemand {
         Array.Resize(ref m_sources, capacity);
         Array.Resize(ref m_cuts, capacity);
         Array.Resize(ref m_laneOf, capacity);
+        Array.Resize(ref m_frustum, capacity);
     }
     /// <summary>Adds a demand point after those the latest frame named: an eye with its
     /// pixels a metre one metre in front of it, for a plan made with no frame (an offline audit at a chosen eye).</summary>
@@ -342,6 +358,7 @@ public sealed class SdfMeshDemand {
 
         EnsureCapacity(Count + 1);
         m_points[Count] = eye;
+        m_frustum[Count] = null;
         m_within[Count] = false;
         m_framed[Count] = false;
         m_focal[Count] = ((Math.Max(val1: height, val2: 1u) * 0.5f) / tanHalfFieldOfView);
@@ -517,25 +534,25 @@ public sealed class SdfMeshDemand {
     /// pixel under the top; infinity with none uncounted.</param>
     /// <param name="Beyond">The least pixel an uncounted point's distance puts the box at; infinity with none.</param>
     /// <param name="PlaneSlack">The minimum distance before a counted frustum can change its intersection.</param>
-    /// <param name="PlaneReach">The largest distance from a counted frustum to the box.</param>
-    public readonly record struct Bounds(float Focal, float Clearance, float Beyond, float PlaneSlack, float PlaneReach) {
+    public readonly record struct Bounds(float Focal, float Clearance, float Beyond, float PlaneSlack) {
         public static Bounds None { get; } = new(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity,
-            float.PositiveInfinity, 0f);
+            float.PositiveInfinity);
 
         public Bounds Join(Bounds other) => new(
             Beyond: MathF.Min(x: Beyond, y: other.Beyond),
             Clearance: MathF.Min(x: Clearance, y: other.Clearance),
             Focal: MathF.Min(x: Focal, y: other.Focal),
-            PlaneSlack: MathF.Min(x: PlaneSlack, y: other.PlaneSlack),
-            PlaneReach: MathF.Max(x: PlaneReach, y: other.PlaneReach)
+            PlaneSlack: MathF.Min(x: PlaneSlack, y: other.PlaneSlack)
         );
     }
 
     /// <summary>Returns conservative distance and frustum bounds for a box at its current tier.</summary>
-    public Bounds BoundsOf(Vector3 center, Vector3 half, float units, float top) =>
-        Count == 0 ? Bounds.None : BoundsOfRead(read: Read(center: center, half: half), top: top, units: units);
+    internal Bounds BoundsOf(Vector3 center, Vector3 half, float units, float top, Span<FrustumBound> frustums) =>
+        Count == 0 ? Bounds.None : BoundsOfRead(read: Read(center: center, half: half), top: top, units: units, frustums: frustums);
 
-    private Bounds BoundsOfRead(BoxRead read, float units, float top) {
+    internal readonly record struct FrustumBound(float Slack, float Reach);
+
+    private Bounds BoundsOfRead(BoxRead read, float units, float top, Span<FrustumBound> frustums) {
         var stride = FrustumStride;
 
         var (center, half) = (read.Center, read.Half);
@@ -548,7 +565,6 @@ public sealed class SdfMeshDemand {
         var extent = Vector256.Create(value: ((half.X + half.Y) + half.Z));
         var (beyond, clearance, focal) = (infinity, infinity, infinity);
         var planeSlack = infinity;
-        var planeReach = Vector256<float>.Zero;
         ref var pixels = ref MemoryMarshal.GetArrayDataReference(array: read.Pixel);
         ref var slackOf = ref MemoryMarshal.GetArrayDataReference(array: read.Slack);
         ref var real = ref MemoryMarshal.GetArrayDataReference(array: lanes.Real);
@@ -576,12 +592,19 @@ public sealed class SdfMeshDemand {
             var dz = (Vector256.LoadUnsafe(elementOffset: offset, source: ref zs) - cz);
             var reach = (Vector256.Sqrt(vector: (((dx * dx) + (dy * dy)) + (dz * dz))) + extent);
             var slack = Vector256.LoadUnsafe(elementOffset: offset, source: ref slackOf);
-            planeSlack = Vector256.Min(planeSlack, Vector256.ConditionalSelect(counted, slack, infinity));
-            planeReach = Vector256.Max(planeReach, Vector256.ConditionalSelect(counted, reach, Vector256<float>.Zero));
+            var watched = Vector256.ConditionalSelect(counted, slack, infinity);
+            planeSlack = Vector256.Min(planeSlack, watched);
+            for (var lane = 0; lane < Vector256<float>.Count; lane++) {
+                var point = lanes.Points[at + lane];
+                var margin = watched.GetElement(lane);
+                if (point < 0 || !float.IsFinite(margin)) { continue; }
+                ref var bound = ref frustums[point];
+                bound = new(MathF.Min(bound.Slack, margin), MathF.Max(bound.Reach, reach.GetElement(lane)));
+            }
         }
 
         return new Bounds(Beyond: Least(values: beyond), Clearance: Least(values: clearance), Focal: Least(values: focal),
-            PlaneSlack: Least(values: planeSlack), PlaneReach: -Least(values: -planeReach));
+            PlaneSlack: Least(values: planeSlack));
     }
     // The least of a vector's lanes.
     private static float Least(Vector256<float> values) {

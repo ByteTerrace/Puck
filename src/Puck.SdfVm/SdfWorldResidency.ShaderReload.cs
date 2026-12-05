@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Memory;
 using Puck.Hosting;
 using Puck.Shaders;
 
@@ -41,6 +42,9 @@ public sealed partial class SdfWorldResidency {
     private sealed record KernelBatch(long Version, SdfKernelSet Kernels, SdfMeshBakeIdentity Identity);
     private KernelBatch? m_publishedKernels;
     private KernelBatch? m_followingKernels;
+    private long m_followFailureVersion = -1L;
+    private long m_followRetryAt;
+    private int m_followFailures;
     private SdfWorldResidency? m_kernelPublisher;
 
     /// <summary>Reads installed kernel batches from the presentation's reload owner.</summary>
@@ -55,6 +59,8 @@ public sealed partial class SdfWorldResidency {
         get {
             if (m_kernelPublisher is not { } publisher) { return Volatile.Read(location: ref m_shaderReloadStatus); }
             var status = publisher.ShaderReloadStatus;
+            if (Volatile.Read(ref publisher.m_publishedKernels) is { } batch &&
+                batch.Version == Volatile.Read(ref m_followFailureVersion)) { return Volatile.Read(ref m_shaderReloadStatus); }
             return KernelReloadOwed
                 ? status with { State = "pending", Generation = Volatile.Read(ref m_shaderReloadStatus).Generation }
                 : status;
@@ -247,10 +253,12 @@ public sealed partial class SdfWorldResidency {
             throw;
         }
 
-        static bool FailsTheRequest(Exception exception) =>
-            ((exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException) ||
-            ((exception is AggregateException aggregate) && aggregate.InnerExceptions.All(predicate: FailsTheRequest)));
     }
+
+    private static bool FailsTheRequest(Exception exception) =>
+        exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or
+            GpuMemoryRefusedException or HostMemoryRefusedException or NotSupportedException or System.Runtime.InteropServices.ExternalException ||
+        exception is AggregateException aggregate && aggregate.InnerExceptions.All(FailsTheRequest);
 
     // The owner compiles and validates each batch once. A follower replaces its own pipeline leases,
     // or adopts the latest set before creating any tables when it wakes.
@@ -264,18 +272,32 @@ public sealed partial class SdfWorldResidency {
         }
         if (m_reloadBuild.TryTake(error: out var error, result: out var reload) && m_followingKernels is { } built) {
             m_followingKernels = null;
-            using (reload) {
-                if (error is not null) { ExceptionDispatchInfo.Throw(error); }
-                _ = tables.InstallReload(reload: reload!);
-                AdoptKernelBatch(built);
+            try {
+                using (reload) {
+                    if (error is not null) { ExceptionDispatchInfo.Throw(error); }
+                    _ = tables.InstallReload(reload: reload!);
+                    AdoptKernelBatch(built);
+                }
+            } catch (Exception exception) when (FailsTheRequest(exception)) {
+                if (m_followFailureVersion != built.Version) {
+                    m_followFailures = 0;
+                    var status = publisher.ShaderReloadStatus;
+                    Volatile.Write(ref m_shaderReloadStatus, status with { State = "failed", Error = exception.Message });
+                    Volatile.Write(ref m_followFailureVersion, built.Version);
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[shaders.reload: follower={Name} kernel-generation={built.Version} {exception.Message}]");
+                }
+                m_followRetryAt = System.Diagnostics.Stopwatch.GetTimestamp() +
+                    ((1L << Math.Min(m_followFailures++, 5)) * System.Diagnostics.Stopwatch.Frequency);
             }
         }
         if (latest is null || latest.Version == ShaderBatchesInstalled || m_reloadBuild.IsPending) { return; }
+        if (latest.Version == m_followFailureVersion && System.Diagnostics.Stopwatch.GetTimestamp() < m_followRetryAt) { return; }
         m_followingKernels = latest;
         StartShaderReload(pipelines: m_pipelines.Current!, device: m_deviceContext!, kernels: latest.Kernels);
     }
 
     private void AdoptKernelBatch(KernelBatch batch) {
+        Volatile.Write(ref m_followFailureVersion, -1L);
         m_kernels = batch.Kernels;
         MeshPathBake.Identity = batch.Identity;
         ShaderBatchesInstalled = batch.Version;

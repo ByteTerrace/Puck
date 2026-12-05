@@ -70,14 +70,9 @@ public sealed partial class SdfWorldTables {
     public bool MeshesPacking => m_meshStore.LandingPacks;
     /// <summary>Gets whether a producer row is staged absent because its mesh is owed or refused. Read on the frame thread.</summary>
     public bool DrawsAwaitMeshes => (m_absentRows.Count > 0);
-    /// <summary>Gets whether the staged draws' meshes all stand: the store owes none of their words, refuses none of
-    /// them, and every copy it owed has completed. Pose, draw-record and irradiance uploads do not delay it. Read on the
-    /// frame thread; never waits.</summary>
+    /// <summary>Gets whether staged mesh rows have been published and every named mesh stands.</summary>
     public bool MeshesResident => MeshReadiness.Ready;
-    /// <summary>Gets whether the staged draws' meshes are still on their way to the store: words it owes, which land
-    /// through background GPU work, or a copy not yet submitted or complete. Unlike <see cref="MeshesResident"/> it
-    /// ignores the meshes the store refuses under its limit, which no frame brings. Read on the frame thread; never
-    /// waits.</summary>
+    /// <summary>Gets whether placement, landing or the row publication fence still owes work.</summary>
     public bool MeshesArriving => !m_disposed && MeshReadiness.Outcome == SdfProductOutcome.Pending;
 
     private bool m_meshPublicationOwed;
@@ -103,8 +98,7 @@ public sealed partial class SdfWorldTables {
     /// <returns>The reason, or <see langword="null"/>.</returns>
     public string? MeshResidencyPending() {
         var readiness = MeshReadiness;
-        if (readiness.Ready) { return null; }
-        if (readiness.Outcome == SdfProductOutcome.Failed) { return "the tables are disposed"; }
+        if (readiness.Outcome != SdfProductOutcome.Pending) { return null; }
         if (m_drawsShed > 0) { return $"the draw table refused {m_drawsShed} rows"; }
         var owed = Volatile.Read(location: ref m_owedWords);
 
@@ -332,7 +326,7 @@ public sealed partial class SdfWorldTables {
     /// thread.</summary>
     public int MeshRegionRefused {
         get {
-            if (m_meshStore.RefusedCount == 0) { return 0; }
+            if (!m_meshStore.HasRefusals) { return 0; }
             var refused = 0;
 
             lock (m_meshStore.Gate) {
@@ -723,11 +717,22 @@ public sealed partial class SdfWorldTables {
     /// <returns><see langword="true"/> when a draw may name the mesh without waiting out of the frame.</returns>
     public bool MeshStands(SdfMesh mesh) => m_meshStore.Stands(mesh: mesh);
     /// <summary>Returns whether the store found no room for a mesh named ahead beside the meshes the draws read
-    /// (<see cref="SdfMeshRegionStore.RefusesAhead"/>): it can land only in the memory the mesh it replaces gives up, so
-    /// it takes the draws first. Read on the frame's thread.</summary>
+    /// (<see cref="SdfMeshRegionStore.RefusesAhead"/>). The predecessor keeps the draws until the handoff.</summary>
     /// <param name="mesh">The mesh.</param>
     /// <returns><see langword="true"/> when the mesh is named ahead and refused.</returns>
     public bool RefusesAhead(SdfMesh mesh) => m_meshStore.RefusesAhead(mesh: mesh);
+
+    internal bool ReplacesMeshRows(SdfMesh mesh, SdfMeshRows.Run owner, int named) {
+        var count = 0;
+        for (var row = m_rowsByMesh.First(mesh); row >= 0; row = m_rowsByMesh.Next(row)) {
+            if (row < owner.Start || row - owner.Start >= owner.Count) { return false; }
+            count++;
+        }
+        return count == named && count != 0;
+    }
+
+    internal bool TryExchangeMeshes(object previous, object next, IReadOnlyList<SdfMeshRegionStore.ExchangeRelease> releases,
+        IReadOnlyList<SdfMesh> successors) => m_meshStore.TryExchange(this, previous, next, releases, successors, m_meshesAhead);
     /// <summary>Describes the residency's landing: this residency's part of the bytes its draws name, the bytes of its
     /// draws' meshes the store still owes, the frames and seconds it spent owing them, the draw-record bytes the frame
     /// uploads staged (the latest, the most one staged and at which upload, and their sum), the uploads submitted and the
