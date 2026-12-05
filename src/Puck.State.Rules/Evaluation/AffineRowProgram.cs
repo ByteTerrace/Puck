@@ -103,7 +103,7 @@ public sealed class AffineRowProgram {
                 }
 
                 switch (token.Operand) {
-                    case StateCellOperand { RowFrom: null, KeyFrom: null, ValueKind: CellKind.Int } cell when (cell.RowOrdinal == rowOrdinal): {
+                    case StateCellOperand { RowFrom: null, KeyFrom: null, UnheldAbsent: false, ValueKind: CellKind.Int } cell when (cell.RowOrdinal == rowOrdinal): {
                             var at = keys.IndexOf(value: cell.Key);
 
                             if (at < 0) {

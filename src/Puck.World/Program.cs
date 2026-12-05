@@ -812,11 +812,6 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // meanwhile) instead of drawing on headroom the player never offered. Anywhere else (a checkout, a player folder's own
     // baking boots) authoring draws on the machine's headroom.
     Puck.Hosting.Jobs.MemoryAccount.Shared.SetAuthoringOnPlayBar(onPlayBar: (runsAsPlayer || (caches.MeshPolicy == Puck.SdfVm.SdfMeshCachePolicy.Stored)));
-    // A reclaim returns the native allocator's unused pages with the collector's (MemoryAccount.Reclaims).
-    Puck.Hosting.Jobs.MemoryAccount.Shared.ReclaimRequested += static () => (Puck.Memory.Allocator.Current as Puck.Abstractions.Memory.IAllocatorStatistics)?.Collect();
-    // A worker going idle returns its own heap's free pages, which only its own thread can give back; one settled idle
-    // returns the pages its heap keeps for reuse as well.
-    Puck.Hosting.Jobs.MemoryAccount.Shared.ThreadMemoryReturnRequested += static settled => (Puck.Memory.Allocator.Current as Puck.Abstractions.Memory.IAllocatorStatistics)?.ReturnThreadPages(settled: settled);
     // Everything the boot resolved above becomes the one service collection its shape needs; the composition laws build
     // the same collection through the same method.
     services.AddWorldBoot(inputs: new WorldBootInputs(

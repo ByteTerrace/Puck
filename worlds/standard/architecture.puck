@@ -1,7 +1,8 @@
 // Architectural pieces in the canyon-workshop building language (docs/game/art/canyon-workshop-pack): thick cream and
 // ochre shells with rounded corners over darker teal recesses, brass trim and small functional lights. A module library:
 // it hands its importers palettes and templates and emits no document. Each template takes `base`, the palette slot of
-// its palette's first entry, so a creation appends the palette after its own slots and passes where it starts.
+// its palette's first entry, so a creation appends the palette after its own slots and passes where it starts; a light
+// fitting that carries its own light (`hangingBulb`) is instead a whole prototype, expanded beside a world's others.
 //
 // Every piece is a creation, so it faces out along its front (-Z). The constants and arguments that name a point on a
 // piece (`at`, the plinth's console, a stair's flights, the cabinet's picture) are written for the piece facing +Z, a half
@@ -1979,6 +1980,44 @@ template pendantLamp(base, at, drop, shade = 0.2, glow = 0.17) {
     scale [glow, 0.008, glow]
     rounding: 0.004
     detail: true
+  }
+}
+
+// The luminance, in nits, of a frosted glass sphere `radius` in radius that sends `power` lumens out alike every way: its
+// exitance over pi, power / (4 pi^2 radius^2), so the glass a bulb's light stands under shows the light it gives.
+function bulbLuminance(power, radius) = (power / (4 * pi * pi * radius * radius))
+// A bare bulb hung from a ceiling, the whole of prototype `id` with its light: a dark cord from the creation's origin,
+// the ceiling point (+Y up), down to a frosted glass sphere `radius` in radius whose centre hangs `drop` under it, and a
+// point light of `power` lumens at colour temperature `temperature` just under the glass. The glass glows at the
+// luminance the light gives it (`bulbLuminance`), in `glass`'s colour. A world places the prototype at each ceiling point
+// it hangs a bulb from.
+template hangingBulb(id, drop = 0.7, radius = 0.06, power = 800, temperature = 2700K, glass = "#FFE2B8", cord = "#23262B") {
+  prototypes {
+    prototype $"{id}" {
+      document {
+        name: id
+        schema: "puck.creation.v2"
+        palette [
+          { color: cord, roughness: 0.6, specular: 0.04 }
+          { color: glass, roughness: 0.3, emissive: bulbLuminance(power, radius) }
+        ]
+        shape Cylinder "cord" {
+          material: 0
+          position [0, (0 - ((drop - radius) / 2)), 0]
+          scale [0.006, ((drop - radius) / 2), 0.006]
+          detail: true
+        }
+        shape Sphere "glass" {
+          material: 1
+          position [0, (0 - drop), 0]
+          scale [radius, radius, radius]
+          detail: true
+        }
+      }
+      lights [
+        point(name: "bulb", position: [0, (0 - (drop + radius + 0.02)), 0], temperature: temperature, power: power)
+      ]
+    }
   }
 }
 

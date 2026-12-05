@@ -1,7 +1,8 @@
 # The session cut lab
 
-[session-cut.puck](session-cut.puck) is a closed room on the stage, lit only by
-a screen that shows another world through a session. That world,
+[session-cut.puck](session-cut.puck) is a closed room on the stage, lit by four
+bare bulbs and by a screen that shows another world through a session. That
+world,
 [session-cut-shown.puck](session-cut-shown.puck) (the destination `shown`:
 three coloured columns under a held midday), admits the screen's session and
 decides what it may see. The lab proves what a viewer loses when that world
@@ -15,12 +16,23 @@ loses it at the cut:
 | What | Where | What the cut does to it |
 |---|---|---|
 | The screen's picture | screen 0, the session source naming `shown` and its camera `shown` | shows the stand-in until the next delivery |
-| The light the picture casts | the room's walls, through the screen's emission | falls to neutral, and returns only after a reduction made from new content |
+| The light the picture casts | the floor and walls near the screen, through the screen's emission | falls to neutral, and returns only after a reduction made from new content |
 | A camera filming the screen | camera `screen-eye`, on the room's east side | its exported frames are withheld |
 | A probe reading that camera | probe `screen-meter` (the standard `average` kind) | its run ends at the cut, then starts again on the camera's next frames, which no longer carry the session, and reads the blank screen |
 | A held frame comparison | `world.compare hold` taken while the screen shows the session | refused after the cut |
 
-The seat boots in the room's middle, facing the screen (`hero`).
+The seat boots in the room's middle, facing the screen (`hero`), with the lab's
+sign to the screen's left.
+
+The bulbs are the room's light. A display shows its picture at display white
+under every exposure and casts light in proportion to it
+([displays.puck](../../standard/displays.puck)), so a room lit by a screen
+alone reads at about a hundredth of the picture's brightness a few metres from
+it, whatever the camera's exposure: black. Under the bulbs the screen's own
+light shows as its colour on the floor and walls within a couple of metres of
+it, and that is where the cut takes it away. The bulbs are the world's own
+lights, which no session carries, so the cut leaves them, and the irradiance
+volume's withdrawal readout, alone.
 
 ## Names the recipe needs
 
@@ -76,11 +88,10 @@ lighting converged, `world.exposure` steady).
    starts again from zero): the camera's frames that carried the session are
    withheld, so a frame from before the cut is never read. The next frames
    show the stand-in, carry no session and are readable, so a new run reads
-   the blank screen within a few ticks (its mean colour falls, on this lab
-   from about 0.17 to 0.05), and after the return another new run reads the
-   picture again. An idle
-   probe always names why: `waiting=` for what is still coming, `fault=` for a
-   refusal or a run that ended, and a run that ends or fails to attach also
+   the blank screen within a few ticks (its mean colour falls toward the dark
+   stand-in's), and after the return another new run reads the picture again.
+   An idle probe always names why: `waiting=` for what is still coming,
+   `fault=` for a refusal or a run that ended, and a run that ends or fails to attach also
    writes one `[probe: screen-meter in world '<name>': <fault>]` line to the
    log. The check runs on every host: on Direct3D 12 and Vulkan alike the kernel
    runs on the render device itself (`GpuDeviceProbeKernelHost`), reading the

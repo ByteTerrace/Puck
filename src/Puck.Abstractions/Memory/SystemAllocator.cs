@@ -5,7 +5,9 @@ namespace Puck.Abstractions.Memory;
 /// <summary>
 /// The operating system's native heap as an <see cref="IAllocator"/>: every block is aligned to at least 16 bytes, and
 /// a request for a stricter alignment gets it. It is what owned storage uses in a process whose host installed no
-/// allocator of its own (<see cref="ProcessAllocator"/>): a tool, a test or an offline bake.
+/// allocator of its own (<see cref="ProcessAllocator"/>), such as a test host. It gives nothing back on request: freed
+/// blocks stay in the C runtime's per-thread arenas, so a process that bakes installs the platform's allocator instead
+/// (the World and the <c>puck</c> CLI do, through <c>Puck.Memory.Allocator</c>).
 /// </summary>
 public sealed unsafe class SystemAllocator : IAllocator {
     private const nuint MinimumAlignment = 16;
@@ -28,8 +30,8 @@ public sealed unsafe class SystemAllocator : IAllocator {
     );
 }
 /// <summary>
-/// The native allocator storage takes when its owner names none: the host's own once it installs one (the World's
-/// mimalloc, through <c>Puck.Memory.Allocator</c>), and the system heap until then. Invariant: storage that names no
+/// The native allocator storage takes when its owner names none: the host's own once it installs one (the World's and
+/// the CLI's mimalloc, through <c>Puck.Memory.Allocator</c>), and the system heap until then. Invariant: storage that names no
 /// allocator is still native, so no owned buffer, list or map ever lies on the collector's large object heap; the one
 /// place that holds it is <see cref="OwnedBuffer{T}"/>'s constructor, which reads <see cref="Current"/> once and frees
 /// through the allocator it read, so replacing the allocator never frees a block through another's heap.

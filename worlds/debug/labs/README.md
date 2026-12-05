@@ -168,8 +168,8 @@ converged; read `world.exposure`'s `camera=` there before judging.
 
 ### Session cut
 
-[session-cut.puck](session-cut.puck): a closed room on the stage whose only
-light is a screen showing a second world,
+[session-cut.puck](session-cut.puck): a closed room on the stage, lit by four
+bare bulbs, whose screen shows a second world,
 [session-cut-shown.puck](session-cut-shown.puck), through a session that world
 admits. A camera films the screen for a probe. When the second world stops
 letting the session see, the picture, its light on the walls, the probe's
