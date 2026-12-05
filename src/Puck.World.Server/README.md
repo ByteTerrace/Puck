@@ -1123,7 +1123,7 @@ grid's slack—and the grid's corner bound beyond it, so a contact sample,
 sphere cast, ground probe, or sight line in open air reads one corner instead
 of marching every solid. The grid covers every finite instance bound padded by
 `WorldSolidField.GridPadding`; the census's `SolidBakeHash` folds the program's
-packed words, the cell size, and the contact reach, a `SetCollision` edit that
+field key, the cell size, and the contact reach, a `SetCollision` edit that
 keeps the cell size keeps the grid, and kit and bodies-row edits rebuild the
 field because the band derives from them (a whole-row upsert of the scale row
 itself takes effect at the next solid rebuild). `world.collision.status` echoes the

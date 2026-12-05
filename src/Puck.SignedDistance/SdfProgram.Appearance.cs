@@ -73,12 +73,6 @@ public sealed partial class SdfProgram {
             throw;
         }
 
-        try {
-            appearance.Pack(materialVector: ((int)program.PackedWords[ProgramMaterialOffsetLane]), section: program.NewAppearanceSection());
-        } catch {
-            program.Release();
-            throw;
-        }
         program.m_appearance = appearance;
         program.FieldKey = field.Root;
         program.Admission = field.Counts;

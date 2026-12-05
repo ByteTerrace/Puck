@@ -106,23 +106,16 @@ public sealed partial class SdfProgram {
     private readonly SdfSweepCurve[] m_sweepCurves;
     private readonly SdfInstanceRange[] m_instances;
     private readonly ReadOnlyCollection<SdfInstanceRange> m_instancesView;
-    // The field's words (FieldWords) and the instructions they were packed from, written by the constructor and never
-    // after, so a program that takes another appearance (WithAppearance) shares them (SdfProgram.Storage.cs).
+    // The field's words (FieldWords, packed lazily on first GPU read) and the instructions they pack from (immutable
+    // after the constructor), so a program that takes another appearance (WithAppearance) shares both (SdfProgram.Storage.cs).
     private readonly FieldStorage m_storage;
     private readonly MemoryList<SdfInstruction> m_instructionsView;
     // What the field may know of its appearance: the material count, the glass materials, the declared screens and the
     // appearance section's size. No material value: the field derivation never reads one.
     private readonly SdfAppearanceOutline m_outline;
-    // The appearance section (ShadingWords), m_appearanceWordCount words: allocated and packed by Of, replaced only on a
-    // fresh copy that takes another appearance (WithAppearance); native when the field's storage is (m_ownedAppearance).
-    // A program the constructor alone made (an excerpt, which carries no appearance) holds none until a reader asks for
-    // its words, which are then zero: an excerpt is sized by the whole world's outline, and a long-lived one (a skinned
-    // bake group's source) would otherwise hold that many zero words for nothing.
-    private uint[]? m_appearanceWords;
     private readonly int m_appearanceWordCount;
-    // The header's lanes a reader of a released program may still ask for (MaterialCount, WordCount), kept apart from
-    // the words its last claim frees.
-    private readonly int m_fieldWordCount;
+    private readonly int m_convexPolygonVectors;
+    private readonly int m_pathEdges;
     private readonly int m_materialCount;
 
     /// <summary>Gets the content identity of the pixels the program's <see cref="SdfShapeType.Glyph"/> shapes sample: the
@@ -241,18 +234,11 @@ public sealed partial class SdfProgram {
             reliefCharges: reliefCharges
         );
 
-        // The bounds analysis runs FIRST: the segment directory's length is part of the packed layout below.
-        var (shapeBounds, segments) = AnalyzeBounds(instructionOwners: instructionOwners, ranges: ranges);
-        var rigidPlan = CompileRigidPlan(segments: segments);
-        var partPrograms = CompilePartPrograms();
-
         var instructionCount = InstructionRows.Length;
-        var worldSegmentCount = 0;
 
-        foreach (var segment in segments) {
-            if (segment.InstanceIndex < 0) {
-                worldSegmentCount++;
-                WorldInstructionCount += segment.End - segment.Instruction;
+        foreach (var (segmentStart, segmentEnd) in ranges) {
+            if (instructionOwners[segmentStart] < 0) {
+                WorldInstructionCount += ((segmentEnd - segmentStart) + 1);
             }
         }
         foreach (var instance in m_instances) {
@@ -265,7 +251,8 @@ public sealed partial class SdfProgram {
             }
         }
 
-        // Classify each instance ONCE: its packed radius, which PackInstances writes and InspectInstance reports.
+        // Classify each instance ONCE: its packed radius, which PackInstances writes and InspectInstance reports, and
+        // validate parked unmaskable instances eagerly at the admission door.
         m_instanceDistanceBounds = AnalyzeInstanceDistanceBounds();
         m_instanceRadii = ClassifyInstances();
 
@@ -280,11 +267,54 @@ public sealed partial class SdfProgram {
             pathEdges = checked((pathEdges + path.Edges.Count));
         }
 
-        var layout = new Layout(
+        var shapes = 0;
+
+        foreach (var instruction in InstructionRows) {
+            if (instruction.Op == SdfOp.ShapeBlend) { shapes++; }
+        }
+
+        var capacityLayout = new Layout(
             ConvexPolygonVectors: convexPolygonVectors,
             Instances: m_instances.Length,
             Instructions: instructionCount,
             PathEdges: pathEdges,
+            RigidLeaves: 0,
+            Segments: ranges.Count,
+            SweepCurves: m_sweepCurves.Length,
+            WorldSegments: 0
+        );
+
+        PartCompilationWordCapacity = capacityLayout.AtAnalysisCeilings(shapes: shapes).PartCompilationWordCapacity(appearanceVectors: appearance.Vectors, reservedPathWords: reservedPathWords);
+
+        InstructionCount = instructionCount;
+        m_convexPolygonVectors = convexPolygonVectors;
+        m_pathEdges = pathEdges;
+        m_appearanceWordCount = checked((appearance.Vectors * WordsPerVector));
+    }
+
+    // Builds the GPU's packed field words (bounds, segment/instance directories, rigid plan, part programs and side
+    // tables) at most once per FieldStorage on first GPU read. Writes side-table offsets straight into the local word
+    // buffer so InstructionRows stays immutable for concurrent CPU readers.
+    private PackedField PackField(FieldStorage storage) {
+        var instructions = storage.Instructions.Span;
+        var instructionCount = instructions.Length;
+        var instructionOwners = BuildInstructionOwners();
+        var ranges = SegmentRanges();
+        var (shapeBounds, segments) = AnalyzeBounds(instructionOwners: instructionOwners, ranges: ranges);
+        var rigidPlan = CompileRigidPlan(segments: segments);
+        var partPrograms = CompilePartPrograms();
+
+        var worldSegmentCount = 0;
+
+        foreach (var segment in segments) {
+            if (segment.InstanceIndex < 0) { worldSegmentCount++; }
+        }
+
+        var layout = new Layout(
+            ConvexPolygonVectors: m_convexPolygonVectors,
+            Instances: m_instances.Length,
+            Instructions: instructionCount,
+            PathEdges: m_pathEdges,
             RigidLeaves: rigidPlan.Leaves.Count,
             Segments: segments.Count,
             SweepCurves: m_sweepCurves.Length,
@@ -314,130 +344,108 @@ public sealed partial class SdfProgram {
             sweepCurveOffsets[curveIndex] = (sweepOffsetVectors + (curveIndex * SweepCurveVectorsPerEntry));
         }
 
-        var pathEnd = layout.PathOffset;
-
-        foreach (var path in m_paths) {
-            var instruction = InstructionRows[path.InstructionIndex];
-
-            InstructionRows[path.InstructionIndex] = instruction with {
-                Data0 = new Vector4(BitConverter.UInt32BitsToSingle(value: ((uint)pathEnd)), instruction.Data0.Y, instruction.Data0.Z, instruction.Data0.W),
-            };
-            pathEnd = checked((pathEnd + (2 * path.Edges.Count)));
-        }
         var partProgramOffset = layout.PartProgramOffset;
         // The appearance section follows every table the field interpreter reads, so its size moves no field offset.
         var materialOffsetVectors = checked((partProgramOffset + partPrograms.VectorCount));
+        var fieldWordCount = checked((materialOffsetVectors * WordsPerVector));
+        var (owned, memory) = storage.AllocateWords(count: fieldWordCount);
 
-        var shapes = 0;
+        try {
+            var words = memory.Span;
 
-        foreach (var instruction in InstructionRows) {
-            if (instruction.Op == SdfOp.ShapeBlend) { shapes++; }
-        }
-        PartCompilationWordCapacity = layout.AtAnalysisCeilings(shapes: shapes).PartCompilationWordCapacity(appearanceVectors: appearance.Vectors, reservedPathWords: reservedPathWords);
+            words[ProgramInstructionCountLane] = ((uint)instructionCount);
+            words[ProgramMaterialCountLane] = ((uint)m_outline.Materials);
+            words[ProgramDataOffsetLane] = ((uint)dataOffsetVectors);
+            words[ProgramMaterialOffsetLane] = ((uint)materialOffsetVectors);
 
-        InstructionCount = instructionCount;
-        m_fieldWordCount = checked((materialOffsetVectors * WordsPerVector));
-        m_storage.AllocateWords(count: m_fieldWordCount);
-        m_appearanceWordCount = checked((appearance.Vectors * WordsPerVector));
+            for (var index = 0; (index < instructionCount); index++) {
+                var instruction = instructions[index];
+                var headerBase = ((ProgramHeaderVectors + index) * WordsPerVector);
 
-        // PATCH every ConvexPolygon instruction's Data0.x (its host-emitted placeholder is 0f) to the real packed
-        // (table offset, vertex count) it will carry — BEFORE the instruction-header loop below packs InstructionRows
-        // into PackedWords, exactly like AnalyzeLipschitz patches a scoped PopField's Data1.y in place before packing:
-        // the typed stream and the packed words must describe the same program.
-        for (var profileIndex = 0; (profileIndex < m_convexPolygonProfiles.Length); profileIndex++) {
-            var (instructionIndex, vertices) = m_convexPolygonProfiles[profileIndex];
-            var packed = SdfPrismProfile.PackConvexReference(count: vertices.Length, tableVector: convexPolygonProfileOffsets[profileIndex]);
-            var instruction = InstructionRows[instructionIndex];
+                words[(headerBase + InstructionOpLane)] = ((uint)instruction.Op);
+                words[(headerBase + InstructionShapeLane)] = instruction.Shape;
+                words[(headerBase + InstructionBlendLane)] = instruction.Blend;
+                words[(headerBase + InstructionMaterialLane)] = instruction.Material;
+                if ((m_rootFrames is { } rootFrames) && (rootFrames[index] is { Length: > 0 } root)) {
+                    words[(headerBase + InstructionShapeLane)] = ((uint)root.Length);
+                    words[(headerBase + InstructionBlendLane)] = ((uint)root.Key);
+                }
 
-            InstructionRows[instructionIndex] = (instruction with {
-                Data0 = new Vector4(
+                var dataBase = ((dataOffsetVectors + (InstructionDataVectors * index)) * WordsPerVector);
+
+                WriteVector4(
+                    words: words,
+                    baseIndex: dataBase,
                     w: instruction.Data0.W,
-                    x: BitConverter.UInt32BitsToSingle(value: packed),
+                    x: instruction.Data0.X,
                     y: instruction.Data0.Y,
                     z: instruction.Data0.Z
-                ),
-            });
-        }
-
-        // Same patch, same reason, for every Sweep instruction's table-offset placeholder (no vertex count to pack
-        // alongside it — the table entry is fixed-size).
-        for (var curveIndex = 0; (curveIndex < m_sweepCurves.Length); curveIndex++) {
-            var instructionIndex = m_sweepCurves[curveIndex].InstructionIndex;
-            var instruction = InstructionRows[instructionIndex];
-
-            InstructionRows[instructionIndex] = (instruction with {
-                Data0 = new Vector4(
-                    w: instruction.Data0.W,
-                    x: BitConverter.UInt32BitsToSingle(value: ((uint)sweepCurveOffsets[curveIndex])),
-                    y: instruction.Data0.Y,
-                    z: instruction.Data0.Z
-                ),
-            });
-        }
-
-        PackedWords[ProgramInstructionCountLane] = ((uint)instructionCount);
-        PackedWords[ProgramMaterialCountLane] = ((uint)appearance.Materials);
-        PackedWords[ProgramDataOffsetLane] = ((uint)dataOffsetVectors);
-        PackedWords[ProgramMaterialOffsetLane] = ((uint)materialOffsetVectors);
-
-        for (var index = 0; (index < instructionCount); index++) {
-            var instruction = InstructionRows[index];
-            var headerBase = ((ProgramHeaderVectors + index) * WordsPerVector);
-
-            PackedWords[(headerBase + InstructionOpLane)] = ((uint)instruction.Op);
-            PackedWords[(headerBase + InstructionShapeLane)] = instruction.Shape;
-            PackedWords[(headerBase + InstructionBlendLane)] = instruction.Blend;
-            PackedWords[(headerBase + InstructionMaterialLane)] = instruction.Material;
-            if ((m_rootFrames is { } rootFrames) && (rootFrames[index] is { Length: > 0 } root)) {
-                PackedWords[(headerBase + InstructionShapeLane)] = ((uint)root.Length);
-                PackedWords[(headerBase + InstructionBlendLane)] = ((uint)root.Key);
+                );
+                WriteVector4(
+                    words: words,
+                    baseIndex: (dataBase + WordsPerVector),
+                    w: instruction.Data1.W,
+                    x: instruction.Data1.X,
+                    y: instruction.Data1.Y,
+                    z: instruction.Data1.Z
+                );
             }
 
-            var dataBase = ((dataOffsetVectors + (InstructionDataVectors * index)) * WordsPerVector);
+            // Write each side-table shape's packed table reference into its GPU Data0.x word directly, leaving
+            // InstructionRows immutable (CPU readers read the host side-table arrays by instruction index).
+            var pathCursor = layout.PathOffset;
 
-            WriteVector4(
-                words: PackedWords,
-                baseIndex: dataBase,
-                w: instruction.Data0.W,
-                x: instruction.Data0.X,
-                y: instruction.Data0.Y,
-                z: instruction.Data0.Z
+            foreach (var path in m_paths) {
+                words[((dataOffsetVectors + (InstructionDataVectors * path.InstructionIndex)) * WordsPerVector)] = ((uint)pathCursor);
+                pathCursor = checked((pathCursor + (2 * path.Edges.Count)));
+            }
+            for (var profileIndex = 0; (profileIndex < m_convexPolygonProfiles.Length); profileIndex++) {
+                var (instructionIndex, vertices) = m_convexPolygonProfiles[profileIndex];
+
+                words[((dataOffsetVectors + (InstructionDataVectors * instructionIndex)) * WordsPerVector)] =
+                    SdfPrismProfile.PackConvexReference(count: vertices.Length, tableVector: convexPolygonProfileOffsets[profileIndex]);
+            }
+            for (var curveIndex = 0; (curveIndex < m_sweepCurves.Length); curveIndex++) {
+                var instructionIndex = m_sweepCurves[curveIndex].InstructionIndex;
+
+                words[((dataOffsetVectors + (InstructionDataVectors * instructionIndex)) * WordsPerVector)] = ((uint)sweepCurveOffsets[curveIndex]);
+            }
+
+            PackBounds(
+                boundsOffsetVectors: boundsOffsetVectors,
+                rigidPlanOffsetVectors: rigidPlanOffsetVectors,
+                rigidSegments: rigidPlan.Segments,
+                segmentOffsetVectors: segmentOffsetVectors,
+                segments: segments,
+                shapeBounds: shapeBounds,
+                words: words
             );
-            WriteVector4(
-                words: PackedWords,
-                baseIndex: (dataBase + WordsPerVector),
-                w: instruction.Data1.W,
-                x: instruction.Data1.X,
-                y: instruction.Data1.Y,
-                z: instruction.Data1.Z
+            PackInstances(
+                instanceOffsetVectors: instanceOffsetVectors,
+                segments: segments,
+                words: words
             );
+            PackWorldSegments(
+                segments: segments,
+                words: words,
+                worldSegmentCount: worldSegmentCount,
+                worldSegmentOffsetVectors: worldSegmentOffsetVectors
+            );
+            PackRigidPlan(
+                plan: rigidPlan,
+                rigidPlanOffsetVectors: rigidPlanOffsetVectors,
+                words: words
+            );
+            PackConvexPolygonProfiles(profileOffsets: convexPolygonProfileOffsets, words: words);
+            PackPaths(offset: layout.PathOffset, words: words);
+            PackSweepCurves(curveOffsets: sweepCurveOffsets, words: words);
+            PackPartPrograms(instanceOffset: instanceOffsetVectors, offset: partProgramOffset, plan: partPrograms, words: words);
+
+            return new PackedField(materialOffsetVectors: materialOffsetVectors, ownedWords: owned, wordCount: fieldWordCount, words: memory);
+        } catch {
+            owned?.Dispose();
+            throw;
         }
-
-        PackBounds(
-            boundsOffsetVectors: boundsOffsetVectors,
-            segmentOffsetVectors: segmentOffsetVectors,
-            segments: segments,
-            shapeBounds: shapeBounds,
-            rigidPlanOffsetVectors: rigidPlanOffsetVectors,
-            rigidSegments: rigidPlan.Segments
-        );
-        PackInstances(
-            instanceOffsetVectors: instanceOffsetVectors,
-            segments: segments
-        );
-        PackWorldSegments(
-            segments: segments,
-            worldSegmentCount: worldSegmentCount,
-            worldSegmentOffsetVectors: worldSegmentOffsetVectors
-        );
-        PackRigidPlan(
-            plan: rigidPlan,
-            rigidPlanOffsetVectors: rigidPlanOffsetVectors
-        );
-        PackConvexPolygonProfiles(profileOffsets: convexPolygonProfileOffsets);
-        PackPaths(offset: layout.PathOffset);
-        PackSweepCurves(curveOffsets: sweepCurveOffsets);
-        PackPartPrograms(instanceOffset: instanceOffsetVectors, offset: partProgramOffset, plan: partPrograms);
     }
 
     /// <summary>Gets the per-(viewport, tile) instance-mask width in uints for this program: ceil(instance count / 32),
@@ -501,26 +509,41 @@ public sealed partial class SdfProgram {
     /// <exception cref="ObjectDisposedException">The program owns native storage and its last claim was released.</exception>
     public ReadOnlySpan<uint> FieldWords => PackedWords;
     /// <summary>Gets the packed stream's length in 32-bit words: <see cref="FieldWords"/> then
-    /// <see cref="ShadingWords"/>, as the device holds them; readable after the program's last claim is released.</summary>
-    public int WordCount => (m_fieldWordCount + m_appearanceWordCount);
+    /// <see cref="ShadingWords"/>, as the device holds them; once packed, readable after the program's last claim is
+    /// released.</summary>
+    public int WordCount => (m_storage.EnsurePacked(owner: this).WordCount + m_appearanceWordCount);
 
     /// <summary>Copies the packed stream, <see cref="FieldWords"/> then <see cref="ShadingWords"/>, into a destination.</summary>
     /// <param name="destination">The destination, at least <see cref="WordCount"/> words.</param>
     /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than <see cref="WordCount"/>.</exception>
     /// <exception cref="ObjectDisposedException">The program owns native storage and its last claim was released.</exception>
     public void CopyWordsTo(Span<uint> destination) {
-        ArgumentOutOfRangeException.ThrowIfLessThan(value: destination.Length, other: WordCount, paramName: nameof(destination));
-        PackedWords.CopyTo(destination: destination);
-        AppearanceSection().CopyTo(destination: destination[m_fieldWordCount..]);
-    }
-    // The appearance section: the program's own native buffer, its array, or (for a program that carries none) an array of
-    // zeros allocated on first use.
-    private Span<uint> AppearanceSection() {
-        if (m_ownedAppearance is { } owned) { return owned.GetSpan(); }
-        if (m_appearanceWords is { } section) { return section; }
+        var packed = m_storage.EnsurePacked(owner: this);
+        var total = (packed.WordCount + m_appearanceWordCount);
 
-        _ = Interlocked.CompareExchange(location1: ref m_appearanceWords, value: new uint[m_appearanceWordCount], comparand: null);
-        return m_appearanceWords;
+        ArgumentOutOfRangeException.ThrowIfLessThan(value: destination.Length, other: total, paramName: nameof(destination));
+        packed.Words.Span.CopyTo(destination: destination);
+        AppearanceSection().CopyTo(destination: destination[packed.WordCount..]);
+    }
+    // The appearance section, packed lazily at most once per program on first GPU read.
+    private ReadOnlySpan<uint> AppearanceSection() =>
+        (Volatile.Read(location: ref m_packedAppearance) ?? EnsureAppearancePacked()).Words.Span;
+
+    private PackedAppearance EnsureAppearancePacked() =>
+        LazyInitializer.EnsureInitialized(target: ref m_packedAppearance, syncLock: ref m_appearanceLock, valueFactory: PackAppearance);
+
+    private PackedAppearance PackAppearance() {
+        var materialVector = ((m_appearance is not null) ? m_storage.EnsurePacked(owner: this).MaterialOffsetVectors : 0);
+        var owned = m_storage.NewBlock<uint>(length: m_appearanceWordCount);
+        var memory = ((owned is not null) ? owned.Memory : new uint[m_appearanceWordCount]);
+
+        try {
+            m_appearance?.Pack(materialVector: materialVector, section: memory.Span);
+            return new PackedAppearance(ownedWords: owned, words: memory);
+        } catch {
+            owned?.Dispose();
+            throw;
+        }
     }
     /// <summary>Returns a new array of the packed stream, <see cref="FieldWords"/> then <see cref="ShadingWords"/>: the
     /// words the device holds, for a reader that needs them whole.</summary>
@@ -1220,12 +1243,13 @@ public sealed partial class SdfProgram {
     }
     // Packs the analysis into the two word-stream tables: the per-shape table (2 uvec4 per INSTRUCTION, only shape
     // records populated) and the segment directory (a count header, then 2 uvec4 per segment).
-    private void PackBounds(int boundsOffsetVectors, int segmentOffsetVectors, List<BoundRecord> shapeBounds, List<BoundRecord> segments, int rigidPlanOffsetVectors, RigidSegmentPlan[] rigidSegments) {
+    private void PackBounds(Span<uint> words, int boundsOffsetVectors, int segmentOffsetVectors, List<BoundRecord> shapeBounds, List<BoundRecord> segments, int rigidPlanOffsetVectors, RigidSegmentPlan[] rigidSegments) {
         foreach (var record in shapeBounds) {
             WriteBound(
                 entryBase: ((boundsOffsetVectors + (BoundRecordVectors * record.Instruction)) * WordsPerVector),
                 // Only a segment directory record carries an instruction range. A shape uses this lane for its clamp.
-                record: record with { Instruction = 0, End = 0 }
+                record: record with { Instruction = 0, End = 0 },
+                words: words
             );
         }
         if (m_shapeStepScales is { } scales) {
@@ -1234,15 +1258,15 @@ public sealed partial class SdfProgram {
 
                 var metadata = (boundsOffsetVectors + (BoundRecordVectors * index) + 1) * WordsPerVector;
 
-                PackedWords[metadata + BoundShapeStepScaleLane] = BitConverter.SingleToUInt32Bits(value: scales[index]);
+                words[metadata + BoundShapeStepScaleLane] = BitConverter.SingleToUInt32Bits(value: scales[index]);
             }
         }
 
         var segmentHeaderBase = (segmentOffsetVectors * WordsPerVector);
 
-        PackedWords[(segmentHeaderBase + SegmentCountLane)] = ((uint)segments.Count);
+        words[(segmentHeaderBase + SegmentCountLane)] = ((uint)segments.Count);
         // Absolute uint4 offset of the plan directory, which follows the world-segment list.
-        PackedWords[(segmentHeaderBase + SegmentRigidPlanLane)] = ((uint)rigidPlanOffsetVectors);
+        words[(segmentHeaderBase + SegmentRigidPlanLane)] = ((uint)rigidPlanOffsetVectors);
 
         for (var index = 0; (index < segments.Count); index++) {
             var record = segments[index];
@@ -1253,7 +1277,8 @@ public sealed partial class SdfProgram {
 
             WriteBound(
                 entryBase: (((segmentOffsetVectors + DirectoryHeaderVectors) + (BoundRecordVectors * index)) * WordsPerVector),
-                record: record
+                record: record,
+                words: words
             );
         }
     }
@@ -1262,8 +1287,8 @@ public sealed partial class SdfProgram {
     // during AnalyzeBounds) by scanning the FINAL, POST-MERGE segment list for the contiguous run whose InstanceIndex
     // equals this instance's index — sound because splits/merges never let a segment straddle an instance boundary, so
     // that run is always contiguous and never empty.
-    private void PackInstances(int instanceOffsetVectors, List<BoundRecord> segments) {
-        PackedWords[((instanceOffsetVectors * WordsPerVector) + InstanceCountLane)] = ((uint)m_instances.Length);
+    private void PackInstances(Span<uint> words, int instanceOffsetVectors, List<BoundRecord> segments) {
+        words[((instanceOffsetVectors * WordsPerVector) + InstanceCountLane)] = ((uint)m_instances.Length);
 
         // Resolve every instance's contiguous [segmentFirst, segmentEnd) directory range in ONE pass over the segment
         // list in O(instances + segments). Splits/merges never let a
@@ -1300,7 +1325,7 @@ public sealed partial class SdfProgram {
             var entryBase = (((instanceOffsetVectors + DirectoryHeaderVectors) + (BoundRecordVectors * instanceIndex)) * WordsPerVector);
 
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: entryBase,
                 w: m_instanceRadii[instanceIndex],
                 x: instance.Center.X,
@@ -1308,16 +1333,16 @@ public sealed partial class SdfProgram {
                 z: instance.Center.Z
             );
 
-            PackedWords[(entryBase + WordsPerVector)] = (instance.IsDynamic
+            words[(entryBase + WordsPerVector)] = (instance.IsDynamic
                 ? (instance.BoundInSlotFrame ? BoundModeDynamicLocal : BoundModeDynamic)
                 : BoundModeStatic
             );
-            PackedWords[((entryBase + WordsPerVector) + 1)] = ((uint)instance.Slot);
-            PackedWords[((entryBase + WordsPerVector) + 2)] = ((uint)Math.Max(
+            words[((entryBase + WordsPerVector) + 1)] = ((uint)instance.Slot);
+            words[((entryBase + WordsPerVector) + 2)] = ((uint)Math.Max(
                 val1: segmentFirst[instanceIndex],
                 val2: 0
             ));
-            PackedWords[((entryBase + WordsPerVector) + 3)] = ((uint)Math.Max(
+            words[((entryBase + WordsPerVector) + 3)] = ((uint)Math.Max(
                 val1: segmentEnd[instanceIndex],
                 val2: 0
             ));
@@ -1328,8 +1353,8 @@ public sealed partial class SdfProgram {
     // agree by construction), then one uvec4 (only .x used) per segment owned by NO instance, in ascending
     // segment-directory order — the always-evaluated side of mapCore's world/visible-instance merge, enumerated
     // directly instead of owner-testing every segment per map() call.
-    private void PackWorldSegments(List<BoundRecord> segments, int worldSegmentCount, int worldSegmentOffsetVectors) {
-        PackedWords[((worldSegmentOffsetVectors * WordsPerVector) + WorldSegmentCountLane)] = ((uint)worldSegmentCount);
+    private static void PackWorldSegments(Span<uint> words, List<BoundRecord> segments, int worldSegmentCount, int worldSegmentOffsetVectors) {
+        words[((worldSegmentOffsetVectors * WordsPerVector) + WorldSegmentCountLane)] = ((uint)worldSegmentCount);
 
         var next = 0;
 
@@ -1338,7 +1363,7 @@ public sealed partial class SdfProgram {
                 continue;
             }
 
-            PackedWords[(((worldSegmentOffsetVectors + DirectoryHeaderVectors) + next) * WordsPerVector)] = ((uint)segment);
+            words[(((worldSegmentOffsetVectors + DirectoryHeaderVectors) + next) * WordsPerVector)] = ((uint)segment);
             next++;
         }
     }
@@ -1618,9 +1643,9 @@ public sealed partial class SdfProgram {
                 throw new InvalidOperationException(message: "Invalid LocalBound action.");
         }
     }
-    private void WriteBound(int entryBase, in BoundRecord record) {
+    private static void WriteBound(Span<uint> words, int entryBase, in BoundRecord record) {
         WriteVector4(
-            words: PackedWords,
+            words: words,
             baseIndex: entryBase,
             w: ((record.Radius * BoundRadiusScale) + BoundRadiusPadding),
             x: record.Center.X,
@@ -1628,10 +1653,10 @@ public sealed partial class SdfProgram {
             z: record.Center.Z
         );
 
-        PackedWords[(entryBase + WordsPerVector)] = record.Mode;
-        PackedWords[((entryBase + WordsPerVector) + 1)] = ((uint)record.Slot);
-        PackedWords[((entryBase + WordsPerVector) + 2)] = ((uint)record.Instruction);
-        PackedWords[((entryBase + WordsPerVector) + 3)] = ((uint)record.End);
+        words[(entryBase + WordsPerVector)] = record.Mode;
+        words[((entryBase + WordsPerVector) + 1)] = ((uint)record.Slot);
+        words[((entryBase + WordsPerVector) + 2)] = ((uint)record.Instruction);
+        words[((entryBase + WordsPerVector) + 3)] = ((uint)record.End);
     }
 
     /// <summary>Writes four floats into four consecutive words of a GPU table as their bits: the one way a table packer

@@ -93,13 +93,13 @@ public sealed partial class SdfProgram {
     // Writes every Sweep curve's control points and per-strand radius endpoints into the side table appended after
     // the convex-polygon table — fixed 3-uvec4 stride per curve (A.xyz+radiusStart, B.xyz+radiusEnd, C.xyz+bulge), so
     // (unlike ConvexPolygon's variable vertex count) no per-entry count needs packing alongside the table offset.
-    private void PackSweepCurves(int[] curveOffsets) {
+    private void PackSweepCurves(Span<uint> words, int[] curveOffsets) {
         for (var curveIndex = 0; (curveIndex < m_sweepCurves.Length); curveIndex++) {
             var curve = m_sweepCurves[curveIndex];
             var entryBase = (curveOffsets[curveIndex] * WordsPerVector);
 
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: entryBase,
                 w: curve.RadiusStart,
                 x: curve.A.X,
@@ -107,7 +107,7 @@ public sealed partial class SdfProgram {
                 z: curve.A.Z
             );
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: (entryBase + WordsPerVector),
                 w: curve.RadiusEnd,
                 x: curve.B.X,
@@ -115,7 +115,7 @@ public sealed partial class SdfProgram {
                 z: curve.B.Z
             );
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: (entryBase + (2 * WordsPerVector)),
                 w: curve.Bulge,
                 x: curve.C.X,

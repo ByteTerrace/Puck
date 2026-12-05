@@ -14,11 +14,13 @@ A program is a field joined to an appearance (`SdfProgram.Of`). Every field
 enters through one door, `SdfFieldGraph.Admit`, which keys the emission's rows
 (`SdfStructuralKey`), rewrites it to its canonical form and generates the
 schedule the program packs, so equivalent spellings make one program. The field
-constructor derives every word the field interpreter reads (`SdfProgram.FieldWords`)
-from the field's inputs and the appearance's outline (`SdfAppearanceOutline`: the
-material count, the glass materials, the declared screens) alone; `SdfAppearance`
-validates and packs the materials, paints and screen surfaces into the stream's
-tail. The mesh bake's identity is rooted at the field constructor, so no
+derivation validates and analyzes the stream from the field's inputs and the
+appearance's outline (`SdfAppearanceOutline`: the material count, the glass
+materials, the declared screens) alone, and packs every word the field
+interpreter reads (`SdfProgram.FieldWords`) lazily on first GPU read so CPU-only
+programs never pack; `SdfAppearance` validates the materials, paints and screen
+surfaces and packs `SdfProgram.ShadingWords` lazily into the stream's tail on
+first GPU read. The mesh bake's identity is rooted at the field constructor, so no
 appearance value or packing code reaches it. `SdfAppearance.Materials` exposes the
 same snapshotted palette the packed shader reads, including immutable nested lists.
 

@@ -259,28 +259,28 @@ public sealed partial class SdfProgram {
 
         return (depth == 0);
     }
-    private void PackPartPrograms(int offset, int instanceOffset, PartProgramPlan plan) {
+    private void PackPartPrograms(Span<uint> words, int offset, int instanceOffset, PartProgramPlan plan) {
         if (plan.CompiledCount == 0) {
             return;
         }
-        PackedWords[((instanceOffset * WordsPerVector) + InstancePartProgramsLane)] = ((uint)offset);
+        words[((instanceOffset * WordsPerVector) + InstancePartProgramsLane)] = ((uint)offset);
         var header = (offset * WordsPerVector);
 
-        PackedWords[header] = ((uint)plan.CompiledCount) | (InstancesComposable
+        words[header] = ((uint)plan.CompiledCount) | (InstancesComposable
             ? IndependentPartTracingFlag
             : 0u
         );
-        PackedWords[(header + 1)] = ((uint)plan.Assets.Count);
-        PackedWords[(header + 2)] = ((uint)plan.LeafCount);
-        PackedWords[(header + 3)] = ((uint)plan.BindingCount);
+        words[(header + 1)] = ((uint)plan.Assets.Count);
+        words[(header + 2)] = ((uint)plan.LeafCount);
+        words[(header + 3)] = ((uint)plan.BindingCount);
         var cursor = ((offset + 1) + plan.Instances.Length);
         var assetOffsets = new int[plan.Assets.Count];
 
         for (var asset = 0; (asset < plan.Assets.Count); asset++) {
             assetOffsets[asset] = cursor;
             foreach (var leaf in plan.Assets[asset]) {
-                PackedWords[(cursor * WordsPerVector)] = ((uint)leaf.ShapeInstruction);
-                PackedWords[((cursor * WordsPerVector) + 1)] = ((uint)(leaf.DomainInstruction + 1));
+                words[(cursor * WordsPerVector)] = ((uint)leaf.ShapeInstruction);
+                words[((cursor * WordsPerVector) + 1)] = ((uint)(leaf.DomainInstruction + 1));
                 cursor++;
             }
         }
@@ -292,7 +292,7 @@ public sealed partial class SdfProgram {
             // leaf count keeps it on the generic walk.
             var gainBits = (EncodePartDistanceGain(gain: InstanceDistanceGain(index: index)) << PartDistanceGainShift);
 
-            PackedWords[(entry + 2)] = gainBits;
+            words[(entry + 2)] = gainBits;
 
             if (plan.Instances[index] is not { } placement) {
                 continue;
@@ -302,19 +302,19 @@ public sealed partial class SdfProgram {
                 throw new InvalidOperationException(message: $"A compiled part holds at most {PartLeafCountMask} leaves; instance {index} has {placement.Bindings.Length}.");
             }
 
-            PackedWords[entry] = ((uint)assetOffsets[placement.Asset]);
-            PackedWords[(entry + 1)] = ((uint)cursor);
+            words[entry] = ((uint)assetOffsets[placement.Asset]);
+            words[(entry + 1)] = ((uint)cursor);
             // A non-world shader without pose bindings must leave a dynamic part on its existing fallback path.
-            PackedWords[(entry + 2)] = ((uint)placement.Bindings.Length) | gainBits
+            words[(entry + 2)] = ((uint)placement.Bindings.Length) | gainBits
                 | (placement.Bindings.Any(predicate: binding => (binding.DynamicSlot != NoDynamicTransformSlot))
                 ? 0x80000000u
                 : 0u
             );
-            PackedWords[(entry + 3)] = BitConverter.SingleToUInt32Bits(value: placement.Scale);
+            words[(entry + 3)] = BitConverter.SingleToUInt32Bits(value: placement.Scale);
             foreach (var binding in placement.Bindings) {
-                PackedWords[(cursor * WordsPerVector)] = PackTransformSlot(slot: binding.DynamicSlot);
-                PackedWords[((cursor * WordsPerVector) + 1)] = binding.Material;
-                PackedWords[((cursor * WordsPerVector) + 2)] = ((uint)binding.ShapeInstruction);
+                words[(cursor * WordsPerVector)] = PackTransformSlot(slot: binding.DynamicSlot);
+                words[((cursor * WordsPerVector) + 1)] = binding.Material;
+                words[((cursor * WordsPerVector) + 2)] = ((uint)binding.ShapeInstruction);
                 cursor++;
             }
         }

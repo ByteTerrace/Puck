@@ -51,21 +51,15 @@ public sealed partial class SdfProgram {
     }
 
     // Returns a program sharing this one's field derivation and field words with another appearance of the same outline,
-    // packed into a section of its own as Of packs a fresh program's. The copy holds its first claim and a claim of its own
-    // on the field's storage; the caller holds a claim on this program throughout.
+    // whose appearance section packs lazily on first GPU read. The copy holds its first claim and a claim of its own on
+    // the field's storage; the caller holds a claim on this program throughout.
     private SdfProgram WithAppearance(SdfAppearance appearance) {
         var program = (SdfProgram)MemberwiseClone();
 
         program.m_claims = new ClaimCount(claims: 1);
-        program.m_appearanceWords = null;
-        program.m_ownedAppearance = null;
+        program.m_packedAppearance = null;
+        program.m_appearanceLock = null;
         m_storage.Acquire();
-        try {
-            appearance.Pack(materialVector: ((int)PackedWords[ProgramMaterialOffsetLane]), section: program.NewAppearanceSection());
-        } catch {
-            program.Release();
-            throw;
-        }
         program.m_appearance = appearance;
         program.MeasureAppearance();
 
