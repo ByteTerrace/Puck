@@ -563,7 +563,7 @@ unavailable. A removed Direct3D 12 device's report adds the line beside its
 removal record.
 
 The synchronous job doors that wait on CPU work
-(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`) follow the same rule: they
+(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`, `StackLane.Run`) follow the same rule: they
 return only once the work has finished, writing a `[jobs: …; waiting on]` line
 each 30 seconds they wait.
 

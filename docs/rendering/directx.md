@@ -492,9 +492,12 @@ it, with recursion that grows with the shader, and WARP recompiles even a
 pipeline its library holds. WARP's compiler takes about 1.9 MB of stack for
 `sdf-glass`, more than a .NET thread-pool thread's 1.5 MB, and a stack
 overflow ends the process. So `DirectXGpuPipelineFactory` creates every
-pipeline on a thread of its own that reserves 64 MB of stack
-(`CompilerStackBytes`, through `HostThreads.RunOnStack`), and the calling
-thread waits for it.
+pipeline, on hardware too, on the process's pipeline-creation threads, whose
+stacks reserve 64 MB (`CompilerStackBytes`), and the calling thread waits for
+it. The threads are a `StackLane`: long-lived, shared by every device and its
+recoveries, and as many as creations have run at once, which the pass-pipeline
+cache's build turns (`ShaderCompileTurns.Translations`) bound. An idle thread
+waits on the lane's monitor, and the process ends without waiting for them.
 
 The file's location, the shared-root write, and the per-backend counts are the
 same as on Vulkan, and so is retention: Direct3D 12 keeps its eight most

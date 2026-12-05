@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Waiting;
 using Puck.DirectX.Interop;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D12;
@@ -14,8 +15,8 @@ namespace Puck.DirectX;
 /// sampler tables, and an opaque PSO over <c>POSITIONn</c> vertex attributes and the render pass's formats and depth
 /// test.
 /// <para>
-/// Every pipeline is created on a thread of its own whose stack reserves <see cref="CompilerStackBytes"/>, and the
-/// calling thread waits for it. The driver translates a pipeline's shaders on the thread that creates or loads it, with
+/// Every pipeline is created on one of the process's pipeline-creation threads (a <see cref="StackLane"/>), whose
+/// stacks reserve <see cref="CompilerStackBytes"/>, and the calling thread waits for it. The driver translates a pipeline's shaders on the thread that creates or loads it, with
 /// recursion that grows with the shader, and WARP recompiles even a pipeline its library holds: its compiler takes about
 /// 1.9 MB of stack for the <c>sdf-glass</c> kernel, past the 1.5 MB of a .NET thread-pool thread, and a stack overflow
 /// ends the process.
@@ -27,6 +28,12 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
     /// pages the driver's compiler touches.</summary>
     public const int CompilerStackBytes = (64 << 20);
     private const byte ColorWriteEnableAll = 15;
+
+    private static readonly WaitReason CreationWait = new(Subsystem: "directx", WaitsFor: "a pipeline creation on the compiler's stack");
+    // The process's one set of pipeline-creation threads, shared by every device and its recoveries: as many as
+    // creations have ever run at once, which the pass-pipeline cache's build turns bound. They outlive a device and end
+    // with the process.
+    private static readonly StackLane CompilerLane = new(name: "Puck D3D12 pipeline creation", stackBytes: CompilerStackBytes);
 
     /// <inheritdoc/>
     public IGpuPipeline Create(
@@ -51,9 +58,8 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
 
     // Runs a creation on a thread whose stack the driver's compiler cannot overflow, and waits for it.
     private static DirectXGpuPipeline OnCompilerStack<TState>(TState state, Func<TState, DirectXGpuPipeline> work) =>
-        HostThreads.RunOnStack(
-            name: "Puck D3D12 Pipeline Creation",
-            stackBytes: CompilerStackBytes,
+        CompilerLane.Run(
+            reason: in CreationWait,
             state: state,
             work: work
         );
