@@ -1495,10 +1495,16 @@ public sealed record WorldPrototypeReference(DocumentIdentifier Id, string Conte
 /// <param name="Document">The disclosed creation document.</param>
 /// <param name="Mesh">The disclosed mesh, when present.</param>
 /// <param name="Lights">The creation's own lights (<see cref="WorldPrototype.Lights"/>), when present.</param>
+/// <param name="Sockets">The creation's sockets (<see cref="WorldPrototype.Sockets"/>), when present: a seat's
+/// construction tool targets them on every tier it is shown the creation at.</param>
+/// <param name="Dig">The creation's dig facet (<see cref="WorldPrototype.Dig"/>), when present, for the same
+/// targeting.</param>
 public sealed record WorldPrototypeContent(
     CreationDocument Document,
     WorldPrototypeMesh? Mesh,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLight>? Lights = null
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLight>? Lights = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldSocket>? Sockets = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeDig? Dig = null
 );
 /// <summary>Stores and resolves projection prototype bodies through the existing content-addressed store.</summary>
 public static class WorldProjectionContent {
@@ -1653,7 +1659,7 @@ public static class WorldProjectionContent {
     /// <param name="prototype">The flattened prototype.</param>
     /// <returns>Its compact canonical bytes.</returns>
     public static byte[] Serialize(WorldPrototype prototype) => CanonicalJsonDocument.SerializeCompact(
-        value: new WorldPrototypeContent(Document: prototype.Document, Mesh: prototype.Mesh, Lights: prototype.Lights),
+        value: new WorldPrototypeContent(Document: prototype.Document, Mesh: prototype.Mesh, Lights: prototype.Lights, Sockets: prototype.Sockets, Dig: prototype.Dig),
         jsonTypeInfo: WorldJsonContext.Default.WorldPrototypeContent);
     /// <summary>Stores a flattened prototype and returns its reference.</summary>
     /// <param name="prototype">The disclosed prototype.</param>
@@ -1694,7 +1700,7 @@ public static class WorldProjectionContent {
             if (TryKnownPrototype(pin: pin, known: known, fallbackKnown: fallbackKnown, prototype: out var local)) {
                 var reused = ((local.Id == reference.Id)
                     ? local
-                    : new WorldPrototype(Id: reference.Id, Document: local.Document, Mesh: local.Mesh, Lights: local.Lights));
+                    : new WorldPrototype(Id: reference.Id, Document: local.Document, Mesh: local.Mesh, Lights: local.Lights, Sockets: local.Sockets, Dig: local.Dig));
 
                 if (!ReferenceEquals(objA: reused, objB: local)) {
                     DerivedPrototypes.AddOrUpdate(
@@ -1723,7 +1729,7 @@ public static class WorldProjectionContent {
             ) || ((body is null) && !TryParse(bytes: bytes.Span, body: out body))) {
                 return false;
             }
-            var hydrated = new WorldPrototype(Id: reference.Id, Document: body!.Document, Mesh: body.Mesh, Lights: body.Lights);
+            var hydrated = new WorldPrototype(Id: reference.Id, Document: body!.Document, Mesh: body.Mesh, Lights: body.Lights, Sockets: body.Sockets, Dig: body.Dig);
             DerivedPrototypes.AddOrUpdate(
                 key: hydrated,
                 value: new DerivedPrototype {

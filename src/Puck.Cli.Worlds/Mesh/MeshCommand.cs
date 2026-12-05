@@ -382,7 +382,7 @@ public static class MeshCommand {
         var label = MeshAuditLines.Label(group: group, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
         var toWorld = scene.ToWorld(group: group);
 
-        if (!SdfMeshAudit.TryEvaluator(field: out var field, program: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell)) {
+        if (!SdfMeshAudit.TryEvaluator(field: out var field, projection: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell)) {
             SdfMesh? stored = null;
             var held = ((baked is null) && store.TryPeek(geometry: group.Sealed, identity: identity, materials: out _, mesh: out stored, refusal: out _));
             // A group no evaluator reads (text) is still described by its stored mesh's size and cell.
@@ -399,7 +399,7 @@ public static class MeshCommand {
         var shapeFields = SdfMeshAudit.ShapeFields(group: group, program: scene.Program);
         var built = new SdfFieldEvaluator?[shapeFields.Count];
 
-        _ = Parallel.For(fromInclusive: 0, toExclusive: shapeFields.Count, body: at => built[at] = (SdfMeshAudit.TryEvaluator(field: out var own, program: shapeFields[at].Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell) ? own : null));
+        _ = Parallel.For(fromInclusive: 0, toExclusive: shapeFields.Count, body: at => built[at] = (SdfMeshAudit.TryEvaluator(field: out var own, projection: shapeFields[at].Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell) ? own : null));
 
         var shapes = new List<(string, SdfFieldEvaluator)>(capacity: shapeFields.Count);
 

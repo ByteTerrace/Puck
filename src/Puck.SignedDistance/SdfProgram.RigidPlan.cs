@@ -69,17 +69,17 @@ public sealed partial class SdfProgram {
     //               (fold count, prefix scale, pose scale, distance scale)
     // An extended leaf (one with a fold run or a non-unit scale) is followed by its extension slot. Original instruction
     // ranges remain available to both generic evaluators.
-    private void PackRigidPlan(int rigidPlanOffsetVectors, in RigidPlan plan) {
+    private static void PackRigidPlan(Span<uint> words, int rigidPlanOffsetVectors, in RigidPlan plan) {
         var leafTableOffsetVectors = (rigidPlanOffsetVectors + plan.Segments.Length);
 
         for (var segment = 0; (segment < plan.Segments.Length); segment++) {
             var segmentPlan = plan.Segments[segment];
             var entryBase = ((rigidPlanOffsetVectors + segment) * WordsPerVector);
 
-            PackedWords[entryBase] = ((uint)(leafTableOffsetVectors + (3 * segmentPlan.FirstLeaf)));
-            PackedWords[(entryBase + 1)] = ((uint)segmentPlan.LeafCount);
-            PackedWords[(entryBase + 2)] = PackTransformSlot(slot: segmentPlan.DynamicSlot);
-            PackedWords[(entryBase + 3)] = (((uint)segmentPlan.TailCount) | (((uint)segmentPlan.HeadCount) << RigidPlanHeadShift));
+            words[entryBase] = ((uint)(leafTableOffsetVectors + (3 * segmentPlan.FirstLeaf)));
+            words[(entryBase + 1)] = ((uint)segmentPlan.LeafCount);
+            words[(entryBase + 2)] = PackTransformSlot(slot: segmentPlan.DynamicSlot);
+            words[(entryBase + 3)] = (((uint)segmentPlan.TailCount) | (((uint)segmentPlan.HeadCount) << RigidPlanHeadShift));
         }
 
         for (var index = 0; (index < plan.Leaves.Count); index++) {
@@ -88,7 +88,7 @@ public sealed partial class SdfProgram {
 
             if (leaf.Slot == RigidLeafSlot.AxisScale) {
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: entryBase,
                     x: leaf.Pose.Scale.X,
                     y: leaf.Pose.Scale.Y,
@@ -99,19 +99,19 @@ public sealed partial class SdfProgram {
             }
             if (leaf.Slot == RigidLeafSlot.Extension) {
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: entryBase,
                     x: leaf.Prefix.Position.X,
                     y: leaf.Prefix.Position.Y,
                     z: leaf.Prefix.Position.Z,
                     w: 0f
                 );
-                PackedWords[(entryBase + 3)] = ((uint)Math.Max(val1: leaf.FoldFirst, val2: 0)) | (leaf.Prefix.Rotation.IsIdentity
+                words[(entryBase + 3)] = ((uint)Math.Max(val1: leaf.FoldFirst, val2: 0)) | (leaf.Prefix.Rotation.IsIdentity
                     ? RigidLeafIdentityRotationFlag
                     : 0u
                 );
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: (entryBase + WordsPerVector),
                     x: leaf.Prefix.Rotation.X,
                     y: leaf.Prefix.Rotation.Y,
@@ -119,26 +119,26 @@ public sealed partial class SdfProgram {
                     w: leaf.Prefix.Rotation.W
                 );
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: (entryBase + (2 * WordsPerVector)),
                     x: 0f,
                     y: leaf.Prefix.Scale.X,
                     z: leaf.Pose.Scale.X,
                     w: leaf.DistanceScale
                 );
-                PackedWords[(entryBase + (2 * WordsPerVector))] = ((uint)leaf.FoldCount);
+                words[(entryBase + (2 * WordsPerVector))] = ((uint)leaf.FoldCount);
                 continue;
             }
 
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: entryBase,
                 x: leaf.Pose.Position.X,
                 y: leaf.Pose.Position.Y,
                 z: leaf.Pose.Position.Z,
                 w: 0f
             );
-            PackedWords[(entryBase + 3)] = ((uint)leaf.ShapeInstruction) | (leaf.Pose.Rotation.IsIdentity
+            words[(entryBase + 3)] = ((uint)leaf.ShapeInstruction) | (leaf.Pose.Rotation.IsIdentity
                 ? RigidLeafIdentityRotationFlag
                 : 0u
             ) | (leaf.IsExtended
@@ -149,7 +149,7 @@ public sealed partial class SdfProgram {
                 : 0u
             );
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: (entryBase + WordsPerVector),
                 x: leaf.Pose.Rotation.X,
                 y: leaf.Pose.Rotation.Y,
@@ -157,7 +157,7 @@ public sealed partial class SdfProgram {
                 w: leaf.Pose.Rotation.W
             );
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: (entryBase + (2 * WordsPerVector)),
                 x: leaf.BoundCenter.X,
                 y: leaf.BoundCenter.Y,

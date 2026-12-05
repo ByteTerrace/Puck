@@ -16,6 +16,11 @@ namespace Puck.SignedDistance;
 // managed (the instances, the appearance, the counts, the bounds, the sampled fields) takes no claim: none of those read
 // the freed storage. The holders are named in docs/plans/open-items.md's residency packet and in each holder's own field.
 //
+// Lazy packing invariant: the GPU's packed field words (FieldStorage.m_packed) and appearance section (m_packedAppearance)
+// are built at most once per derivation/program on first read of what the GPU needs, written whole into local storage
+// before publication through LazyInitializer.EnsureInitialized, and never mutate InstructionRows. Programs read only on
+// the CPU never allocate or pack either section.
+//
 // Enforced: the storage is reached only through PackedWords, InstructionRows and AppearanceSection, which read it through
 // its OwnedBuffer, whose guard throws ObjectDisposedException once the last claim freed it; a holder that skipped its claim
 // fails loudly on the thread that reads after the release. Where it stops: a read on one thread that races the last
@@ -25,8 +30,9 @@ public sealed partial class SdfProgram {
     // The claims on this program's own storage (its appearance section) and its claim on the field's (m_storage). A
     // managed program's claims are never counted: it holds nothing a release could free.
     private ClaimCount m_claims = new(claims: 1);
-    // The appearance section, when the field's storage is native.
-    private OwnedBuffer<uint>? m_ownedAppearance;
+    // The lazily packed appearance section (ShadingWords), built at most once per program on first read.
+    private PackedAppearance? m_packedAppearance;
+    private object? m_appearanceLock;
 
     /// <summary>Gets whether the program holds its words, appearance section and instructions in native storage its claims
     /// own (<see cref="Acquire"/>, <see cref="Release"/>), which its last release frees; a program built without a storage
@@ -51,7 +57,7 @@ public sealed partial class SdfProgram {
     /// <exception cref="InvalidOperationException">More claims were released than taken.</exception>
     public void Release() {
         if (!m_storage.Native || !m_claims.Release()) { return; }
-        m_ownedAppearance?.Dispose();
+        Volatile.Read(location: ref m_packedAppearance)?.OwnedWords?.Dispose();
         m_storage.Release();
     }
     /// <summary>Swaps a holder's claim: claims <paramref name="next"/>, then releases the program
@@ -71,30 +77,32 @@ public sealed partial class SdfProgram {
         previous?.Release();
     }
 
-    // The field's words, written by the constructor alone; readable only under a claim on a native program.
-    private Span<uint> PackedWords => m_storage.Words.Span;
-    // The instructions, patched by the constructor alone (scope scales, table offsets); readable only under a claim on a
-    // native program.
+    // The field's words, packed lazily on first GPU read and published whole; readable only under a claim on a native program.
+    private ReadOnlySpan<uint> PackedWords => m_storage.EnsurePacked(owner: this).Words.Span;
+    // The instructions, patched by AnalyzeLipschitz in the constructor alone and immutable thereafter; readable only under
+    // a claim on a native program.
     private Span<SdfInstruction> InstructionRows => m_storage.Instructions.Span;
 
-    // Allocates a native appearance section of the field's storage, or returns a managed one, sized for this program.
-    private Span<uint> NewAppearanceSection() {
-        if (m_storage.NewBlock<uint>(length: m_appearanceWordCount) is not { } block) {
-            m_appearanceWords = new uint[m_appearanceWordCount];
-            return m_appearanceWords;
-        }
-
-        m_ownedAppearance = block;
-        return block.GetSpan();
+    private sealed class PackedField(OwnedBuffer<uint>? ownedWords, Memory<uint> words, int wordCount, int materialOffsetVectors) {
+        public OwnedBuffer<uint>? OwnedWords { get; } = ownedWords;
+        public Memory<uint> Words { get; } = words;
+        public int WordCount { get; } = wordCount;
+        public int MaterialOffsetVectors { get; } = materialOffsetVectors;
     }
 
-    // The field derivation's storage: the instructions the constructor snapshotted and patched and the words it packed from
-    // them, shared by every program that takes the derivation with another appearance (WithAppearance), each holding one
-    // claim on it, so the last of them frees it. Managed arrays when the program was built without a storage.
+    private sealed class PackedAppearance(OwnedBuffer<uint>? ownedWords, Memory<uint> words) {
+        public OwnedBuffer<uint>? OwnedWords { get; } = ownedWords;
+        public Memory<uint> Words { get; } = words;
+    }
+
+    // The field derivation's storage: the instructions the constructor snapshotted and patched, and the GPU words packed
+    // from them on first read, shared by every program that takes the derivation with another appearance (WithAppearance),
+    // each holding one claim on it, so the last of them frees it. Managed arrays when the program was built without a storage.
     private sealed class FieldStorage {
         private readonly SdfProgramStorage? m_native;
         private readonly OwnedBuffer<SdfInstruction>? m_ownedInstructions;
-        private OwnedBuffer<uint>? m_ownedWords;
+        private PackedField? m_packed;
+        private object? m_packLock;
         private ClaimCount m_claims = new(claims: 1);
 
         // Snapshots the instructions, natively when a storage is named.
@@ -119,18 +127,25 @@ public sealed partial class SdfProgram {
         }
 
         public Memory<SdfInstruction> Instructions { get; }
-        public Memory<uint> Words { get; private set; }
         public bool Native => (m_native is not null);
 
-        // Allocates the field's words, zeroed, once the derivation knows their count.
-        public void AllocateWords(int count) {
+        // Returns the packed field words, packing at most once per FieldStorage across concurrent readers and
+        // WithAppearance clones. LazyInitializer carries no trimming demand on PackedField.
+        public PackedField EnsurePacked(SdfProgram owner) =>
+            (Volatile.Read(location: ref m_packed) ?? EnsurePackedSlow(owner: owner));
+
+        private PackedField EnsurePackedSlow(SdfProgram owner) =>
+            LazyInitializer.EnsureInitialized(target: ref m_packed, syncLock: ref m_packLock, valueFactory: () => owner.PackField(storage: this));
+
+        // Allocates a zeroed word buffer for packing: native when a storage is named, managed otherwise.
+        public (OwnedBuffer<uint>? Owned, Memory<uint> Memory) AllocateWords(int count) {
             if (m_native is not { } storage) {
-                Words = new uint[count];
-                return;
+                return (null, new uint[count]);
             }
 
-            m_ownedWords = OwnedBuffer<uint>.OfLength(allocator: storage.Allocator, clear: true, length: count, observer: storage.Observer);
-            Words = m_ownedWords.Memory;
+            var owned = OwnedBuffer<uint>.OfLength(allocator: storage.Allocator, clear: true, length: count, observer: storage.Observer);
+
+            return (owned, owned.Memory);
         }
         // A zeroed block of the same allocator and observer, owned by the caller, or null for a managed storage.
         public OwnedBuffer<T>? NewBlock<T>(int length) where T : unmanaged =>
@@ -150,7 +165,7 @@ public sealed partial class SdfProgram {
         public void Acquire() => m_claims.Acquire(owner: this);
         public void Release() {
             if (!m_claims.Release()) { return; }
-            m_ownedWords?.Dispose();
+            Volatile.Read(location: ref m_packed)?.OwnedWords?.Dispose();
             m_ownedInstructions?.Dispose();
         }
     }

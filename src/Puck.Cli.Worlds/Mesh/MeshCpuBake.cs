@@ -99,7 +99,7 @@ public static class MeshCpuBake {
             evaluations: evaluations,
             fields: groups
                 .Select(selector: group => (Group: group, Field: SdfMeshAudit.Field(group: group, program: scene.Program)))
-                .Where(predicate: entry => SdfMeshAudit.TryEvaluator(field: out _, program: entry.Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: entry.Group.GlyphCell))
+                .Where(predicate: entry => SdfMeshAudit.TryEvaluator(field: out _, projection: entry.Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: entry.Group.GlyphCell))
                 .ToDictionary(keySelector: static entry => entry.Group.Selector, elementSelector: static entry => entry.Field),
             frame: new SdfFrame(Program: scene.Program, ProgramChanged: true, Time: 0f, Views: []) { DynamicTransforms = scene.Transforms, FarDistance = farDistance },
             glyphAtlas: scene.GlyphAtlas,
@@ -125,7 +125,7 @@ public static class MeshCpuBake {
     /// <returns>Each selected group's mesh by its selector; a group whose bake found no surface is absent.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> or <paramref name="fields"/> is
     /// <see langword="null"/>.</exception>
-    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false, Puck.Text.FontAtlasImageData? glyphAtlas = null) {
+    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfFieldProjection> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false, Puck.Text.FontAtlasImageData? glyphAtlas = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         ArgumentNullException.ThrowIfNull(argument: fields);
 
@@ -181,7 +181,7 @@ public static class MeshCpuBake {
     }
 
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points.
-    private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, SdfMeshCpuField> readers, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps, Puck.Text.FontAtlasImageData? glyphAtlas) {
+    private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfFieldProjection> fields, Dictionary<int, SdfMeshCpuField> readers, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps, Puck.Text.FontAtlasImageData? glyphAtlas) {
         var bytes = new byte[batch.OutputBytes];
         var first = 0;
 
@@ -189,7 +189,7 @@ public static class MeshCpuBake {
             var start = first;
 
             first += lattice.OutputBytes;
-            if (!fields.TryGetValue(key: lattice.Selector, value: out var program)) {
+            if (!fields.TryGetValue(key: lattice.Selector, value: out var projection)) {
                 if (lattice.Searches) {
                     _ = lattice.Search(output: bytes.AsSpan(start, lattice.OutputBytes), probe: static (points, values, gradients, tapped) => {
                         values.Fill(value: Empty);
@@ -205,7 +205,7 @@ public static class MeshCpuBake {
             if (evaluations is not null) { evaluations[lattice.Selector] = (evaluations.GetValueOrDefault(key: lattice.Selector) + lattice.Taps); }
 
             if (!readers.TryGetValue(key: lattice.Selector, value: out var reader)) {
-                reader = new SdfMeshCpuField(program: program, glyphAtlas: glyphAtlas, glyphCell: lattice.Glyphs.Cell);
+                reader = new SdfMeshCpuField(projection: projection, glyphAtlas: glyphAtlas, glyphCell: lattice.Glyphs.Cell);
                 readers.Add(key: lattice.Selector, value: reader);
             }
             var tapped = reader.Answer(lattice: lattice, output: bytes, offset: start);

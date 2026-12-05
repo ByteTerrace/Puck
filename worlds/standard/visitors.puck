@@ -6,6 +6,8 @@
 // at a table, engaging a screen or tapping a glass asks of the authority; a world's visitors sit only where it lists.
 // Each kind of thing a visitor works derives its subjects beside its own definition (game-station.puck's
 // `gameStationControls`, panel.puck's `panelControls`, `screenControls` below), and a world concatenates them.
+// `grants` adds whole grant rows beyond those, such as the building a world lets its visitors do
+// (construction.puck's `builderGrants`).
 
 // The bodies a world's visitors take, in the order they take them: the ones after its `seats` local seats (0 to seats -
 // 1, where the engine seats them), up to its `players` bodies. A world that admits visitors declares them as its
@@ -28,7 +30,7 @@ function sessionAdmissionRow(domain = "*", observeBudget = 64, disclosure = Repl
   mode: FederatedAuthority
 }
 
-function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = []) = {
+function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = []) = {
   admits: Visitor
   disclosure: disclosure
   domain: domain
@@ -44,19 +46,21 @@ function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, 
         capability: Observe
       }
     ],
-    map(controls, subject => { capability: Control, subject: subject })
+    map(controls, subject => { capability: Control, subject: subject }),
+    grants
   )
   mode: FederatedAuthority
 }
 
-template visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = []) {
+template visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = []) {
   admission [
     visitorAdmissionRow(
       domain: domain,
       driveBudget: driveBudget,
       observeBudget: observeBudget,
       disclosure: disclosure,
-      controls: controls
+      controls: controls,
+      grants: grants
     )
   ]
 }

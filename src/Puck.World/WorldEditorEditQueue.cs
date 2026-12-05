@@ -304,15 +304,7 @@ public sealed class WorldEditorEditQueue(Guid activation) {
             }
 
             bool Taken(string id) => (m_lines.ContainsKey(key: id) || (WorldDefinitionRows.FindPlacement(id: id, placements: document.Definition.Placements) is not null));
-            string Mint(string prefix) {
-                for (var n = 1; ; n++) {
-                    var id = $"{prefix}{n}";
-
-                    if (!Taken(id: id)) {
-                        return id;
-                    }
-                }
-            }
+            string Mint(string prefix) => WorldDefinitionRows.FirstFreeId(prefix: prefix, taken: Taken);
 
             if (compose(
                 document: document,
