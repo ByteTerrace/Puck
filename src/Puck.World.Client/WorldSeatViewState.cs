@@ -640,7 +640,7 @@ public sealed class WorldSeatViewState {
         return turnApplied;
     }
     /// <summary>Carries a body that was moved discontinuously (posed, teleported, its model switched) into the live
-    /// look, when the pose epoch the body is seen at differs from the last one observed under the same authority claim.
+    /// look (the first body a view frames seats the orbit behind it), when the pose epoch the body is seen at differs from the last one observed under the same authority claim.
     /// A first-person look is the body's facing, and the facing it steers the body to, so the teleport's heading
     /// commands it: the look lands level on that heading and keeps nothing of where it pointed before. A third-person
     /// world-referenced live yaw turns by the heading the body turned by, as it does through a portal
@@ -655,7 +655,12 @@ public sealed class WorldSeatViewState {
         var jumped = false;
 
         lock (m_gate) {
-            if ((m_observedRoute == routeEpoch) && (m_observedPose != poseEpoch)) {
+            if (m_observedRoute == ulong.MaxValue) {
+                // The first body this view frames: the orbit starts behind it, as a recenter leaves it, not at a world
+                // yaw the body's spawn heading has no part in.
+                m_yaw = BehindYaw(heading: heading, yawReference: yawReference);
+                CutTickStep();
+            } else if ((m_observedRoute == routeEpoch) && (m_observedPose != poseEpoch)) {
                 jumped = true;
                 // A carried first-person offset would steer the posed body off its posed heading on the next tick, and
                 // a recenter after that tick centres on the turned body, so the offset would outlive every pose.
