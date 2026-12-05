@@ -9,10 +9,11 @@ launch capabilities table.
 AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models are
 [in the models reference](models.md#the-antigravity-models).
 
-- **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --settings
-  '{"enableTerminalSandbox":false}' --output-format stream-json`, from a worktree the lead creates
-  at `.claude/worktrees/<lane>`, as for any lane, writing to the lane log. With the terminal sandbox on no lane
-  can build ([contributing](../../../../docs/development/contributing.md#antigravity-user-settings)). Pass
+- **Launch.** `agy -p "$(cat <brief>)" --model <slug> --effort <level> --output-format stream-json`,
+  from a worktree the lead creates at `.claude/worktrees/<lane>`, as for any lane, writing to the
+  lane log. Pass no `--settings '{"enableTerminalSandbox":false}'`: on Windows it changes nothing, and
+  the auto-mode classifier refuses a launch that carries it. Builds run outside the sandbox through the
+  allow list's `command(*)` ([contributing](../../../../docs/development/contributing.md#antigravity-user-settings)). Pass
   no `--mode`: headless flag validation rejects `--mode auto` before sign-in, and the user-level
   `agentMode: "auto"` applies afterwards. Set `DOTNET_CLI_TELEMETRY_OPTOUT=1`, since `dotnet` can die
   reading its telemetry device id. The launch goes in a reviewed script file that takes the lane,

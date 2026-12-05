@@ -259,6 +259,22 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
     public int OutputBytes => Lattices.Sum(static lattice => lattice.OutputBytes);
     internal long GpuWork { get; init; }
     internal long SplitSampleWork { get; init; }
+    /// <summary>Gets what the dispatch holds as the bake's GPU rate measures it (<see cref="SdfMeshBakeGpuWork"/>): its
+    /// taps (each lattice's samples times the field walks a sample takes on the GPU, <see cref="SdfMeshBakeRequest.GpuTapsPerSample"/>)
+    /// and its masked work (each lattice's taps times the instructions its instance mask leaves it to walk).</summary>
+    internal (double Taps, double MaskedWork) CostFeatures {
+        get {
+            var (taps, work) = (0.0, 0.0);
+
+            foreach (var lattice in Lattices) {
+                var walks = (((double)lattice.Samples) * lattice.GpuTapsPerSample);
+
+                taps += walks;
+                work += (walks * lattice.Instructions);
+            }
+            return (taps, work);
+        }
+    }
     /// <summary>Gets the words of the batch's sampled table (<see cref="WriteSampledDirectory"/>), at least one.</summary>
     public int SampledWords {
         get {
@@ -1228,6 +1244,7 @@ public sealed partial class SdfMeshPathBake {
     // GPU takes price a dispatch in instruction work. A first lattice past the allowance is taken alone, with
     // SplitSampleWork set so the client can dispatch windows of it under this and later allowances.
     internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, BakePrice price, out long heldWork, bool exact = false) {
+        Volatile.Write(location: ref m_setupWork, value: price.Setup);
         if (owedOnly && OwedGroups == 0) {
             batch = null;
             heldWork = 0L;
@@ -1235,6 +1252,9 @@ public sealed partial class SdfMeshPathBake {
         }
         return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit, Exact: exact) { Price = price }, owedOnly, out heldWork);
     }
+    // The setup of a walk the latest GPU take priced (BakePrice.Setup), which a bound's classification weighs its CPU
+    // walks against in the same units.
+    private double m_setupWork = SampleSetupWork;
     // Whether no producer of a lattice is working and no answer is outstanding: no group contouring or in flight, every
     // readback byte returned, and the pool holding nothing queued or running. An exact take (SdfGpuWorkAllowance.Exact)
     // waits for this, so the lattices it finds ready are exactly those the work so far leaves, not those the answers' timing
@@ -1245,26 +1265,30 @@ public sealed partial class SdfMeshPathBake {
         return ((flying == 0) && (working == 0) && (ReadbackRoom == ReadbackBytes) && PoolIdle());
     }
 
-    // Allow for the interpreter's per-sample setup even on an empty span. The prior prices these units at 4 ns.
+    // The prior's cost of a walk's own setup (the interpreter's per-sample work even over an empty span), in the
+    // instructions a walk runs. The prior prices an instruction at a quarter nanosecond, so a walk's setup at 4 ns.
     internal const int SampleSetupWork = 16;
 
-    /// <summary>The GPU price of a lattice's samples by the kernel that answers them, in field work: a value sample's one
-    /// walk of <see cref="SampleSetupWork"/> and the field's instructions, a plain gradient sample's walk times
-    /// <see cref="Gradient"/>, and a searched surface row's walk times <see cref="Search"/>. Before any measurement those
-    /// are <see cref="SdfMeshBakeRequest.GradientCost"/> and that times <see cref="SdfMeshBakeRequest.SurfaceProbes"/>;
-    /// the bake's client learns them from its kernels' measured times (<see cref="SdfMeshBakeGpuWork"/>).</summary>
+    /// <summary>The GPU price of a lattice's samples by the kernel that answers them, in field work (instruction walks): a
+    /// value sample's one walk of <see cref="Setup"/> and the instructions its instance mask leaves it, a plain gradient
+    /// sample's walk times <see cref="Gradient"/>, and a searched surface row's walk times <see cref="Search"/>. Before any
+    /// measurement those are <see cref="SampleSetupWork"/>, <see cref="SdfMeshBakeRequest.GradientCost"/> and that times
+    /// <see cref="SdfMeshBakeRequest.SurfaceProbes"/>; the bake's client learns the setup from its jobs' measured times
+    /// and the other two from its kernels' (<see cref="SdfMeshBakeGpuWork"/>).</summary>
     /// <param name="Gradient">A plain gradient sample's walks, in value samples' walks.</param>
     /// <param name="Search">A searched surface row's walks, in value samples' walks.</param>
-    internal readonly record struct BakePrice(double Gradient, double Search) {
+    /// <param name="Setup">A walk's own cost, whatever its instructions, in instructions: what one tap costs beside the
+    /// instructions it runs.</param>
+    internal readonly record struct BakePrice(double Gradient, double Search, double Setup) {
         /// <summary>Gets the price before any kernel has been measured.</summary>
-        public static BakePrice Prior => new(Gradient: SdfMeshBakeRequest.GradientCost, Search: (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes));
+        public static BakePrice Prior => new(Gradient: SdfMeshBakeRequest.GradientCost, Search: (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes), Setup: SampleSetupWork);
 
         /// <summary>Returns the work of a lattice's samples over a field of <paramref name="instructions"/> instructions,
         /// at least one.</summary>
         public long Of(in SdfMeshBakeRequest request, int instructions) {
-            var walk = (double)(SampleSetupWork + instructions);
+            var walk = (Setup + instructions);
 
-            if (!request.WithGradient) { return Math.Max(val1: 1L, val2: ((long)walk * request.Samples)); }
+            if (!request.WithGradient) { return Math.Max(val1: 1L, val2: (long)Math.Ceiling(walk * request.Samples)); }
             var searched = request.SearchedRows;
 
             return Math.Max(val1: 1L, val2: (long)Math.Ceiling(walk * (((request.Samples - searched) * Gradient) + (searched * Search))));
@@ -3537,25 +3561,32 @@ public sealed partial class SdfMeshPathBake {
         var contoured = mesh.TriangleCount;
         var started = SdfMeshBakeReport.StageStart.Now();
 
+        // The merge (and a large static mesh's cut into pieces) and the level chain are accounted as two stages, since
+        // one is linear in the contour's triangles and the other runs up to every level's passes.
         if (SimplificationStage.Split(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } pieces) {
-            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Run(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
-            return;
-        }
-        if (pieces.Count == 1) {
-            SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
-            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+            var whole = SimplificationStage.Merge(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+
+            Account(detail: new(Count: contoured, Kept: whole.TriangleCount), group: group, since: started, stage: BakeStage.Merge);
+            started = SdfMeshBakeReport.StageStart.Now();
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Collapse(whole, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
             return;
         }
         var merged = 0;
 
         for (var part = 0; (part < pieces.Count); part++) { merged += pieces.TriangleCount(part: part); }
-        Account(detail: new(Count: contoured, Kept: merged), group: group, since: started, stage: BakeStage.Land);
+        Account(detail: new(Count: contoured, Kept: merged), group: group, since: started, stage: BakeStage.Merge);
+        if (pieces.Count == 1) {
+            started = SdfMeshBakeReport.StageStart.Now();
+            SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+            return;
+        }
         LandPieces(contoured: contoured, group: group, pieces: pieces);
     }
-    // Finishes a group's landing with its simplified mesh: the land stage's last account, the simplified checkpoint, and
-    // the mesh published.
+    // Finishes a group's landing with its simplified mesh: the collapse stage's last account, the simplified checkpoint,
+    // and the mesh published.
     private void Landed(Group group, SdfMesh mesh, int contoured, SdfMeshBakeReport.StageStart started) {
-        Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Land);
+        Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Collapse);
         KeepCheckpoint(group, mesh, simplified: true);
         PublishMesh(group: group, mesh: mesh, merged: (contoured - mesh.TriangleCount));
     }
@@ -3592,7 +3623,7 @@ public sealed partial class SdfMeshPathBake {
         } catch (Exception exception) {
             landing.Fail(exception: exception, part: part);
         }
-        Account(detail: new(Count: triangles, Kept: triangles), group: group, since: started, stage: BakeStage.Land);
+        Account(detail: new(Count: triangles, Kept: triangles), group: group, since: started, stage: BakeStage.Collapse);
         if (!landing.Finish()) { return; }
         landing.Rethrow();
         started = SdfMeshBakeReport.StageStart.Now();

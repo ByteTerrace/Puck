@@ -301,6 +301,8 @@ public sealed partial class SdfProgram : ISdfFieldSource {
         var ranges = SegmentRanges();
         var (shapeBounds, segments) = AnalyzeBounds(instructionOwners: instructionOwners, ranges: ranges);
         var rigidPlan = CompileRigidPlan(segments: segments);
+        // The plan's leaves are managed and live while PackField runs; the owner of the program's storage holds them.
+        using var rigidCharge = storage.ChargeTransient(bytes: (((long)rigidPlan.Leaves.Capacity) * System.Runtime.CompilerServices.Unsafe.SizeOf<RigidLeafPlan>()));
         var partPrograms = CompilePartPrograms();
 
         var worldSegmentCount = 0;

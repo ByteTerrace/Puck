@@ -150,6 +150,18 @@ public sealed partial class SdfProgram {
         // A zeroed block of the same allocator and observer, owned by the caller, or null for a managed storage.
         public OwnedBuffer<T>? NewBlock<T>(int length) where T : unmanaged =>
             ((m_native is { } storage) ? OwnedBuffer<T>.OfLength(allocator: storage.Allocator, clear: true, length: length, observer: storage.Observer) : null);
+        // Charges managed bytes the build holds only while it runs (the graph's instruction rows the field is snapshotted
+        // from, the rigid plan's leaves) to the storage's owner until the returned charge is disposed, so a census at the
+        // build's peak names them; an unmetered or managed storage charges nothing.
+        public TransientCharge ChargeTransient(long bytes) {
+            var observer = m_native?.Observer;
+
+            observer?.Change(bytes: bytes, backing: MemoryBacking.Managed);
+            return new(observer: observer, bytes: bytes);
+        }
+        public readonly struct TransientCharge(IAllocationObserver? observer, long bytes) : IDisposable {
+            public void Dispose() => observer?.Change(bytes: -bytes, backing: MemoryBacking.Managed);
+        }
         public void Acquire() => m_claims.Acquire(owner: this);
         public void Release() {
             if (!m_claims.Release()) { return; }

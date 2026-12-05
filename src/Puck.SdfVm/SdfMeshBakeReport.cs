@@ -38,7 +38,12 @@ internal static class SdfMeshBakeReport {
         Contour,
         Split,
         Cut,
-        Land,
+        /// <summary>A landing mesh's coplanar triangles merged into the polygons they tile (<see cref="SdfMeshPlanarMerge"/>),
+        /// and a large static mesh cut into the pieces its levels are made in.</summary>
+        Merge,
+        /// <summary>A landing mesh's coarser levels collapsed from its merged triangles (<see cref="SdfMeshCollapse"/>), a
+        /// piece at a time for a mesh cut into pieces, and the pieces joined.</summary>
+        Collapse,
         Store,
     }
     /// <summary>Where the bake's gate is taken: the frame thread's entries (its frame preparation and takes, its
@@ -138,6 +143,21 @@ internal static class SdfMeshBakeReport {
         // The process's processor time on every thread when the bake started, the runtime thread pool's included, which the
         // stages' per-thread clocks never see (a fork's helpers).
         private TimeSpan m_processorAtStart;
+        // The collapse's process-wide work (SdfMeshCollapse.ProcessWork) as the bake started, kind by kind, which the done
+        // line subtracts so it reports this bake's levels and passes. Another bake collapsing at once counts in both.
+        private readonly long[] m_collapseAtStart = new long[SdfMeshCollapse.ProcessWork.WorkKinds.Length];
+        // The collapse's work since the bake started, each kind by its counter's name less the set's.
+        private string DescribeCollapse() {
+            var kinds = SdfMeshCollapse.ProcessWork.WorkKinds;
+            var prefix = (SdfMeshCollapse.ProcessWork.Name.Length + 1);
+            var text = new System.Text.StringBuilder();
+
+            for (var kind = 0; (kind < kinds.Length); kind++) {
+                if (kind > 0) { text.Append(value: ','); }
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"{kinds[kind].Name[prefix..]}:{(SdfMeshCollapse.ProcessWork.Read(kind: kinds[kind]) - m_collapseAtStart[kind])}");
+            }
+            return text.ToString();
+        }
         private int m_gen0AtStart;
         private int m_gen1AtStart;
         private int m_gen2AtStart;
@@ -298,6 +318,7 @@ internal static class SdfMeshBakeReport {
             m_allocatedAtStart = GC.GetTotalAllocatedBytes(precise: false);
             m_pausedAtStart = GC.GetTotalPauseDuration();
             m_processorAtStart = Environment.CpuUsage.TotalTime;
+            for (var kind = 0; (kind < m_collapseAtStart.Length); kind++) { m_collapseAtStart[kind] = SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.ProcessWork.WorkKinds[kind]); }
             m_gen0AtStart = GC.CollectionCount(generation: 0);
             m_gen1AtStart = GC.CollectionCount(generation: 1);
             m_gen2AtStart = GC.CollectionCount(generation: 2);
@@ -374,7 +395,7 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions},deferred:{Deferrals},forced:{ForcedAdmissions},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] collapse=[{DescribeCollapse()}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions},deferred:{Deferrals},forced:{ForcedAdmissions},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
         }
         // Each part of the bake's measured jobs: its GPU milliseconds, rows and prior-priced work, the field work a row
         // took on the GPU for its milliseconds (nanoseconds a thousand units), and, for the surface kernel, its searches'
@@ -600,7 +621,10 @@ internal static class SdfMeshBakeReport {
     /// ran (its estimate, <see cref="SdfGpuWorkReadback"/>), the time its timestamps measured, whether the estimate came
     /// from the rate's prior because no job of the kind had been measured yet, and the operations its lattices' fields
     /// walk, each by its share of the job's walks (an operation's instructions times the walks the lattices take: a sample
-    /// each, more for a gradient or a search). <c>puck bench startup --bake</c> reads these lines.</summary>
+    /// each, more for a gradient or a search), and the instructions its lattices' instance masks leave visible
+    /// (<see cref="SdfMeshBakeBatch.CostFeatures"/>): <c>masked-instructions</c> sums each lattice's, and
+    /// <c>masked-work</c> weights each by the lattice's samples and taps, the feature the bake's rate prices the
+    /// instructions by. <c>puck bench startup --bake</c> reads these lines.</summary>
     /// <param name="residencyId">The bake's own identifier.</param>
     /// <param name="batch">The job's lattices.</param>
     /// <param name="program">The program the job sampled.</param>
@@ -612,8 +636,12 @@ internal static class SdfMeshBakeReport {
         if (Output is not { } output) { return; }
 
         var ratio = (((gpu is { } measured) && (estimate > 0.0)) ? (measured / estimate) : (double?)null);
+        var mix = OperationMix(batch: batch, program: program);
+        var masked = 0L;
 
-        Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] job residency-id={residencyId} lattices={batch.Lattices.Length} samples={batch.Samples} work={batch.GpuWork} estimate-ms={(estimate * 1e3):0.0000} gpu-ms={((gpu is { } seconds) ? (seconds * 1e3).ToString(format: "0.0000", provider: CultureInfo.InvariantCulture) : "none")} priced={(pricedFromPrior ? "prior" : "measured")} ratio={((ratio is { } value) ? value.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "none")} ops=[{OperationMix(batch: batch, program: program)}]"));
+        foreach (var lattice in batch.Lattices) { masked += lattice.Instructions; }
+
+        Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] job residency-id={residencyId} lattices={batch.Lattices.Length} samples={batch.Samples} work={batch.GpuWork} estimate-ms={(estimate * 1e3):0.0000} gpu-ms={((gpu is { } seconds) ? (seconds * 1e3).ToString(format: "0.0000", provider: CultureInfo.InvariantCulture) : "none")} priced={(pricedFromPrior ? "prior" : "measured")} ratio={((ratio is { } value) ? value.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "none")} masked-instructions={masked} masked-work={(long)batch.CostFeatures.MaskedWork} ops=[{mix}]"));
     }
 
     // The operations a job's lattices walk, most walks first: each operation's share of the job's walks, the first
@@ -647,8 +675,8 @@ internal static class SdfMeshBakeReport {
         ((operation.Op == SignedDistance.SdfOp.ShapeBlend) ? $"shape-{(SignedDistance.SdfShapeType)operation.Shape}" : operation.Op.ToString());
 
     // Each program's lattice fields by selector and selection, counted once. A lattice walks the field its group sealed
-    // (SdfMeshBakeGroup.Seal's FieldInstructions): the world selector's, the instructions no instance owns; a slot's, its
-    // active dynamic instances'; any other, its selected instances'.
+    // (SdfMeshBakeGroup.Seal's FieldInstructions): the world selector's, the instructions no instance owns; any other,
+    // its selected instances', which are all the bake kernel's mask leaves it.
     private static readonly CodeDerivedTable<SignedDistance.SdfProgram, ConcurrentDictionary<(int Selector, SdfMeshBakeSelection Selection), Dictionary<(SignedDistance.SdfOp Op, int Shape), long>>> Fields = new();
 
     private static Dictionary<(SignedDistance.SdfOp Op, int Shape), long> OperationsOf(SignedDistance.SdfProgram program, in SdfMeshBakeRequest lattice) =>
@@ -682,11 +710,6 @@ internal static class SdfMeshBakeReport {
             }
             return counts;
         }
-        if (selector >= 0) {
-            foreach (var instance in instances) {
-                if (instance.Active && instance.IsDynamic && (instance.Slot == selector)) { Add(end: instance.End, first: instance.First); }
-            }
-        }
         for (var run = 0; (run < selection.RunCount); run++) {
             var (first, count) = selection.RunAt(index: run);
 
@@ -709,7 +732,7 @@ internal static class SdfMeshBakeReport {
         var text = stage switch {
             Stage.Prepare or Stage.Crossings => $"dims={detail.Dims} factor={detail.Factor} measured={detail.Measured} points={detail.Count}",
             Stage.Contour => $"factor={detail.Factor} measured={detail.Measured} quads={detail.Count}",
-            Stage.Land => $"triangles={detail.Count} kept={detail.Kept}",
+            Stage.Merge or Stage.Collapse => $"triangles={detail.Count} kept={detail.Kept}",
             _ => string.Empty,
         };
 

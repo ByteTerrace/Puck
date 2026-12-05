@@ -83,7 +83,7 @@ Build `src/Puck.Cli` in Release in your worktree, copy `src/Puck.Cli/bin/Release
 
 A World an agent boots passes `--devices none`, or it reads the owner's pads, keyboard and mouse. Start Worlds through the `puck` server's `puck_world_start` (`checkout`: the worktree's absolute path), which builds the current sources, passes `--devices none` and `--control`, holds the GPU lease for a windowed World, and returns the `processId` for every call; `host.log` reads its stderr and `puck_world_stop` ends it ([details](../puck-world/references/running.md#an-agents-world-opens-no-physical-device)). Drive it with scripted input only; a `[gamepad]` or `[gameinput]` line in stderr means the flag was missed.
 
-`puck_world_start` builds through the checkout's `bin` and `obj`; don't overlap another build of shared projects until it reports `started` or `refused` (CS2012). A stdin-driven windowed World names `--backend directx` or `--backend vulkan`, waits with `world.wait bakes <1-600>`, and is stopped by its PID once readings are in.
+`puck_world_start` builds through the checkout's `bin` and `obj`; don't overlap another build of shared projects until it reports `started` or `refused` (CS2012). A stdin-driven windowed World names `--backend directx` or `--backend vulkan`, waits with `world.wait bakes <1-600>`, and is stopped once readings are in as [the delegate table](../delegate/SKILL.md#commands-that-pass-the-permission-checks) says.
 
 ## Build before you test
 

@@ -383,7 +383,14 @@ public sealed partial class DocumentScope {
         value: out value
     );
     // Evaluator-only borrowed values: never mutate or attach these nodes to an output container.
-    internal bool TryEvaluateBinding(string name, string? fieldKey, out JsonNode? value) {
+    internal bool TryEvaluateBinding(string name, string? fieldKey, out JsonNode? value) => TryEvaluateBinding(fieldKey: fieldKey, name: name, noValue: out _, value: out value);
+    // A let of arithmetic with no real value (DocumentEvaluationException.NoValue) holds none: it answers false, as a
+    // name with no value, and `noValue` says why, so the one place that reads a value as a number (an identifier's
+    // evaluation) refuses it where it is read. A place of a kind reads the let's expression instead
+    // (DocumentLowering.ClosedArithmetic) and folds it in that kind; nothing else is refused, so an unused one is not
+    // an error.
+    internal bool TryEvaluateBinding(string name, string? fieldKey, out JsonNode? value, out DocumentEvaluationException? noValue) {
+        noValue = null;
         if (Locals.TryGetValue(
             key: name,
             value: out value
@@ -407,11 +414,38 @@ public sealed partial class DocumentScope {
         (ByReference<ExpressionNode> Expression, string? Field) key = (expression, fieldKey);
 
         if (!memo.TryGetValue(key: key, value: out value)) {
-            value = memo[key] = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name);
+            var arithmetic = DocumentLowering.CarriesArithmetic(expression: expression);
+            var outer = HoldsNoValue;
+
+            HoldsNoValue = arithmetic;
+            try {
+                value = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name);
+            } catch (DocumentEvaluationException fault) when (fault.NoValue && arithmetic) {
+                value = JsonValue.Create(value: 0L);
+                NoValues.AddOrUpdate(key: value, value: fault);
+            } finally {
+                HoldsNoValue = outer;
+            }
+            memo[key] = value;
+        }
+        if ((value is not null) && NoValues.TryGetValue(key: value, value: out noValue)) {
+            // Nothing is read that a later compile could stand on, so whatever is being recorded is not kept.
+            if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
+            value = null;
+            return false;
         }
         if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, serial: serial, value: value); }
         return true;
     }
+    /// <summary>Gets whether the innermost binding being evaluated on this thread is a let of arithmetic, which holds
+    /// arithmetic with no real value as its value's absence: a refusal of such arithmetic is thrown
+    /// (<see cref="DocumentEvaluationException.NoValue"/>) for the binding to hold, rather than reported where it
+    /// stands.</summary>
+    [field: ThreadStatic]
+    internal static bool HoldsNoValue { get; private set; }
+    // The memo entries of lets of arithmetic with no real value, each to why it has none.
+    [SideTable(reason: "marks the memo entries of lets whose arithmetic has no real value")]
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, DocumentEvaluationException> NoValues = new();
     // A closure is built at the start of the method that declares what it captures, so each binding's guarded
     // evaluation is its own method: the closure is built for a binding evaluated, never for a read of a local or the
     // memo. A binding's value is data until something uses it, and it is kept across uses, so it is evaluated at no

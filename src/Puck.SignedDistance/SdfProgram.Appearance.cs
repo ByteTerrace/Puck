@@ -52,6 +52,8 @@ public sealed partial class SdfProgram {
         }
 
         var words = new FieldStorage(instructions: instructions, storage: storage);
+        // The graph's instruction rows are managed and live while the program is built from them.
+        using var graphCharge = words.ChargeTransient(bytes: (((long)instructions.Count) * System.Runtime.CompilerServices.Unsafe.SizeOf<SdfInstruction>()));
         SdfProgram program;
 
         try {
