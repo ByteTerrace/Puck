@@ -380,16 +380,24 @@ presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:` and `holding:` on
 the `work-budget` line): every other budgeted job waits, so the queue drains
 for it, and while the frame is over its period (`over-period:yes`) the credit
 also banks the job's price at the share's rate before it runs. Each client
-cuts jobs at its measured rate (`SdfGpuWorkRate`). The bake fits dispatch
-overhead and time per unit of field work, and restarts the fit when a measured
-job takes more than twice both its submitted and current estimates. The
+cuts jobs at its measured rate (`SdfGpuWorkRate`), whose mean-following kinds
+fit a job's time as a fixed part a dispatch plus a part for each feature it
+holds, by an outlier-resistant decayed least-squares fit
+(`RobustDecayedRegression`). The bake's features are its taps and the
+instructions its lattices' instance masks leave them to walk; the fit's ratio
+of the two is the walk's setup the take prices lattices by
+(`BakePrice.Setup`), and the bake keeps the fit's measurements in its store
+as a warm prior for the next run on the same bake kernel. The
 `work-budget` line prints what is queued (`queued:`), and the
 `gpu-work` line counts the steps the spent allowance held (`deadline-holds`),
 the budgeted jobs measured past what they were taken to fit (`over-allowance`),
 the jobs a client handed over past what was left while work was queued
 (`over-deadline`, a client defect), and names the longest (`most-job`).
 `estimate-error` gives each client's measured job count, underestimate count,
-mean absolute error, and highest actual-to-estimated ratio. The
+the geometric mean of the factor each estimate missed by, the furthest
+underestimate (`most-under`) and overestimate (`most-over`) among jobs
+estimated at a microsecond or more, and the jobs estimated under it (`tiny`)
+with the least time one of them measured. The
 `frames-behind` field counts the claim that background work never costs a
 frame: from each job's span and each frame's on the queue's timestamp clock, the
 frames background work ran directly ahead of or between the submissions of

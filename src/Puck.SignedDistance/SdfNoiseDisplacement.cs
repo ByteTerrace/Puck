@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -14,11 +15,8 @@ namespace Puck.SignedDistance;
 /// <param name="Lacunarity">The per-octave frequency factor, finite and above zero.</param>
 /// <param name="Seed">The hash seed folded into every lattice corner.</param>
 public readonly record struct SdfNoiseDisplacement(Vector3 Frequency, float Amplitude, int Octaves, float Gain, float Lacunarity, uint Seed) {
-    // The quintic blend's slope bound over the [-1, 1] corner span, (15/8)·2 per axis, combined Euclidean: (15/4)·√3.
-    private const float NoiseGradientBound = 6.49519053f;
-
     /// <summary>Gets the normalization the relief multiplies its octave sum by: one over the sum of the octaves' gains.</summary>
-    public float Normalization => (1.0f / GainSum(octaves: Octaves, gain: Gain));
+    public float Normalization => (1.0f / Pcg3dLatticeNoise.OctaveWeightSum(octaves: Octaves, gain: Gain));
     /// <summary>Gets the bound on the relief's own slope per unit of the frame it samples: its amplitude times its
     /// frequency times the normalized octave sum's gradient bound
     /// (<see cref="Slope(float, float, int, float, float)"/>).</summary>
@@ -51,15 +49,8 @@ public readonly record struct SdfNoiseDisplacement(Vector3 Frequency, float Ampl
             return 0.0f;
         }
 
-        var gradientSum = 0.0f;
-        var termPower = 1.0f;
-
-        for (var octave = 0; (octave < octaves); octave++) {
-            gradientSum += termPower;
-            termPower *= (gain * lacunarity);
-        }
-
-        return (((amplitude * (1.0f / GainSum(octaves: octaves, gain: gain))) * frequency) * (NoiseGradientBound * gradientSum));
+        var gradientSum = Pcg3dLatticeNoise.OctaveWeightSum(octaves: octaves, gain: (gain * lacunarity));
+        return (((amplitude * (1.0f / Pcg3dLatticeNoise.OctaveWeightSum(octaves: octaves, gain: gain))) * frequency) * (Pcg3dLatticeNoise.ValueNoise3GradientBound * gradientSum));
     }
     /// <summary>Decodes a noise relief from its instruction and checks every lane against the domain
     /// the builder enforces: the frequencies and amplitude finite, the gain and lacunarity
@@ -125,15 +116,4 @@ public readonly record struct SdfNoiseDisplacement(Vector3 Frequency, float Ampl
         Shape: Seed
     );
 
-    private static float GainSum(int octaves, float gain) {
-        var gainSum = 0.0f;
-        var gainPower = 1.0f;
-
-        for (var octave = 0; (octave < octaves); octave++) {
-            gainSum += gainPower;
-            gainPower *= gain;
-        }
-
-        return gainSum;
-    }
 }

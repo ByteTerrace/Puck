@@ -191,13 +191,11 @@ placements {
     }
   }
 
-  for sector in moonSectors {
-    placement $"moon-{sector.name}" {
-      prototype: $"moon-{sector.name}"
-      position [0, 0, 0]
-      yawDegrees: 180
-      solid
-    }
+  placement "moon-ground" {
+    prototype: "moon-ground"
+    position [0, 0, 0]
+    yawDegrees: 180
+    solid
   }
 
   // The pad at the north pole, level with the frame's foot.
@@ -222,11 +220,9 @@ placements {
 }
 
 prototypes {
-  for sector in moonSectors {
-    prototype $"moon-{sector.name}" {
-      document {
-        moonSector(sector: sector)
-      }
+  prototype "moon-ground" {
+    document {
+      moonGround()
     }
   }
 

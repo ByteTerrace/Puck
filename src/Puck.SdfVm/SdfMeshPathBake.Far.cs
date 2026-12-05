@@ -72,7 +72,7 @@ public sealed partial class SdfMeshPathBake {
         if (DetailSettled) { return true; }
         using (EnterGate(site: SdfMeshBakeReport.Gate.Observe)) {
             foreach (var group in m_groups) {
-                if (group.Retired || !group.Listed || (FarTierOf(group: group) is not { } far)) { continue; }
+                if (group.Retired || !group.Listed || group.RefusedBox || (FarTierOf(group: group) is not { } far)) { continue; }
 
                 var drawing = (group.Replaces ?? group);
 

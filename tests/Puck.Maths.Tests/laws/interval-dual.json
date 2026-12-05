@@ -1,0 +1,38 @@
+[
+  {
+    "Id": "interval.dual-encloses-directional-derivative",
+    "Tier": "Default",
+    "Members": [
+      { "Type": "Puck.Maths.FixedInterval", "Name": "AdditiveIdentity" },
+      { "Type": "Puck.Maths.FixedInterval", "Name": "MultiplicativeIdentity" },
+      { "Type": "Puck.Maths.FixedInterval", "Name": "SymmetricHull" },
+      { "Type": "Puck.Maths.FixedDual", "Name": "Sqrt" },
+      { "Type": "Puck.Maths.FixedDual", "Name": "Magnitude" },
+      { "Type": "Puck.Maths.FixedDual", "Name": "Abs" },
+      { "Type": "Puck.Maths.FixedDual", "Name": "Min" },
+      { "Type": "Puck.Maths.FixedDual", "Name": "Max" },
+      { "Type": "Puck.Maths.Pcg3dLatticeNoise", "Name": "Fbm3GradientBound" },
+      { "Type": "Puck.Maths.Pcg3dLatticeNoise", "Name": "OctaveWeightSum" }
+    ],
+    "Legs": [
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "Interval dual slopes for a rational surface, a square root, and a Euclidean norm. Sample both ends and the midpoint of each coordinate and direction interval in the signed unit box.",
+        "Against": "Oracles.RationalSurfaceSlope and Oracles.RadicalSlopeInside compare exact BigInteger cross-products from closed-form derivatives and the fBm octave sum.",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Structural",
+        "Flavor": "None",
+        "Subject": "Absolute value, minimum, and maximum enclose every active slope, including ties. Strict branch separation preserves the winning slope. Singular quotients and roots leave the slope unbounded. A norm at the origin encloses both one-sided slopes.",
+        "Against": "",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      }
+    ]
+  }
+]
