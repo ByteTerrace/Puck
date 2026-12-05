@@ -1,6 +1,6 @@
 {
   "schema": "puck.disclosure.fixture.v1",
-  "observer": "seat1",
+  "observer": "seat2",
   "sessions": [
     "replica",
     "presentation",
@@ -25,31 +25,31 @@
         },
         {
           "at": 12,
-          "run": "world.state.cell.set deductionSecret mole2 3"
+          "run": "world.state.cell.set deductionSecret mole2 4"
         },
         {
           "at": 12,
-          "run": "world.state.cell.set deductionSecret mask 24"
+          "run": "world.state.cell.set deductionSecret mask 18"
         },
         {
           "at": 12,
-          "run": "world.state.cell.set deductionRole 2 1"
+          "run": "world.state.cell.set deductionRole 3 1"
         },
         {
           "at": 12,
-          "run": "world.state.cell.set deductionRole 3 2"
+          "run": "world.state.cell.set deductionRole 4 2"
         },
         {
           "at": 12,
-          "run": "world.state.cell.set deductionPartners 2 0"
+          "run": "world.state.cell.set deductionPartners 3 0"
         },
         {
           "at": 12,
-          "run": "world.state.cell.set deductionPartners 3 24"
+          "run": "world.state.cell.set deductionPartners 4 18"
         },
         {
           "at": 12,
-          "run": "world.state.cell.set deductionPartners 4 24"
+          "run": "world.state.cell.set deductionPartners 1 18"
         }
       ]
     },
@@ -62,11 +62,11 @@
         },
         {
           "at": 24,
-          "run": "world.state.cell.set deductionMailText2 text tonight"
+          "run": "world.state.cell.set deductionMailText3 text tonight"
         },
         {
           "at": 24,
-          "run": "world.state.cell.set deductionMail2 to 4"
+          "run": "world.state.cell.set deductionMail3 to 1"
         }
       ]
     },
@@ -79,11 +79,11 @@
         },
         {
           "at": 24,
-          "run": "world.state.cell.set deductionMailText4 text plan"
+          "run": "world.state.cell.set deductionMailText1 text plan"
         },
         {
           "at": 24,
-          "run": "world.state.cell.set deductionMail4 to 9"
+          "run": "world.state.cell.set deductionMail1 to 9"
         }
       ]
     },
@@ -96,11 +96,11 @@
         },
         {
           "at": 24,
-          "run": "world.state.cell.set deductionMail2 vote 1"
+          "run": "world.state.cell.set deductionMail3 vote 2"
         },
         {
           "at": 24,
-          "run": "world.state.cell.set deductionMail4 vote 1"
+          "run": "world.state.cell.set deductionMail1 vote 2"
         }
       ]
     }
@@ -128,11 +128,11 @@
     },
     {
       "at": 40,
-      "run": "world.state deductionHeard4"
+      "run": "world.state deductionHeard1"
     },
     {
       "at": 40,
-      "run": "world.state deductionDen4"
+      "run": "world.state deductionDen1"
     },
     {
       "at": 40,
@@ -148,7 +148,7 @@
     },
     {
       "at": 41,
-      "run": "world.state.cell.set deductionMail1 to 9"
+      "run": "world.state.cell.set deductionMail2 to 9"
     }
   ],
   "fuzz": {
@@ -162,8 +162,8 @@
       "deductionRole",
       "deductionPartners",
       "deductionVotes",
-      "deductionHeard4",
-      "deductionDen4",
+      "deductionHeard1",
+      "deductionDen1",
       "deductionDen9",
       "mole1",
       "mole2",
@@ -174,7 +174,7 @@
       "3",
       "4",
       "plan",
-      "{state.deductionRole.2}",
+      "{state.deductionRole.3}",
       "$value"
     ]
   }

@@ -81,7 +81,7 @@ test "a body too small for a terminal stands in no terminal's reach" {
   }
   expect {
     bodyState(body, 0, size) == shrinkEnd
-    terminalNear["0"] == 0
+    (terminalNear["0"] ?? 0) == 0
   }
 }
 
@@ -94,7 +94,7 @@ test "the pass gives her the pass size in the zone, and the terminal takes her" 
   }
   expect {
     bodyState(body, 0, size) == 1
-    terminalNear["0"] == 1
+    (terminalNear["0"] ?? 0) == 1
   }
 }
 
