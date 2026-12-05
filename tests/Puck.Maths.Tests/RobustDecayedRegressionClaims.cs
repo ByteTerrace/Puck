@@ -253,51 +253,14 @@ internal static class RobustDecayedRegressionClaims {
         var columns = Enumerable.Range(start: 0, count: fit.Features).Where(predicate: feature => ((free & (1 << feature)) != 0)).ToArray();
         var rows = matrix.Length;
         var a = new double[rows, columns.Length];
-        var b = (double[])target.Clone();
 
         // A gradient entry's natural size: the target's length times the longest column's.
         scale = (Math.Sqrt(d: target.Sum(selector: value => (value * value))) * Enumerable.Range(start: 0, count: fit.Features).Max(selector: feature => Math.Sqrt(d: matrix.Sum(selector: row => (row[feature] * row[feature])))));
         for (var i = 0; (i < rows); i++) {
             for (var j = 0; (j < columns.Length); j++) { a[i, j] = matrix[i][columns[j]]; }
         }
-        for (var k = 0; (k < columns.Length); k++) {
-            var norm = 0.0;
 
-            for (var i = k; (i < rows); i++) { norm += (a[i, k] * a[i, k]); }
-            norm = Math.Sqrt(d: norm);
-
-            var alpha = ((a[k, k] > 0.0) ? -norm : norm);
-            var v = new double[rows];
-
-            v[k] = (a[k, k] - alpha);
-            for (var i = (k + 1); (i < rows); i++) { v[i] = a[i, k]; }
-
-            var vv = 0.0;
-
-            for (var i = k; (i < rows); i++) { vv += (v[i] * v[i]); }
-            if (vv == 0.0) { continue; }
-            for (var j = k; (j < columns.Length); j++) {
-                var dot = 0.0;
-
-                for (var i = k; (i < rows); i++) { dot += (v[i] * a[i, j]); }
-                for (var i = k; (i < rows); i++) { a[i, j] -= ((2.0 * dot * v[i]) / vv); }
-            }
-
-            var dotB = 0.0;
-
-            for (var i = k; (i < rows); i++) { dotB += (v[i] * b[i]); }
-            for (var i = k; (i < rows); i++) { b[i] -= ((2.0 * dotB * v[i]) / vv); }
-        }
-
-        var solution = new double[columns.Length];
-
-        for (var k = (columns.Length - 1); (k >= 0); k--) {
-            var value = b[k];
-
-            for (var j = (k + 1); (j < columns.Length); j++) { value -= (a[k, j] * solution[j]); }
-            solution[k] = (value / a[k, k]);
-        }
-
+        var solution = DenseLinearOracle.SolveByHouseholderQr(matrix: a, target: target);
         var full = new double[fit.Features];
 
         for (var j = 0; (j < columns.Length); j++) { full[columns[j]] = solution[j]; }

@@ -16715,6 +16715,8 @@ export type WorldSeatGyro = {
   pitch?: [number, number, number];
 };
 
+export type WorldSeatJump = "Keep" | "Recenter";
+
 export type WorldSeatModeFamily = {
   /**
    * The family's stable name. Must not collide with a built-in family name (roster, engagement, layout) or the reserved state: prefix.
@@ -16910,6 +16912,10 @@ export type WorldSeatViewControl = {
    * A literal or state.<row>[.<key>] binding (a $body key reads the seat's body) that, while it reads nonzero, resolves the seat's movement in its body's heading and lets no travel turn that heading, as a held face under Body does: a body the rules keep facing a locked target then strafes round it whichever way the camera looks. null never does.
    */
   headingFrame?: BindableScalar;
+  /**
+   * What a third-person look does when its body jumps: a pose or teleport, or an arrival under a new authority (a door, a seam or a spawn in another world). Default Keep.
+   */
+  jump?: WorldSeatJump;
 };
 
 export type WorldSeatYawReference = "World" | "Body";

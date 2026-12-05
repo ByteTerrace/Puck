@@ -99,7 +99,7 @@ public sealed partial class WorldInputRuntime {
             !ReferenceEquals(objA: target.Channels, objB: standing.Channels) ||
             (m_host.Population.Generation(index: body) != owner.Generation) ||
             (owner.Input.Revision != standing.Revision) || (owner.Input.Epoch != standing.Epoch) ||
-            (owner.Producer is null) || !ReferenceEquals(objA: owner.Producer, objB: standing.Producer) ||
+            (owner.Snapshot.Producer is null) || !ReferenceEquals(objA: owner.Snapshot.Producer, objB: standing.Producer) ||
             m_host.Population.IsHumanOccupied(bodyIndex: body)) { return false; }
         EnsureSelectionPlan();
         Span<long> selectors = stackalloc long[SelectorCapacity];
@@ -135,7 +135,7 @@ public sealed partial class WorldInputRuntime {
         var standing = (owner.Program ??= new ProgramStanding());
 
         standing.Valid = false;
-        if (!m_bodyOwners.TryGetValue(key: body, value: out var owners) || (owners.Count != 1) || (owner.Producer is not { } producer) ||
+        if (!m_bodyOwners.TryGetValue(key: body, value: out var owners) || (owners.Count != 1) || (owner.Snapshot.Producer is not { } producer) ||
             m_host.Population.IsHumanOccupied(bodyIndex: body)) { return; }
         if (m_programOwners.Length != m_host.Population.Capacity) { Array.Resize(array: ref m_programOwners, newSize: m_host.Population.Capacity); }
         m_programOwners[body] = owner;
@@ -156,7 +156,7 @@ public sealed partial class WorldInputRuntime {
         standing.Kit = m_host.Population.KitSignature(index: body);
         standing.Engagement = Engagement(body: body, principal: Principal.World);
         standing.Grants = m_host.GrantTable.InputFactsVersion;
-        standing.Repeats = (!owner.SnapshotRelative && producer.IsQuiescent && ((owner.Input.Epoch <= 1) || (owner.Input.LastSwitch.Tick != tick)));
+        standing.Repeats = (!owner.Snapshot.Relative && producer.IsQuiescent && ((owner.Input.Epoch <= 1) || (owner.Input.LastSwitch.Tick != tick)));
         standing.Image = image;
         standing.Accepted = accepted;
         standing.Projection = projection;

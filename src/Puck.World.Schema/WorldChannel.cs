@@ -239,11 +239,12 @@ public sealed class WorldChannelTable {
     /// <summary>Composes exactly two simultaneous held-image values. Unipolar/binary take the maximum of two
     /// already-ranged operands (an OR). Bipolar instead sums and clamps once to
     /// <c>[-One, One]</c>, making zero an additive identity that cannot overwrite a genuinely negative value.</summary>
-    /// <remarks>Pairwise clamping is safe here only because both callers combine exactly two already-settled operands:
+    /// <remarks>Pairwise clamping is safe here only because every caller combines exactly two already-settled operands:
     /// the owning seat with the tick's completed contributor accumulator in
-    /// <c>Server.WorldServer.FoldChannelContributions</c>, or the resolved movement tier with the live-held image in
-    /// <c>WorldBody.NextIntent</c>. An unordered growing contribution set must accumulate raw instead; clamping
-    /// per arrival would make a bipolar result order-dependent.</remarks>
+    /// <c>Server.WorldServer.FoldChannelContributions</c>, the resolved movement tier with the live-held image or with
+    /// the owners' admitted presses in <c>WorldBody.NextIntent</c>, or an input owner's two admitted stream images. An
+    /// unordered growing contribution set must accumulate raw instead; clamping per arrival would make a bipolar result
+    /// order-dependent.</remarks>
     /// <param name="a">One side's raw Q48.16 value.</param>
     /// <param name="b">The other side's raw Q48.16 value.</param>
     /// <param name="shape">The channel's declared shape.</param>
@@ -263,6 +264,22 @@ public sealed class WorldChannelTable {
                 ? FixedQ4816.One.Value
                 : sum
         ));
+    }
+    /// <summary>Composes two settled held images addressed under this table, ordinal by ordinal, by each declared level
+    /// channel's shape (<see cref="ComposeHeld(long, long, ChannelShape)"/>); a relative ordinal keeps
+    /// <paramref name="a"/>'s displacement.</summary>
+    /// <param name="a">The image composed onto; its pointer ray is kept.</param>
+    /// <param name="b">The image composed with it.</param>
+    /// <returns>The composed image.</returns>
+    public PlayerIntent ComposeImages(in PlayerIntent a, in PlayerIntent b) {
+        // One bank written in place: an intent rebuilt per channel copies the whole bank for each.
+        var bank = a.Channels;
+
+        for (var ordinal = 0; (ordinal < ChannelLimits.MaxChannels); ordinal++) {
+            if ((b[ordinal] == FixedQ4816.Zero) || !IsDeclared(ordinal: ordinal) || (Shape(ordinal: ordinal) == ChannelShape.Relative)) { continue; }
+            bank[ordinal] = FixedQ4816.FromRawBits(value: ComposeHeld(a: bank[ordinal].Value, b: b[ordinal].Value, shape: Shape(ordinal: ordinal)));
+        }
+        return (a with { Channels = bank });
     }
     /// <summary>Formats a sample in its declared numeric representation, with its exact raw bits.</summary>
     public string DescribeValue(in PlayerIntent intent, int ordinal) => ((Shape(ordinal: ordinal) == ChannelShape.Relative)

@@ -91,9 +91,9 @@ public sealed class WorldConsoleAddressLawTests {
         var authority = new AddressedAuthority(instance: Counted(link: northLink, row: northRow));
         var echoes = new WorldDeferredVerbEchoes();
         var registry = new CommandRegistry(modules: [
-            new WorldGrantCommandModule(authority: authority),
-            new WorldGroupCommandModule(authority: authority),
-            new WorldLookCommandModule(authority: authority),
+            new WorldGrantCommandModule(authority: authority, echoes: echoes),
+            new WorldGroupCommandModule(authority: authority, echoes: echoes),
+            new WorldLookCommandModule(authority: authority, echoes: echoes),
             new WorldMachineCommandModule(authority: authority),
             new WorldStateCommandModule(authority: authority, echoes: echoes),
         ]);

@@ -72,6 +72,7 @@ public sealed partial class WorldInputOwner {
         var holds = new List<WorldInputHold>();
         var inactive = new List<WorldInputHold>();
         var image = default(PlayerIntent);
+        var scriptImage = default(PlayerIntent);
 
         foreach (var old in previous.Mapping.Live) {
             var current = channels[old];
@@ -80,6 +81,7 @@ public sealed partial class WorldInputOwner {
 
             if ((address < 0) || (priorAddress < 0)) { continue; }
             image = image.WithChannel(ordinal: address, value: previous.Image[priorAddress]);
+            scriptImage = scriptImage.WithChannel(ordinal: address, value: previous.ScriptImage[priorAddress]);
         }
         foreach (var old in previous.m_holds) {
             if ((old.Press == 0) || (channels[old.Channel] < 0)) { continue; }
@@ -96,10 +98,18 @@ public sealed partial class WorldInputOwner {
             if (channels[record.Event.Channel] >= 0) { history.Add(item: Translate(record, channels[record.Event.Channel])); }
         }
         var retained = Math.Min(val1: history.Count, val2: Math.Max(val1: 0, val2: ((m_historyCapacity - holds.Count) - inactive.Count)));
+        // The owner's own presses continue on the channels whose meaning and continuation the edit keeps; the rest end.
+        var presses = new List<WorldInputScriptPress>();
 
+        foreach (var press in previous.CapturePresses()) {
+            var current = channels[press.Channel];
+
+            if ((current >= 0) && keep[current] && (m_scriptByChannel[current] >= 0)) { presses.Add(item: press with { Channel = ((ushort)current) }); }
+        }
         Restore(checkpoint: new(Revision, previous.Epoch, Mapping.Id, image, calibration, default, previous.RefusedBatches,
             0, previous.m_eventId, default, default, interval.Tick, 0, sources, holds.ToArray(),
-            history.Skip(count: (history.Count - retained)).ToArray(), new bool[m_crossings.Length], [], []));
+            history.Skip(count: (history.Count - retained)).ToArray(), new bool[m_crossings.Length], [], [],
+            (HasScripts ? new WorldInputScriptStream(scriptImage, 0, default, default, previous.m_scriptActivation) : default), presses.ToArray()));
         Switch(Mapping, interval, consumedActivations: consumedActivations);
         var decisions = LastSwitch.Decisions.ToArray().ToList();
 
@@ -113,10 +123,9 @@ public sealed partial class WorldInputOwner {
         m_switches[(((m_switchHead + m_switchCount) - 1) % m_switches.Length)] = LastSwitch;
         ReserveHistory(count: (m_count + inactive.Count));
         foreach (var hold in inactive) {
-            var input = new WorldInputEvent(hold.Channel, WorldInputEventKind.Cancel, 0, interval.Tick, default, 0, 0);
+            var cancellation = Cancellation(cause: 0, epoch: Epoch, hold: hold, interval: interval);
 
-            m_history[((m_head + m_count++) % m_history.Length)] = new(checked(++m_eventId), Epoch, input, interval, interval,
-                hold.Press, Calibration: Calibration);
+            m_history[((m_head + m_count++) % m_history.Length)] = cancellation;
         }
     }
 }

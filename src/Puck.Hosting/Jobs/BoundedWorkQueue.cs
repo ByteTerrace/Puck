@@ -14,6 +14,7 @@ namespace Puck.Hosting.Jobs;
 /// unhandled pool exception is, which ends the process.</para>
 /// </summary>
 /// <typeparam name="T">The work item.</typeparam>
+[Puck.Abstractions.CodeIdentityBoundary]
 public sealed class BoundedWorkQueue<T> {
     private readonly System.Collections.Concurrent.ConcurrentQueue<T> m_waiting = new();
     private readonly Action<T> m_run;

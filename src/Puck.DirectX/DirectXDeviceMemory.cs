@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Puck.Abstractions.Memory;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interop;
 using Windows.Win32.Foundation;
@@ -229,13 +230,14 @@ public static unsafe class DirectXDeviceMemory {
             )
         );
     }
-    /// <summary>Counts the release of a resource <see cref="CountAllocated"/> counted; any other resource counts
-    /// nothing.</summary>
+    /// <summary>Counts the release of a resource <see cref="CountAllocated"/> counted, and ends the host view its map
+    /// listed (<see cref="DirectXCommandCalls.Map"/>); any other resource counts nothing.</summary>
     /// <param name="memory">The counts, or <see langword="null"/> to count nothing.</param>
     /// <param name="resource">The resource about to be released, or zero.</param>
     public static void CountReleased(GpuDeviceMemoryWork? memory, nint resource) {
         if (0 != resource) {
             DirectXShaderVisibleHeaps.ForgetClears(resource: resource);
+            HostMappedViews.Remove(key: resource);
         }
         // A placed resource returns its range to its heap, which alone the counts hold, and ends its family's name there.
         if ((0 != resource) && DirectXHeapArena.Release(resource: resource)) {

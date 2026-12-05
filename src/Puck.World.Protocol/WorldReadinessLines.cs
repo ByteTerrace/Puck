@@ -16,6 +16,13 @@ public static class WorldReadinessLines {
     /// <summary>The words that mark a line as a <c>world.wait</c> answer rather than the World's own report.</summary>
     public const string ReleasedBy = "world.wait released";
 
+    /// <summary>Identifies the release of an armed bake wait, including a release on timeout.</summary>
+    /// <param name="line">One line of World output.</param>
+    /// <returns>True if the line answers a bake wait.</returns>
+    public static bool IsBakeWaitAnswer(string line) =>
+        line.StartsWith(value: "[bakes: ", comparisonType: StringComparison.Ordinal)
+        && line.Contains(value: ReleasedBy, comparisonType: StringComparison.Ordinal);
+
     /// <summary>Returns the engine-ready line.</summary>
     /// <param name="tick">The world's last completed tick.</param>
     /// <param name="wait">Whether the line answers a <c>world.wait ready</c>.</param>

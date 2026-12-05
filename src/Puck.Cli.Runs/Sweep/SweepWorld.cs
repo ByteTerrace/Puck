@@ -202,7 +202,7 @@ public sealed class SweepWorld : IDisposable {
                     _ = m_client.ExecuteAsync(command: "quit", operation: "exec", timeoutMilliseconds: 10_000).GetAwaiter().GetResult();
                 } catch (Exception exception) when (IsAttachmentFailure(exception: exception)) {
                     // The attachment closed as the World quit, or earlier: its standard input still takes the line.
-                    _ = process.Send(line: "quit");
+                    _ = process.Quit();
                 }
 
                 _ = process.WaitForExit(timeout: TimeSpan.FromSeconds(value: 30));

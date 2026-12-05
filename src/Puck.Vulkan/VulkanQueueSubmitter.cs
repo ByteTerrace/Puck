@@ -1,13 +1,36 @@
 using Puck.Vulkan.Bindings;
+using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
+using Puck.Vulkan.Messages;
 
 namespace Puck.Vulkan;
 
 /// <summary>Submits Vulkan command buffers to a graphics queue. Every queue it is handed was read through
 /// <see cref="VulkanLogicalDevice.GraphicsQueue"/>, whose read hands the device's open batch to the queue first, so each
 /// submission follows every one made before it.</summary>
-public sealed unsafe class VulkanQueueSubmitter {
+public sealed unsafe class VulkanQueueSubmitter(IVulkanFrameSynchronizationApi? synchronization = null) {
     private const uint StructureTypeSubmitInfo = 4;
+
+    private readonly IVulkanFrameSynchronizationApi m_synchronization = (synchronization ?? new VulkanNativeFrameSynchronizationApi());
+
+    // Submits behind everything already on a queue (the command buffers it is given, or none), arming a fence that signals
+    // once all of it has completed, and waits on that fence through the shared sliced wait (VulkanFenceWait), which writes
+    // a stall line and ends on a reported removal; every drain goes through here, so no raw queue or device idle exists.
+    // The fence must be unsignaled and idle, and is reset once signaled; a failed wait leaves it for its owner to destroy
+    // (the device was lost, since nothing else ends the wait).
+    internal static void Drain(IVulkanFrameSynchronizationApi synchronization, VulkanDeviceCommands device, VkQueue queue, nint fence, ReadOnlySpan<nint> commandBufferHandles = default, ReadOnlySpan<nint> waitSemaphores = default, ReadOnlySpan<ulong> waitValues = default) {
+        SubmitCore(
+            cause: GpuQueueCause.Drain,
+            commandBufferHandles: commandBufferHandles,
+            device: device,
+            fenceHandle: fence,
+            graphicsQueue: queue,
+            waitSemaphores: waitSemaphores,
+            waitValues: waitValues
+        );
+        VulkanFenceWait.Wait(api: synchronization, device: device, fenceHandle: fence).ThrowIfFailed(device: device, operation: "vkWaitForFences");
+        synchronization.ResetFence(device: device, fenceHandle: fence).ThrowIfFailed(device: device, operation: "vkResetFences");
+    }
 
     // Only VulkanLogicalDevice's timeline transaction calls this. It joins the graphics queue to the signal
     // before returning, so no consumer can omit the graphics-side dependency. A nonzero join is a binary semaphore the
@@ -213,26 +236,36 @@ public sealed unsafe class VulkanQueueSubmitter {
             waitValues: []
         );
     }
-    /// <summary>Submits command buffers and waits for the queue to become idle.</summary>
+    /// <summary>Submits command buffers and waits for them, and everything submitted to the queue before them, to complete,
+    /// through a fence the sliced wait watches (<see cref="VulkanFenceWait"/>).</summary>
     /// <param name="device">The command table of the logical device that owns the queue.</param>
     /// <param name="graphicsQueue">The queue that receives the submission.</param>
-    /// <param name="commandBufferHandles">The native command-buffer handles to submit.</param>
+    /// <param name="commandBufferHandles">The native command-buffer handles to submit; with none the wait drains the
+    /// queue.</param>
     /// <param name="waitSemaphores">The timeline semaphores the batch waits on before any of its stages run, or empty.</param>
     /// <param name="waitValues">The value each of <paramref name="waitSemaphores"/> must reach, in the same order.</param>
     /// <exception cref="ArgumentException"><paramref name="waitSemaphores"/> and <paramref name="waitValues"/> differ in
     /// length.</exception>
     public void SubmitAndWait(VulkanDeviceCommands device, VkQueue graphicsQueue, ReadOnlySpan<nint> commandBufferHandles, ReadOnlySpan<nint> waitSemaphores = default, ReadOnlySpan<ulong> waitValues = default) {
-        if (!commandBufferHandles.IsEmpty) {
-            SubmitCore(
-                cause: GpuQueueCause.Drain,
+        m_synchronization.CreateFence(
+            fenceHandle: out var fence,
+            request: new VulkanFrameSynchronizationCreateRequest(
+                Device: device,
+                StartSignaled: false
+            )
+        ).ThrowIfFailed(device: device, operation: "vkCreateFence");
+        try {
+            Drain(
                 commandBufferHandles: commandBufferHandles,
                 device: device,
-                fenceHandle: 0,
-                graphicsQueue: graphicsQueue,
-                waitSemaphores: waitSemaphores,
-                waitValues: waitValues
+                fence: fence,
+                queue: graphicsQueue,
+                synchronization: m_synchronization,
+                waitSemaphores: (commandBufferHandles.IsEmpty ? [] : waitSemaphores),
+                waitValues: (commandBufferHandles.IsEmpty ? [] : waitValues)
             );
+        } finally {
+            m_synchronization.DestroyFence(device: device, fenceHandle: fence);
         }
-        device.QueueWaitIdle(graphicsQueue.Handle).ThrowIfFailed(device: device, operation: "vkQueueWaitIdle");
     }
 }

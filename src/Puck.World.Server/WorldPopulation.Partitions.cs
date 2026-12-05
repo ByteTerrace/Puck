@@ -565,7 +565,7 @@ public sealed partial class WorldPopulation {
             if (!partition.Steps[at].SteeringDue && autonomy.SteeringSeeded) {
                 body.StageProducerIntent(intent: in autonomy.SteeringIntent);
             }
-            body.AdmitProducerObservation(entityIndex: index, tick: tick);
+            body.AdmitProducerObservation(entityIndex: index, stepTicks: partition.Steps[at].MotionTicks, tick: tick);
         }
     }
     private void MoveKitPartition(KitPartition partition, ulong tick, ulong contactFieldVersion) {

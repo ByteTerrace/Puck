@@ -50,19 +50,19 @@ internal sealed partial class PlayerCommandModule {
             return CommandResult.Error(output: $"[body.designate: subject '{args[1].ToString()}' must be body:<n>, nearest, or at:x,y,z]");
         }
 
-        m_link.SubmitDesignation(
-            designation: new WorldDesignation(
+        return m_link.SubmitSynchronous(
+            onAccepted: () => TargetsResult(
+                caller: context.Principal,
+                index: index,
+                verb: "body.designate"
+            ),
+            payload: new WorldSubmissionPayload.Designation(Value: new WorldDesignation(
                 EntityIndex: index,
                 Point: point,
                 Register: register,
                 Subject: subject
-            ),
-            principal: context.Principal
-        );
-
-        return TargetsResult(
-            caller: context.Principal,
-            index: index,
+            )),
+            principal: context.Principal,
             verb: "body.designate"
         );
     }

@@ -110,7 +110,9 @@ On Windows a long worktree path runs close to `MAX_PATH` (CS2012 names a file a 
 
 ## Build output and hard links
 
-`Directory.Build.props` makes every copied build output a hard link: package files to the NuGet cache, project references to the referenced project's `bin`, and content items to their source files. Writing such a file in place therefore writes the NuGet cache, other projects' outputs or the repository's sources. Never open a file under `bin`, a publish directory or a shipped content item for writing: write the new bytes with `AtomicFile`, or delete the file first. A build that must outlive later edits passes `--output` and links no content.
+`Directory.Build.props` enables hard links for copy-local assemblies and content. A package file links to the NuGet cache, a project reference links to the referenced project's `bin`, and a content item links to its source. Writing through any of these names changes the same file. Replace an output with `AtomicFile`, or delete it before writing a new file. A build that must outlive later edits passes `--output` and links no content.
+
+Builds of one checkout share each project's `bin` and `obj`. When a Puck tool may be building that checkout, queue a hand build with `puck lease build --holder <name> --wait 7200 -- dotnet build <project> -c Release -nodeReuse:false`. Use separate worktrees to build independently. Puck stages changed reference assemblies beside `obj/.../ref` and publishes them by rename so every successful open sees a complete assembly. Direct builds of one checkout can still collide on open files, compiler intermediates and restore outputs.
 
 ## C# file apps
 
@@ -267,6 +269,8 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
 - A sandboxed build reporting CS0016 for an output in its own worktree needs `-p:UseSharedCompilation=false`.
 
 **GPUs and displays**
+
+- The NVIDIA driver maps its whole DirectX shader cache file (`%LOCALAPPDATA%/NVIDIA/DXCache/*.nvph`) into a D3D12 process, and on a cold bake its pages become resident. On the RTX 4070 machine an 8 GB cache file held 7.98 GB of a debug-world bake's 15 GB working set, took available memory below 4 GB, and got the bake stopped for low memory. `host.memory` names it under `walk-mapped-largest` and the `host.mapped` row. The file's size follows the driver's "Shader Cache Size" setting (NVIDIA Control Panel, Manage 3D settings), so a machine that bakes and measures keeps it small enough to leave the bake its memory.
 
 - DXC's SPIR-V backend compiles `RWByteAddressBuffer`'s 64-bit atomics to 32-bit atomics on the low word without a diagnostic. A 64-bit atomic both backends must agree on uses a `RWStructuredBuffer<uint64_t>` element; check the disassembly (`-Fc`) for `OpAtomic* %ulong`.
 - A frame-time reading needs the compositor composing. With the monitor off after the display timeout, presents retire on a slow fallback: a few frames a second, `host.frames` showing `wait` or `begin` near 100 ms, and the GPU at idle clocks (`nvidia-smi --query-gpu=display_active,pstate,clocks.gr --format=csv` reading `Disabled` and P8). The World's display-required request does not always wake a display that is already off. Check before any timing, and compare builds only in the same display state ([host pacing](../reference/hosting.md#host-pacing)).

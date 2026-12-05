@@ -497,25 +497,27 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
             ppCommandLists: &executable
         );
         GpuQueueWork.Process.Present();
-        swapChain->Present(
+        var presented = swapChain->Present(
             Flags: ((DXGI_PRESENT)m_presentFlags),
             SyncInterval: m_syncInterval
-        ).ThrowIfFailed(operation: "IDXGISwapChain3::Present");
+        );
+
+        // The list is on the queue whatever Present answered, so the slot's fence is signalled behind it either way: the
+        // next WaitForFrameSlot on this slot then proves the GPU is done with the allocator and list just executed, and
+        // a slot is never reset under work no fence covers. A refused signal pends no value (SignalNext), and the queue
+        // is drained instead, so the slot's older value still proves its list retired.
+        m_frameFenceValues[frameIndex] = DirectXCommandCalls.SignalNextOrDrain(
+            calls: calls,
+            drainQueue: static context => context.WaitIdle(),
+            fence: ((ID3D12Fence*)m_frameFence),
+            next: ref m_nextFrameFenceValue,
+            queue: commandQueue,
+            state: deviceContext
+        );
+
+        presented.ThrowIfFailed(operation: "IDXGISwapChain3::Present");
         m_frameAccepted = false;
         CapturePresentTiming(swapChain: swapChain);
-
-        // Arm this slot's fence value AFTER the queue submit so BeginFrame's next WaitForFrameSlot on this same
-        // slot (FrameCount presents from now) proves the GPU is done with the allocator/list just submitted above.
-        var fenceValue = m_nextFrameFenceValue;
-
-        DirectXCommandCalls.Signal(
-            calls: calls,
-            fence: ((ID3D12Fence*)m_frameFence),
-            queue: commandQueue,
-            value: fenceValue
-        );
-        m_frameFenceValues[frameIndex] = fenceValue;
-        m_nextFrameFenceValue = (fenceValue + 1);
 
         return true;
     }

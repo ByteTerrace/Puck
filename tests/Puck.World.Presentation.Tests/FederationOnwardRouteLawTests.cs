@@ -38,22 +38,21 @@ public sealed class FederationOnwardRouteLawTests {
         Assert.False(condition: hosts.SourceRow.Server.Population.IsActive(index: 1));
     }
 
-    // THE LAW: a local seat follows its traveler through three authorities and takes the onward turn exactly once,
-    // wherever the onward route's observation falls against the seat's claim. The source host commits the traveler to
-    // the destination behind its door, starts a route wrapper for the followed seat, holds the commit's turn and
-    // publishes the claim through the wrapper's route gate. The destination hands the traveler on to its colocated
-    // onward row, whose occupant has turned since, and the wrapper observes the onward route: before the claim (the
-    // claim's delivery takes it), during the claim's delivery of the destination's route (the observation waits on the
-    // gate and lands after it), or after the claim (it is delivered as it comes). In each case the seat ends routed to
-    // the onward entity through the wrapper's endpoint, its view turned once by exactly the turn between the commit's and
-    // the onward route's. Red legs: without the claim's delivery, the route observed before the claim is never taken;
-    // without the gate, the destination's older route is delivered after the onward one, retargets the seat back to the
-    // destination's entity, and turns the view back.
+    // THE LAW: a local seat follows its traveler through three authorities to the onward route, wherever the onward
+    // route's observation falls against the seat's claim. The source host commits the traveler to the destination
+    // behind its door, starts a route wrapper for the followed seat and publishes the claim through the wrapper's route
+    // gate. The destination hands the traveler on to its colocated onward row, and the wrapper observes the onward
+    // route: before the claim (the claim's delivery takes it), during the claim's delivery of the destination's route
+    // (the observation waits on the gate and lands after it), or after the claim (it is delivered as it comes). In each
+    // case the seat ends routed to the onward entity through the wrapper's endpoint; its view turns by observing that
+    // claim (WorldSeatViewState.ObserveBody). Red legs: without the claim's delivery, the route observed before the
+    // claim is never taken; without the gate, the destination's older route is delivered after the onward one and
+    // retargets the seat back to the destination's entity.
     [InlineData("before")]
     [InlineData("during")]
     [InlineData("after")]
     [Theory]
-    public void ASeatFollowsItsTravelerThroughThreeAuthoritiesAndTakesTheOnwardTurnExactlyOnce(string interleaving) {
+    public void ASeatFollowsItsTravelerThroughThreeAuthoritiesToTheOnwardRoute(string interleaving) {
         var committed = FixedQ4816.FromDouble(value: 2.5);
         var onward = WorldFrameIsometry.AccumulateTurn(
             arrivalYaw: FixedQ4816.FromInteger(value: 2),
@@ -137,27 +136,6 @@ public sealed class FederationOnwardRouteLawTests {
             expected: onward
         );
 
-        var crossings = hosts.Seats.Crossings;
-        var total = crossings.Aggregate(
-            func: static (sum, crossing) => WorldFrameIsometry.TurnBetween(
-                after: (sum + crossing.YawDelta),
-                before: FixedQ4816.Zero
-            ),
-            seed: FixedQ4816.Zero
-        );
-
-        Assert.Equal(
-            actual: total,
-            expected: WorldFrameIsometry.TurnBetween(
-                after: onward,
-                before: committed
-            )
-        );
-        Assert.Equal(
-            actual: crossings.Count(predicate: static crossing => (crossing.YawDelta != FixedQ4816.Zero)),
-            expected: 1
-        );
-
         var claim = hosts.Seats.Router.Route(slot: 0);
 
         Assert.Equal(
@@ -174,17 +152,13 @@ public sealed class FederationOnwardRouteLawTests {
             expected: described.Entity.Authority
         );
 
-        // A repeated observation of the onward route is delivered again and never turns the seat again.
+        // A repeated observation of the onward route is delivered again.
         var deliveries = hosts.Seats.Deliveries;
 
         traveler.ObserveRoute(route: described);
         Assert.Equal(
             actual: hosts.Seats.Deliveries,
             expected: (deliveries + 1)
-        );
-        Assert.Equal(
-            actual: hosts.Seats.Crossings.Count,
-            expected: crossings.Count
         );
         if (interleaving == "during") {
             Assert.False(

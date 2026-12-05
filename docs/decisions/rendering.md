@@ -879,9 +879,11 @@ are unchanged; what changed is who draws them, from where, and when.
   shadows takes no anchor, and an anchor's texels follow its view's quality.
 - **Cached, and redrawn only for what changed the whole.** An entry's layers
   are drawn whole only when the light turns past the entry's tolerance, its eye
-  crosses a cell or its texels change; the distant entry, which follows no
-  motion, also when a static draw changes (`SdfWorldTables.StaticDrawRevision`),
-  while the others redraw a changed static caster by its rectangles.
+  crosses a cell or its texels change. Between those, the near, far and
+  secondary entries redraw by rectangles what moved, and the distant entry,
+  which follows no motion, redraws by rectangles only its static casters'
+  changes, which the tables' staging names once with their boxes
+  (`SdfWorldShadows.CasterChanged`).
 - **Scheduled for the world, never in one hitch.** Every whole redraw is drawn
   in shares, each a part of the draw list (`SdfMeshOcclusion`'s slices), and
   the world admits every entry's shares together: each upload draws the shares

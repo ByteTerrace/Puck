@@ -16,6 +16,13 @@ public sealed class GpuDeviceOptions {
     /// or a GPU capture shows each object's name and each pass's scope. The World turns it on with any validation level
     /// and with a capture tool (<c>--capture-tool</c>); off, naming formats nothing and no label is recorded.</summary>
     public bool NameObjects { get; init; }
+    /// <summary>Gets whether the device's queue writes live breadcrumbs (<see cref="GpuQueueBreadcrumbs"/>): each command
+    /// scope's open and close record a small buffer write, which a stalled fence wait reads to name the scope the queue
+    /// last began and last completed. The World turns it on with any validation level and with the software device,
+    /// where a stuck queue never becomes a removal and so never yields a removal record; off, the scopes record no GPU
+    /// work. A device that cannot record the writes (no <c>WriteBufferImmediate</c> on its direct lists, no
+    /// <c>VK_AMD_buffer_marker</c>) says so once and goes without.</summary>
+    public bool Breadcrumbs { get; init; }
     /// <summary>Gets whether the device is created on the platform's software rasterizer rather than a hardware adapter:
     /// WARP on Direct3D 12, which runs on the CPU on a host with or without a GPU. Vulkan has no software device here and
     /// refuses the option. The World sets it from its <c>--software-gpu</c> flag.</summary>

@@ -7,7 +7,8 @@ namespace Puck.Cli;
 /// <param name="Index">The line's position in the World's output, counting both streams in arrival order.</param>
 /// <param name="Stream">The stream the line came on.</param>
 /// <param name="Text">The line.</param>
-public sealed record WorldOutputLine(int Index, CliProcessOutputStream Stream, string Text);
+/// <param name="ElapsedMilliseconds">Milliseconds since the World process started when the line arrived.</param>
+public sealed record WorldOutputLine(int Index, CliProcessOutputStream Stream, string Text, double ElapsedMilliseconds = 0);
 /// <summary>
 /// A real <c>Puck.World</c> process driven line by line over its standard input, with every output line recorded in
 /// arrival order, so a run can send a line, read what the World answered, and decide the next line from it. Both
@@ -21,6 +22,7 @@ public sealed class WorldProcess : IDisposable {
     private readonly object m_gate = new();
     private readonly List<WorldOutputLine> m_lines = [];
     private readonly CancellationTokenSource m_release = new();
+    private readonly long m_started = Stopwatch.GetTimestamp();
 
     private readonly Process m_process;
     private readonly StreamWriter m_stderr;
@@ -111,6 +113,13 @@ public sealed class WorldProcess : IDisposable {
         } catch (IOException) {
             return false;
         }
+    }
+
+    /// <summary>Records the World's peak while its process is still available, then asks it to shut down.</summary>
+    /// <returns>Whether the shutdown command was sent.</returns>
+    public bool Quit() {
+        Host.HostStartTracker.Session.Finish(process: m_process, readiness: m_readiness);
+        return Send(line: "quit");
     }
     /// <summary>Waits for a line a predicate accepts, looking at the lines from a position on.</summary>
     /// <param name="from">The first line index to look at.</param>
@@ -235,7 +244,7 @@ public sealed class WorldProcess : IDisposable {
         try {
             while (await source.ReadLineAsync().ConfigureAwait(continueOnCapturedContext: false) is { } text) {
                 lock (m_gate) {
-                    m_lines.Add(item: new WorldOutputLine(Index: m_lines.Count, Stream: stream, Text: text));
+                    m_lines.Add(item: new WorldOutputLine(Index: m_lines.Count, Stream: stream, Text: text, ElapsedMilliseconds: Stopwatch.GetElapsedTime(startingTimestamp: m_started).TotalMilliseconds));
 
                     var log = ((stream == CliProcessOutputStream.Stdout) ? m_stdout : m_stderr);
 

@@ -69,13 +69,8 @@ public sealed partial class WorldInputRuntime {
                         .Append(value: " since=").Append(value: decision.HeldSince);
                 }
             }
-            foreach (var source in input.Sources) {
-                if ((source.RawValue == 0) && !source.AwaitingNeutral) { continue; }
-                text.Append(value: " source='").Append(value: source.Source.Name).Append(value: "' action=")
-                    .Append(value: Catalog.Channels[source.Source.Channel].Name).Append(value: ' ')
-                    .Append(value: source.Source.Kind).Append(value: " raw=").Append(value: source.RawValue);
-                if (source.AwaitingNeutral) { text.Append(value: " awaiting-neutral"); }
-            }
+            DescribeSources(sources: input.Sources);
+            DescribeSources(sources: input.ScriptSources);
             foreach (var logical in input.Mapping.Live) {
                 if (!input.TryHeld(channel: logical, hold: out var hold)) { continue; }
                 text.Append(value: " held.").Append(value: Catalog.Channels[logical].Name).Append(value: " press=")
@@ -83,5 +78,15 @@ public sealed partial class WorldInputRuntime {
             }
         }
         return text.ToString();
+
+        void DescribeSources(ReadOnlySpan<WorldInputSourceState> sources) {
+            foreach (var source in sources) {
+                if ((source.RawValue == 0) && !source.AwaitingNeutral) { continue; }
+                text.Append(value: " source='").Append(value: source.Source.Name).Append(value: "' action=")
+                    .Append(value: Catalog.Channels[source.Source.Channel].Name).Append(value: ' ')
+                    .Append(value: source.Source.Kind).Append(value: " raw=").Append(value: source.RawValue);
+                if (source.AwaitingNeutral) { text.Append(value: " awaiting-neutral"); }
+            }
+        }
     }
 }

@@ -222,7 +222,7 @@ public sealed class DeferredVerbEchoLawTests {
         var host = new EchoingHost(echoes: echoes, rejectGrants: false);
         IServerLink link = new LoopbackTransport(server: host).ForConsole(row: echoes.ForRow(row: Row));
 
-        _ = link.Submit(mutation: new WorldMutation.RemoveKit(Principal.Console, "one"));
+        _ = link.SubmitWorldMutation(mutation: new WorldMutation.RemoveKit(Principal.Console, "one"));
 
         Assert.Equal(actual: echoes.PendingCount, expected: 1);
         host.EchoLast(grantTable: false, rejected: true);

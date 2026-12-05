@@ -94,6 +94,16 @@ state {
       cells [{ key: "1", value: 3 }]
     }
     row {
+      name: "coalesceFallback"
+      kind: "Fixed"
+      cells [{ key: "5", value: 2.75 }]
+    }
+    table coalesced {
+      computed = -1.0
+      literal = -1.0
+      held = -1.0
+    }
+    row {
       name: "nodes"
       kind: "Int"
       cells [{ key: "1", value: 5 }]
@@ -1026,6 +1036,24 @@ rule "body-target-zero-fact" {
   when $tick >= 20 and bodyPosition(cell, bodyTargets, 1, x) == bodyPosition(body, 0, x)
   mode: Level
   bodyTargetWitness.zeroFact += 1
+}
+
+rule "coalesce-after-promotion" {
+  mode: Level
+  coalesced.computed = cards[b] ?? coalesceFallback[5]
+  coalesced.literal = cards[5] ?? coalesceFallback[5]
+  coalesced.held = bodyTargets[1] ?? coalesceFallback[5]
+}
+
+test "implicit promotion preserves an unheld cell for coalesce" {
+  when {
+    ticks 1
+  }
+  expect {
+    coalesced.computed == 2.75
+    coalesced.literal == 2.75
+    coalesced.held == 0.0
+  }
 }
 
 test "W16 an empty body target refuses its firing and a stored zero still names body 0" {

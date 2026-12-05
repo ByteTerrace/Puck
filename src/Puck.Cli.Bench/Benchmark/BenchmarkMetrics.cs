@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Puck.Cli.Bench;
@@ -30,19 +29,7 @@ internal static class BenchmarkMetrics {
     /// <summary>Names a chapter in a metric: its name lower-cased with every run of other characters one hyphen.</summary>
     /// <param name="name">The chapter's name.</param>
     /// <returns>The slug.</returns>
-    public static string Slug(string name) {
-        var slug = new StringBuilder();
-
-        foreach (var character in name) {
-            if (char.IsAsciiLetterOrDigit(c: character)) {
-                _ = slug.Append(value: char.ToLowerInvariant(c: character));
-            } else if ((slug.Length > 0) && (slug[^1] != '-')) {
-                _ = slug.Append(value: '-');
-            }
-        }
-
-        return slug.ToString().TrimEnd(trimChar: '-');
-    }
+    public static string Slug(string name) => BenchmarkCommand.ChapterSlug(name: name);
 
     /// <summary>Reads every number a chapter's report holds as a named metric: the frame statistics, the hitch count, each
     /// GPU pass's mean and longest and the change of each streaming and counter reading across the chapter.</summary>

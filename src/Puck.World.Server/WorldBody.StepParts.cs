@@ -147,14 +147,13 @@ public sealed partial class WorldBody {
         start.GeneratorInvocationCount = outputs.Generators.Count;
 
         ApplyDurableInput(tick: tick);
-        MaterializeDefaultLanePresses(stepTicks: stepTicks);
 
         // The full merged intent for this sub-step: NextIntent expresses the whole precedence (movement channels —
         // tape > submitted, gated by the possession latch — with the action-track lanes overlaid). StageProducer
         // stages an intent for every body every tick, including a kit with no producer at all (it stages the inert
         // default) — so "had incoming intent" for the sleep floor reads the resolved vector after this call, not the
         // raw pre-resolve flags, which would read true for a body nothing is actually driving.
-        var intent = NextIntent(body: entityIndex, scripts: transactional, stepTicks: stepTicks, tick: tick);
+        var intent = NextIntent(body: entityIndex, scripts: transactional, stepTicks: stepTicks);
 
         start.HadIncomingIntent = (intent != default);
         // Captured EVERY step, regardless of the latch — a mirrored application set needs this body's resolved intent
@@ -183,18 +182,23 @@ public sealed partial class WorldBody {
     private ulong m_inputPassTick;
     private bool m_inputPassSteps;
 
-    /// <summary>Runs the body's part of a tick's input pass: decides whether the body takes an ordinary step this tick
-    /// and, when it does and its source names the producer whose image is staged, admits that observation through the
-    /// input runtime. Producer observations enter history before motion, just like external input, and a refused sweep
-    /// does not erase an accepted observation or turn the same held sample into another press on the following tick.
-    /// The one part of a step that touches the input runtime when the step is local, so the population runs every
-    /// moving body's pass on the stepping thread before any of them moves, and <see cref="Advance"/> refuses a body
-    /// whose pass did not run.</summary>
+    /// <summary>Runs the body's part of a tick's input pass: decides whether the body takes an ordinary step this tick,
+    /// admits the input the body holds for its actors (its pending taps become timed presses here) through their own
+    /// controller sessions, and, when it steps and its source names the producer whose image is staged, admits that
+    /// observation through the input runtime. Observations enter history before motion, just like external input, and a
+    /// refused sweep does not erase an accepted observation or turn the same held sample into another press on the
+    /// following tick. The held input is admitted whether or not the body steps, so a carried or rigid body still
+    /// releases a press whose time ran out. The one part of a step that touches the input runtime when the step is
+    /// local, so the population runs every moving body's pass on the stepping thread before any of them moves, outside
+    /// every kit step, and <see cref="Advance"/> refuses a body whose pass did not run.</summary>
     /// <param name="entityIndex">The body's population index.</param>
     /// <param name="tick">The explicit simulation tick.</param>
-    internal void AdmitProducerObservation(int entityIndex, ulong tick) {
+    /// <param name="stepTicks">The engine ticks the body's step advances, which a pending tap holds for.</param>
+    internal void AdmitProducerObservation(int entityIndex, ulong tick, ulong stepTicks) {
         m_inputPassTick = tick;
         m_inputPassSteps = TakesOrdinaryStep;
+        MaterializeDefaultLanePresses(stepTicks: stepTicks);
+        AdmitBodyScripts(body: entityIndex, tick: tick);
         if (m_inputPassSteps && InputImages.HasProducer && SourceNamesProducer(source: InputImages.Source) && (m_stateLane?.Input is { } input)) {
             var admitted = input.AdmitProgramSnapshot(body: entityIndex, image: InputImages.Producer, tick: tick);
 
@@ -333,13 +337,17 @@ public sealed partial class WorldBody {
             if (
                 !KitIsLocal || (m_tether is not null) || (m_carriedByIndex >= 0) || PopulationSleeping || (m_tapeCount != 0) ||
                 (m_pendingContinuum is not null) || InputImages.Engaged || (DurableInput.Tick != 0) ||
-                RequiresFullRateAutonomy || !RegistersRestThisStep()
+                RequiresFullRateAutonomy || !RegistersRestThisStep() || HoldsScriptedPress
             ) {
                 return false;
             }
             return ((m_stateLane?.Input is not { } input) || !input.HasBodyScripts(body: m_populationIndex));
         }
     }
+    // Whether a body.press is timed or pending on any channel: its step must admit it, which only the kit transaction
+    // reaches, or the press would never be observed.
+    private bool HoldsScriptedPress => ((((ReadOnlySpan<ulong>)Action.TimerTicks).IndexOfAnyExcept(value: 0UL) >= 0) ||
+        ((ReadOnlySpan<bool>)Action.PendingPress).Contains(value: true));
     // The part of StepIsLocal the compiled kit decides, kept until a write of what it reads marks it stale: SetTuning
     // (holds), CopyChannelBindings, CompileActionState, and the facet assignments in the constructor and RecompileKit.
     private bool m_kitLocal;

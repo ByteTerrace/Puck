@@ -300,7 +300,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// Read on the frame thread; never waits.</summary>
     public bool MeshesFirstArriving => (!m_parked && ((MeshPathBake.OwedGroups > 0) || DrawsAwaitMeshes));
     /// <summary>Gets whether the residency owes work its preparation serves whether or not anything reads it this frame
-    /// (its minimum): its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
+    /// (its minimum): its tables have shown no frame yet (<see cref="OwesFirstFrame"/>), its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
     /// frame, a far product is owed from it (<see cref="SdfMeshPathBake.FarDemand"/>), whose far tier lands the same way,
     /// or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
     /// so a world becomes resident and lit before its glass shows. False once all are done, when only a reader prepares
@@ -308,7 +308,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// has let it go (<see cref="SightLetGo"/>): no rendering view sees its glass or is led to it, so nothing shows it
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
-    public bool OwesPreparation => (!m_parked && !SightLetGo && (PackRefused || MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
+    public bool OwesPreparation => (!m_parked && !SightLetGo && (OwesFirstFrame || PackRefused || MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
     /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
     /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
     /// (<see cref="SdfWorldPasses.BeginFrame"/>), since its only reader may be withholding its views until the
@@ -827,16 +827,15 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (!m_packPosted || PackingAhead) { return; }
 
         var lane = m_packLane!;
-        var outcome = WaitOutcome.DeadlinePassed;
 
         if (!lane.Ready) { SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.PackAheadWaits); }
+        // The pack works on this residency's state, so the door returns only once it has finished. A pack that threw is
+        // collected too: the lane is free, and the throw reaches the caller.
         try {
-            outcome = lane.Collect(deadline: WaitDeadline.Synchronous(), reason: in PackWait);
+            lane.Collect(reason: in PackWait);
         } finally {
-            // A pack that threw is collected too: the lane is free, and the throw reaches the caller.
-            if ((outcome == WaitOutcome.Completed) || !lane.InFlight) { m_packPosted = false; }
+            if (!lane.InFlight) { m_packPosted = false; }
         }
-        if (outcome == WaitOutcome.DeadlinePassed) { HostWaits.ThrowIfPending(pending: PackWait); }
     }
     private void RunPackHeld() {
         if (m_pack != PackStage.Begun) { return; }
@@ -1041,6 +1040,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             return false;
         }
 
+        NoteFrameShown();
         _ = Volatile.Read(location: ref m_ready).TrySetResult();
 
         return true;
@@ -1677,6 +1677,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_clock = tables.Grant.Selector.Time;
         m_observedAt = m_clock.GetTimestamp();
         if (m_wantedAt == 0L) { m_wantedAt = m_observedAt; }
+        // New tables owe their first frame again (OwesFirstFrame).
+        Volatile.Write(location: ref m_shownAt, value: 0L);
         Wake();
         tables.GpuWork.Add(client: new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables));
         MeshPathBake.DispatchReport = tables.GpuWork.Describe;

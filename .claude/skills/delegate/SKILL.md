@@ -21,7 +21,7 @@ You work autonomously: the lead may be offline, and only your commits and hand-b
 - Report no timing as a result. A timing question goes in the hand-back as a measurement request (the before and after builds, the command, what decides it). Evidence is load-independent: counters, hashes, bytes, laws, captures. Never re-run a check for confidence.
 - Run `puck` verbs from a lane-named private copy of your worktree's CLI, rebuilt after each merge of the tip ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)).
 - A law holding gigabytes runs under `puck lease heavy` ([verification](../verification/SKILL.md#what-uses-the-gpu)); a script forwarded to a lease names Git Bash by full path (`"C:/Program Files/Git/usr/bin/bash.exe" <script>`), since bare `bash` is WSL's.
-- Keep working while a lease ticket waits. Builds by `puck` verbs queue on `obj/puck-build.lock`; a hand `dotnet build` does not, so run it as `puck lease build -- dotnet build …` when the lead may be building your checkout. Two builds writing one checkout leave a half-written reference assembly (`CS0009`).
+- Keep working while a lease ticket waits. Follow the [checkout build rules](../../../docs/development/contributing.md#build-output-and-hard-links) when the lead may be building your checkout.
 
 ## Shell under the worktree guard
 
@@ -55,6 +55,7 @@ The command policy ([hooks](../../hooks/README.md)) and the auto-mode classifier
 - A new refusal of something an author, player or addon could do before removes a capability. Fix the cause so it keeps working; if out of scope, land the refusal only with an open item for the cause, named first under **Needs you**.
 - Done is a state: every job you started has exited, its watcher is stopped, your leases are released, and output that must survive is preserved. Every hand-back reaches it, a blocked one and one a stop order forces included.
 - Wait on a job as [the table](#commands-that-pass-the-permission-checks) says, never by polling. When resumed, first stop the background tasks your previous step started.
+- Arm one wait per job and never a second: a wait's own timeout or notice is no reason to arm another while the first lives, so check your running tasks before arming. Wait on the job's process id or its own exit notice, never on `pgrep -f <text>`, which matches the waiting shell's own command line and waits forever.
 - Code first defers verification, never code quality: search before building a mechanism, and fix duplicates you read or write in the same change. One too large goes into the refactoring packet and under **Found**.
 - When your finish line holds on the merged head, hand back. Start no review or hardening round of your own.
 - Take each piece of evidence once, on the final content: merge the integration tip last, then build and run the two scans below and any check your brief names, before your final commit. Don't re-merge because the tip moved meanwhile.

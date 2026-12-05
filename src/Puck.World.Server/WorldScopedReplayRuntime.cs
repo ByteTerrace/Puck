@@ -283,7 +283,8 @@ public sealed partial class WorldScopedReplayRuntime {
             while ((m_inputCursor < m_inputs.Count) && (m_inputs[m_inputCursor].Tick == m_cursor)) {
                 m_server.EnqueueMutation(m_inputs[m_inputCursor++].Mutation, connectionId: SubmissionEnvelope.ScopedReplayConnectionId);
             }
-            foreach (var input in m_commands) { if (input.Tick == m_cursor) { m_server.ApplyCommand(input.Command); } }
+            // Under the scope's own connection, so a recorded press is the body's to hold and never enters the live owner's history.
+            foreach (var input in m_commands) { if (input.Tick == m_cursor) { m_server.ApplyCommand(input.Command, connectionId: SubmissionEnvelope.ScopedReplayConnectionId); } }
             foreach (var input in m_intents) {
                 if (input.Tick != m_cursor) { continue; }
                 var recorded = input.Intent;

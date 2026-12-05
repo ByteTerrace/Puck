@@ -2,8 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
-using Puck.Abstractions.Jobs;
-using Puck.Abstractions.Memory;
 using Puck.Maths;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
 using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
@@ -60,41 +58,6 @@ public sealed partial class SdfMeshPathBake {
     // Prioritize measured them; the holes of a bake before its meshes land (ObserveResidency counts the rest).
     private int m_unshown;
 
-    // The work waiting off the frame's thread (a store load, a contour stage, a landing) for every bake in the process,
-    // each for its group; the lattice answers, which every later stage of their groups waits on, taken first in the
-    // order they arrived; and the workers taking them. One pool serves every residency's bake, so residencies baking
-    // together share the processors rather than each taking all of them. The workers are threads of the pool's own, one
-    // a processor at normal priority, started with the first work queued: a bake's stages run for seconds, and held as
-    // shared thread-pool items they kept the process's other pool work waiting while the runtime injected threads. An
-    // idle worker blocks on an operating-system semaphore, so nothing spins.
-    private static readonly Lock WorkGate = new();
-    // Every change a bake's groups see happens inside a pool work item (a stage, a contour or an answer) or a batch's
-    // reader (Progressed), so their completions are the producer signal an offline caller waits on (WaitForProgress). A
-    // System.Threading.Lock has no Monitor.Wait, so the count has its own monitor.
-    private static readonly object ProgressGate = new();
-
-    private static long ProgressCount;
-
-    // Each queued stage with its size: the triangles of a mesh piece it levels (LandPieces), zero for any other stage.
-    private static readonly List<(Group Group, Action Work, int Size)> WorkQueue = [];
-    private static readonly Queue<Action> AnswerQueue = new();
-    // The work items taken and not yet finished, under WorkGate: with both queues empty, the pool holds no work when this
-    // is zero (PoolIdle).
-    private static int RunningItems;
-
-    // The workers: one a processor.
-    private static readonly int Workers = Math.Max(val1: 1, val2: Environment.ProcessorCount);
-    // The workers' threads, started with the first work queued, and the semaphore an idle worker waits on. Under
-    // WorkGate: the workers waiting for work, and the wakes released that no worker has taken yet, never more than the
-    // queued work an idle worker could take.
-    private static Thread[]? WorkerThreads;
-    private static readonly Semaphore WorkWake = new(initialCount: 0, maximumCount: int.MaxValue);
-    private static int IdleWorkers;
-    private static int PendingWakes;
-    // Whether a worker waits with no wake on its way, read without the gate as a hint: a stage's forks (the contour's
-    // placement, the surface rows) take helpers only then, since while every worker is busy the runtime's thread pool
-    // reads idle but its threads would only take processors from the workers.
-    private static readonly Func<bool> WorkersIdle = static () => (Volatile.Read(location: ref IdleWorkers) > Volatile.Read(location: ref PendingWakes));
     // What the bake counts for its done line, and what that line says (SdfMeshBakeReport, outside the bake's code identity):
     // the stage ticks, the samples of each kind, the takes made while a group still owed a lattice and what ended each
     // take's batch, the groups waiting on a dispatch, in flight and on the workers, and the frame thread's waits on the
@@ -315,9 +278,9 @@ public sealed partial class SdfMeshPathBake {
         ScheduleFollowed(group: group);
     }
     // The closure lives here so that Follow's visit of a follower allocates none unless it schedules.
-    private void ScheduleFollowed(Group group) => Schedule(group: group, work: () => TakeLanded(group: group, share: null));
+    private void ScheduleFollowed(Group group) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: null));
     // Queues the take of a waiter whose share resolved, on the pool, off the leader's gate; false for a waiter retired since.
-    private bool ScheduleJoined(Group group, SdfMeshBakeShare share) => Schedule(group: group, work: () => TakeLanded(group: group, share: share));
+    private bool ScheduleJoined(Group group, SdfMeshBakeShare share) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: share));
     // Takes the mesh another group of the group's geometry landed, renumbered for the group's materials, or the empty
     // result it found: a follower's leader in this bake (no share), or the leader of the share the group waits on. A group
     // whose leader left nothing in the library (it retired or failed, or the library let its mesh go) starts its geometry
@@ -448,57 +411,7 @@ public sealed partial class SdfMeshPathBake {
             CountStarted(how: Start(group: group));
         }
     }
-    // Queues a group's work off the frame's thread, taken by priority (TakeWork) or, urgent, before any other in the
-    // order it came, and starts a worker for it if one is free. Work that takes the bake's gate waits while a caller
-    // holds it, as a restart does.
-    private bool Schedule(Group group, Action work, int size = 0) {
-        if (!group.QueueWork()) { return false; }
-        // The first stage queued after a group's admission ends its lead.
-        EndLead(group: group);
-        Enqueue(group: group, size: size, urgent: false, work: work);
-        return true;
-    }
-
-    // Advances Progress and wakes its waiters: a pool worker finishing a work item does, and so does a batch's reader
-    // (SdfMeshBakeGpuWork) once it has answered the batch, since a field slice's answer queues no work item.
-    internal static void Progressed() {
-        lock (ProgressGate) {
-            ProgressCount++;
-            Monitor.PulseAll(obj: ProgressGate);
-        }
-    }
-
-    // Queues work for which the group's job count is already taken (Group.QueueWork). A stage the host memory account
-    // refused starts its group's final lattice again under a larger admission (Readmit); any other stage that throws
-    // finishes its group with no new mesh (Fail), so its reservation and workspace are released and the bake still
-    // settles. An urgent answer runs even once its group retires, since it holds its answered samples and lets them go.
-    private void Enqueue(Group group, Action work, bool urgent, int size = 0) {
-        void Run() {
-            try {
-                if (urgent || !group.Retired) { work(); }
-            } catch (Exception exception) {
-                if (HostMemoryRefusedException.Of(exception: exception) is { } refused) {
-                    Readmit(group: group, refused: refused);
-                } else {
-                    Fail(exception: exception, group: group);
-                }
-            } finally {
-                group.EndWork();
-                Offer();
-                // A stage that ended may have given room back (a group done lets its reservation go), which the
-                // refinement queue's head may be waiting for.
-                Refinement.Start();
-            }
-        }
-        lock (WorkGate) {
-            if (urgent) {
-                AnswerQueue.Enqueue(item: Run);
-            } else {
-                WorkQueue.Add(item: (group, Run, size));
-            }
-            StartWorkers();
-        }
-    }
+    internal static void Progressed() => BakeWorkers.Progressed();
     // Finishes a group whose stage threw: it keeps drawing the mesh it drew before, if any, and a later program plans it
     // again rather than keeping the failure (Keeps).
     private void Fail(Group group, Exception exception) {
@@ -522,43 +435,10 @@ public sealed partial class SdfMeshPathBake {
             group.Done = true;
         }
     }
-    // The pool's queued stages, every residency's.
-    private static int QueuedStages() {
-        lock (WorkGate) { return WorkQueue.Count; }
-    }
-    // Whether the pool's stages, those queued and those of groups admitted and still on their way (awaiting), fill the
-    // rounds of the workers an admission's lead is priced at (SdfMeshBakeBacklog): a group admitted beyond that would only
-    // hold its lattice in the queue. Counts only, so the answer is the same on a fast frame or a slow one.
-    private static bool Backlogged(int queued, int awaiting) => SdfMeshBakeBacklog.Holds(stages: (queued + awaiting), workers: Workers);
-    // Whether the pool holds no work: nothing queued, answered or running.
-    private static bool PoolIdle() {
-        lock (WorkGate) { return ((WorkQueue.Count + AnswerQueue.Count + RunningItems) == 0); }
-    }
-    // Wakes idle workers for the queued work no woken worker will take, starting the workers on the first call. Called
-    // only with WorkGate held, after work is queued.
-    private static void StartWorkers() {
-        if (WorkerThreads is null) {
-            WorkerThreads = new Thread[Workers];
-            for (var index = 0; (index < WorkerThreads.Length); index++) {
-                WorkerThreads[index] = HostThreads.Start(start: Work, name: $"Puck mesh bake worker {index}", threadClass: HostThreadClass.Background);
-            }
-        }
-
-        var wakes = (Math.Min(val1: IdleWorkers, val2: (WorkQueue.Count + AnswerQueue.Count)) - PendingWakes);
-
-        if (wakes <= 0) { return; }
-        PendingWakes += wakes;
-        _ = WorkWake.Release(releaseCount: wakes);
-    }
-
     /// <summary>Gets a count that advances each time a pool worker finishes a work item of any bake. Read it before
     /// asking the bake what it owes, then pass it to <see cref="WaitForProgress"/>, so a completion between the read and
     /// the wait is never missed.</summary>
-    public static long Progress {
-        get {
-            lock (ProgressGate) { return ProgressCount; }
-        }
-    }
+    public static long Progress => BakeWorkers.Progress;
 
     /// <summary>Sleeps until a pool worker has finished a work item since <paramref name="since"/>, or the timeout
     /// elapses.</summary>
@@ -566,13 +446,7 @@ public sealed partial class SdfMeshPathBake {
     /// <param name="timeout">The longest time to wait.</param>
     /// <returns><see langword="true"/> when work finished since <paramref name="since"/>; <see langword="false"/> on
     /// timeout.</returns>
-    public static bool WaitForProgress(long since, TimeSpan timeout) {
-        lock (ProgressGate) {
-            if (ProgressCount != since) { return true; }
-
-            return (Monitor.Wait(obj: ProgressGate, timeout: timeout) && (ProgressCount != since));
-        }
-    }
+    public static bool WaitForProgress(long since, TimeSpan timeout) => BakeWorkers.WaitForProgress(since: since, timeout: timeout);
     // Whether the bake's residency is letting it go (EndReports, Retire): its groups end from then on because they were
     // let go, so the bake reports no done line (SettleCompletion). Under the gate.
     private bool m_retiring;
@@ -587,7 +461,7 @@ public sealed partial class SdfMeshPathBake {
     /// work is dropped before it runs, a stage running for one queues no further stage, an answer arriving for one is
     /// dropped, and each group frees its workspace when its last running job ends.</summary>
     public void Retire() {
-        RetireMeasure();
+        m_measure.Retire();
         using (EnterGate(site: BakeGate.Read)) {
             m_retiring = true;
             foreach (var group in m_groups.Concat(second: m_retiredGroups)) {
@@ -600,46 +474,10 @@ public sealed partial class SdfMeshPathBake {
             Puck.SignedDistance.SdfProgram.Exchange(held: ref m_program, next: null);
             RetireReadback();
         }
-        lock (WorkGate) { _ = WorkQueue.RemoveAll(match: item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; }); }
+        BakeWorkers.DropRetired();
         Refinement.Drop(bake: this);
     }
 
-    // A worker: runs the queued work, answers first, then the highest priority, and waits for more once none is queued.
-    // It never waits on the memory account: work the account has no room for waits in a queue holding no worker (the
-    // refinement queue, a parked copy, a declined load's reload), so the account's one waiting door answers at once here.
-    private static void Work() {
-        Puck.Hosting.Jobs.MemoryAccount.NeverWaitOnThisThread();
-        while (true) {
-            if (TakeWork() is not { } work) {
-                // Idle only with nothing queued, under the gate the queuing side wakes idle workers under, so no work
-                // queued meanwhile goes unwoken.
-                lock (WorkGate) {
-                    if ((WorkQueue.Count + AnswerQueue.Count) > 0) { continue; }
-                    IdleWorkers++;
-                }
-                // The jobs this worker ran freed their native workspace into its own heap, which only this thread can
-                // give back to the allocator's arenas.
-                _ = Puck.Hosting.Jobs.MemoryAccount.Shared.WaitIdle(state: WorkWake, wait: static (wake, timeout) => wake.WaitOne(timeout: timeout));
-                lock (WorkGate) {
-                    IdleWorkers--;
-                    PendingWakes--;
-                }
-                continue;
-            }
-
-            // A work item that throws has already settled what it owns (a group's stage fails its group; an answer
-            // returns its batch's unanswered lattices), so the line names the fault, out of memory included, and the
-            // worker carries on rather than ending silently.
-            try {
-                work();
-            } catch (Exception exception) {
-                SdfMeshBakeReport.WorkFailed(exception: exception);
-            } finally {
-                lock (WorkGate) { RunningItems--; }
-                Progressed();
-            }
-        }
-    }
     // The weight of the residency's views on the display (SdfGpuWorkBudget.WeightOf of its frame's display share), which
     // orders this bake's work against every other residency's on what they share: the pool's workers (TakeWork), the
     // refinement door (Refinement.Enqueue) and the account's room, within it and past it (HeavierWantsRoom, WantsRoom). A world shown through a window,
@@ -656,77 +494,6 @@ public sealed partial class SdfMeshPathBake {
         set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));
     }
 
-    // The heaviest bake whose take last found no room for a group, and when: a lighter bake takes no admission past the
-    // room while it stands (WantsRoom), so the room past the account's goes to the world the player sees first. A want
-    // older than RoomWantTicks has lapsed: its bake has stopped asking (it was parked, retired or found room).
-    private static readonly Lock RoomWantGate = new();
-    private static double RoomWantWeight;
-    private static long RoomWantAt;
-    private static readonly long RoomWantTicks = (Stopwatch.Frequency / 2);
-
-    // Whether a heavier bake than this one wanted room within RoomWantTicks: this bake then admits no group at all, within
-    // the room or past it, so the room a heavier world waits for is never spent by a lighter one first.
-    private bool HeavierWantsRoom() {
-        var weight = Weight;
-        var now = Stopwatch.GetTimestamp();
-
-        lock (RoomWantGate) { return (((now - RoomWantAt) <= RoomWantTicks) && (weight < RoomWantWeight)); }
-    }
-    // Records that this bake's take found no room for a group, and answers whether it may take an admission past the
-    // room: no heavier bake has wanted room within RoomWantTicks.
-    private bool WantsRoom() {
-        var weight = Weight;
-        var now = Stopwatch.GetTimestamp();
-
-        lock (RoomWantGate) {
-            if (((now - RoomWantAt) > RoomWantTicks) || (weight >= RoomWantWeight)) {
-                (RoomWantWeight, RoomWantAt) = (weight, now);
-                return true;
-            }
-            return false;
-        }
-    }
-
-    // Takes the earliest queued answer, else the queued work of the heaviest residency (Weight) whose group ranks highest
-    // (RankOf: in view first, then by priority), the largest (a mesh piece's triangles, LandPieces) and then the earliest
-    // queued among equals, or null when none is queued. A taken item counts as running (RunningItems) until its worker
-    // finishes it. A group's rank is read as the frame thread last left it.
-    private static Action? TakeWork() {
-        lock (WorkGate) {
-            if (AnswerQueue.TryDequeue(result: out var answer)) {
-                if ((AnswerQueue.Count + WorkQueue.Count) > 0) { SdfMeshBakeReport.PoolSaturated(); }
-                RunningItems++;
-                return answer;
-            }
-
-            var best = -1;
-
-            // Work of a group its bake no longer plans (a program replaced it, or its residency was released) is dropped
-            // before it runs.
-            _ = WorkQueue.RemoveAll(match: static item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; });
-            var bestRank = float.NegativeInfinity;
-            var bestWeight = double.NegativeInfinity;
-
-            for (var index = 0; (index < WorkQueue.Count); index++) {
-                var group = WorkQueue[index].Group;
-                var weight = (group.Owner?.Weight ?? 1.0);
-                var rank = RankOf(group: group);
-                var better = ((best < 0) || (weight > bestWeight) || ((weight == bestWeight) && ((rank > bestRank) || ((rank == bestRank) && (WorkQueue[index].Size > WorkQueue[best].Size)))));
-
-                if (better) { (best, bestRank, bestWeight) = (index, rank, weight); }
-            }
-            if (best < 0) { return null; }
-
-            var work = WorkQueue[best].Work;
-
-            WorkQueue.RemoveAt(index: best);
-            // Work still queued behind this take means every worker is busy: the tail the done line reports starts
-            // after the last such take.
-            if (WorkQueue.Count > 0) { SdfMeshBakeReport.PoolSaturated(); }
-            RunningItems++;
-            return work;
-        }
-    }
     // A group's demand box in world space: a dynamic group's carried out of its slot's frame by the slot's transform, as
     // the world-axis box about the turned one.
     private (Vector3 Center, Vector3 Half) WorldBox(Group group) {
@@ -954,7 +721,7 @@ public sealed partial class SdfMeshPathBake {
     /// <param name="largest">How many of the largest groups to name.</param>
     /// <returns>The description, one part a line.</returns>
     public IReadOnlyList<string> DescribeDemand(int largest = 12) {
-        JoinMeasure();
+        m_measure.JoinMeasure();
         using (EnterGate(site: BakeGate.Read)) {
             var count = Demand.Count;
             var groups = new int[(count + 1)];
@@ -1018,7 +785,7 @@ public sealed partial class SdfMeshPathBake {
     /// <returns>The listing, beginning with a line naming the residency and how many groups it lists of how many; with
     /// no program yet, that line alone.</returns>
     public string ListGroups(string? filter) {
-        JoinMeasure();
+        m_measure.JoinMeasure();
         using (EnterGate(site: BakeGate.Read)) {
             var output = new StringBuilder();
             var picks = Volatile.Read(location: ref m_picks);
@@ -1055,7 +822,7 @@ public sealed partial class SdfMeshPathBake {
     /// the group counts as near.</param>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public string DescribeResidency(float radius) {
-        JoinMeasure();
+        m_measure.JoinMeasure();
         using (EnterGate(site: BakeGate.Read)) {
             var start = m_bakeStarted;
             var groups = m_groups.Count;
@@ -1148,7 +915,8 @@ public sealed partial class SdfMeshPathBake {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
             // against it, the meshes the region refuses, the groups drawing a finer tier than their demand asks, the
-            // finer tiers the budget holds back, the coarser tiers landed to make room, and the half rungs every demand
+            // finer tiers the budget holds back, the coarser tiers landed, the spare tiers given back with room once the
+            // demand had moved away from them (SdfMeshTier.SpareKeptFrames), and the half rungs every demand
             // is coarsened by, the selector's one bias, with its steps up and down.
             // The demand watch (SdfMeshPathBake.Demand.cs): the groups the tier decisions read, those waiting on each of
             // the demand points' clocks, the boxes a whole reset sweep reads, the groups such a sweep still owes, and the
@@ -1160,7 +928,7 @@ public sealed partial class SdfMeshPathBake {
             var (coarser, finer) = DemandStale();
 
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-stale-coarser={coarser} demand-stale-finer={finer}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} tiers-followed={m_tiersFollowed} board-led={m_boardCensus.Led} board-apart={m_boardCensus.Apart} board-unled={m_boardCensus.Unled} board-unled-bytes={m_boardCensus.UnledBytes}B coarsened={m_coarsened} detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} tiers-followed={m_tiersFollowed} board-led={m_boardCensus.Led} board-apart={m_boardCensus.Apart} board-unled={m_boardCensus.Unled} board-unled-bytes={m_boardCensus.UnledBytes}B coarsened={m_coarsened} spares-given={m_sparesGiven} detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
             for (var tier = 0; (tier < tierTriangles.Length); tier++) {
                 if (tierTriangles[tier] > 0) { _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tier{tier}={tierTriangles[tier]}tri@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm"); }
             }

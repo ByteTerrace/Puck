@@ -101,14 +101,16 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         Calls = [];
         var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
         using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), default, new LogicalApi());
-        var queue = new VulkanGpuQueueSubmitter(new Context(logical: logical), new VulkanQueueSubmitter(), new SynchronizationApi());
+        var sync = new SynchronizationApi();
+        var queue = new VulkanGpuQueueSubmitter(new Context(logical: logical), new VulkanQueueSubmitter(sync), sync);
 
+        // The wait is a fence behind the queue's work, waited through the sliced door and reset, never a queue idle.
         queue.BeginBatch();
         queue.Submit(commandBufferHandles: [1]);
         queue.SubmitAndWait(commandBufferHandles: []);
-        Assert.Equal(actual: Calls, expected: ["submit fence=0 infos=1:1", "queue idle"]);
+        Assert.Equal(actual: Calls, expected: ["submit fence=0 infos=1:1", $"submit fence={First} infos=0:0", $"wait {First}", $"reset {First}"]);
         queue.Submit(commandBufferHandles: [2]);
-        Assert.Equal(2, Calls.Count);
+        Assert.Equal(4, Calls.Count);
         queue.FlushBatch();
         Assert.Equal("submit fence=0 infos=1:2", Calls[^1]);
     }
@@ -116,9 +118,9 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
     public void AnOpenBatchReachesTheQueueInOneSubmitWhoseLastFenceSignalsEveryFenceInIt() {
         Calls = [];
         var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
-        using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), default, new LogicalApi());
         var sync = new SynchronizationApi();
-        var low = new VulkanQueueSubmitter();
+        using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), new VkQueue(familyIndex: 0, handle: 31), new LogicalApi(), synchronization: sync);
+        var low = new VulkanQueueSubmitter(sync);
         var queue = new VulkanGpuQueueSubmitter(new Context(logical: logical), low, sync);
         using var first = queue.CreateSubmissionFence();
         using var last = queue.CreateSubmissionFence();
@@ -187,7 +189,14 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         queue.Submit(commandBufferHandles: [14]);
         low.Signal(commandBufferHandles: [], device: device, graphicsQueue: logical.GraphicsQueue, semaphore: 55, value: 1UL);
         queue.FlushBatch();
-        Assert.Equal(actual: Calls, expected: ["submit fence=0 infos=1:9", "submit fence=0 infos=1:10", "submit fence=0 infos=1:11", "submit fence=0 infos=1:12", "queue idle", "submit fence=0 infos=1:13", "device idle", "submit fence=0 infos=1:14", "submit fence=0 infos=0:0"]);
+        // Each wait arms its own fence behind the work, here a transient one (103) and then the device's one (104), and
+        // waits and resets it through the sliced door.
+        Assert.Equal(actual: Calls, expected: [
+            "submit fence=0 infos=1:9", "submit fence=0 infos=1:10", "submit fence=0 infos=1:11",
+            "submit fence=103 infos=1:12", "wait 103", "reset 103",
+            "submit fence=0 infos=1:13", "submit fence=104 infos=0:0", "wait 104", "reset 104",
+            "submit fence=0 infos=1:14", "submit fence=0 infos=0:0",
+        ]);
 
         // A queue family read hands nothing over; an empty fenced submission splits the batch and still arms its fence.
         Calls.Clear();
@@ -210,7 +219,6 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         "vkQueueBindSparse" => ((nint)((delegate* unmanaged[Cdecl]<nint, uint, VkBindSparseInfo*, nint, VkResult>)&BindSparse)),
         "vkCreateSemaphore" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint*, VkResult>)&CreateSemaphore)),
         "vkDestroySemaphore" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&DestroySemaphore)),
-        "vkQueueWaitIdle" => ((nint)((delegate* unmanaged[Cdecl]<nint, VkResult>)&QueueIdle)),
         _ => NativeTraps.Fatal,
     });
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -246,12 +254,6 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         SparseCalls!.Add(item: $"bind {queue} wait={*((ulong*)timeline->PWaitSemaphoreValues)} signal={*((ulong*)timeline->PSignalSemaphoreValues)}{((info->SignalSemaphoreCount == 2) ? "+join" : "")} buffer={buffers->Buffer} range={range->ResourceOffset}+{range->Size} memory={range->Memory}+{range->MemoryOffset}");
         return (FailSparse ? VkResult.ErrorOutOfDeviceMemory : VkResult.Success);
     }
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static VkResult QueueIdle(nint queue) {
-        Calls!.Add(item: "queue idle");
-
-        return VkResult.Success;
-    }
 
     private sealed class Context(VulkanLogicalDevice logical) : IVulkanDeviceContext {
         public VulkanInstance Instance => throw new NotSupportedException();
@@ -263,11 +265,6 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) { }
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) {
-            Calls!.Add(item: "device idle");
-
-            return VkResult.Success;
-        }
     }
     // Fences numbered in creation order, signaled only when the law says so, and unsignaled again by a reset.
     private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {

@@ -183,7 +183,14 @@ lead:
    The same driver maps its shader disk cache (`NVIDIA/DXCache/*.nvph`)
    whole into every Direct3D 12 process and touches most of it at device
    creation, so a few hundred megabytes to a gigabyte of a windowed World's
-   mapped working set is that file's clean pages.
+   mapped working set is that file's clean pages. `host.memory` names the
+   rest: `walk-mapped-by` sums the mapped views by what they hold (a file, or a
+   paging-file section mapped for graphics, as code or otherwise) with their
+   locked pages, `walk-mapped-largest` and `walk-mapped-files` name the views
+   and the directories of their files, and `walk-backend-views` names, by
+   family, the allocations holding a view a backend mapped
+   (`HostMappedViews`), which the device-blocks rows already charge. The host
+   row `mapped` is the resident mapped views no backend mapped.
 8. Name the native and runtime rows before chasing them. The host rows are resident bytes. mimalloc's own committed
    figure (`allocator-stats-committed`) is a commit count, never what it holds: on Linux it commits each arena whole
    and keeps counting what it gave back, so it reads gigabytes above the resident row there. `host.memory`'s

@@ -94,6 +94,9 @@ public sealed partial class SdfWorldResidency {
     // binds it. When the sight last wanted it, on m_clock. Whether a park is to end at the residency's next preparation.
     private bool m_sighted;
     private long m_wantedAt;
+    // When the current tables first held a frame the views can render (NoteFrameShown), or zero while they have not: the
+    // sight's wait to let the world go starts no earlier, so a world slow to arrive is not let go before it was ever shown.
+    private long m_shownAt;
     private bool m_wakeOwed;
     // Who last wanted the world and why (Want), which world.residency prints.
     private string? m_wantedBy;
@@ -106,13 +109,25 @@ public sealed partial class SdfWorldResidency {
     /// <summary>Gets whether the presentation's sight judges the residency and has not wanted it for
     /// <see cref="SdfResidencyParking.PressedSeconds"/> (when positive): no rendering view sees its glass or is led to
     /// it. A window kept rendering only so the world's meshes arrive is not kept for such a world, whose render would
-    /// otherwise observe it every frame and keep it from ever parking.</summary>
+    /// otherwise observe it every frame and keep it from ever parking. The wait counts from the later of the last want and
+    /// the first frame the tables showed (<see cref="OwesFirstFrame"/>), and never runs while that frame is owed.</summary>
     public bool SightLetGo {
         get {
             var pressed = Parking.PressedSeconds;
+            var shown = Volatile.Read(location: ref m_shownAt);
 
-            return ((pressed > 0d) && m_sighted && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: m_wantedAt).TotalSeconds >= pressed));
+            return ((pressed > 0d) && m_sighted && (shown != 0L) && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: Math.Max(val1: m_wantedAt, val2: shown)).TotalSeconds >= pressed));
         }
+    }
+    /// <summary>Gets whether the residency holds tables that have not yet held a frame the views can render (every pipeline
+    /// they record with built), so the world has not been shown and the sight cannot have let it go
+    /// (<see cref="SightLetGo"/>). It owes a preparation until that frame stands (<see cref="OwesPreparation"/>), unless a
+    /// pipeline it waits on was refused, which no preparation settles.</summary>
+    public bool OwesFirstFrame => ((Volatile.Read(location: ref m_shownAt) == 0L) && (m_tables is not null) && (m_pipelineWaiting?.Refusal is null));
+    // Records the first frame the current tables hold that the views can render (SightLetGo counts from it). Called where
+    // the tables become ready.
+    private void NoteFrameShown() {
+        if ((Volatile.Read(location: ref m_shownAt) == 0L) && (m_clock is { } clock)) { Volatile.Write(location: ref m_shownAt, value: clock.GetTimestamp()); }
     }
     /// <summary>Gets whether the residency is parked and stands only on its views' last images: no reader has asked to
     /// render it, and the sight has not wanted it, since it parked. A preparation builds no tables for it.</summary>
@@ -136,8 +151,9 @@ public sealed partial class SdfWorldResidency {
         ClaimWake();
     }
     /// <summary>Marks the residency as judged by the presentation's sight before anything has wanted it, so a residency
-    /// nothing ever renders or wants lets go on the pressed wait (<see cref="SightLetGo"/>), its arrival included, rather
-    /// than waiting on a first want that never comes, and a reader that binds its image no longer keeps it observed. A pass
+    /// nothing ever renders or wants lets go on the pressed wait (<see cref="SightLetGo"/>), counted from its first shown
+    /// frame, rather than waiting on a first want that never comes, and a reader that binds its image no longer keeps it
+    /// observed. A pass
     /// package judges its host so from creation (<see cref="SdfWorldPasses"/>). Called on the frame thread.</summary>
     public void JudgeBySight() => m_sighted = true;
     /// <summary>Records that a reader of the frame asked for the residency: a view the frame renders, or for a residency

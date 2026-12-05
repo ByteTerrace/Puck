@@ -34,6 +34,7 @@ public sealed partial class SdfMeshPathBake {
     // step a bake takes (its readback window, the few groups it admits past the room, ForcedAdmissions) hands the
     // allowance on at once, outside the cap (Owner.PassForced(bool)), so no queued refinement waits on a holder that waits
     // on that refinement.
+    [Puck.Abstractions.CodeIdentityBoundary]
     private sealed class Refinement {
         private static readonly Lock Gate = new();
         // Under Gate: the refinements waiting, in arrival order; the refinements started whose peak is not yet narrowed to
@@ -43,20 +44,26 @@ public sealed partial class SdfMeshPathBake {
         // The queue's depth, readable without the gate.
         private static int WaitingCount;
 
-        private Refinement(SdfMeshPathBake bake, Group group, FinalLattice final) {
+        private Refinement(SdfMeshPathBake bake, Group group, FinalLattice final, long peak, Action<Group> hold, Action<Refinement> run) {
             Bake = bake;
             Group = group;
             Final = final;
+            Peak = peak;
+            m_hold = hold;
+            m_run = run;
         }
 
         public SdfMeshPathBake Bake { get; }
         public Group Group { get; }
         public FinalLattice Final { get; }
+        private long Peak { get; }
         // Whether the door has reserved its peak and handed it to a worker: set only by Start.
         public bool Started { get; private set; }
 
         private bool m_reported;
         private int m_finished;
+        private readonly Action<Group> m_hold;
+        private readonly Action<Refinement> m_run;
 
         // Gets the refinements waiting for room, every bake's.
         public static int Waiting => Volatile.Read(location: ref WaitingCount);
@@ -70,7 +77,7 @@ public sealed partial class SdfMeshPathBake {
         // Queues a group's refinement, its final lattice sampled whole, and runs the door. The group's job count is taken
         // here and held while it waits, so its workspace stays until its refinement runs or the queue drops it. Off any
         // bake's gate.
-        public static void Enqueue(SdfMeshPathBake bake, Group group, FinalLattice final) {
+        public static void Enqueue(SdfMeshPathBake bake, Group group, FinalLattice final, long peak, Action<Group> hold, Action<Refinement> run) {
             if (!group.QueueWork()) { return; }
             var weight = bake.Weight;
 
@@ -80,7 +87,7 @@ public sealed partial class SdfMeshPathBake {
                 var at = Queue.Count;
 
                 while ((at > 0) && (Queue[(at - 1)].Weight < weight)) { at--; }
-                Queue.Insert(index: at, item: new Refinement(bake: bake, final: final, group: group) { Weight = weight });
+                Queue.Insert(index: at, item: new Refinement(bake: bake, final: final, group: group, peak: peak, hold: hold, run: run) { Weight = weight });
                 Volatile.Write(location: ref WaitingCount, value: Queue.Count);
             }
             Start();
@@ -102,13 +109,13 @@ public sealed partial class SdfMeshPathBake {
                     var next = Queue[0];
                     var group = next.Group;
 
-                    if (group.Retired || !ReferenceEquals(objA: group.Final, objB: next.Final)) {
+                    if (!RefinementIsCurrent(group: group, final: next.Final)) {
                         Queue.RemoveAt(index: 0);
                         (dropped ??= []).Add(item: next);
                         continue;
                     }
 
-                    var peak = Math.Max(val1: PeakOf(final: next.Final), val2: group.PeakFloor);
+                    var peak = next.Peak;
 
                     if (!group.Memory.TryReserve(peak: peak) && ((RefiningCount > 0) || !group.Memory.TryReserveForced(peak: peak))) {
                         if (!next.m_reported) {
@@ -120,7 +127,7 @@ public sealed partial class SdfMeshPathBake {
                     }
                     Queue.RemoveAt(index: 0);
                     RefiningCount++;
-                    group.HoldRefinement();
+                    next.m_hold(group);
                     next.Started = true;
                     (started ??= []).Add(item: next);
                 }
@@ -130,7 +137,7 @@ public sealed partial class SdfMeshPathBake {
                 foreach (var refinement in dropped) { refinement.Group.EndWork(); }
             }
             if (started is not null) {
-                foreach (var refinement in started) { refinement.Bake.Run(refinement: refinement); }
+                foreach (var refinement in started) { refinement.m_run(refinement); }
             }
         }
         // Drops a bake's waiting refinements, for its residency released. Off the bake's gate.
@@ -159,11 +166,13 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // Hands a started refinement to the pool ahead of every queued stage, under the job its queueing took; a group the bake
-    // retired meanwhile only lets its job go.
-    private void Run(Refinement refinement) => Enqueue(group: refinement.Group, urgent: true, work: () => {
+    private static bool RefinementIsCurrent(Group group, FinalLattice final) =>
+        !group.Retired && ReferenceEquals(objA: group.Final, objB: final);
+
+    // Hands a started refinement to the pool ahead of every queued stage, under the job its queueing took.
+    private void Run(Refinement refinement) => EnqueueStage(group: refinement.Group, urgent: true, work: () => {
         try {
-            if (!refinement.Group.Retired) { Prepare(refinement: refinement); }
+            Prepare(refinement: refinement);
         } finally {
             refinement.Finish();
         }

@@ -495,10 +495,11 @@ public sealed partial class WorldBindingCommandModule(PlayerRoster roster, World
     // registry's own claim guard owns name hygiene), so no serializer dependency is warranted for one flat array.
     private string DescribeAffordances(string members) {
         var builder = new StringBuilder(value: "[world.affordances: {\"commands\":");
+        var registry = m_registry();
         var count = 0;
 
         // The registry already hands these out ordinal-sorted by name, so two reads diff cleanly.
-        foreach (var definition in m_registry().Definitions) {
+        foreach (var definition in registry.Definitions) {
             _ = builder.Append(value: ((count > 0)
                 ? ","
                 : " ["))
@@ -509,10 +510,17 @@ public sealed partial class WorldBindingCommandModule(PlayerRoster roster, World
                 ? "true"
                 : "false"))
                 .Append(value: ",\"wireArgs\":").Append(value: (definition.AcceptsWireArgs ? "true" : "false"))
-                .Append(value: ",\"audience\":\"").Append(value: definition.Audience.ToString().ToLowerInvariant())
-                .Append(value: (m_registry().NamesAuthoredCommand(name: definition.Name)
-                    ? "\",\"authored\":true}"
-                    : "\"}"));
+                .Append(value: ",\"audience\":\"").Append(value: definition.Audience.ToString().ToLowerInvariant()).Append(value: '"');
+            if (registry.NamesAuthoredCommand(name: definition.Name)) { _ = builder.Append(value: ",\"authored\":true"); }
+            if (registry.WireForms(name: definition.Name) is { Count: > 0 } forms) {
+                _ = builder.Append(value: ",\"forms\":[");
+                for (var i = 0; (i < forms.Count); i++) {
+                    if (i > 0) { _ = builder.Append(value: ','); }
+                    _ = builder.Append(value: '"').Append(value: System.Text.Json.JsonEncodedText.Encode(value: forms[i]).ToString()).Append(value: '"');
+                }
+                _ = builder.Append(value: ']');
+            }
+            _ = builder.Append(value: '}');
             count++;
         }
 

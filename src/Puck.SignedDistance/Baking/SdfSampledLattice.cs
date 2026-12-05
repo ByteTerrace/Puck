@@ -2567,36 +2567,56 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // split. A flat stencil on another axis cannot rule out a crease between its samples.
     private int CurvedSplit(int x, int y, int z) {
         var bend = Vector3.Zero;
+        var edgeBend = Vector3.Zero;
         // Stencils in the short axis's surface band track the zero surface. Farther out, a plate's field bends
         // around its edge even though the plate faces themselves are flat.
-        var surfaceBand = (0.5f * VectorFunctions.MinComponent(value: m_cell));
+        var halfCell = (0.5f * m_cell);
+        var surfaceBand = VectorFunctions.MinComponent(value: halfCell);
 
         for (var corner = 0; (corner < 8); corner++) {
             var (sx, sy, sz) = ((x + (corner & 1)), (y + ((corner >> 1) & 1)), (z + ((corner >> 2) & 1)));
             var value = Values[Index(x: sx, y: sy, z: sz)];
 
-            var (dx, bx) = Stencil(value, Index(Math.Max(sx - 1, 0), sy, sz), Index(Math.Min(sx + 1, m_samplesX - 1), sy, sz), sx, m_samplesX);
-            var (dy, by) = Stencil(value, Index(sx, Math.Max(sy - 1, 0), sz), Index(sx, Math.Min(sy + 1, m_samplesY - 1), sz), sy, m_samplesY);
-            var (dz, bz) = Stencil(value, Index(sx, sy, Math.Max(sz - 1, 0)), Index(sx, sy, Math.Min(sz + 1, m_samplesZ - 1)), sz, m_samplesZ);
+            var (dx, bx, crossX) = Stencil(value, Index(Math.Max(sx - 1, 0), sy, sz), Index(Math.Min(sx + 1, m_samplesX - 1), sy, sz), sx, m_samplesX, sx == x);
+            var (dy, by, crossY) = Stencil(value, Index(sx, Math.Max(sy - 1, 0), sz), Index(sx, Math.Min(sy + 1, m_samplesY - 1), sz), sy, m_samplesY, sy == y);
+            var (dz, bz, crossZ) = Stencil(value, Index(sx, sy, Math.Max(sz - 1, 0)), Index(sx, sy, Math.Min(sz + 1, m_samplesZ - 1)), sz, m_samplesZ, sz == z);
             // Scopes scale a displaced field for tracing. Curvature and the surface band need spatial units even
             // when the field is scaled, and a nearly stationary sample with bends needs the finest requested split.
             var slope = (new Vector3(dx, dy, dz) / m_cell).Length();
-            if (MathF.Abs(x: value) > (surfaceBand * slope)) { continue; }
+            var magnitude = MathF.Abs(value);
+            if (magnitude > (surfaceBand * slope)) {
+                if (slope > 0f) {
+                    // Both ends of a longer edge can lie outside the short axis's band. When the edge brackets a
+                    // crossing and its stencil bends, measure a midpoint so the contour can follow the face.
+                    var edge = new Vector3(
+                        crossX && magnitude <= halfCell.X * slope ? bx : 0f,
+                        crossY && magnitude <= halfCell.Y * slope ? by : 0f,
+                        crossZ && magnitude <= halfCell.Z * slope ? bz : 0f
+                    );
+                    edgeBend = Vector3.Max(edgeBend, edge / slope);
+                }
+                continue;
+            }
             var second = new Vector3(bx, by, bz);
             if (slope > 0f) { bend = Vector3.Max(bend, second / slope); }
             else if (second != Vector3.Zero) { return 64; }
         }
 
-        return Math.Max(Needed(m_cell.X, bend.X), Math.Max(Needed(m_cell.Y, bend.Y), Needed(m_cell.Z, bend.Z)));
+        return Math.Max(Split(bend), Math.Min(2, Split(edgeBend)));
+
+        int Split(Vector3 second) =>
+            Math.Max(Needed(m_cell.X, second.X), Math.Max(Needed(m_cell.Y, second.Y), Needed(m_cell.Z, second.Z)));
 
         static int Needed(float step, float bend) => bend > 0f
             ? (int)MathF.Min(64f, MathF.Ceiling(step / RoundCell(radius: (step * step) / bend))) : 1;
 
-        (float Slope, float Bend) Stencil(float value, int lower, int upper, int coordinate, int samples) {
-            var (before, after) = (value - Values[lower], Values[upper] - value);
+        (float Slope, float Bend, bool Crosses) Stencil(float value, int lower, int upper, int coordinate, int samples, bool forward) {
+            var (low, high) = (Values[lower], Values[upper]);
+            var (before, after) = (value - low, high - value);
+            var crosses = ((forward ? high : low) < 0f) != (value < 0f);
             return (coordinate > 0 && coordinate + 1 < samples)
-                ? ((after + before) * 0.5f, MathF.Abs(after - before))
-                : (after + before, 0f);
+                ? ((after + before) * 0.5f, MathF.Abs(after - before), crosses)
+                : (after + before, 0f, crosses);
         }
     }
     // The most the field changes per world unit between a coarse sample and any of its six neighbours: the scale of the

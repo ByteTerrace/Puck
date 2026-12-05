@@ -55,11 +55,10 @@ public sealed partial class FederationTransferLawTests {
 
     // THE LAW: a seat follows its traveler through a door an authority elsewhere hands it on through as it follows it
     // through one this host maps. The onward authority's commit carries the traveler's accumulated arrival turn over
-    // the wire, the destination keeps it on the occupant, and the route it describes carries it back; the observer
-    // turns the seat's view by the turn between the one it held and the route's. The seam is turned (37 against 250
-    // degrees) and the traveler arrives with an earlier half turn already accumulated, so only the change since the
-    // observer last turned may move the view. The red leg is today's route, which carries no turn: the seat's camera
-    // after the handoff looks away from what the seam's window showed.
+    // the wire, the destination keeps it on the occupant, and the route it describes carries it back. The route is the
+    // seat's new claim, and its view keeps its place around the body through the turn the body was seen to take, so it
+    // looks along what the seam's window showed. The seam is turned (37 against 250 degrees). The red leg is the view
+    // before it observes the new claim: its camera looks away from what the seam's window showed.
     [Fact]
     public void ARouteHandedOnThroughATurnedSeamTurnsTheSeatThatFollowsIt() {
         using var fixture = Fixtures.FreshServer();
@@ -158,31 +157,27 @@ public sealed partial class FederationTransferLawTests {
             userMessage: routeFailure.ToString()
         );
 
-        var turns = new WorldRoutedSeatTurns(seatCount: 1);
-
-        turns.Hold(
-            slot: 0,
-            travelTurn: held
-        );
-
-        var turn = turns.Follow(
-            slot: 0,
-            travelTurn: route.TravelTurn
-        );
-
         Assert.Equal(
-            actual: turn,
-            expected: WorldFrameIsometry.TurnBetween(
-                after: arrival.YawRadians,
-                before: yaw
+            actual: route.TravelTurn,
+            expected: WorldFrameIsometry.AccumulateTurn(
+                arrivalYaw: arrival.YawRadians,
+                departureYaw: yaw,
+                travelTurn: held
             )
         );
 
-        // The seat's camera before the handoff, and what the seam's window shows of it.
+        // The seat's camera before the handoff, off behind the body, and what the seam's window shows of it.
         var definition = Fixtures.BuildDocument();
         var mirror = new WorldStateMirror(view: new WorldDocumentStateView(definition: () => definition));
         var view = new WorldSeatViewState();
 
+        _ = view.ObserveBody(
+            control: definition.Views.SeatControl,
+            heading: ((float)yaw),
+            keptTurn: out _,
+            poseEpoch: 1,
+            routeEpoch: 1UL
+        );
         view.RecenterLook(
             targetYaw: 0.9f,
             views: definition.Views
@@ -215,12 +210,22 @@ public sealed partial class FederationTransferLawTests {
 
         Assert.True(
             condition: (Vector3.Distance(value1: ArrivedDirection(), value2: windowDirection) > 0.1f),
-            userMessage: "a route that carries no turn leaves the seat looking along the seam's window"
+            userMessage: "a view that has not observed the new claim already looks along the seam's window"
         );
 
-        view.Cross(
-            turn: WorldSeatViewState.ArrivalTurn(yawDelta: turn),
-            yawReference: definition.Views.SeatControl.YawReference
+        // The route is the seat's new claim: the view keeps its place around the body through the turn it was seen to
+        // take, which is the seam's.
+        Assert.True(condition: view.ObserveBody(
+            control: definition.Views.SeatControl,
+            heading: ((float)arrival.YawRadians),
+            keptTurn: out var kept,
+            poseEpoch: 1,
+            routeEpoch: 2UL
+        ));
+        Assert.Equal(
+            expected: ((float)WorldFrameIsometry.TurnBetween(after: arrival.YawRadians, before: yaw)),
+            actual: kept!.Value,
+            tolerance: 1e-4f
         );
         WindowCameraFixtures.Near(
             actual: ArrivedDirection(),

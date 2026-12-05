@@ -98,16 +98,44 @@ public interface IServerLink {
 /// <see cref="WorldSubmissionPayload"/> leaf it wraps its argument in and which of its parameters is the acting
 /// principal.</summary>
 public static class ServerLinkSubmissions {
-    /// <summary>Submits a live world edit exactly like <see cref="SubmitWorldMutation"/>, for a console handler whose
-    /// echo is the tick-boundary accept/reject narration rather than a synchronous reply — the shared body every
-    /// mutation-submitting verb's handler reduces to.</summary>
+    /// <summary>Submits a synchronous authority payload and settles its verdict: a refusal returns
+    /// <see cref="CommandResult.Error"/> naming why, and <see cref="WorldSubmissionResult.Ack"/> returns
+    /// <paramref name="onAccepted"/>. Over loopback the completion fires inline before this call returns, so the
+    /// settled result returns directly; over a remote link it settles when the authority answers.</summary>
     /// <param name="link">The link.</param>
-    /// <param name="mutation">The world mutation to apply.</param>
-    /// <returns><see cref="CommandResult.None"/>.</returns>
-    public static CommandResult Submit(this IServerLink link, WorldMutation mutation) {
-        _ = link.SubmitWorldMutation(mutation: mutation);
+    /// <param name="payload">The synchronous payload to submit.</param>
+    /// <param name="principal">The acting identity.</param>
+    /// <param name="verb">The submitting verb, as its response line spells it.</param>
+    /// <param name="onAccepted">Formats the confirmation when the authority accepts the payload.</param>
+    /// <param name="echoes">Optional table that prints a late verdict when the link settles asynchronously.</param>
+    /// <returns>The settled verdict when completed inline, or a settling result for an asynchronous link.</returns>
+    public static CommandResult SubmitSynchronous(
+        this IServerLink link,
+        WorldSubmissionPayload payload,
+        Principal principal,
+        string verb,
+        Func<CommandResult> onAccepted,
+        WorldDeferredVerbEchoes? echoes = null
+    ) {
+        var settlement = new CommandSettlement();
 
-        return CommandResult.None;
+        _ = link.SubmitEnvelope(
+            completion: result => settlement.Settle(result: result switch {
+                WorldSubmissionResult.Ack => onAccepted(),
+                WorldSubmissionResult.Refusal refusal => CommandResult.Error(output: $"[{verb}: {refusal.Detail}]"),
+                _ => CommandResult.Error(output: $"[{verb}: no authoritative verdict ({result.GetType().Name}); inspect state before any retry]"),
+            }),
+            operationId: Guid.Empty,
+            payload: payload,
+            principal: principal
+        );
+
+        return CommandResult.Settling(
+            late: ((echoes is not null)
+                ? echoes.Publish
+                : null),
+            settlement: settlement
+        );
     }
     /// <summary>Submits a mutation and settles from its typed completion, including inline ingress refusals.
     /// Publishes the per-verb result without correlating console echoes across worlds.</summary>

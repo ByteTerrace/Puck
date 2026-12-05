@@ -418,7 +418,5 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
         // indexing, and no optional feature.
         public bool IsExtensionFeatureSupported(VulkanInstanceCommands instance, nint physicalDeviceHandle, uint structureType, int flag = 0) =>
             ((structureType is 1000276000 or 1000063000 or 1000180000 or 1000207000) || ((structureType == 1000161001) && (flag == 5)));
-        public VkResult WaitIdle(VulkanDeviceCommands device) =>
-            VkResult.Success;
     }
 }

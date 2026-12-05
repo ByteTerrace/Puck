@@ -52,7 +52,7 @@ public sealed partial class WorldServer {
     public SessionReply ApplySession(SessionRequest request) => m_grants.ApplySession(request: request);
     /// <inheritdoc cref="WorldGrants.ApplySessionLever"/>
     public void ApplySessionLever(WorldSessionLever lever, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) =>
-        m_grants.ApplySessionLever(
+        _ = m_grants.ApplySessionLever(
             connectionId: connectionId,
             correlationId: correlationId,
             lever: lever,
@@ -62,7 +62,7 @@ public sealed partial class WorldServer {
     public void DisconnectPeerConnection(WorldPeerEventEntry peer) => m_grants.DisconnectPeerConnection(peer: peer);
     /// <inheritdoc cref="WorldGrants.ApplyGrant"/>
     public void Grant(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) =>
-        m_grants.ApplyGrant(
+        _ = m_grants.ApplyGrant(
             actor: actor,
             connectionId: connectionId,
             correlationId: correlationId,
@@ -75,7 +75,7 @@ public sealed partial class WorldServer {
     public IReadOnlyList<WorldGrant> GrantRows(Principal principal) => m_grants.Rows(principal: principal);
     /// <inheritdoc cref="WorldGrants.ApplyRevoke"/>
     public void Revoke(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) =>
-        m_grants.ApplyRevoke(
+        _ = m_grants.ApplyRevoke(
             actor: actor,
             connectionId: connectionId,
             correlationId: correlationId,

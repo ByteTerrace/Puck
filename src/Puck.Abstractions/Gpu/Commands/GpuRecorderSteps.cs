@@ -6,6 +6,19 @@ namespace Puck.Abstractions.Gpu;
 /// of its own.
 /// </summary>
 public static class GpuRecorderSteps {
+    /// <summary>Opens a named scope (<see cref="IGpuRecorder.BeginDebugGroup"/>) that the returned value closes when it
+    /// is disposed, so a <see langword="using"/> closes the scope it opened on every path out, a throw included, and a
+    /// scope nested inside another closes before it: what a queue's breadcrumbs (<see cref="GpuQueueBreadcrumbs"/>) and a
+    /// capture tool's scopes need to name the step a stalled or captured submission stands at.</summary>
+    /// <param name="recorder">The recorder.</param>
+    /// <param name="commandBufferHandle">The command buffer being recorded.</param>
+    /// <param name="label">The non-empty label: a constant, since a device numbers each label it meets once.</param>
+    /// <returns>The open scope.</returns>
+    public static GpuDebugScope DebugScope(this IGpuRecorder recorder, nint commandBufferHandle, string label) {
+        recorder.BeginDebugGroup(commandBufferHandle: commandBufferHandle, label: label);
+
+        return new GpuDebugScope(commandBufferHandle: commandBufferHandle, recorder: recorder);
+    }
     /// <summary>Records one step of a compute kernel whose push index chooses its work: the index, read by the compute
     /// stage (<see cref="IGpuRecorder.PushIndex"/>), then a dispatch of the given groups (<see cref="IGpuRecorder.Dispatch"/>).</summary>
     /// <param name="recorder">The recorder.</param>
@@ -48,4 +61,18 @@ public static class GpuRecorderSteps {
         recorder.TransitionBuffer(commandBufferHandle: commandBufferHandle, bufferHandle: bufferHandle,
             sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
             destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+}
+/// <summary>A scope a recorder opened on a command buffer (<see cref="GpuRecorderSteps.DebugScope"/>), closed by
+/// <see cref="Dispose"/>.</summary>
+public readonly ref struct GpuDebugScope {
+    private readonly IGpuRecorder? m_recorder;
+    private readonly nint m_commandBufferHandle;
+
+    internal GpuDebugScope(IGpuRecorder recorder, nint commandBufferHandle) {
+        m_recorder = recorder;
+        m_commandBufferHandle = commandBufferHandle;
+    }
+
+    /// <summary>Closes the scope (<see cref="IGpuRecorder.EndDebugGroup"/>); a default value closes nothing.</summary>
+    public void Dispose() => m_recorder?.EndDebugGroup(commandBufferHandle: m_commandBufferHandle);
 }

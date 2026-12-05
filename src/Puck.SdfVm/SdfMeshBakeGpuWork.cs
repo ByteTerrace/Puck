@@ -260,10 +260,6 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
         var recorder = recording.Recorder;
         var commandBuffer = recording.CommandBuffer;
-        var mask = m_tables.Pipeline(kernel: SdfKernel.MeshBakeMask);
-        var sampler = m_tables.Pipeline(kernel: SdfKernel.MeshBake);
-        var gradientSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeGradient);
-        var surfaceSampler = m_tables.Pipeline(kernel: SdfKernel.MeshBakeSurface);
         var values = false;
         var gradients = false;
         var searches = false;
@@ -277,8 +273,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderRead, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-            Bind(commandBuffer: commandBuffer, pass: slot.MaskSet, pipeline: mask, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: (uint)batch.Lattices.Length, groupCountY: 1, groupCountZ: 1);
+            Dispatch(groups: (uint)batch.Lattices.Length, kernel: SdfKernel.MeshBakeMask, pass: slot.MaskSet, recording: in recording, world: world);
             recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: masks.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: GpuStage.ComputeShader);
@@ -294,23 +289,18 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         var groups = ((uint)samples.CeilingDivide(divisor: 64));
         var dispatched = false;
 
-        void Sample(IGpuComputePipeline pipeline, uint count) {
-            if (dispatched) {
-                recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
-                    sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                    destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+        foreach (var (kernel, sampling, count) in (ReadOnlySpan<(SdfKernel, bool, uint)>)[(SdfKernel.MeshBake, values, groups), (SdfKernel.MeshBakeGradient, gradients, groups), (SdfKernel.MeshBakeSurface, searches, SurfaceGroups(groups: groups))]) {
+            if (sampling) {
+                if (dispatched) {
+                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: samplesBuffer.BufferHandle,
+                        sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                        destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                }
+                Dispatch(groups: count, kernel: kernel, pass: slot.BakeSet, recording: in recording, world: world);
+                dispatched = true;
             }
-            Bind(commandBuffer: commandBuffer, pass: slot.BakeSet, pipeline: pipeline, recorder: recorder, world: world);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: count, groupCountY: 1, groupCountZ: 1);
-            dispatched = true;
+            recording.Mark();
         }
-
-        if (values) { Sample(pipeline: sampler, count: groups); }
-        recording.Mark();
-        if (gradients) { Sample(pipeline: gradientSampler, count: groups); }
-        recording.Mark();
-        if (searches) { Sample(pipeline: surfaceSampler, count: SurfaceGroups(groups: groups)); }
-        recording.Mark();
         if (gradients) { RecordCapture(batch: batch, groups: groups, masks: masks, program: program, recording: in recording); }
         recording.CopyToReadback(bytes: sampleBytes, source: samplesBuffer);
         // Recorded whole: the slot's mask buffer holds this job's lattice's mask once it runs. A job handed back before
@@ -570,9 +560,19 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     public bool Awaited => m_bake.Awaited;
 
     /// <inheritdoc/>
+    /// <remarks>Names the samples each of the batch's kernels takes (its value, gradient and searched rows, as
+    /// <see cref="Record"/> dispatches them), its lattices and the most instructions a lattice's field walks, so a job a
+    /// stalled wait names (<see cref="SdfGpuWork"/>'s witness) is told apart by kernel and field size.</remarks>
     public string Describe(object job) {
         var batch = DispatchOf(job);
-        return FormattableString.Invariant($"bake-batch samples={batch.Samples} field-work={batch.GpuWork} input-rows={batch.InputRows}");
+        var (values, gradients, searched, instructions) = (0, 0, 0, 0);
+
+        foreach (var lattice in batch.Lattices) {
+            if (lattice.WithGradient) { gradients += lattice.Samples; } else { values += lattice.Samples; }
+            if (lattice.Searches) { searched += lattice.SearchedRows; }
+            instructions = Math.Max(val1: instructions, val2: lattice.Instructions);
+        }
+        return FormattableString.Invariant($"bake-batch samples={batch.Samples} field-work={batch.GpuWork} input-rows={batch.InputRows} lattices={batch.Lattices.Length} value-samples={values} gradient-samples={gradients} searched-rows={searched} most-instructions={instructions}");
     }
 
     /// <inheritdoc/>
@@ -609,6 +609,14 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             if ((written[index].Handle != batch.Sampled[index].Handle) || !ReferenceEquals(objA: written[index].Snapshot, objB: batch.Sampled[index].Snapshot)) { return false; }
         }
         return true;
+    }
+    // Records one kernel's dispatch over its groups as a step of the job named by its kernel (SdfGpuWorkRecording.Step),
+    // so a queue that stalls inside the job names the kernel it stands at.
+    private void Dispatch(in SdfGpuWorkRecording recording, SdfKernel kernel, nint pass, nint world, uint groups) {
+        using var step = recording.Step(label: SdfKernelSet.StemOf(kernel: kernel));
+
+        Bind(commandBuffer: recording.CommandBuffer, pass: pass, pipeline: m_tables.Pipeline(kernel: kernel), recorder: recording.Recorder, world: world);
+        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
     }
     // Binds a kernel and its three groups: the client's frame set, the job's pass set and its World set.
     private void Bind(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint pass, nint world) {

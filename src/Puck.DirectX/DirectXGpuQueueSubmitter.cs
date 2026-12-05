@@ -239,13 +239,12 @@ public sealed unsafe class DirectXGpuSubmissionFence : GpuBatchedSubmissionFence
     private void Signal(ID3D12CommandQueue* commandQueue) {
         // Also retries a renewal that failed after the preceding Wait drained the old native fence.
         if (m_nextValue == ulong.MaxValue) { Renew(); }
-        DirectXCommandCalls.Signal(
+        m_pendingValue = DirectXCommandCalls.SignalNext(
             calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device)),
             fence: ((ID3D12Fence*)m_fence),
-            queue: commandQueue,
-            value: m_nextValue
+            next: ref m_nextValue,
+            queue: commandQueue
         );
-        m_pendingValue = m_nextValue++;
     }
 
     /// <summary>Marks the submission abandoned once its execute failed before reaching the queue
@@ -310,7 +309,7 @@ public sealed unsafe class DirectXGpuSubmissionFence : GpuBatchedSubmissionFence
             sleep = slice;
         }
 
-        _ = PInvoke.WaitForSingleObject(dwMilliseconds: ((uint)Math.Max(val1: 1.0, val2: Math.Ceiling(a: sleep.TotalMilliseconds))), hHandle: m_watchEvent);
+        DirectXCommandCalls.Sleep(fenceEvent: m_watchEvent, slice: sleep);
 
         return NativeSignaled();
     }

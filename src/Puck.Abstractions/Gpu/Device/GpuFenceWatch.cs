@@ -130,8 +130,12 @@ internal static class GpuFenceWatch {
 
                 try {
                     reached = watch.Fence.WaitNativeFor(slice: Slice);
-                } catch {
-                    // A failed wait (a lost device) ends the watch: the woken waiter reads the fence and meets it.
+                } catch (Exception failure) {
+                    // A failed wait ends the watch: the woken waiter reads the fence and meets a lost device itself. Any
+                    // other failure (a wait the operating system refused) would otherwise vanish here, so it is named.
+                    if (failure is not DeviceLostException) {
+                        EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[gpu: the fence watch ended on a failed wait, and its waiter is woken unproven: {failure.GetType().Name}: {failure.Message}]");
+                    }
                     reached = true;
                 }
                 if (reached || Volatile.Read(location: ref watch.Withdrawn)) { break; }

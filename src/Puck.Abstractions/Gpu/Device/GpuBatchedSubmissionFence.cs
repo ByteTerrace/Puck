@@ -31,8 +31,9 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     // released.
     private bool m_watched;
     private ExceptionDispatchInfo? m_failure;
-    // The completion signal asked for while the submission was still deferred, owed to the backend once it is armed.
-    private EventWaitHandle? m_owedSignal;
+    // The completion signals asked for while the submission was still deferred, every one owed to the backend once it is
+    // armed (or set once it never will be); kept for reuse, empty when nothing is owed.
+    private List<EventWaitHandle>? m_owedSignals;
 
     /// <inheritdoc/>
     /// <remarks>A submission still deferred in an open batch is not signaled.</remarks>
@@ -113,7 +114,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
         if ((m_failure is not null) || m_abandoned || m_disposed) {
             _ = signal.Set();
         } else if (m_deferred is not null) {
-            m_owedSignal = signal;
+            (m_owedSignals ??= []).Add(item: signal);
         } else if (m_alias is { } alias) {
             if (alias.m_generation != m_aliasGeneration) { _ = signal.Set(); } else { alias.SignalOnCompletion(signal: signal); }
         } else if (!m_armed) {
@@ -138,7 +139,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
         m_alias = null;
         m_armed = false;
         m_disposed = true;
-        SettleOwedSignal();
+        PayOwedSignals();
         Unwatch();
         DisposeNative();
         GC.SuppressFinalize(obj: this);
@@ -158,10 +159,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
         RequireArmable();
         m_deferred = null;
         m_armed = true;
-        if (m_owedSignal is { } signal) {
-            m_owedSignal = null;
-            SignalArmed(signal: signal);
-        }
+        PayOwedSignals();
     }
     /// <summary>Queues the signal of a submission whose entries are already on the queue, and arms the fence only once
     /// the signal call returned. A refused signal cannot leave the fence reading drained over work that runs: the queue
@@ -192,7 +190,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
                 m_deferred = null;
                 m_failure = ExceptionDispatchInfo.Capture(source: drainFailure);
             }
-            SettleOwedSignal();
+            PayOwedSignals();
 
             throw;
         }
@@ -258,26 +256,28 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
         }
     }
     internal bool IsDeferred => (m_deferred is not null);
+    // The owner's generation, which moves each time its submission retires (a wait, or a drain behind a refused signal).
+    internal long Generation => m_generation;
     internal void Defer(GpuSubmissionBatch batch) {
         RequireDrained();
         m_deferred = batch;
     }
-    internal void Alias(GpuBatchedSubmissionFence owner) {
+    // Answers this fence from the owner of its batch's hand-over. The generation is the owner's before the hand-over: a
+    // hand-over whose signal was refused and whose queue was drained behind it moves the owner's generation, which every
+    // alias then reads as its submission retired, never as whatever the owner carries next.
+    internal void Alias(GpuBatchedSubmissionFence owner, long generation) {
         m_deferred = null;
         m_alias = owner;
-        m_aliasGeneration = owner.m_generation;
-        if (m_owedSignal is { } signal) {
-            m_owedSignal = null;
-            owner.SignalOnCompletion(signal: signal);
-        }
+        m_aliasGeneration = generation;
+        PayOwedSignals();
     }
-    // Sets a signal owed to a submission that will now never ask its backend: abandoned, faulted, run by a drain, or
-    // disposed. Whoever wakes reads the fence and finds which.
-    private void SettleOwedSignal() {
-        if (m_owedSignal is { } signal) {
-            m_owedSignal = null;
-            _ = signal.Set();
-        }
+    // Hands every signal owed while the submission was deferred to the state it has now left deferral for: armed, aliased,
+    // abandoned, faulted, run by a drain, or disposed. A state that will never ask its backend sets the signal itself, and
+    // whoever wakes reads the fence and finds which.
+    private void PayOwedSignals() {
+        if (m_owedSignals is not { Count: > 0 } owed) { return; }
+        foreach (var signal in owed) { SignalOnCompletion(signal: signal); }
+        owed.Clear();
     }
     /// <summary>Marks a submission that never reached the queue as abandoned: a batch's hand-off, or the backend's own
     /// submit, failed before anything was put on the queue. Every later <see cref="IsSignaled"/> reports it, and the next
@@ -288,6 +288,6 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
         RequireArmable();
         m_deferred = null;
         m_abandoned = true;
-        SettleOwedSignal();
+        PayOwedSignals();
     }
 }

@@ -24,6 +24,8 @@ namespace Puck.Vulkan;
 public sealed unsafe class VulkanMemoryArena {
     /// <summary>The bytes of a shared block.</summary>
     public const ulong BlockBytes = (64UL << 20);
+    /// <summary>The name a host-visible block's view is listed under in <see cref="HostMappedViews"/>.</summary>
+    public const string MappedBlockName = "vulkan-arena-block";
     /// <summary>The bytes of a block kept for a sparse buffer's pages (<see cref="PlacePages"/>): a few of a mapped
     /// buffer's chunks, so a block empties, and is freed, once those few are unbound. A buffer gives chunks back
     /// scattered across the blocks that backed them, and a block holding many chunks strands most of what a shrink
@@ -303,6 +305,8 @@ public sealed unsafe class VulkanMemoryArena {
                 m_device.Destroy(destroy: m_device.FreeMemory, handle: memory);
                 throw;
             }
+            // A block holds many families' resources, so its view is named as the block the ledger counts.
+            HostMappedViews.Add(address: mapped, bytes: checked((long)bytes), key: memory, name: MappedBlockName);
         }
 
         _ = m_blocks.Add(item: memory);
@@ -314,6 +318,7 @@ public sealed unsafe class VulkanMemoryArena {
     private void Free((nint Memory, nint Mapped) block, bool retiring) {
         if (!retiring) { _ = m_blocks.Remove(item: block.Memory); }
         if (block.Mapped != 0) {
+            HostMappedViews.Remove(key: block.Memory);
             m_device.UnmapMemory(m_device.Handle, block.Memory);
         }
         m_device.Destroy(destroy: m_device.FreeMemory, handle: block.Memory);

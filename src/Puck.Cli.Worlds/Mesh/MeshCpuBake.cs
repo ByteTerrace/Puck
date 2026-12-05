@@ -88,10 +88,13 @@ public static class MeshCpuBake {
     /// <param name="refinements">Receives each group's refinement map by its selector, or <see langword="null"/> to keep
     /// none.</param>
     /// <param name="surfaceOnly">Whether the caller needs the merged surface without coarser levels.</param>
-    /// <returns>Each baked group's mesh by its selector; a group with no surface is absent.</returns>
+    /// <param name="landed">Receives each group's selector and mesh as it lands, on the thread running the bake, which
+    /// then holds no claim of its own on that mesh; <see langword="null"/> returns every mesh once the bake ends.</param>
+    /// <returns>Each baked group's mesh by its selector that <paramref name="landed"/> was not handed; a group with no
+    /// surface is absent.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="scene"/> or <paramref name="groups"/> is
     /// <see langword="null"/>.</exception>
-    public static Dictionary<int, SdfMesh> Bake(RestScene scene, float farDistance, IEnumerable<SdfMeshBakeGroup> groups, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false) {
+    public static Dictionary<int, SdfMesh> Bake(RestScene scene, float farDistance, IEnumerable<SdfMeshBakeGroup> groups, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false, Action<int, SdfMesh>? landed = null) {
         ArgumentNullException.ThrowIfNull(argument: scene);
         ArgumentNullException.ThrowIfNull(argument: groups);
 
@@ -103,6 +106,7 @@ public static class MeshCpuBake {
                 .ToDictionary(keySelector: static entry => entry.Group.Selector, elementSelector: static entry => entry.Field),
             frame: new SdfFrame(Program: scene.Program, ProgramChanged: true, Time: 0f, Views: []) { DynamicTransforms = scene.Transforms, FarDistance = farDistance },
             glyphAtlas: scene.GlyphAtlas,
+            landed: landed,
             refinements: refinements,
             surfaceOnly: surfaceOnly,
             taps: taps,
@@ -122,10 +126,14 @@ public static class MeshCpuBake {
     /// selected group's mesh (shared geometry) has none.</param>
     /// <param name="surfaceOnly">Whether the caller needs the merged surface without coarser levels.</param>
     /// <param name="glyphAtlas">The atlas bound for glyphs in the selected fields.</param>
-    /// <returns>Each selected group's mesh by its selector; a group whose bake found no surface is absent.</returns>
+    /// <param name="landed">Receives each group's selector and mesh as it lands, on the thread running the bake, which
+    /// then holds no claim of its own on that mesh (<see cref="SdfMeshPathBake.HandOverLanded"/>), so the bake's memory
+    /// follows the meshes still landing; <see langword="null"/> returns every mesh once the bake ends.</param>
+    /// <returns>Each selected group's mesh by its selector that <paramref name="landed"/> was not handed; a group whose
+    /// bake found no surface is absent.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> or <paramref name="fields"/> is
     /// <see langword="null"/>.</exception>
-    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfFieldProjection> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false, Puck.Text.FontAtlasImageData? glyphAtlas = null) {
+    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfFieldProjection> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false, Puck.Text.FontAtlasImageData? glyphAtlas = null, Action<int, SdfMesh>? landed = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         ArgumentNullException.ThrowIfNull(argument: fields);
 
@@ -140,9 +148,11 @@ public static class MeshCpuBake {
         };
         using var dresser = new SdfMeshDresser(bake: bake);
         var readers = new Dictionary<int, SdfMeshCpuField>();
+        var handed = new List<(int Selector, SdfMesh Mesh)>();
 
         try {
             while (true) {
+                if (landed is not null) { HandOver(bake: bake, handed: handed, landed: landed, readers: readers); }
                 // Read before the bake is asked what it owes, so a pool completion after this read ends the wait below.
                 var seen = SdfMeshPathBake.Progress;
 
@@ -155,9 +165,13 @@ public static class MeshCpuBake {
                         bake.Abandon(batch: batch);
                         throw;
                     }
+                    ReleaseLanded(bake: bake, readers: readers);
                     continue;
                 }
-                if (!bake.Pending) { break; }
+                if (!bake.Pending) {
+                    if (landed is not null) { HandOver(bake: bake, handed: handed, landed: landed, readers: readers); }
+                    break;
+                }
                 // The contour runs on the pool; its completion is what changes what the next take asks for. The timeout
                 // only bounds a state no completion explains.
                 _ = SdfMeshPathBake.WaitForProgress(since: seen, timeout: TimeSpan.FromMilliseconds(milliseconds: 250));
@@ -180,6 +194,24 @@ public static class MeshCpuBake {
         }
     }
 
+    // Hands each group landed since the last call to the caller, and the field it was read through goes with it.
+    private static void HandOver(SdfMeshPathBake bake, List<(int Selector, SdfMesh Mesh)> handed, Action<int, SdfMesh> landed, Dictionary<int, SdfMeshCpuField> readers) {
+        if (bake.HandOverLanded(landed: handed) == 0) { return; }
+        foreach (var (selector, mesh) in handed) {
+            _ = readers.Remove(key: selector);
+            landed(arg1: selector, arg2: mesh);
+        }
+        handed.Clear();
+    }
+    // Gives up the field a group's lattices were read through once the group has landed its mesh: nothing more is asked of
+    // it, and a lattice asked later builds the reader again, so only the groups still baking hold one.
+    private static void ReleaseLanded(SdfMeshPathBake bake, Dictionary<int, SdfMeshCpuField> readers) {
+        if (readers.Count == 0) { return; }
+
+        foreach (var selector in readers.Keys.ToArray()) {
+            if (bake.TryLandedMesh(mesh: out _, selector: selector)) { _ = readers.Remove(key: selector); }
+        }
+    }
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points.
     private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfFieldProjection> fields, Dictionary<int, SdfMeshCpuField> readers, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps, Puck.Text.FontAtlasImageData? glyphAtlas) {
         var bytes = new byte[batch.OutputBytes];

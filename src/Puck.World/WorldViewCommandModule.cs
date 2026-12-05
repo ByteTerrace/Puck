@@ -76,21 +76,19 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
     private static string NamesOf(IEnumerable<string> names) => ((string.Join(separator: ", ", values: names) is { Length: > 0 } joined)
         ? joined
         : "(none)");
-    // Submits an override and echoes what it asked for; the server's composition gate prints a denial by name on stderr
-    // and changes nothing.
-    private CommandResult Submit(CommandContext context, WorldComposition composition) {
-        link.SubmitComposition(
-            composition: composition,
-            principal: context.Principal
-        );
-
-        return new CommandResult(Output: composition switch {
+    // Submits an override and settles from the authority's verdict: accepted echoes the applied override, denied returns
+    // an error naming why.
+    private CommandResult Submit(CommandContext context, WorldComposition composition) => link.SubmitSynchronous(
+        onAccepted: () => new CommandResult(Output: composition switch {
             WorldComposition.SetActiveLayout layout => $"[view.override: layout {(layout.Name ?? "auto")}]",
             WorldComposition.SelectCamera camera => $"[view.override: camera {(camera.Name ?? "auto")}]",
             WorldComposition.SetOperatorCamera free => $"[view.override: camera operator {free.Pose}]",
             _ => throw new ArgumentOutOfRangeException(paramName: nameof(composition)),
-        });
-    }
+        }),
+        payload: new WorldSubmissionPayload.Composition(Value: composition),
+        principal: context.Principal,
+        verb: "view.override"
+    );
     private CommandResult DescribePointer() {
         if (cursorFeed is not { } feed) {
             return CommandResult.Error(output: "[world.view.pointer: requires a GPU presentation]");

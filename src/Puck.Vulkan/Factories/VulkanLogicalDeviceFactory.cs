@@ -299,6 +299,10 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     /// them (<see cref="GpuDeviceCapabilities.Withheld"/>). The presenter registration sets it from
     /// <c>GpuDeviceOptions.Withheld</c>.</summary>
     public GpuOptionalCapabilities Withheld { get; init; }
+    /// <summary>Gets whether every device this factory creates enables <see cref="VulkanBufferMarkers.ExtensionName"/>
+    /// where it is present, so its queue keeps live breadcrumbs (<see cref="VulkanLogicalDevice.QueueBreadcrumbs"/>). The
+    /// presenter registration sets it from <c>GpuDeviceOptions.Breadcrumbs</c>.</summary>
+    public bool Breadcrumbs { get; init; }
 
     // The optional capabilities a physical device reports: ray queries where the three extensions and their three
     // features are all present.
@@ -377,6 +381,18 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             extensions.Add(item: VulkanDeviceCheckpoints.ExtensionName);
         }
         EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[device-fault] {VulkanDeviceCheckpoints.ExtensionName} {(checkpoints ? "ENABLED" : "unavailable")}");
+
+        if (Breadcrumbs) {
+            var markers = m_physicalDeviceApi.HasDeviceExtension(
+                extensionName: VulkanBufferMarkers.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle);
+
+            if (markers) {
+                extensions.Add(item: VulkanBufferMarkers.ExtensionName);
+            }
+            EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: (markers
+                ? $"[vulkan] queue breadcrumbs live: each command scope writes its open and close ({VulkanBufferMarkers.ExtensionName}), which a stalled fence wait reads"
+                : $"[vulkan] queue breadcrumbs unavailable: the device lacks {VulkanBufferMarkers.ExtensionName}"));
+        }
 
         // A fault's addresses name the objects they fall in only through the instance's address record.
         var addressBindings = (reportsAddresses && SupportsExtensionFeature(extension: VulkanDeviceAddressBindings.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceAddressBindings.FeatureStructureType));

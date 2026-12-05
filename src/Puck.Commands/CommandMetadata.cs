@@ -21,6 +21,7 @@ namespace Puck.Commands;
 /// <param name="AcceptsWireArgs">Whether the command accepts trailing wire arguments — required when a binding row
 /// carries <see cref="BindingPageEntryDefinition.Text"/>.</param>
 /// <param name="Audience">Who the command answers: any stamped principal, a local ingress, or the console alone.</param>
+/// <param name="Forms">The published wire grammar, when read from the console verb catalog.</param>
 public readonly record struct CommandMetadata(
     string Name,
     CommandValueKind ValueKind,
@@ -30,5 +31,6 @@ public readonly record struct CommandMetadata(
     string Map = CommandMaps.Global,
     bool Held = false,
     bool AcceptsWireArgs = false,
-    CommandAudience Audience = CommandAudience.Anyone
+    CommandAudience Audience = CommandAudience.Anyone,
+    IReadOnlyList<string>? Forms = null
 );

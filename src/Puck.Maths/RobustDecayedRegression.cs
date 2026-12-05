@@ -429,7 +429,7 @@ public sealed class RobustDecayedRegression {
                 }
                 free[size++] = right[i];
             }
-            if (!Cholesky.TrySolve(matrix: system, order: size, solution: solution, stride: MostFeatures, vector: free)) { continue; }
+            if (!SymmetricCholesky.TrySolve(matrix: system, order: size, solution: solution, stride: MostFeatures, vector: free)) { continue; }
 
             var objective = 0.0;
             var feasible = true;
@@ -459,54 +459,6 @@ public sealed class RobustDecayedRegression {
                 scaled[(i * MostFeatures) + j] = (normal[(i * MostFeatures) + j] / Math.Sqrt(d: (normal[(i * MostFeatures) + i] * normal[(j * MostFeatures) + j])));
             }
         }
-        return Cholesky.LeastPivot(matrix: scaled, order: features, stride: MostFeatures);
-    }
-
-    // A Cholesky factorization of a small symmetric matrix, in place over the lower triangle of a row-major block.
-    private static class Cholesky {
-        // Factors and solves matrix * solution = vector; false when a pivot is not above zero.
-        public static bool TrySolve(Span<double> matrix, int order, int stride, ReadOnlySpan<double> vector, Span<double> solution) {
-            if (!Factor(matrix: matrix, order: order, stride: stride, least: out _)) { return false; }
-            for (var i = 0; (i < order); i++) {
-                var value = vector[i];
-
-                for (var k = 0; (k < i); k++) { value -= (matrix[(i * stride) + k] * solution[k]); }
-                solution[i] = (value / matrix[(i * stride) + i]);
-            }
-            for (var i = (order - 1); (i >= 0); i--) {
-                var value = solution[i];
-
-                for (var k = (i + 1); (k < order); k++) { value -= (matrix[(k * stride) + i] * solution[k]); }
-                solution[i] = (value / matrix[(i * stride) + i]);
-            }
-            return true;
-        }
-        // The least squared pivot of the factor (each pivot's square is the share of its row's diagonal the earlier rows
-        // leave unexplained); zero when one is not above zero.
-        public static double LeastPivot(Span<double> matrix, int order, int stride) => (Factor(matrix: matrix, order: order, stride: stride, least: out var least) ? least : 0.0);
-        private static bool Factor(Span<double> matrix, int order, int stride, out double least) {
-            least = double.PositiveInfinity;
-            for (var j = 0; (j < order); j++) {
-                var diagonal = matrix[(j * stride) + j];
-
-                for (var k = 0; (k < j); k++) { diagonal -= (matrix[(j * stride) + k] * matrix[(j * stride) + k]); }
-                if (!(diagonal > 0.0)) {
-                    least = 0.0;
-                    return false;
-                }
-                least = Math.Min(val1: least, val2: diagonal);
-
-                var pivot = Math.Sqrt(d: diagonal);
-
-                matrix[(j * stride) + j] = pivot;
-                for (var i = (j + 1); (i < order); i++) {
-                    var value = matrix[(i * stride) + j];
-
-                    for (var k = 0; (k < j); k++) { value -= (matrix[(i * stride) + k] * matrix[(j * stride) + k]); }
-                    matrix[(i * stride) + j] = (value / pivot);
-                }
-            }
-            return true;
-        }
+        return SymmetricCholesky.LeastPivot(matrix: scaled, order: features, stride: MostFeatures);
     }
 }

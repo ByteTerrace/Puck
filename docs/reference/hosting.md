@@ -496,6 +496,77 @@ capture armed at the loss is refused by name rather than left unserved.
 After recovery the offscreen host retries the completed step's frame with the
 same frame context before it takes another step.
 
+Only the operating system or the driver declares a device lost, never the time
+a wait took. Every synchronous wait on a GPU fence (Direct3D 12, Vulkan, and a
+Direct3D 11 producer's completion) goes through `GpuFenceWait.Until`, which
+blocks a second at a time and then reads the device's removed state and the
+fence: a removed Direct3D device's fence reads `UINT64_MAX` and
+`GetDeviceRemovedReason` names the cause, and Vulkan answers
+`VK_ERROR_DEVICE_LOST`. Windows' timeout detection removes a device whose work
+stops making progress, so a device that is only slow (WARP under
+`--software-gpu`, GPU-based validation under `--debug-layers full`, a long
+bake) is waited for however long it takes. Each 30 seconds a wait is still
+going, it writes one line:
+
+```text
+[gpu: thread 'Puck frame' has waited 30 s on d3d12 fence 0x… for value 412; it reads 411, unmoved for 30 s. The device reports no removal, so the wait goes on]
+```
+
+A queue waiting on a value nothing will signal (a deadlock in Puck's own
+synchronization) leaves its fence unmoved just as one long submission does, and
+the operating system removes the device for neither, so the line repeats until
+someone stops the process. To tell the two apart, each stall line is followed by
+its thread's witnesses (`GpuFenceWait.Witness`): every background GPU work
+service (`SdfGpuWork`) that thread stepped, parked worlds' included, names each
+job it still has on the queue:
+
+```text
+[sdf.gpu-work] in flight at a stalled wait: <service> slot=2 <category> <job> estimate=4.1ms allowance=unbounded on-queue submitted=212.4s-ago
+```
+
+An `on-queue` job submitted before the waited value is the queue's own work
+standing ahead of it, a long submission; `allowance=unbounded` marks one a held
+frame took with no time limit. When every job reads `finished`, or none is
+named, while the fence stays unmoved, the queue is waiting on something else.
+
+The queue itself says where it is when its device keeps breadcrumbs
+(`GpuQueueBreadcrumbs`). Every command scope a recorder opens
+(`IGpuRecorder.BeginDebugGroup`: a render-graph pass, a background job's
+`gpu-work` and the steps inside a job (`SdfGpuWorkRecording.Step`: each mesh
+bake dispatch named by its kernel, such as `sdf-mesh-bake-gradient`, and a
+job's `gpu-work readback copy`), the residency's `upload`, `pose` and
+`shadows`) asks the queue to
+write its label and sequence into a host-readable buffer as it begins, and
+again as it closes once everything before has completed. Direct3D 12 writes them
+with `WriteBufferImmediate` (`MARKER_IN`, `MARKER_OUT`), Vulkan with
+`VK_AMD_buffer_marker` (top and bottom of the pipe). After the witnesses, a
+stalled wait on any thread reads the buffer:
+
+```text
+[gpu: queue d3d12 direct began 'world/sdf.world$views' #48213 completed 'upload' #48207; 48230 scopes recorded]
+```
+
+The queue has started the scope it began and finished everything up to the one
+it completed, so the work stuck is between the two: a single dispatch that never
+ends sits inside the begun scope (inside a job, the begun step names its
+kernel), and a queue blocked by a wait on a fence
+(`ID3D12CommandQueue::Wait`, a Vulkan semaphore) shows both scopes standing
+still at a boundary. Equal sequences mean nothing begun is still running. A
+render graph that reports a frame still in flight with no thread waiting on it
+(`RenderGraphRuntime.InFlightReason`, which a capture's `partial(...)` reason
+carries) appends the same line. The World turns breadcrumbs on with any
+`--debug-layers` level and with `--software-gpu`, the devices on which a stuck
+queue is never removed (`GpuDeviceOptions.Breadcrumbs`); each costs two small
+buffer writes a scope, unmeasured on hardware, so they are off otherwise. A
+device without the call says once, at creation, that its breadcrumbs are
+unavailable. A removed Direct3D 12 device's report adds the line beside its
+removal record.
+
+The synchronous job doors that wait on CPU work
+(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`) follow the same rule: they
+return only once the work has finished, writing a `[jobs: …; waiting on]` line
+each 30 seconds they wait.
+
 On Direct3D 12 both hosts follow one retry rule, in
 `DirectXDeviceContext.Recreate`: a rebuild that fails in Direct3D 12 itself,
 the device's creation or the windowed host's new swap chain, has not got its

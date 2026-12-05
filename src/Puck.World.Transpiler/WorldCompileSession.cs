@@ -135,7 +135,8 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             ("Puck.World.Transpiler", "Puck.World.Transpiler.WorldCompileSession", null),
             ("Puck.World.Transpiler", "Puck.World.Transpiler.Composition.WorldSourceIndex", null),
         ],
-        stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!], comparer: StringComparer.Ordinal)
+        stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!, typeof(WorldCacheIdentity).FullName!], comparer: StringComparer.Ordinal),
+        neutralHidden: WorldCacheIdentity.Compiler
     ));
     // A served compilation reports into a bag of its caller's own, so nothing a caller reports reaches the held one.
     private static WorldCompilation WithOwnDiagnostics(WorldCompilation compilation) {

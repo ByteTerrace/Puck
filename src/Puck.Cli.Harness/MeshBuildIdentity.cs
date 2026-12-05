@@ -16,6 +16,7 @@ namespace Puck.Cli;
 /// <param name="BakeKernel">The hash of the bake kernel's bytecode.</param>
 /// <param name="Members">Each code member the bake runs, with its hash.</param>
 /// <param name="Reasons">For each member, the member that reached it from a root of the bake.</param>
+/// <param name="Hidden">The members behind marked boundaries, with their chains and optional neutrality reasons.</param>
 /// <param name="Stages">Each persisted stage's identity, by stage name.</param>
 public sealed record MeshBuildIdentity(
     UInt128 Value,
@@ -25,6 +26,7 @@ public sealed record MeshBuildIdentity(
     UInt128 BakeKernel,
     IReadOnlyDictionary<string, UInt128> Members,
     IReadOnlyDictionary<string, string> Reasons,
+    IReadOnlyDictionary<string, (string Chain, string? Reason)> Hidden,
     IReadOnlyDictionary<string, UInt128> Stages
 ) {
     /// <summary>Reads a build's bake identity for one backend's bake kernels.</summary>
@@ -43,6 +45,7 @@ public sealed record MeshBuildIdentity(
             BakeKernel: Property<UInt128>(identity, "BakeKernel"),
             Members: Snapshot(Property<IReadOnlyDictionary<string, UInt128>>(identity, "Members")),
             Reasons: Snapshot(Property<IReadOnlyDictionary<string, string>>(code, "Reasons")),
+            Hidden: Snapshot(Property<IReadOnlyDictionary<string, (string Chain, string? Reason)>>(code, "Hidden")),
             Stages: new Dictionary<string, UInt128>(StringComparer.Ordinal) {
                 ["sampling"] = Property<UInt128>(identity, "Sampling"),
                 ["contouring"] = Property<UInt128>(identity, "Contouring"),
@@ -83,7 +86,7 @@ public sealed record MeshBuildIdentity(
                 Identity: RequiredType(assembly, "Puck.SdfVm.SdfMeshBakeIdentity"),
                 Store: RequiredType(assembly, "Puck.SdfVm.SdfMeshStore")
             );
-            var code = Invoke(RequiredMethod(target.Closure, "Of", typeof(string)), directory);
+            var code = Invoke(RequiredMethod(target.Closure, "Of", typeof(string), typeof(bool)), directory, false);
             var passes = Invoke(RequiredMethod(target.Kernels, "PassesDirectory", typeof(string)), Path.Combine(directory, "Assets", "Shaders", "Sdf"));
             var shaderTarget = ShaderTargetOf(target.Kernels, extension);
             var kernels = Invoke(RequiredMethod(target.Kernels, "Load", shaderTarget.GetType(), typeof(string)), shaderTarget, passes);

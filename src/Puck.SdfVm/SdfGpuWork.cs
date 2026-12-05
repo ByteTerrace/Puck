@@ -276,6 +276,12 @@ public readonly ref struct SdfGpuWorkRecording {
     /// <exception cref="InvalidOperationException">The job already stamped <see cref="SdfGpuWork.MostMarks"/>
     /// marks.</exception>
     public void Mark() => m_owner.Mark(commandBuffer: CommandBuffer, slot: m_slot);
+    /// <summary>Opens a scope inside the job's own (<see cref="GpuRecorderSteps.DebugScope"/>) naming one step of it, such
+    /// as a dispatch by its kernel, until the returned value is disposed: on a device that keeps queue breadcrumbs a
+    /// stalled wait then names the step the job stands at, not only the job, and a capture tool shows the step.</summary>
+    /// <param name="label">The step's label, a constant.</param>
+    /// <returns>The open scope.</returns>
+    public GpuDebugScope Step(string label) => Recorder.DebugScope(commandBufferHandle: CommandBuffer, label: label);
     /// <summary>Reserves the slot's readback for a copy of <paramref name="bytes"/> that the job records later
     /// (<see cref="CopyToReadback"/>), so a job whose readback the device has no room for is handed back before it
     /// records anything that consumes state (<see cref="CopyRegion"/>).</summary>
@@ -462,6 +468,8 @@ public sealed class SdfGpuWork : IDisposable {
 
     private static readonly WaitReason ServiceReason = new(Subsystem: "sdf.gpu-work", WaitsFor: "a background job's completion or its next job");
     private const string ReadbackPart = "readback";
+    // The step a job's copy into its readback records under (SdfGpuWorkRecording.Step).
+    private const string ReadbackStep = "gpu-work readback copy";
 
     private readonly GpuDeviceServices m_gpu;
     private readonly SdfGpuWorkBudget m_budget;
@@ -483,6 +491,10 @@ public sealed class SdfGpuWork : IDisposable {
     // The registration that has the recording thread step the work while it waits between frames, and whose signal a
     // job's fence, a client's offer and a released readback set. Made at the first step, on the thread that steps.
     private WaitService? m_service;
+    // The report a stalled fence wait on the stepping thread asks of the service (GpuFenceWait.Witness): made with the
+    // registration above and kept until disposal rather than ended by Unregister, since parked work still in flight on the
+    // queue is what such a wait may stand behind.
+    private IDisposable? m_witness;
     // The tables the latest pump or drive named, which a step inside the host's wait binds, and whether that staging
     // drove the work for a held frame, whose steps in the wait then take jobs outside the budgets too.
     private SdfWorldTables? m_tables;
@@ -835,6 +847,7 @@ public sealed class SdfGpuWork : IDisposable {
         }
         if (m_faulted) { throw new InvalidOperationException(message: "A failed background GPU service must be disposed before it can be replaced."); }
         if (m_service is null) { Volatile.Write(location: ref m_service, value: HostWaits.Serve(reason: in ServiceReason, service: Service)); }
+        m_witness ??= GpuFenceWait.Witness(report: ReportStalled);
         m_tables = tables;
         m_driven = driven;
     }
@@ -906,10 +919,35 @@ public sealed class SdfGpuWork : IDisposable {
     // A lost device names the background jobs still in flight, which DRED's trail shows only as their kernels' operations.
     private void ReportInFlight() {
         for (var index = 0; (index < SlotCount); index++) {
-            if ((m_slots[index].Job is { } job) && (m_slots[index].Client is { } client)) {
-                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] lost in flight: {m_name} slot={index} {client.Category} {client.Describe(job: job)} estimate={(m_slots[index].Estimate * 1000.0):0.0}ms"));
+            if (DescribeSlot(index: index) is { } line) {
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.gpu-work] lost in flight: {line}");
             }
         }
+    }
+    // A fence wait on this thread that has stood still past its report interval (GpuFenceWait.Witness) names the jobs the
+    // service has on the queue and whether each finished: an unfinished one submitted before the waited value is the
+    // queue's own work standing ahead of it, and a held frame's job (allowance=unbounded) was cut to no time limit.
+    private void ReportStalled() {
+        for (var index = 0; (index < SlotCount); index++) {
+            if (DescribeSlot(index: index) is not { } line) { continue; }
+            var fence = m_slots[index].Fence;
+            string state;
+
+            try { state = (fence.IsSignaled ? "finished" : (fence.ReachedQueue ? "on-queue" : "deferred")); }
+            catch (GpuSubmissionAbandonedException) { state = "abandoned"; }
+            catch (Exception failure) { state = $"failed:{failure.GetType().Name}"; }
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] in flight at a stalled wait: {line} {state} submitted={m_time.GetElapsedTime(startingTimestamp: m_slots[index].SubmittedAt).TotalSeconds:0.0}s-ago"));
+        }
+    }
+    // One slot's job as both reports name it: the service, the slot, the client's category and description, the GPU time
+    // it was estimated at and the allowance it was taken to fit; null for a slot with no job in it.
+    private string? DescribeSlot(int index) {
+        var slot = m_slots[index];
+
+        if ((slot.Job is not { } job) || (slot.Client is not { } client)) { return null; }
+        var allowance = (double.IsPositiveInfinity(d: slot.Allowance) ? "unbounded" : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{(slot.Allowance * 1000.0):0.0}ms"));
+
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{m_name} slot={index} {client.Category} {client.Describe(job: job)} estimate={(slot.Estimate * 1000.0):0.0}ms allowance={allowance}");
     }
 
     /// <summary>Describes the work done since the first job: jobs submitted and answered, their measured GPU time, the
@@ -1014,6 +1052,7 @@ public sealed class SdfGpuWork : IDisposable {
         m_timestamps?.Dispose();
         m_hold?.Dispose();
         m_budget.Part(turn: m_turn);
+        m_witness?.Dispose();
     }
 
     // Hands each job whose fence signaled to its client: its timestamps settle its charge, and the client reads what it
@@ -1504,6 +1543,8 @@ public sealed class SdfGpuWork : IDisposable {
         // A job with nothing to copy back (a batch whose lattices owe no output words) still completes through its
         // readback, empty: the device refuses a zero-length copy, so none is recorded.
         if (bytes != 0) {
+            using var step = m_gpu.Recorder.DebugScope(commandBufferHandle: commandBuffer, label: ReadbackStep);
+
             GpuReadbackCopy.Record(
                 commandBuffer: commandBuffer,
                 destination: readback,
