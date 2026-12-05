@@ -238,22 +238,136 @@ group's tail, as a chain of memory waits the whole group sat through:
 The surface group is register-heavy, so few groups share a multiprocessor and
 those waits are not hidden by other work.
 
-*The change.* The survey starts as soon as the record's identity, material,
-point and normal are known, ahead of the occlusion phase
-(`sdfViewsRateSurveyBegin`): the anchor's lane writes the tile's anchor and its
-own word to group memory, and every hit lane reads its two history words in one
-round and keeps one bool, whether it reprojects smooth. The occlusion's and the
-shadows' own barriers publish the anchor; a quality whose phases run no barrier
-takes one at the tail. The tail (`sdfViewsRateSurveyEnd`) compares each lane
-with its anchor, ORs a tile's cleared bits across the wave
-(`WaveActiveBitOr`), lands one group atomic a tile a wave, and one barrier
-later the anchor writes the word. The waits overlap the occlusion and shadow
-work; the tail holds one barrier rather than two; nothing of the draw's record
-outlives the record's own fields. The price: a hit pixel of a tile whose anchor
-is not still (a screen, a glossy lobe, a moving draw) now reads its two history
-words too, where before it read none. No pass, dispatch or resource is added,
-and the surveyed word is the same bit for bit: the anchor's word narrowed by
-every lane's test, which the filter reads unchanged.
+*The first change (built).* The survey starts as soon as the record's
+identity, material, point and normal are known, ahead of the occlusion phase
+(`sdfViewsRateSurveyBegin`), and ends after the shadows
+(`sdfViewsRateSurveyEnd`): the occlusion's and the shadows' own barriers
+publish the anchors, a tile's cleared bits are joined across the wave
+(`WaveActiveBitOr`) into one group atomic a tile a wave, and one barrier later
+the anchor writes the word. The tail holds one barrier rather than two.
+
+**It still waits where it starts.** Read again after the split, the survey
+costs 0.27 to 0.33 ms of `surface` on the RTX 4070 and 0.43 to 0.55 ms on
+RADV, registers unchanged and no spill, against its 0.1 ms bar. Bandwidth does
+not explain it: two words a pixel at 1920×1080 is about 16 MiB, a few hundredths
+of a millisecond on either device. Latency does (an inference from the kernel,
+to be read with a capture): `sdfViewsRateSurveyBegin` *uses* everything it
+loads before it returns, so the waits it issues are paid where they are issued,
+before the occlusion, not under it:
+
+- the anchor's lane walks its draw (`sdfMeshDrawUnmoved`: the record's flags
+  and slot, then both pose sets and the slot's two rows) and then its material
+  (the material's base, then its words), four or five dependent rounds to
+  memory, while every lane of its wave waits at the branch and the other waves
+  wait at the occlusion's first barrier;
+- every hit lane then reads its two history words and compares them at once,
+  one more round.
+
+The surface group is register-heavy, so few groups share a multiprocessor and
+nothing else runs under those rounds: the frame pays about five rounds for
+each turn of groups a multiprocessor runs. At 8,160 groups over NAVI33's 32
+multiprocessors, one or two groups resident on each, that is of the order of
+the half millisecond read (an estimate, not a measurement).
+
+**The second change: nothing is waited on at the start.**
+
+1. *One moved bit a draw.* The anchor stops walking its draw. The tables
+   publish one bit a draw a frame, set where the draw moved since the frame
+   the previous tables hold (below), and the anchor's draw is unmoved where its
+   bit is clear and its slot is not one the view's pose overlay replaces
+   (`sdfViewPoseSlot`; the slot is already in the record value the stage
+   holds). The bit's load is indexed by the draw the visibility sample names,
+   so it is issued beside the hit's own resolve and is in hand when the survey
+   starts.
+2. *Every lane knows whether its tile can be still.* A lane's own draw, its
+   own material's screen test and its own moved bit decide whether it reads
+   the history at all: where the tile turns out one surface, every lane shows
+   the anchor's draw and material, so a lane whose own draw moved or shows a
+   screen is in a tile whose anchor is not still, and the bits it would have
+   cleared are not set. Moving bodies and screens stop reading history.
+3. *The glossy test moves to the filter.* The narrow-lobe test reads the
+   material, which the survey needs for nothing else; the filter's first lane,
+   which already reads the anchor's record and its material word to compare
+   neighbours (`sdfViewsRateDecide`), loads the material beside the
+   neighbours' words and rules the tile out there. `SdfViewsRateStill` then
+   means: the anchor's draw unmoved, no screen, every pixel reprojecting
+   smooth. The filter's qualification is unchanged.
+4. *The history words are compared at the tail.* `sdfViewsRateSurveyBegin`
+   issues the two history loads and returns the words; `sdfViewsRateSurveyEnd`
+   compares them, so their round runs under the occlusion and the shadows.
+   The price is the two words (and nothing else: the point, keys and normal are
+   live to the tail already) held across those phases; RADV's register count
+   decides whether it is paid (*check* below). If it raises the surface
+   kernel's registers past an occupancy step, the comparison stays at the start
+   and only the first three changes are kept.
+
+Nothing else of the survey is paid for nothing: the group words are 40 bytes a
+tile, the wave join is two tiles a wave64, and the detail row costs a branch
+when counting is off. The surveyed word changes only by the glossy test's
+move, which the filter makes instead.
+
+**One change record, and the moved bit as its first reader.** "What changed"
+is answered today by the scene emitters' journals, `SdfMovedTransforms` (the
+transform slots each frame rewrote), `SdfWorldTables.NoteMotion` (each staged
+change with its box before and after), `StaticDrawRevision`, `ChangedBoxes`
+and `TryDifference` ([the system map](system-map.md#what-changed)). The system
+map is right that no one *set* serves them: the light must not see a retier
+and the shadows must. But they can read one *record* in which every change
+says what kind it is, each reader keeping its own filter and its own cursor.
+The record is the tables' staging, which already sees every change a pass
+can show, row by row (`NoteStagedRow`, `NoteSkinnedRows`, `DecideMotionSlot`,
+each ending in `NoteMotion`):
+
+- *An entry* is a draw row, or a slot, with its box before and after, and its
+  kind: pose (the record's pose words, or the slot's row a draw rides),
+  shape (another mesh or clip in about the same box, a tier swap,
+  `SdfMeshDraw.Reshapes`), presence (live or absent), caster (casts or not)
+  and reseat (a history cut, which reads still). A construction edit adds an
+  entry of the same form at its own granularity: the edit's box and its dirty
+  pages, with the certificate change as its kind.
+- *It is kept* as `SdfMovedTransforms` keeps slots: a journal of the last
+  `SdfMovedTransforms.History` stagings (`GpuChangedRows` with its reader and
+  cursors), so a reader that skipped frames reads every entry since its own
+  endpoint, and one owed everything (a new reader, a history overrun) takes
+  its own whole-table path.
+- *The moved bit* is the record's pose and shape entries of this upload
+  mapped onto a bit a draw: a draw row's own entry, each row riding a slot
+  with a pose entry (`m_rowsByFrameSlot`), and the rows that move every frame
+  by construction (a skinned or displaced draw, which `sdfMeshDrawUnmoved`
+  answers moved). A reseated or seeded row reads unmoved, since its previous
+  pose is seeded from its current one. It is written once an upload, after the
+  pose upload and from the same runs that decide which rows the previous
+  tables copy (`m_changedMeshMatrices`, `m_changedTransforms`, the seeds), and
+  it stands while a held frame keeps its motion (`KeepsMotion`).
+
+How each of today's answers would read the record (not built here):
+
+- *The distant shadow map* (`StaticDrawRevision`) moves when an entry of a
+  static caster's kind caster, presence or shape-without-retier arrives
+  (`SdfMeshDraw.SameCaster`); `NoteMotion`'s hand-off to `SdfWorldShadows.Moved`
+  becomes the shadows' cursor over the same entries, so the shadows stop being
+  a side effect of staging.
+- *The light* (`ChangedBoxes`) reads pose, presence and shape entries of
+  static draws whose shape kind is not a retier, mapped from rows onto its
+  trace draws, and unions their boxes into its change hierarchy; its compare
+  of two trace snapshots stays only as the path a cursor that fell out of the
+  journal takes.
+- *Navigation* (`IRegionalContactField.TryDifference`) runs on the authority,
+  against contact fields, not the render tables, so it reads the edit-level
+  entry, the edit's box, from the same record's construction side, and keeps
+  its field difference only for a change no edit names (a whole install).
+
+**Invariants.** A clear moved bit means `sdfMeshDrawUnmoved` would answer
+unmoved for the draw's view-independent tests: the bit is derived from the
+rows the upload wrote whose pose words or ridden slot changed, which are
+exactly the rows where the current tables differ from the previous ones, and
+the tables' upload is the one door every pose write and every previous-table
+copy passes (architecture item 2 below). A row the upload could not judge (a
+table seeded whole, a grown table) is marked by its seed, and a seeded row
+reads still in both tests. The bit is conservative where the copy is
+coarser than the test (a slot's third row, which the test does not compare,
+marks it moved), which costs a tile its rate, never its image. The view's pose
+overlay stays in the reader, since it differs per view.
 
 *Checks.*
 
@@ -261,13 +375,20 @@ every lane's test, which the filter reads unchanged.
   sdf.world$surface`) reads the tiles surveyed as steps and the hit pixels that
   read the history as texels; at the gallery spawn with `high` the steps read
   every tile of the render extent, at least the filter's `rate-tiles` steps,
-  and both rows read zero after `world.views-rate 1`.
+  and both rows read zero after `world.views-rate 1`. After the second change
+  the texels fall by the hit pixels of moving draws and screens.
 - RADV kernel statistics for `sdf-world-surface` (`puck kernel-statistics
   --kernel sdf-world-surface`): registers no higher than at the quarter gate,
-  no spill. The survey's tail runs one barrier where the occlusion or shadows
-  fenced (every shipped quality) and two only where neither phase ran one.
+  no spill; for the second change's fourth step, no higher than without it.
+  The survey's tail runs one barrier where the occlusion or shadows fenced
+  (every shipped quality) and two only where neither phase ran one.
 - `world.gpu-timing` `surface` with the rate on against `world.views-rate 1`,
   same World and window: under 0.1 ms apart.
+- The views bins' quarter rows at the gallery spawn read the same count before
+  and after the second change, since the glossy test moved rather than
+  changed; the moved bit's agreement with `sdfMeshDrawUnmoved` is read once
+  under the debug layer by a resolve built to compare the two and count
+  disagreements, which must read zero on the gallery route.
 
 **The light lists' sub-tile form** (step 3's prerequisite; designed, not
 built). `sdfViewsTileLights` builds one tile's lists with a 64-lane group:
