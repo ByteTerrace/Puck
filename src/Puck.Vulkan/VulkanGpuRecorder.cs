@@ -154,15 +154,10 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
         Breadcrumbs?.Reset(commandBuffer: commandBufferHandle);
         _ = m_bound.TryRemove(key: commandBufferHandle, value: out _);
     }
-    // The scope a dispatch, copy or clear records inside, so a stalled queue's breadcrumbs and a capture show the step a
-    // pass stands at, not only the pass: opened through the same door as the pass's scope (BeginDebugGroup), so it
-    // records nothing on a device that keeps neither breadcrumbs nor labels.
-    private GpuDebugScope Step(nint commandBufferHandle, string label) =>
-        (RecordsSteps
-            ? this.DebugScope(commandBufferHandle: commandBufferHandle, label: label)
-            : default);
     // A dispatch's step, named for the compute pipeline bound on the command buffer (the kernel), or by the fallback when
-    // none was.
+    // none was. Each dispatch, copy and clear opens a step through the same door as a pass's scope (BeginDebugGroup), so
+    // a stalled queue's breadcrumbs and a capture show the step a pass stands at, not only the pass; a device that keeps
+    // neither breadcrumbs nor labels records none.
     private GpuDebugScope KernelStep(nint commandBufferHandle, string fallback) =>
         (RecordsSteps
             ? this.DebugScope(commandBufferHandle: commandBufferHandle, label: (m_bound.TryGetValue(key: commandBufferHandle, value: out var label) ? label : fallback))
@@ -295,7 +290,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             );
         }
 
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "clear storage buffer");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage buffer");
 
         recordingApi.FillBuffer(
             bufferHandle: bufferHandle,
@@ -317,7 +312,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
     /// <inheritdoc/>
     public void CopyBuffer(nint commandBufferHandle, nint sourceBufferHandle, nint destinationBufferHandle, ulong sizeBytes, ulong sourceOffsetBytes = 0, ulong destinationOffsetBytes = 0) {
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy buffer");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer");
 
         recordingApi.CopyBuffer(
             commandBufferHandle: commandBufferHandle,
@@ -338,7 +333,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
                 "Storage-image clear requires a supported color format."
             );
         }
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "clear storage image");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage image");
 
         recordingApi.ClearColorImage(
             device: Device,
@@ -353,7 +348,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
     /// <inheritdoc/>
     public void CopyImage(nint commandBufferHandle, nint sourceImageHandle, nint destinationImageHandle, uint width, uint height) {
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy image");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image");
 
         recordingApi.CopyImageToImage(
             commandBufferHandle: commandBufferHandle,
@@ -371,7 +366,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     public uint CopyRowAlignment => 1U;
     /// <inheritdoc/>
     public void CopyBufferToImage(nint commandBufferHandle, nint bufferHandle, nint imageHandle, in GpuCopyFootprint footprint) {
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy buffer to image");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer to image");
 
         recordingApi.CopyBufferToImage(
             bufferHandle: bufferHandle,
@@ -391,7 +386,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
     /// <inheritdoc/>
     public void CopyImageToBuffer(nint commandBufferHandle, nint imageHandle, nint bufferHandle, in GpuCopyFootprint footprint) {
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy image to buffer");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image to buffer");
 
         recordingApi.CopyImageToBuffer(
             bufferHandle: bufferHandle,

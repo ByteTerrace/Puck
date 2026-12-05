@@ -87,15 +87,10 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             label: label
         );
     }
-    // The scope a dispatch, copy or clear records inside, so a stalled queue's breadcrumbs, a removal record and a
-    // capture show the step a pass stands at, not only the pass: opened through the same door as the pass's scope
-    // (BeginDebugGroup), so it costs nothing on a device that keeps neither breadcrumbs nor object names.
-    private GpuDebugScope Step(nint commandBufferHandle, string label) =>
-        (RecordsSteps
-            ? this.DebugScope(commandBufferHandle: commandBufferHandle, label: label)
-            : default);
     // A dispatch's step, named for the compute pipeline bound on the command list (the kernel), or by the fallback when
-    // none was.
+    // none was. Each dispatch, copy and clear opens a step through the same door as a pass's scope (BeginDebugGroup), so
+    // a stalled queue's breadcrumbs, a removal record and a capture show the step a pass stands at, not only the pass;
+    // a device that keeps neither breadcrumbs nor object names records none.
     private GpuDebugScope KernelStep(nint commandBufferHandle, string fallback) =>
         (RecordsSteps
             ? this.DebugScope(commandBufferHandle: commandBufferHandle, label: (DecodeState(commandBufferHandle: commandBufferHandle).BoundLabel ?? fallback))
@@ -251,7 +246,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     public void ClearStorageImage(nint commandBufferHandle, nint imageHandle, GpuPixelFormat format) {
         ArgumentOutOfRangeException.ThrowIfZero(commandBufferHandle);
         ArgumentOutOfRangeException.ThrowIfZero(imageHandle);
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "clear storage image");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage image");
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
         var descriptors = ClearDescriptor(
@@ -283,7 +278,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         ArgumentOutOfRangeException.ThrowIfZero(sourceImageHandle);
         ArgumentOutOfRangeException.ThrowIfZero(destinationImageHandle);
 
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy image");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image");
         var commandList = ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList);
         var destinationLocation = new D3D12_TEXTURE_COPY_LOCATION {
             Type = D3D12_TEXTURE_COPY_TYPE.D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
@@ -318,7 +313,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             imageHandle: imageHandle
         );
 
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy buffer to image");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer to image");
         ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList)->CopyTextureRegion(
             DstX: 0,
             DstY: 0,
@@ -339,7 +334,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             imageHandle: imageHandle
         );
 
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy image to buffer");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image to buffer");
         ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList)->CopyTextureRegion(
             DstX: 0,
             DstY: 0,
@@ -359,7 +354,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         ArgumentOutOfRangeException.ThrowIfZero(destinationBufferHandle);
         ArgumentOutOfRangeException.ThrowIfZero(sizeBytes);
 
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "copy buffer");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer");
         ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList)->CopyBufferRegion(
             DstOffset: destinationOffsetBytes,
             NumBytes: sizeBytes,
@@ -391,7 +386,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             throw new ArgumentOutOfRangeException(nameof(offsetBytes), offsetBytes, "Direct3D 12 buffer clears start on a four-byte element.");
         }
 
-        using var step = Step(commandBufferHandle: commandBufferHandle, label: "clear storage buffer");
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage buffer");
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
         var descriptors = ClearDescriptor(
