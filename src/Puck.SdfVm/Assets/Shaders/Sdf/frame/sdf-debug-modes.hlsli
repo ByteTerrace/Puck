@@ -23,8 +23,8 @@ bool sdfDebugComposesFinal(uint mode) {
 // Whether a pixel of `viewMode` takes the final shading: the final image, the sky-cost view, which tallies what the
 // sky really costs beside it, and the tier views, which tint it.
 bool worldFinalShadingMode(int viewMode) {
-    return ((viewMode <= 0) || (viewMode >= SDF_DEBUG_VIEW_COUNT) || (viewMode == SDF_DEBUG_VIEW_SKY_COST)
-        || sdfDebugComposesFinal((uint)viewMode));
+    return or(or((viewMode <= 0), (viewMode >= SDF_DEBUG_VIEW_COUNT)),
+        or((viewMode == SDF_DEBUG_VIEW_SKY_COST), sdfDebugComposesFinal((uint)viewMode)));
 }
 // The scale the views, glass and resolve passes store scene light at, in a mode whose composite composes it (lightScale,
 // SdfPhotometry.StoredLightScale): a writer multiplies its nits by it and the glass and the composite divide it out as

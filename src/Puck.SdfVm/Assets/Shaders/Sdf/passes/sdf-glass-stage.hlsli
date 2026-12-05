@@ -988,8 +988,8 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
 
     SDF_GLASS_BOUNDS_AT(pixel);
     bool gathers = false;
-    bool singleShade = ((SDF_SHADE_ARMS != 0u) && ((passGroup.surfaceQuality.z & SdfGlassSingleShadeBit) != 0u));
-    bool ownsTileState = ((SDF_SHADE_ARMS == 0u) || singleShade);
+    bool singleShade = and((SDF_SHADE_ARMS != 0u), ((passGroup.surfaceQuality.z & SdfGlassSingleShadeBit) != 0u));
+    bool ownsTileState = or((SDF_SHADE_ARMS == 0u), singleShade);
 
     if (place == 0u) { sdfGlassTileNeeded = 0u; }
     GroupMemoryBarrierWithGroupSync();

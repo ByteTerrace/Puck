@@ -1133,9 +1133,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     // the dispatch's, so the whole group reaches the tile's barrier. Only a view without the temporal fragment
     // (sdfResolveSpatial's glass taps) and one with a glass output read the tile's glass words, and only a temporal view
     // whose surface pass surveyed its tiles this frame reads the survey.
-    if (temporal || any(render != extent)) {
-        sdfResolveTileFill((groupId.xy * 8u), lane, extent, render, jitter, temporal, (!keeps || glassOutput), glassWindowed,
-            (temporal && sdfViewsRateDecides((int)round(worldView().forward.w))));
+    if (or(temporal, any(render != extent))) {
+        sdfResolveTileFill((groupId.xy * 8u), lane, extent, render, jitter, temporal, or(!keeps, glassOutput), glassWindowed,
+            and(temporal, sdfViewsRateDecides((int)round(worldView().forward.w))));
     }
     if (glassWindowed) {
         if (all(id.xy < extent)) {

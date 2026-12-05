@@ -16,14 +16,15 @@ bool sdfViewsFiltersAmbient(int viewMode) {
     return false;
 #endif
     // The shadow view filters the occlusion too: the probes' answer it shows for a receiver past the cascades carries it.
-    return (!worldAoDisabled() && (worldFinalShadingMode(viewMode) || (viewMode == SDF_DEBUG_VIEW_AO) || (viewMode == SDF_DEBUG_VIEW_SHADOW)));
+    return and(!worldAoDisabled(),
+        or(worldFinalShadingMode(viewMode), or((viewMode == SDF_DEBUG_VIEW_AO), (viewMode == SDF_DEBUG_VIEW_SHADOW))));
 }
 bool sdfViewsFiltersShadows(int viewMode) {
 #if defined(SDF_VIEWS_OMIT_FILTER)
     return false;
 #endif
-    return ((passGroup.shadowSlotCount > 0u) && !worldSoftShadowsDisabled()
-        && (worldFinalShadingMode(viewMode) || (viewMode == SDF_DEBUG_VIEW_SHADOW)));
+    return and(and((passGroup.shadowSlotCount > 0u), !worldSoftShadowsDisabled()),
+        or(worldFinalShadingMode(viewMode), (viewMode == SDF_DEBUG_VIEW_SHADOW)));
 }
 
 // Whether the view searches for edges: a final view of a frame one of whose programs reads an edge.* distance
@@ -33,7 +34,7 @@ bool sdfViewsSearchesEdges(int viewMode) {
 #if defined(SDF_VIEWS_OMIT_INK)
     return false;
 #endif
-    return ((passGroup.inkEdges != 0u) && worldFinalShadingMode(viewMode));
+    return and((passGroup.inkEdges != 0u), worldFinalShadingMode(viewMode));
 }
 
 // The filter and the search are a shading kernel's: one that declares the shade programs' stamp (isa/sdf-shade.hlsli)

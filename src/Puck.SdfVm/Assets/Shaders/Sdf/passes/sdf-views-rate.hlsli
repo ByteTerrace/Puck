@@ -138,15 +138,12 @@ void sdfViewsRateSurvey(SdfPixel p, uint2 local, bool hit, uint2 keys, float3 su
 // is not the tile's turn at full rate. It reads only the pass block and the tile's position, so it is uniform across
 // the group, and a tile that does not decide reads nothing for the decision.
 bool sdfViewsRateOpens(SdfPixel own) {
-    if (!sdfViewsRateDecides(own.viewMode) || !sdfShadeQuarterRecorded()) {
-        return false;
-    }
-
     uint2 dims = worldViewDims(own.view);
     uint2 index = (own.pixel / SDF_VISIBILITY_GROUP_EDGE);
 
-    return (all(index >= 1u) && all(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) < dims)
-        && ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) != 0u));
+    return and(and(sdfViewsRateDecides(own.viewMode), sdfShadeQuarterRecorded()),
+        and(and(all(index >= 1u), all(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) < dims)),
+            ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) != 0u)));
 }
 
 // Whether the tile's own survey qualified it, and whether it qualifies with its neighbours'. The tile's first lane reads
