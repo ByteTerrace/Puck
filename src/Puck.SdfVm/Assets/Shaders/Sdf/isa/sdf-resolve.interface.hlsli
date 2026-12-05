@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/bba5bceae514b9e7404dc6bde870ba20894fcbfe160458d46dfee5fb36f8487a). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/1bac1fcf1b10a01516ace2e8a776e346ce0bcb18e01a68b1c656f3e5de705f9d). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -300,7 +300,8 @@ struct SdfResolvePass {
 [[vk::binding(12, 3)]] RWStructuredBuffer<uint> glassWindowRW : register(u12, space3);
 [[vk::binding(13, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t13, space3);
 [[vk::binding(14, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t14, space3);
-[[vk::binding(15, 3)]] RWStructuredBuffer<uint> workCounters : register(u15, space3);
+[[vk::binding(15, 3)]] StructuredBuffer<uint> sdfViewsRateTiles : register(t15, space3);
+[[vk::binding(16, 3)]] RWStructuredBuffer<uint> workCounters : register(u16, space3);
 
 // The pass's own work, added to its row of the node's kernel counters (GpuKernelCounters, which reads the rows
 // back): each counted kind in GpuWork.KernelKinds order, march steps, texels written, sky evaluations, sky hashes,

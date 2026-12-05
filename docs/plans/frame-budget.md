@@ -7,7 +7,7 @@ Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside th
 1. **Windows allocate by octave:** record native session windows at their render grid into a corner of an octave-sized allocation (`SdfViewSnapshot.ImageWindow`) so resizing a window does not allocate a second graph beside the first; update screen emission, picking and capture readers to map that sub-rect. *Check:* `session` family `allocated` stays within twice `peak` over the route.
 2. **A prefiltered environment, if its share is the environment's.** The environment node writes the reflected sky, its panels included, at a few roughness levels, and views takes one lookup. Read first what `SDF_VIEWS_OMIT_REFLECTION` removes, since the switch also compiles out the slots' reflection read (`sdfViewsReflectionShare`) and the lobe's directional albedo. The planes are a second output of the reduction pass (`sdf-sky-environment-reduce`), bound as a World table beside the map; a sky that authors panels keeps the exact panel loop for a mirror. *Check:* `SDF_VIEWS_OMIT_REFLECTION` removes under 0.4 ms.
 3. **Coarse-pyramid skipping in reflections:** `views-reflections` currently takes ~28 march steps on floors because near pixels fill coarse nearest-depth cells. Track farthest depth beside nearest (or test coarse levels against the ray's receiver) so `views-reflections` stays under 0.5 ms.
-4. **Motion in the sample record:** write per-pixel motion in the surface pass (which already fetches triangle vertices) so `resolve` stops running `sdfPreviousPoint` and `sdfMeshDrawUnmoved` per output pixel. *Check:* `resolve` under 0.7 ms standing and moving.
+4. **Motion in the sample record:** write per-pixel motion in the surface pass (which already fetches triangle vertices) so `resolve` stops running `sdfPreviousPoint` and `sdfMeshDrawUnmoved` per output pixel where the survey leaves a tile unmarked ([the resolve reads the one survey](#the-resolve-reads-the-one-survey)). *Check:* `resolve` under 0.7 ms standing and moving.
 5. **One probe cache per residency:** replace per-view probe histories (~60 MiB per view at 1440p) with one world-space hashed cache shared across views of a residency. *Check:* no view holds a probe history; rated nested views gather only newly entered cells.
 6. **Packed integer mesh target:** shrink the mesh visibility target to two integer words (`uint2`, drawing depth from the depth attachment) and update the pyramid, occlusion, probe lookup and reflection passes.
 7. **Verify slot limits and built timings:** read `world.gpu-timing` in a quiet window for `surface` (<1.2 ms), `views-probes` (<0.8 ms), `views-reflections` (<0.5 ms), `resolve`, glass pool counters (`slots`, `slots-claimed`, `tiles-unslotted`), and `sdf.world$views-probes` `lights-rounded` / `groups-without-extras` (grow `SdfViewsProbeListedLights` or the extra-slot pool if either is non-zero). Verify four-seat placement (`main$place$1` single dispatch) on both backends.
@@ -222,6 +222,90 @@ about the same share of `resolve` as this step takes of the filter, but it
 writes a per-pixel motion word from the surface pass that every reader of
 the record must agree on. It is not cheaper to take first; it is the next
 frame step after this one.
+
+## The resolve reads the one survey
+
+The figure is `resolve` at the gallery spawn, settled: about 3.0 ms on the
+RTX 2060 (1920×1080, D3D12, a 75 % grid), 1.7 / 1.3 ms on the RTX 4070
+(2560×1440, D3D12 / Vulkan) and 2.21 ms on the Steam Machine. Of the steps
+above, the resolve's are built: the axis contrast is read only for a pixel
+that passed the box, one receiver over its 3x3 and a complete or gathered
+history; it is half the central difference, held by the history's marks
+(`SdfResolveSmoothHold`); and the sample tile's glass words load only in a
+view that reads them. Step 1's one tile pass is superseded by the survey
+(above).
+
+**Where the time goes**, read from `sdf-resolve.comp.hlsl`, one 8×8 group of
+output pixels:
+
+- *The tile*, 144 entries a group, about 2.3 a lane, each the record's
+  distance, identity and normal, the colour, the reactivity, a camera ray and
+  the glass tiles' words. At a 75 % grid the group's reads span 10 or 11
+  samples a side under the frame's jitter, not 12, and a view without the
+  temporal path reads no tangent plane or reactivity.
+- *The motion*, for every output pixel: the nearest hit's record again, its
+  draw's mesh record and `sdfMeshDrawUnmoved` (the draw's flags, both pose
+  sets, its slot's rows), about thirty loads a pixel, though the surface
+  pass's survey already asked the same of each tile's anchor. A footprint the
+  receiver check rejected asks it again of each of its nine taps.
+- *The glass window*, in a view with glass: three group barriers a group,
+  whether or not any of its pixels is near glass.
+
+**The change.**
+
+1. *The survey says what did not move.* The survey word carries a third bit,
+   `SdfViewsRateUnmoved`: the anchor's draw has not moved
+   (`frame/sdf-view-tiles.hlsli` holds the word's bits, the tile grid and the
+   condition every reader shares). With `SdfViewsRateSurface` it says every
+   pixel of the tile shows that one unmoved draw. The anchor already asked
+   `sdfMeshDrawUnmoved`; a screen material now asks it too.
+2. *The resolve reads it.* The rated fragment (`WithRate`) binds the rate
+   tiles to the resolve, whose recorder writes `viewsRate.zw` as the surface
+   pass's does. A group loads the survey words of the three by three render
+   tiles under its sample tile; a hit sample in a tile marked one unmoved
+   surface stood where it stands, so its pixel's motion is the camera's
+   alone and `sdfPreviousPoint` is not called. The still-footprint test reads
+   each tap's identity from the tile and skips the draw of a tap so marked.
+3. *The tile holds what the group reads.* Its bounds are the union of what
+   each path reads for the group's first and last pixel under this frame's
+   jitter (`sdfResolveTileBounds`), widened by `SdfResolveTileSlack` against
+   rounding; an axis whose reads would pass 12 keeps the fixed tile. The
+   tangent plane and reactivity load only in a temporal dispatch.
+4. *A group near no glass claims nothing.* The window's reset rides the tile's
+   barrier, and a group whose pixels are near no glass skips the claim and its
+   barrier: one barrier where there were three.
+
+**Invariants.** The resolve reads a survey word only on a frame whose surface
+pass wrote it: both test `sdfViewsRateDecides` on pass blocks written from
+the one frame writer and the one temporal history of the frame
+(`SdfWorldPasses.TemporalOf`), and the resolve recorder writes the rate's
+extent exactly where its fragment binds the rate tiles, as the pass recorder
+does. A tile marked one unmoved surface answers what `sdfPreviousPoint`
+answers for each of its hits: every such pixel resolved its hit in the surface
+pass against the frame's tables, and shows the anchor's draw, which
+`sdfMeshDrawUnmoved` found unmoved in those tables. The tile holds every
+position a pixel reads: each path's position is monotone in the pixel, and the
+bounds take the first and last pixel's less and more the slack, far past a
+position's rounding. The image does not change.
+
+**What is left.** A tile the survey leaves unmarked (an edge, two surfaces,
+a moving draw) and a view without a rate (medium, low) still pay the motion
+per pixel; motion in the sample record (open step 4) removes it there. The
+anchor and the resolve both ask a draw whether it moved, a per-draw answer
+asked per tile and per pixel; one moved bit a draw a frame, written behind
+the pose door (the architecture's item 2), would answer it once for both.
+
+**Checks.**
+
+1. `world.gpu-timing` `resolve`, `views-filter` and the GPU total at the
+   gallery spawn, settled, before and after, on the RTX 2060 (1920×1080, D3D12
+   and Vulkan) under the quiet lease: `resolve` falls; `surface` moves under
+   0.05 ms.
+2. A settled still capture of the resolve's output at one pose, before and
+   after: equal.
+3. The gallery-quick route in motion: no new crawl or ghosting.
+4. RADV kernel statistics for `sdf-resolve` before and after: registers and
+   group memory, no spill.
 
 ## The frame's architecture, what is left
 

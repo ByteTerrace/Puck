@@ -9,7 +9,9 @@
 // - this frame's samples are the 3x3 render samples nearest the output pixel's center, each weighted by a Gaussian of
 //   its distance in output pixels;
 // - the pixel's motion is the nearest-depth sample's, reprojected through sdfReprojection's modules, or, where the 3x3
-//   saw no surface, the camera's rotation alone;
+//   saw no surface, the camera's rotation alone; a sample in a render tile whose survey shows one unmoved draw
+//   (frame/sdf-view-tiles.hlsli) stood in the preceding frame where it stands, which the survey says without the
+//   draw being read again;
 // - the history at the moved position is rejected when the receiver the history surface there names matches no 3x3 tap's
 //   identity within SdfHistoryDepthTolerance of its ray distance; the pixel then shows this frame's samples and its history
 //   restarts from them, unless the view keeps a trail, when it keeps a share of the colour that stood there and fades it
@@ -34,6 +36,7 @@
 #include "../frame/sdf-debug-modes.hlsli"
 #include "../frame/sdf-reprojection.hlsli"
 #include "../frame/sdf-history-surface.hlsli"
+#include "../frame/sdf-view-tiles.hlsli"
 #include "../frame/sdf-glass-tiles.hlsli"
 #include "../frame/sdf-glass-sky-filter.hlsli"
 #include "../frame/sdf-work.hlsli"
@@ -161,13 +164,11 @@ struct SdfResolveSample {
     float t;
     float4 plane;
 };
-// The render samples an output group's footprints read, loaded once for the group (sdfResolveTileFill): the samples from
-// sdfResolveTileOrigin, SdfResolveTileEdge a side. The tile holds every sample any footprint of the group reads whenever
-// the render grid is no larger than the output on either axis: the group's 3x3 centers lie from floor(low) to eight
-// samples past it at any jitter, their taps one sample about them, and the spatial path's 4x4 taps reach from two before
-// floor(low) to nine past it. The host never renders above the output (RenderGraphExtent.Quantize caps every render
-// fraction at one), so the resolve reads its samples from the tile alone and never from their resources, which keeps one
-// copy of the sample load in the kernel rather than one a tap.
+// The render samples an output group's footprints read, loaded once for the group (sdfResolveTileFill): a rectangle from
+// sdfResolveTileOrigin, sdfResolveTileSize samples a side and at most SdfResolveTileEdge, stored SdfResolveTileEdge to a
+// row. The resolve reads its samples from the tile alone and never from their resources, which keeps one copy of the
+// sample load in the kernel rather than one a tap; so the tile is the union of what every path of the dispatch reads
+// for any pixel of the group this frame (sdfResolveTileBounds), and a view loads only the words its paths read.
 static const int SdfResolveTileEdge = 12;
 static const uint SdfResolveTileSamples = (uint)(SdfResolveTileEdge * SdfResolveTileEdge);
 groupshared uint2 sdfResolveTileColor[SdfResolveTileSamples];
@@ -179,62 +180,133 @@ groupshared float4 sdfResolveTilePlane[SdfResolveTileSamples];
 groupshared uint2 sdfResolveTileSurface[SdfResolveTileSamples];
 groupshared float sdfResolveTileReactive[SdfResolveTileSamples];
 static int2 sdfResolveTileOrigin = int2(0, 0);
+static int2 sdfResolveTileSize = int2(SdfResolveTileEdge, SdfResolveTileEdge);
+// The survey words (frame/sdf-view-tiles.hlsli) of the 3x3 render tiles from sdfResolveSurveyOrigin, which hold every
+// sample of a tile at most SdfResolveTileEdge a side; zero for a tile past the grid, and every word zero on a frame whose
+// view does not survey.
+groupshared uint sdfResolveTileSurvey[9];
+static uint2 sdfResolveSurveyOrigin = uint2(0u, 0u);
 
-// Reads one render sample from its own resources.
-SdfResolveSample sdfResolveSampleLoad(int2 position, uint2 render) {
-    uint2 pixel = sdfResolveClamp(position, render);
-    uint record = sdfVisibilityRecord(pixel, 0u, render);
-    SdfVisibility visibility = sdfLoadVisibility(record);
-    SdfResolveSample sample;
-
-    sample.color = currentColor.Load(int3(pixel, 0));
-    sample.reactive = reactivity[sdfReactivityIndex(pixel, 0u, render)];
-    sample.hit = sdfVisibilityHit(visibility);
-    sample.identity = (sample.hit ? visibility.identity : 0u);
-    sample.t = visibility.t;
-    sample.plane = float4(0.0, 0.0, 0.0, 0.0);
-    if (sample.hit) {
-        float3 direction = cameraRayDirection(worldView(), ((float2(pixel) + 0.5) / float2(render)));
-        float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
-
-        sample.plane = float4(normal, (sample.t * dot(normal, direction)));
-    }
-    return sample;
+// The render-grid position an output pixel's center falls on, the first sample's center at zero: where the spatial path
+// reconstructs, before the jitter.
+float2 sdfResolvePosition(uint2 pixel, uint2 extent, uint2 render) {
+    return ((((float2(pixel) + 0.5) * float2(render)) / float2(extent)) - 0.5);
 }
+// How far, in render samples, a position the kernel computes may lie from the same position in exact arithmetic: a few
+// float ulps at the largest extent, well inside this.
+static const float SdfResolveTileSlack = (1.0 / 32.0);
+// The range of render samples along one axis that the group of output pixels from `first` to `last` reads, both ends
+// included: the temporal path's 3x3 about each pixel's nearest sample under the jitter `jitter`, and the 5x5 of the axis
+// contrast in a view that marks smooth axes (`reach` two, else one); the spatial path's 4x4 at the jittered and the
+// unjittered position; and the glass footprints within both, and the 3x3 about each center that sdfResolveGlassNear reads
+// where `glassNear`. `center` and `centerLast` are the first and last pixels' centers on the render grid; each end
+// widens by SdfResolveTileSlack, so every position a pixel computes lies inside whatever its rounding. A spatial view
+// (`temporal` false) reads the unjittered 4x4 alone.
+int2 sdfResolveTileBounds(float center, float centerLast, float jitter, int reach, bool temporal, bool glassNear, uint dims) {
+    float top = (float(dims) - 1.0);
+    float low = (center - SdfResolveTileSlack);
+    float high = (centerLast + SdfResolveTileSlack);
+    // The spatial path's footprint origin is its clamped position's floor, and its taps reach one before it and two past.
+    int first = ((int)floor(clamp((low - 0.5), 0.0, top)) - 1);
+    int last = ((int)floor(clamp((high - 0.5), 0.0, top)) + 2);
+
+    if (temporal) {
+        first = min(first, ((int)floor(clamp(((low - 0.5) - jitter), 0.0, top)) - 1));
+        last = max(last, ((int)floor(clamp(((high - 0.5) - jitter), 0.0, top)) + 2));
+        first = min(first, ((int)floor(low - jitter) - reach));
+        last = max(last, ((int)floor(high - jitter) + reach));
+        if (glassNear) {
+            first = min(first, (int)floor(low - 1.0));
+            last = max(last, ((int)floor(high - 1.0) + 2));
+        }
+    }
+    return int2(first, last);
+}
+
 // Loads the group's tile. Every lane of the group calls it before any lane reads the tile, and it ends with the group
-// barrier that publishes it. `first` is the group's first output pixel. `glassRead` says whether any path of the
-// dispatch reads the tile's glass words (sdfResolveSpatial's glass taps, sdfResolveGlassFootprint, sdfResolveGlassNear):
-// without it every entry's glass word is zero and its glass tiles go unread.
-void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, bool glassRead) {
+// barrier that publishes it. `first` is the group's first output pixel. `temporal` says the dispatch runs the temporal
+// path, which alone reads a sample's tangent plane and reactivity; `glassRead` whether any path of the dispatch reads the
+// tile's glass words (sdfResolveSpatial's glass taps, sdfResolveGlassFootprint, sdfResolveGlassNear), without which every
+// entry's glass word is zero and its glass tiles go unread; `glassNear` whether sdfResolveGlassNear reads them; `surveys`
+// whether the view surveyed its render tiles this frame (sdfViewsRateDecides).
+void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, float2 jitter, bool temporal, bool glassRead, bool glassNear, bool surveys) {
     float2 scale = (float2(render) / float2(extent));
     float2 low = (((float2(first) + 0.5) * scale) - 0.5);
+    float2 center = ((float2(first) + 0.5) * scale);
+    float2 centerLast = ((float2(first + 7u) + 0.5) * scale);
+    int reach = ((passGroup.viewsRate.x > 1u) ? 2 : 1);
+    int2 x = sdfResolveTileBounds(center.x, centerLast.x, jitter.x, reach, temporal, glassNear, render.x);
+    int2 y = sdfResolveTileBounds(center.y, centerLast.y, jitter.y, reach, temporal, glassNear, render.y);
+    // An axis whose reads span more than the tile holds keeps the fixed tile from two samples before the first center,
+    // which a render grid no larger than the output fills.
+    int2 fixedOrigin = (int2(floor(low)) - 2);
+    bool2 fits = bool2(((x.y - x.x) < SdfResolveTileEdge), ((y.y - y.x) < SdfResolveTileEdge));
 
-    sdfResolveTileOrigin = (int2(floor(low)) - 2);
-    [loop] for (uint entry = lane; entry < SdfResolveTileSamples; entry += 64u) {
-        int2 at = (sdfResolveTileOrigin + int2((int)(entry % (uint)SdfResolveTileEdge), (int)(entry / (uint)SdfResolveTileEdge)));
-        SdfResolveSample sample = sdfResolveSampleLoad(at, render);
+    sdfResolveTileOrigin = int2((fits.x ? x.x : fixedOrigin.x), (fits.y ? y.x : fixedOrigin.y));
+    sdfResolveTileSize = int2((fits.x ? ((x.y - x.x) + 1) : SdfResolveTileEdge), (fits.y ? ((y.y - y.x) + 1) : SdfResolveTileEdge));
+    sdfResolveSurveyOrigin = (sdfResolveClamp(sdfResolveTileOrigin, render) / SDF_VISIBILITY_GROUP_EDGE);
+    if (lane < 9u) {
+        uint2 tile = (sdfResolveSurveyOrigin + uint2((lane % 3u), (lane / 3u)));
+        uint2 tiles = ((render + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE);
 
-        sdfResolveTileColor[entry] = puckPackHalf4(sample.color);
-        uint2 pixel = sdfResolveClamp(at, render);
+        sdfResolveTileSurvey[lane] = ((surveys && all(tile < tiles))
+            ? sdfViewsRateTiles[sdfViewsRateTileWord(0u, ((tile.y * tiles.x) + tile.x))] : 0u);
+    }
+
+    uint samples = (uint)(sdfResolveTileSize.x * sdfResolveTileSize.y);
+
+    [loop] for (uint entry = lane; entry < samples; entry += 64u) {
+        int2 local = int2((int)(entry % (uint)sdfResolveTileSize.x), (int)(entry / (uint)sdfResolveTileSize.x));
+        uint stored = (uint)((local.y * SdfResolveTileEdge) + local.x);
+        uint2 pixel = sdfResolveClamp((sdfResolveTileOrigin + local), render);
+        uint record = sdfVisibilityRecord(pixel, 0u, render);
+        SdfVisibility visibility = sdfLoadVisibility(record);
+        bool hit = sdfVisibilityHit(visibility);
+
+        sdfResolveTileColor[stored] = puckPackHalf4(currentColor.Load(int3(pixel, 0)));
+        sdfResolveTileSurface[stored] = uint2((hit ? visibility.identity : 0u), asuint(visibility.t));
+        if (temporal) {
+            // The tangent plane: the normal with the distance times the cosine the sample's own jittered ray meets it at,
+            // which carries the plane to any other ray (sdfResolveReceiverDistance).
+            float4 plane = float4(0.0, 0.0, 0.0, 0.0);
+
+            if (hit) {
+                float3 direction = cameraRayDirection(worldView(), ((float2(pixel) + 0.5) / float2(render)));
+                float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
+
+                plane = float4(normal, (visibility.t * dot(normal, direction)));
+            }
+            sdfResolveTilePlane[stored] = plane;
+            sdfResolveTileReactive[stored] = reactivity[sdfReactivityIndex(pixel, 0u, render)];
+        }
+
         uint slot;
         uint glass = 0u;
+
         if (glassRead && sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot)) {
             uint filter = sdfGlassImage[sdfGlassImageFilterWord(slot, sdfGlassTilePlace(pixel))];
-            glass = (slot + 1u) | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u);
+
+            glass = ((slot + 1u) | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u));
         }
-        sdfResolveTileGlass[entry] = glass;
-        sdfResolveTilePlane[entry] = sample.plane;
-        sdfResolveTileSurface[entry] = uint2(sample.identity, asuint(sample.t));
-        sdfResolveTileReactive[entry] = sample.reactive;
+        sdfResolveTileGlass[stored] = glass;
     }
     GroupMemoryBarrierWithGroupSync();
 }
 // The tile entry of a render-grid position. The tile holds every position the group reads; the clamp keeps an index in
 // the tile whatever a caller passes.
 uint sdfResolveTileEntry(int2 position) {
-    int2 local = clamp((position - sdfResolveTileOrigin), int2(0, 0), int2((SdfResolveTileEdge - 1), (SdfResolveTileEdge - 1)));
+    int2 local = clamp((position - sdfResolveTileOrigin), int2(0, 0), (sdfResolveTileSize - 1));
 
     return (uint)((local.y * SdfResolveTileEdge) + local.x);
+}
+// Whether the render sample at `position` stood where it stands now: its tile's survey says every pixel of the tile shows
+// one draw and that draw has not moved since the preceding frame, which is what sdfPreviousPoint would find there by
+// reading the sample's draw (frame/sdf-view-tiles.hlsli). False wherever the survey says nothing.
+bool sdfResolveSampleUnmoved(int2 position, uint2 render) {
+    int2 tile = clamp((int2(sdfResolveClamp(position, render) / SDF_VISIBILITY_GROUP_EDGE) - int2(sdfResolveSurveyOrigin)), int2(0, 0), int2(2, 2));
+    uint survey = sdfResolveTileSurvey[(tile.y * 3) + tile.x];
+
+    return ((survey & (SdfViewsRateSurface | SdfViewsRateUnmoved)) == (SdfViewsRateSurface | SdfViewsRateUnmoved));
 }
 // One render sample's lit color from the group's tile. The lit image is half-float
 // (RenderGraphPackageCatalog.WorkingFormat), so the tile's packed color is the color loaded.
@@ -563,9 +635,12 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             // The point the nearest-depth sample's own jittered ray reached, carried by its shape or triangle.
             float3 direction = cameraRayDirection(view, ((float2(hitPixel) + 0.5) / float2(render)));
             float3 surfacePoint = (view.position.xyz + (direction * hitT));
-            float3 previousPoint;
+            float3 previousPoint = surfacePoint;
+            // A sample its tile's survey shows on an unmoved draw stood where it stands, as reading its draw would find.
+            bool carried = (sdfResolveSampleUnmoved(hitAt, render) ||
+                sdfPreviousPoint(hitRecord, sdfLoadVisibility(hitRecord), surfacePoint, previousPoint));
 
-            if (sdfPreviousPoint(hitRecord, sdfLoadVisibility(hitRecord), surfacePoint, previousPoint)) {
+            if (carried) {
                 float3 relative = (previousPoint - passGroup.previousView[0].xyz);
 
                 previousT = length(relative);
@@ -659,18 +734,20 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // previous point is its current one without reading the triangle: a moved draw counts as moving even where one of
     // its triangles held still, which only declines the window there. The receiver the window was kept for must stand
     // too (sdfHistoryReceiverStill): still taps under an unchanged camera say nothing of what left the footprint, and a
-    // body that moved off the pixel would leave its samples in the window.
+    // body that moved off the pixel would leave its samples in the window. A tap's identity comes from the tile, and a tap
+    // its tile's survey shows on an unmoved draw reads no draw (sdfResolveSampleUnmoved).
     [branch] if (footprintStill) {
         footprintStill = sdfHistoryReceiverStill(historySurface[sdfHistoryWord(pixelIndex, SdfHistoryIdentityWord, extent)]);
         [loop] for (uint tap = 0u; tap < 9u; tap++) {
-            uint2 pixel = sdfResolveClamp((nearest + int2((int)(tap % 3u) - 1, (int)(tap / 3u) - 1)), render);
-            uint record = sdfVisibilityRecord(pixel, 0u, render);
-            SdfVisibility visibility = sdfLoadVisibility(record);
+            int2 position = (nearest + int2(((int)(tap % 3u) - 1), ((int)(tap / 3u) - 1)));
+            uint identity = sdfResolveTileSurface[sdfResolveTileEntry(position)].x;
             SdfMeshHit tapHit;
 
-            if (sdfVisibilityHit(visibility)) {
+            if ((identity != 0u) && !sdfResolveSampleUnmoved(position, render)) {
+                uint record = sdfVisibilityRecord(sdfResolveClamp(position, render), 0u, render);
+
                 footprintStill = (footprintStill &&
-                    sdfMeshResolveHit(sdfVisibilitySource(visibility.identity), sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord], tapHit) &&
+                    sdfMeshResolveHit(sdfVisibilitySource(identity), sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord], tapHit) &&
                     sdfMeshDrawUnmoved(tapHit.record));
             }
         }
@@ -1032,15 +1109,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     bool temporal = (keeps && sdfDebugPreservesScene(passGroup.debugMode));
     bool glassOutput = (passGroup.resolveGlassOutput != 0u);
 
-    // Every pixel but an exact copy of its own sample reads its footprint's samples from the group's tile; the choice is
-    // the dispatch's, so the whole group reaches the tile's barrier.
-    // Only a view without the temporal fragment (sdfResolveSpatial's glass taps) and one with a glass output read the
-    // tile's glass words.
-    if (temporal || any(render != extent)) {
-        sdfResolveTileFill((groupId.xy * 8u), lane, extent, render, (!keeps || glassOutput));
-    }
-    // The group's glass window slot, claimed while any of its pixels' footprints shows glass; the choice to claim is the
-    // dispatch's, so the whole group reaches both barriers.
+    // The group's glass window slot, claimed while any of its pixels' footprints shows glass; the choice to look is the
+    // dispatch's and the choice to claim the group's, so every lane reaches each barrier.
     bool glassWindowed = (temporal && glassOutput);
     uint glassTiles = sdfGlassWindowTiles(extent);
     uint glassBase = 0u;
@@ -1048,13 +1118,21 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     bool glassFootprint = false;
     bool glassNear = false;
 
+    // The tile's barrier publishes this before any lane marks it.
+    if (glassWindowed && (lane == 0u)) {
+        sdfGlassWindowWanted = 0u;
+    }
+    // Every pixel but an exact copy of its own sample reads its footprint's samples from the group's tile; the choice is
+    // the dispatch's, so the whole group reaches the tile's barrier. Only a view without the temporal fragment
+    // (sdfResolveSpatial's glass taps) and one with a glass output read the tile's glass words, and only a temporal view
+    // whose surface pass surveyed its tiles this frame reads the survey.
+    if (temporal || any(render != extent)) {
+        sdfResolveTileFill((groupId.xy * 8u), lane, extent, render, jitter, temporal, (!keeps || glassOutput), glassWindowed,
+            (temporal && sdfViewsRateDecides((int)round(worldView().forward.w))));
+    }
     if (glassWindowed) {
-        if (lane == 0u) {
-            sdfGlassWindowWanted = 0u;
-        }
-        GroupMemoryBarrierWithGroupSync();
         if (all(id.xy < extent)) {
-            float2 position = ((((float2(id.xy) + 0.5) * float2(render)) / float2(extent)) - 0.5);
+            float2 position = sdfResolvePosition(id.xy, extent, render);
 
             glassFootprint = sdfResolveGlassFootprint((position - jitter), render);
             glassNear = (glassFootprint || sdfResolveGlassNear(position));
@@ -1063,23 +1141,24 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             }
         }
         GroupMemoryBarrierWithGroupSync();
-        if (lane == 0u) {
-            bool fresh = true;
-            uint tilesAcross = ((extent.x + 7u) / 8u);
+        // Read after the barrier, so every lane of the group takes one path: a group near no glass claims nothing.
+        [branch] if (sdfGlassWindowWanted != 0u) {
+            if (lane == 0u) {
+                bool fresh = true;
+                uint tilesAcross = ((extent.x + 7u) / 8u);
 
-            sdfGlassWindowHeld = ((sdfGlassWindowWanted != 0u)
-                ? sdfGlassWindowClaim(((groupId.y * tilesAcross) + groupId.x), glassTiles, passGroup.historyFrames, fresh)
-                : 0u);
-            sdfGlassWindowFresh = (fresh ? 1u : 0u);
+                sdfGlassWindowHeld = sdfGlassWindowClaim(((groupId.y * tilesAcross) + groupId.x), glassTiles, passGroup.historyFrames, fresh);
+                sdfGlassWindowFresh = (fresh ? 1u : 0u);
+            }
+            GroupMemoryBarrierWithGroupSync();
+            glassBase = ((sdfGlassWindowHeld != 0u) ? sdfGlassWindowSlotBase(glassTiles, (sdfGlassWindowHeld - 1u)) : 0u);
+            glassFresh = (sdfGlassWindowFresh != 0u);
         }
-        GroupMemoryBarrierWithGroupSync();
-        glassBase = ((sdfGlassWindowHeld != 0u) ? sdfGlassWindowSlotBase(glassTiles, (sdfGlassWindowHeld - 1u)) : 0u);
-        glassFresh = (sdfGlassWindowFresh != 0u);
     }
     if (all(id.xy < extent)) {
         // The spatial path at this frame's sample grid: the sample of render pixel i lies at i + 0.5 + jitter.
         bool unjittered = (!temporal || all(jitter == 0.0));
-        float2 position = ((((float2(id.xy) + 0.5) * float2(render)) / float2(extent)) - 0.5);
+        float2 position = sdfResolvePosition(id.xy, extent, render);
         float3 airDirection = sdfResolveAirDirection(id.xy, extent);
         SdfResolveTemporalResult history;
 
