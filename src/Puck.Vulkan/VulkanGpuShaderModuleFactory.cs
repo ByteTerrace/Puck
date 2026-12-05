@@ -25,6 +25,10 @@ public sealed class VulkanGpuShaderModuleFactory(IVulkanDeviceContext deviceCont
         ShaderBytecode.ValidateFormat(bytecode: bytecode.Span);
 
         var logicalDevice = deviceContext.LogicalDevice;
+
+        // Held across the creation, as a pipeline's is (VulkanGpuPipelineFactory), so a recreation waits for it.
+        using var hold = logicalDevice.Hold();
+
         var stageInfo = new ShaderStageInfo(
             ByteLength: bytecode.Length,
             Content: bytecode,

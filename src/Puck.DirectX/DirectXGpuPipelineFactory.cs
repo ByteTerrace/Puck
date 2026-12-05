@@ -21,6 +21,12 @@ namespace Puck.DirectX;
 /// 1.9 MB of stack for the <c>sdf-glass</c> kernel, past the 1.5 MB of a .NET thread-pool thread, and a stack overflow
 /// ends the process.
 /// </para>
+/// <para>
+/// Each creation holds the device for its whole length (<see cref="DirectXDeviceContext.HoldDevice"/>) and reaches the
+/// device and its pipeline library only through that hold, so a recreation or disposal on another thread waits for it
+/// rather than releasing the device under the driver's compiler; one that begins first refuses the creation with
+/// <see cref="DeviceLostException"/>, or <see cref="ObjectDisposedException"/> once the context is disposed.
+/// </para>
 /// </summary>
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContext deviceContext) : IGpuPipelineFactory {
@@ -42,21 +48,27 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
         IGpuShaderModule? fragmentShaderModule,
         GpuGraphicsPipelineDescription description,
         in GpuObjectName name
-    ) =>
-        Named(
+    ) {
+        using var hold = deviceContext.HoldDevice();
+
+        return Named(
             name: in name,
             pipeline: OnCompilerStack(
-                state: (Factory: this, RenderPass: renderPass, Vertex: vertexShaderModule, Fragment: fragmentShaderModule, Description: description),
-                work: static state => state.Factory.CreateGraphics(
+                state: (Hold: hold, RenderPass: renderPass, Vertex: vertexShaderModule, Fragment: fragmentShaderModule, Description: description),
+                work: static state => CreateGraphics(
                     description: state.Description,
                     fragmentShaderModule: state.Fragment,
+                    hold: state.Hold,
                     renderPass: state.RenderPass,
                     vertexShaderModule: state.Vertex
                 )
             )
         );
+    }
 
-    // Runs a creation on a thread whose stack the driver's compiler cannot overflow, and waits for it.
+    // Runs a creation on a thread whose stack the driver's compiler cannot overflow, and waits for it. The caller holds
+    // the device (DirectXDeviceContext.HoldDevice) around this and the naming after it, and the work reaches the device
+    // only through that hold.
     private static DirectXGpuPipeline OnCompilerStack<TState>(TState state, Func<TState, DirectXGpuPipeline> work) =>
         CompilerLane.Run(
             reason: in CreationWait,
@@ -73,11 +85,11 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
 
         return pipeline;
     }
-    private DirectXGpuPipeline CreateGraphics(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
+    private static DirectXGpuPipeline CreateGraphics(DirectXDeviceHold hold, IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
         ArgumentNullException.ThrowIfNull(description);
         description.ValidateAgainst(renderPass: renderPass);
 
-        var device = ((ID3D12Device*)deviceContext.Device.Handle);
+        var device = hold.Device;
         var vs = ((DirectXGpuShaderModule)vertexShaderModule);
         var ps = ((DirectXGpuShaderModule?)fragmentShaderModule);
         // The render pass's formats are the PSO's render-target and depth-stencil formats, as a Vulkan pipeline takes
@@ -114,7 +126,7 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
                     cull: description.Cull,
                     depthCompare: description.DepthCompare,
                     device: device,
-                    library: deviceContext.PipelineLibrary,
+                    library: hold.PipelineLibrary,
                     rootSignature: layout.RootSignatureHandle,
                     rootSignatureBlob: layout.RootSignatureBlob,
                     renderPass: pass,

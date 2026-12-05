@@ -499,6 +499,18 @@ recoveries, and as many as creations have run at once, which the pass-pipeline
 cache's build turns (`ShaderCompileTurns.Translations`) bound. An idle thread
 waits on the lane's monitor, and the process ends without waiting for them.
 
+Those creations run on other threads than the pump's device recovery, so each
+holds the device for its whole length, naming included:
+`DirectXDeviceContext.HoldDevice` hands it the device and its pipeline library,
+which nothing else reaches. A recreation (`Recreate`) or disposal releases
+nothing until every hold has been disposed: its release closes the holds' gate
+(a `ReleaseGate`), which refuses later holds and waits for the standing ones,
+writing a stall line each 30 s. A creation refused that way throws
+`DeviceLostException`, or `ObjectDisposedException` once the context is
+disposed; the pass-pipeline cache carries either to the holder that polls the
+build. Holds open again once the recreated device is up. Vulkan holds its
+logical device the same way (`VulkanLogicalDevice.Hold`).
+
 The file's location, the shared-root write, and the per-backend counts are the
 same as on Vulkan, and so is retention: Direct3D 12 keeps its eight most
 recently used library files across all its adapter directories and deletes the

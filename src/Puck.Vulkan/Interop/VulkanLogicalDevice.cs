@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Messages;
@@ -17,6 +18,10 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     // The fence every drain of the device arms in turn (WaitIdle), created with the first, under m_drainGate.
     private readonly Lock m_drainGate = new();
 
+    // The creations that hold the device (Hold). Invariant: the device, its pipeline cache and its command table stand for
+    // as long as any creation holds them. Enforced here: Dispose closes the gate, which refuses later holds and waits for
+    // the standing ones, before it destroys anything.
+    private readonly ReleaseGate m_creations = new(open: true, reason: new WaitReason(Subsystem: "vulkan", WaitsFor: "the creations holding the device"));
     private nint m_drainFence;
     private bool m_disposed;
     private VulkanQueueTimeline? m_timeline;
@@ -320,7 +325,18 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         device.Checkpoints.Watch(queue: graphicsQueue.Handle);
     }
 
-    /// <summary>Destroys the owned device, then ends its entries in the device's memory counts. Safe to call more than
+    /// <summary>Holds the device for one creation on any thread: the device, its pipeline cache and its command table stay
+    /// alive until the hold is disposed, since <see cref="Dispose"/> waits for every standing hold before it destroys
+    /// anything. A hold must not be kept across a wait for the thread that disposes the device.</summary>
+    /// <returns>The hold, which the creation disposes once, after its last call through <see cref="Commands"/>.</returns>
+    /// <exception cref="DeviceLostException">The device is being destroyed or has been; the creation was for a device
+    /// that is gone.</exception>
+    public ReleaseGate.Hold Hold() =>
+        m_creations.TryEnter(hold: out var hold)
+            ? hold
+            : throw new DeviceLostException(message: "The Vulkan device is being destroyed; a creation for it is refused.");
+    /// <summary>Destroys the owned device, then ends its entries in the device's memory counts, once every creation
+    /// holding it (<see cref="Hold"/>) has finished; a hold asked for once this begins is refused. Safe to call more than
     /// once.</summary>
     /// <exception cref="InvalidOperationException">An allocation the device's memory counts still hold was never
     /// released by its owner; the device is destroyed first, and the message names each leaked allocation.</exception>
@@ -329,6 +345,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
             return;
         }
 
+        m_creations.Close();
         AbandonSparse();
         PipelineCache?.Dispose();
         m_timeline?.Dispose();

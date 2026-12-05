@@ -20,6 +20,9 @@ namespace Puck.Vulkan;
 /// <see cref="GpuGraphicsPipelineDescription"/>) is created with the pipeline layout <see cref="VulkanPipelineLayouts"/>
 /// creates from <see cref="VulkanGroupLayouts.Plan"/>: a set layout per planned set and the planned push range, which
 /// the pipeline owns.</para>
+/// <para>Each creation holds the logical device it read from the context for its whole length, naming included
+/// (<see cref="VulkanLogicalDevice.Hold"/>), so a recreation that destroys that device on another thread waits for it;
+/// one that began first refuses the creation with <see cref="DeviceLostException"/>.</para>
 /// </summary>
 /// <param name="deviceContext">The device context whose current logical device creates every pipeline.</param>
 /// <param name="computePipelineApi">The compute pipeline API.</param>
@@ -80,9 +83,14 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
     };
     /// <inheritdoc/>
     public IGpuComputePipeline Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) {
+        var logicalDevice = deviceContext.LogicalDevice;
+
+        using var hold = logicalDevice.Hold();
+
         var pipeline = CreateCompute(
             computeShaderModule: computeShaderModule,
-            description: description
+            description: description,
+            logicalDevice: logicalDevice
         );
 
         naming.Name(
@@ -101,11 +109,10 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
         return pipeline;
     }
 
-    private VulkanGpuComputePipeline CreateCompute(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description) {
+    private VulkanGpuComputePipeline CreateCompute(VulkanLogicalDevice logicalDevice, IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description) {
         ArgumentNullException.ThrowIfNull(computeShaderModule);
         ArgumentNullException.ThrowIfNull(description);
 
-        var logicalDevice = deviceContext.LogicalDevice;
         var device = logicalDevice.Commands;
 
         if (description.Layout is not null) {
@@ -204,9 +211,14 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
         GpuGraphicsPipelineDescription description,
         in GpuObjectName name
     ) {
+        var logicalDevice = deviceContext.LogicalDevice;
+
+        using var hold = logicalDevice.Hold();
+
         var pipeline = CreateGraphics(
             description: description,
             fragmentShaderModule: fragmentShaderModule,
+            logicalDevice: logicalDevice,
             renderPass: renderPass,
             vertexShaderModule: vertexShaderModule
         );
@@ -220,11 +232,10 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
         return pipeline;
     }
 
-    private VulkanGraphicsPipeline CreateGraphics(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
+    private VulkanGraphicsPipeline CreateGraphics(VulkanLogicalDevice logicalDevice, IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
         ArgumentNullException.ThrowIfNull(description);
         description.ValidateAgainst(renderPass: renderPass);
 
-        var logicalDevice = deviceContext.LogicalDevice;
         var pass = ((VulkanGpuRenderPass)renderPass);
         var vertexShader = ((VulkanShaderModule)vertexShaderModule);
         var fragmentShader = ((VulkanShaderModule?)fragmentShaderModule);

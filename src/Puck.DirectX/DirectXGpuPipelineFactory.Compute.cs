@@ -19,26 +19,32 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
     /// signature is <see cref="DirectXRootSignatures.CreateLayout"/>'s, with its samplers in sampler tables rather than
     /// static samplers.</para>
     /// </remarks>
-    public IGpuComputePipeline Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) =>
-        Named(
+    public IGpuComputePipeline Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) {
+        using var hold = deviceContext.HoldDevice();
+
+        return Named(
             name: in name,
             pipeline: OnCompilerStack(
-                state: (Factory: this, Module: computeShaderModule, Description: description),
-                work: static state => state.Factory.CreateCompute(
+                state: (Hold: hold, Module: computeShaderModule, Description: description),
+                work: static state => CreateCompute(
                     computeShaderModule: state.Module,
-                    description: state.Description
+                    description: state.Description,
+                    hold: state.Hold
                 )
             )
         );
+    }
 
-    private DirectXGpuPipeline CreateCompute(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description) {
+    private static DirectXGpuPipeline CreateCompute(DirectXDeviceHold hold, IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description) {
         ArgumentNullException.ThrowIfNull(computeShaderModule);
         ArgumentNullException.ThrowIfNull(description);
+
+        var device = hold.Device;
 
         if (description.Layout is not null) {
             var grouped = DirectXRootSignatures.CreateLayout(
                 description: description.RequireLayout(),
-                device: ((ID3D12Device*)deviceContext.Device.Handle)
+                device: device
             );
             var module = ((DirectXGpuShaderModule)computeShaderModule);
 
@@ -46,8 +52,8 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
                 grouped.PsoHandle = BuildPso(
                     csHandle: module.Handle,
                     csLength: module.BytecodeLength,
-                    device: ((ID3D12Device*)deviceContext.Device.Handle),
-                    library: deviceContext.PipelineLibrary,
+                    device: device,
+                    library: hold.PipelineLibrary,
                     rootSignature: grouped.RootSignatureHandle,
                     rootSignatureBlob: grouped.RootSignatureBlob
                 );
@@ -65,7 +71,6 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
         ArgumentNullException.ThrowIfNull(bindings);
         GpuComputeBinding.ValidateSet(bindings: bindings);
 
-        var device = ((ID3D12Device*)deviceContext.Device.Handle);
         var cs = ((DirectXGpuShaderModule)computeShaderModule);
         var hasDescriptorTable = (bindings.Count > 0);
         var hasRootConstants = (pushConstantBinding is not null);
@@ -84,23 +89,28 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
         );
         layout.DescriptorSlotCount = slotCount;
 
-        layout.RootSignatureHandle = CreateRootSignature(
-            bindings: bindings,
-            device: device,
-            hasDescriptorTable: hasDescriptorTable,
-            hasRootConstants: hasRootConstants,
-            rootConstantsCount: layout.RootConstantsCount,
-            serialized: out layout.RootSignatureBlob,
-            slotByBinding: layout.SlotByBinding
-        );
-        layout.PsoHandle = BuildPso(
-            device: device,
-            library: deviceContext.PipelineLibrary,
-            rootSignatureBlob: layout.RootSignatureBlob,
-            rootSignature: layout.RootSignatureHandle,
-            csHandle: cs.Handle,
-            csLength: cs.BytecodeLength
-        );
+        try {
+            layout.RootSignatureHandle = CreateRootSignature(
+                bindings: bindings,
+                device: device,
+                hasDescriptorTable: hasDescriptorTable,
+                hasRootConstants: hasRootConstants,
+                rootConstantsCount: layout.RootConstantsCount,
+                serialized: out layout.RootSignatureBlob,
+                slotByBinding: layout.SlotByBinding
+            );
+            layout.PsoHandle = BuildPso(
+                device: device,
+                library: hold.PipelineLibrary,
+                rootSignatureBlob: layout.RootSignatureBlob,
+                rootSignature: layout.RootSignatureHandle,
+                csHandle: cs.Handle,
+                csLength: cs.BytecodeLength
+            );
+        } catch {
+            layout.Dispose();
+            throw;
+        }
 
         return new DirectXGpuPipeline(layout: layout);
     }
