@@ -2466,6 +2466,19 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
+- [high] **WARP cannot compile the field walk's kernels in practical time**,
+  so a `--software-gpu` World never finishes its first mesh bake
+  ([upstream](../upstream/warp-jit-quadratic.md)). WARP's JIT is quadratic in
+  its IR, and its IR grows with loop depth. The value kernel's depth-weighted
+  size is about 94,000. Two changes would cut it to a half to a quarter:
+  one walk loop in place of `mapCore`'s merge loop and per-segment
+  interpreter loop, which lifts every op case one loop level, and one
+  shape-evaluation site in the scalar walk (the gradient walk has one
+  already, and RADV's register pressure wants the same). Each changes the
+  bake's hardware cost, so measure the bake on the 4070 before keeping it.
+  Before either, try WARP 1.0.23 from the `Microsoft.Direct3D.WARP` package
+  on the repro, since a newer WARP may not be quadratic. Done when the far
+  disclosure lab bakes and draws a first frame under `--software-gpu`.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.

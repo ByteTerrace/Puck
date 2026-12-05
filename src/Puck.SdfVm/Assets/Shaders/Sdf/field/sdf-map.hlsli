@@ -214,7 +214,10 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 
     worldCount = (sdfMapOmitWorldSegments ? 0u : SDF_WORLD_SEGMENT_COUNT(sdfProgramWord(worldSegmentOffset)));
     worldNext = ((0u < worldCount) ? sdfProgramWord(worldSegmentOffset + SDF_DIRECTORY_HEADER_VECTORS).x : SDF_SEGMENT_NONE);
-    sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex, maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
+    // The instance cursor moves at one place, the top of the merge walk: a step that finishes or skips an instance asks
+    // for the next one there. Every call site would inline the cursor's three loops inside the walk's loop, and a
+    // shader JIT's work grows with each loop-nested copy (docs/upstream/warp-jit-quadratic.md).
+    bool advanceInstance = true;
 
     float3 localPosition = worldPosition;
     // distanceScale is the PER-SAMPLE, PER-CANDIDATE domain correction: SDF_OP_SCALE folds its min-axis factor in here
@@ -268,6 +271,10 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     uint previousSegment = SDF_SEGMENT_NONE;
     [loop]
     for (uint merge = 0u; merge < sdfProgramLayout.vectorCount; merge++) {
+        if (advanceInstance) {
+            advanceInstance = false;
+            sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex, maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
+        }
         // Select the next segment by the two-pointer merge: world segments never fall inside an instance's range, so
         // comparing the next world segment against the next owned segment yields the globally ascending order the
         // blend ops require.
@@ -279,11 +286,6 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
             worldCursor++;
             worldNext = ((worldCursor < worldCount) ? sdfProgramWord(worldSegmentOffset + SDF_DIRECTORY_HEADER_VECTORS + worldCursor).x : SDF_SEGMENT_NONE);
         } else if (instanceSegment < instanceSegmentEnd) {
-            if (instanceSegment == instanceSegmentEnd) {
-                sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex,
-                    maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
-                continue;
-            }
             if (sdfProgramLayout.partProgramOffset != 0u
             ) {
                 uint4 part = sdfProgramWord(sdfProgramLayout.partProgramOffset + 1u + pendingInstance);
@@ -299,8 +301,7 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     if ((partReady || rootUnion) && (gain > 0.0)) {
                         float gap = sdfInstanceGap(instanceOffset, pendingInstance, worldPosition);
                         if (sdfInstanceCannotWin(gap, gain, result.distance)) {
-                            sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex,
-                                maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
+                            advanceInstance = true;
                             continue;
                         }
                     }
@@ -311,18 +312,14 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                 // segments' instructions answer the same field through the walk's one shape site.
                 if (partReady) {
                     sdfComposePartProgram(result, worldPosition, part, dataOffset, (int)pendingInstance, trackMaterial, dynamicRoot);
-                    sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex,
-                        maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
+                    advanceInstance = true;
                     continue;
                 }
 #endif
             }
             segmentInstance = (int)pendingInstance;
             segment = instanceSegment++;
-
-            if (instanceSegment == instanceSegmentEnd) {
-                sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex, maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
-            }
+            advanceInstance = (instanceSegment == instanceSegmentEnd);
         } else {
             break;
         }

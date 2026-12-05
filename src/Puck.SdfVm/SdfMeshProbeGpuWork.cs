@@ -715,7 +715,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var top = query.Top;
         var raysLayout = compute ? SdfWorldInterfaces.ProbeRelightRaysLayout : SdfWorldInterfaces.ProbeTraceRaysLayout;
         var raysSet = (top is null) ? 0 : (compute ? slot.RaysRelightSet : slot.RaysSet);
-        var traced = (top is null) ? pipeline : m_tables.Pipeline(SdfKernelSet.RaysOf(kernel: kernel));
+        var tracedKernel = (top is null) ? kernel : SdfKernelSet.RaysOf(kernel: kernel);
+        var traced = (top is null) ? pipeline : m_tables.Pipeline(tracedKernel);
         var bytes = (ulong)query.Origins.Length * (ulong)(query.CameraSample ? SdfMeshProbeRelight.CameraSampleOutputWords : query.Selection ? 1 : relight ? SdfMeshProbeRelight.ResultWords : SdfMeshProbeDepth.HitWords) * 4;
         // A relight's slices write their partial sums behind the results and the fault word, where the readback never
         // reaches (sdf-probe-relight, sdf-probe-combine).
@@ -811,7 +812,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var cache = m_tables.Pipeline(SdfKernel.ProbeCache);
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: cache.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: cache.LayoutHandle);
-            recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1);
+            using (recording.Step(label: SdfKernelSet.StemOf(kernel: SdfKernel.ProbeCache))) { recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1); }
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: hits.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
@@ -824,7 +825,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var compact = m_tables.Pipeline(SdfKernel.ProbeCompact);
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: compact.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: compact.LayoutHandle);
-            recorder.Dispatch(command, 1, 1, 1);
+            using (recording.Step(label: SdfKernelSet.StemOf(kernel: SdfKernel.ProbeCompact))) { recorder.Dispatch(command, 1, 1, 1); }
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: work.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.IndirectCommandRead, destinationStageMask: GpuStage.ComputeShader | GpuStage.DrawIndirect);
@@ -837,17 +838,20 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, index: (uint)m_sceneExport!.Prefix,
             pipelineLayoutHandle: traced.LayoutHandle, stageFlags: GpuShaderStage.Compute);
         if (relight) {
-            recorder.DispatchIndirect(command, work!.BufferHandle, 0);
+            using (recording.Step(label: SdfKernelSet.StemOf(kernel: tracedKernel))) { recorder.DispatchIndirect(command, work!.BufferHandle, 0); }
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: hits.BufferHandle,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
                 destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
             var combine = m_tables.Pipeline(SdfKernel.ProbeCombine);
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: combine.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: combine.LayoutHandle);
-            recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1);
+            using (recording.Step(label: SdfKernelSet.StemOf(kernel: SdfKernel.ProbeCombine))) { recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1); }
+        } else {
+            using (recording.Step(label: SdfKernelSet.StemOf(kernel: tracedKernel))) {
+                recorder.Dispatch(commandBufferHandle: command,
+                    groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1);
+            }
         }
-        else { recorder.Dispatch(commandBufferHandle: command,
-            groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1); }
         recording.CopyToReadback(hits, bytes + 4);
         if (!query.CacheSlots.IsEmpty) {
             // Each origin's hits land behind its cache slot's two token words, which the adopting relight's cache pass
@@ -1038,6 +1042,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
         void Dispatch(uint mode, int threads) {
             if (threads <= 0) { return; }
+            using var step = recorder.DebugScope(commandBufferHandle: command, label: SdfKernelSet.StemOf(kernel: SdfKernel.ProbeLights));
             recorder.DispatchStep(commandBufferHandle: command, pipelineLayoutHandle: pipeline.LayoutHandle, index: mode, groupCountX: (uint)threads.CeilingDivide(divisor: LightsGroupSize));
         }
     }
