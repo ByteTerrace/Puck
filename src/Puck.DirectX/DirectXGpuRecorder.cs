@@ -37,6 +37,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             commandList: commandList
         );
         deviceContext.DescriptorHeaps.Bind(commandList: commandList);
+        deviceContext.QueueBreadcrumbs?.Reset(commandBuffer: commandBufferHandle);
     }
     /// <inheritdoc/>
     /// <remarks>A failed close (the runtime refuses an invalid recording) discards the buffer's allocator and list for
@@ -72,8 +73,10 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     }
     /// <inheritdoc/>
     /// <remarks>A PIX event is recorded only while the device context names objects
-    /// (<see cref="DirectXDeviceContext.NameObjects"/>); a removal record's breadcrumbs need none.</remarks>
+    /// (<see cref="DirectXDeviceContext.NameObjects"/>); a removal record's breadcrumbs need none. The scope is the queue's
+    /// live breadcrumb whenever the device writes them (<see cref="DirectXDeviceContext.QueueBreadcrumbs"/>).</remarks>
     public void BeginDebugGroup(nint commandBufferHandle, string label) {
+        deviceContext.QueueBreadcrumbs?.Open(commandBuffer: commandBufferHandle, label: label);
         if (!deviceContext.NameObjects) {
             return;
         }
@@ -85,11 +88,10 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     }
     /// <inheritdoc/>
     public void EndDebugGroup(nint commandBufferHandle) {
-        if (!deviceContext.NameObjects) {
-            return;
+        if (deviceContext.NameObjects) {
+            DirectXDebugLabel.End(commandList: ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList));
         }
-
-        DirectXDebugLabel.End(commandList: ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList));
+        deviceContext.QueueBreadcrumbs?.Close(commandBuffer: commandBufferHandle);
     }
     /// <inheritdoc/>
     public void BindPipeline(nint commandBufferHandle, GpuBindPoint bindPoint, nint pipelineHandle) {

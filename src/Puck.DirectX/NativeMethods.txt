@@ -132,6 +132,9 @@ D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT
 ID3D12Device3
 // And its optional capabilities (GpuOptionalCapabilities): options 5's raytracing tier, whose 1.1 is inline ray queries.
 D3D12_FEATURE_DATA_D3D12_OPTIONS5
+// And whether its direct lists write breadcrumbs (DirectXBreadcrumbWriter): options 3's WriteBufferImmediate support.
+D3D12_FEATURE_DATA_D3D12_OPTIONS3
+D3D12_COMMAND_LIST_SUPPORT_FLAGS
 
 // Direct3D 12: whether the device samples a format from a two-dimensional texture, which an image upload refuses by
 // name when it does not.

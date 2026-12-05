@@ -40,9 +40,12 @@ public interface IGpuFenceSlices {
 /// value stays unmoved is waiting on something else. The wait goes on either way.</para>
 /// </summary>
 public static class GpuFenceWait {
-    // The witnesses of every thread, each with the thread that registered it, which alone asks it (Witness).
+    // The witnesses of every thread, each with the thread that registered it, which alone asks it, or EveryThread for one
+    // every thread's stalled wait asks (Witness).
     private static readonly List<(int Thread, Action Report)> Witnesses = [];
     private static readonly Lock WitnessGate = new();
+    // The thread a witness every thread asks is registered under: no managed thread's id, which starts at one.
+    private const int EveryThread = 0;
 
     /// <summary>The longest one slice blocks before the device's removed state is read again: one second, within the
     /// two seconds Windows' timeout detection allows a device before removing it.</summary>
@@ -88,29 +91,34 @@ public static class GpuFenceWait {
             }
         }
     }
-    /// <summary>Registers, for the calling thread, a report a stalled wait on that thread runs after each of its stall
-    /// lines: the work the reporter has in flight on the device's queue, each piece with how long since it was submitted
-    /// and whether it has finished. It runs on the registering thread alone, inside that thread's wait, so it may read
-    /// what only that thread writes; a report that throws is skipped.</summary>
+    /// <summary>Registers a report a stalled wait runs after each of its stall lines: the work the reporter has in flight
+    /// on the device's queue and how far it has got. By default the report is the calling thread's: it runs on that
+    /// thread alone, inside its wait, so it may read what only that thread writes. A report every thread's stalled wait
+    /// runs (<paramref name="everyThread"/>), such as a device's queue breadcrumbs (<see cref="GpuQueueBreadcrumbs"/>),
+    /// runs on whichever thread waits, so it reads only what any thread may read. A report that throws is
+    /// skipped.</summary>
     /// <param name="report">Writes the reporter's lines to the engine's diagnostics.</param>
+    /// <param name="everyThread">Whether every thread's stalled wait runs the report, rather than only the calling
+    /// thread's.</param>
     /// <returns>The registration, which disposing withdraws; any thread may dispose it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="report"/> is <see langword="null"/>.</exception>
-    public static IDisposable Witness(Action report) {
+    public static IDisposable Witness(Action report, bool everyThread = false) {
         ArgumentNullException.ThrowIfNull(argument: report);
 
-        var entry = (Thread: Environment.CurrentManagedThreadId, Report: report);
+        var entry = (Thread: (everyThread ? EveryThread : Environment.CurrentManagedThreadId), Report: report);
 
         lock (WitnessGate) { Witnesses.Add(item: entry); }
 
         return new Withdrawal(entry: entry);
     }
 
-    // Runs the calling thread's witnesses, from a copy taken under the gate, so one may withdraw itself as it reports.
+    // Runs the witnesses every thread asks and the calling thread's own, in the order they registered, from a copy taken
+    // under the gate, so one may withdraw itself as it reports.
     private static void AskWitnesses() {
         var thread = Environment.CurrentManagedThreadId;
         Action[] reports;
 
-        lock (WitnessGate) { reports = [.. Witnesses.Where(predicate: entry => (entry.Thread == thread)).Select(selector: entry => entry.Report)]; }
+        lock (WitnessGate) { reports = [.. Witnesses.Where(predicate: entry => ((entry.Thread == thread) || (entry.Thread == EveryThread))).Select(selector: entry => entry.Report)]; }
         foreach (var report in reports) {
             try { report(); } catch (Exception) {
                 // A witness only describes; the wait it reports on goes on whatever it met.
