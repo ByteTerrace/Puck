@@ -239,6 +239,37 @@ temporal history and trailing what its cut uncovers (`history: Trail`): a
 zoom step dissolves the wall it cuts through, halving its share every 0.15 s,
 instead of removing it at once.
 
+### Construction
+
+[construction.puck](construction.puck): the Moth builds and digs in play, every
+edit a mutation through the authority, on a studio floor under the held noon.
+Three stations: a build plate of 6 by 4 one-metre cells holding the standard's
+block kit ([construction.puck](../../standard/construction.puck): a tile, a post
+and a panel, each mounted by its sockets), a diggable wall 5 m wide and 0.5 m
+thick, and a board whose one port takes the lamp module's plug.
+
+B picks the tool up ([contexts/construction.puck](../../standard/contexts/construction.puck)),
+and each press steps it from placing to digging to put away. Placing, E
+attaches the held module to the nearest free mounting point of a socket that
+takes it, Q and R turn it and C and X change it; digging, E cuts the held brush
+and F fills it, C and X change the brush; Z and Y undo and redo the seat's own
+edits. The seat's view marks where its next edit lands: the socket's lattice
+about the mounting point, or the dig's quantum lattice about the stroke. The
+same verbs run from the console (`help build`), each taking `at <x> <y> <z>`
+in place of the view's aim, and `build.aim` echoes what the next edit would
+name. The authority refuses, leaving the world and the undo depth as they
+were, a module a cell already holds, a plug no socket in reach takes, a
+module or a fill that would close onto a body where the socket or dig is
+marked clear, and a stroke past the dig's bounds or count.
+
+The routes `dig-front` and `dig-back` cut the doorway from one face, walk
+through, fill it behind, open it again with an undo and walk back; the route
+`build-plate` attaches a tile, a post on it and a panel beside it, undoes and
+redoes the panel and takes all three back. Each leaves the world as it found
+it. Visitors are admitted with the standard's builder grants, so a remote seat
+builds as a local one does. Places: `hero`, `plate`, `wall-front`,
+`wall-back` and `port`.
+
 ### Cinematic
 
 [cinematic.puck](cinematic.puck): the standard's cinematic shot

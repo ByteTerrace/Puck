@@ -201,7 +201,64 @@ the commit that recorded this section.
    burial from the tile's own field. Measure the cold bake on every machine.
 2. The lab with the stock path: placing modules, digging and filling through
    the authority, contact and undo, local and remote. Measure edit to contact
-   and edit to first correct frame, split by consumer.
+   and edit to first correct frame, split by consumer. Its design follows.
+
+   - **Sockets.** A creation row declares `sockets`: each a named frame in the
+     creation (a point and a heading), a `kind` it plugs in as, the kinds it
+     `accepts`, how many `turns` a module may take in it, and optional `cells`,
+     a lattice of mounting points (a grid is one socket with cells). A socket
+     cell holds one module. A socket's `clear` asks the authority to refuse a
+     module that would meet a body. Every default refuses nothing and accepts
+     nothing, so a creation without sockets is what it was.
+   - **Placing is an attachment.** A placed module is an ordinary placement with
+     its parent, its stock solid, and a `mount`: the parent's socket and cell,
+     its own plug socket, and a turn. The seat sends `WorldMutation.Attach`
+     with that row and no pose. The authority derives the pose in fixed point
+     from the two sockets (`WorldSocketMount`) and writes it into the row; the
+     validator refuses a mounted row whose pose is not its mount's, whose plug
+     the socket does not accept, whose cell is outside the lattice or already
+     held, or whose id is taken. An authored mounted row is posed the same way
+     before admission (`WorldSocketMount.PoseMounted`), so a document names an
+     attachment and never its pose. `Attach` is its own mutation kind so an
+     admission row can grant building (`kindMask: "Attach"`) without granting
+     authoring.
+   - **The tool.** `build.place`, `build.cut` and `build.fill` choose a socket
+     cell or a quantum cell from the seat's aim (the editor's aim and surface
+     probes, or a point a script names with `at`) and submit the edit;
+     `build.module`, `build.turn` and `build.brush` move what the seat holds,
+     and `build.aim` echoes what the next edit would name. The standard's
+     construction context binds them on two pages over the resting one. While a
+     seat's page binds an editing verb, its view draws the target's lattice as
+     the object grid about the mounting point or the stroke's centre. The
+     projection carries a creation's sockets and dig, so a presentation-tier
+     seat targets as the authority's own seats do.
+   - **Digging is a stroke.** A creation row's `dig` makes it diggable: a
+     quantum, a box the strokes stay inside, a list of brushes, the material cut
+     faces and fills show, how many strokes it holds, and `clear`. The seat
+     sends `WorldMutation.Stroke` (cut or fill, a cell of the quantum, a brush);
+     the authority appends the brush as a generated shape after the authored
+     ones (a subtraction for a cut, a union for a fill), so the authored ground
+     is untouched and undo drops exactly the stroke. The creation reinstalls
+     whole and rebakes; contact reads the new shapes analytically.
+   - **One path.** Both kinds compose, validate, journal, undo, redo and reach a
+     remote seat as every mutation does. A refused edit never reaches the
+     journal, so it leaves no undo depth. Clearance takes the material an edit
+     adds (a module's additive shapes, a fill's brush) as fixed-point oriented
+     boxes and refuses the install when one meets an active body's collider
+     volumes, where the socket or dig asks; it runs for a fresh edit and for an
+     undo or redo that toggles one. The box bounds the shape, so clearance is
+     conservative near a rounded module.
+   - **Open.** A held module shows as its target's lattice, not as its own
+     silhouette: the engine has no seat-local placement a view draws and the
+     authority never sees, which a true ghost needs. Two modules mounted on
+     different sockets can overlap, since only one module per socket cell is
+     checked. A cross-seat undo of the same creation is refused by the journal's
+     row-conflict rule.
+   - **Reused, not built.** The aim and surface probes of the editor, the seat
+     contexts and binding pages of the standard, the grant kind masks, the
+     generated names of `GeneratedName`, the creation canonicalizer and the one
+     install door. Not built here: the surface-edit door, a reach record, height
+     grids and a dirty-page cache (steps 3 to 5).
 3. The surface-edit door and its one reach record, replacing the whole
    install for edits, with each consumer narrowed by it.
 4. The height-grid producer on certified tiles, merged with `WorldFields` and

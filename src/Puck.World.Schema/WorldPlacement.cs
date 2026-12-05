@@ -38,6 +38,10 @@ namespace Puck.World;
 /// surfaces about it and casts a soft shadow toward every ranged light, screen and emitter face, wherever a placement
 /// or a body wearing it as a look stands. <see langword="null"/>, the engine default, casts none.</param>
 /// <param name="LocalMaterials">Whether a placed copy reads its material layers in its own coordinates.</param>
+/// <param name="Sockets">The named frames other creations mount on and by (<see cref="WorldSocket"/>), or
+/// <see langword="null"/> for none: what makes the creation a building module or a grid.</param>
+/// <param name="Dig">Whether and how the creation is cut into and filled in play (<see cref="WorldPrototypeDig"/>), or
+/// <see langword="null"/>, the default, for a creation that takes no stroke.</param>
 public sealed record WorldPrototype(
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Declares)] DocumentIdentifier Id,
     CreationDocument Document,
@@ -46,7 +50,9 @@ public sealed record WorldPrototype(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeMesh? Mesh = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLight>? Lights = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeOcclusion? Occlusion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LocalMaterials = false
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LocalMaterials = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldSocket>? Sockets = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeDig? Dig = null
 ) {
     // Both caches derive from Document alone. A `with` copies them, so Document's init clears them; a `with` that
     // keeps Document keeps caches that still hold.
@@ -842,6 +848,10 @@ public interface IWorldCarriers {
 /// <param name="Shift">The placement's shift facet (see <see cref="WorldPlacementShift"/>): the row's root moves by an offset
 /// read from state, or <see langword="null"/> for a row that stays where it is placed. Omitted from the wire when null.</param>
 /// <param name="Scatter">On-demand procedural scatter configuration; streams visual copies and collision cells from seed.</param>
+/// <param name="Mount">The placement's mount facet (see <see cref="WorldPlacementMount"/>): the row is a module attached
+/// to a socket of its <paramref name="Parent"/>'s creation by a socket of its own, and its pose is the one the mount
+/// derives (<see cref="WorldSocketMount"/>), or <see langword="null"/> for a row posed by its own transform. Omitted from the
+/// wire when null.</param>
 public sealed record WorldPlacement(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Declares)] string Id,
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)] string PrototypeId,
@@ -874,7 +884,8 @@ public sealed record WorldPlacement(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? DetailEffect = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementScatter? Scatter = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementScatter? Scatter = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementMount? Mount = null
 ) {
     /// <summary>The body-reference token a rule's <c>placement:$each</c> binds to its <c>forEach</c> key; no placement
     /// may be named it.</summary>

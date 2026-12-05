@@ -220,6 +220,21 @@ public static class WorldDefinitionRows {
     /// <param name="id">The placement id to find.</param>
     /// <returns>The placement, or <see langword="null"/> when the section declares none by that id.</returns>
     public static WorldPlacement? FindPlacement(IReadOnlyList<WorldPlacement>? placements, string id) => WorldRowKeys.Placements.Find(key: id, rows: placements);
+    /// <summary>Returns the first id spelled as a prefix and a number from 1 that is not taken: the one spelling every
+    /// verb that mints a new row's id (a placed creation, an attached module) uses.</summary>
+    /// <param name="prefix">The id's head, such as a creation's id.</param>
+    /// <param name="taken">Whether an id is already held (by the document, or by an edit in flight).</param>
+    /// <returns>The id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="taken"/> is <see langword="null"/>.</exception>
+    public static string FirstFreeId(string prefix, Func<string, bool> taken) {
+        ArgumentNullException.ThrowIfNull(argument: taken);
+
+        for (var number = 1L; ; number++) {
+            var id = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{prefix}{number}");
+
+            if (!taken(arg: id)) { return id; }
+        }
+    }
     /// <summary>Finds a placement's declared face by name — the primitive a
     /// <see cref="WorldPlacementPortal.Counterpart"/> resolves its face half against (see
     /// <see cref="WorldPortalCounterpart"/>), and every other placement/face reader (<c>world.portals</c>,
