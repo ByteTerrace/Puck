@@ -295,25 +295,53 @@ public sealed class MemoryAccount {
     /// <summary>Raised by a reclaim (<see cref="Reclaims"/>) after the runtime's collection, outside the account's
     /// lock: the host's native allocator gives its unused pages back here.</summary>
     public event Action? ReclaimRequested;
-    /// <summary>Raised on the calling thread by <see cref="ReturnThreadMemory"/>: the host's native allocator gives back
-    /// the free pages the calling thread's own heap holds, which no other thread's collection reaches.</summary>
-    public event Action? ThreadMemoryReturnRequested;
+    /// <summary>Raised on the calling thread by <see cref="ReturnThreadMemory"/> and <see cref="WaitIdle"/>: the host's
+    /// native allocator gives back the free pages the calling thread's own heap holds, which no other thread's
+    /// collection reaches. The argument is whether the thread has settled idle, so the allocator gives back the pages
+    /// it keeps for the thread's next allocation as well (<c>IAllocatorStatistics.ReturnThreadPages</c>).</summary>
+    public event Action<bool>? ThreadMemoryReturnRequested;
     /// <summary>Gets the shortest time between two returns of one thread's free native memory
-    /// (<see cref="ReturnThreadMemory"/>), in <see cref="Stopwatch"/> ticks.</summary>
+    /// (<see cref="ReturnThreadMemory"/>), and how long a worker waits idle before it counts as settled
+    /// (<see cref="WaitIdle"/>), in <see cref="Stopwatch"/> ticks.</summary>
     public static long ThreadReturnInterval { get; } = (Stopwatch.Frequency / 2L);
+    private static readonly TimeSpan ThreadSettleTime = Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: ThreadReturnInterval);
     [ThreadStatic]
     private static long ThreadReturnedAt;
     /// <summary>Asks the host's native allocator to give back the free pages the calling thread's heap holds, at most
-    /// once every <see cref="ThreadReturnInterval"/> per thread: what a worker whose work allocated native workspace (a
-    /// bake's) calls as it goes idle. An allocator that keeps a heap per thread (mimalloc) returns a thread's emptied
-    /// pages to its arenas only on that thread, so an idle worker would otherwise hold its last job's freed workspace
-    /// committed and resident for as long as it waits.</summary>
+    /// once every <see cref="ThreadReturnInterval"/> per thread: what a thread whose work allocated native workspace
+    /// calls as it leaves the work. An allocator that keeps a heap per thread (mimalloc) returns a thread's emptied
+    /// pages to its arenas only on that thread, so an idle thread would otherwise hold its last job's freed workspace
+    /// committed and resident for as long as it waits. Unforced: the allocator keeps what it holds back for the
+    /// thread's next allocation. A worker that waits for its own queue waits through <see cref="WaitIdle"/>
+    /// instead.</summary>
     public void ReturnThreadMemory() {
         var now = Stopwatch.GetTimestamp();
 
         if ((ThreadReturnedAt != 0L) && ((now - ThreadReturnedAt) < ThreadReturnInterval)) { return; }
         ThreadReturnedAt = now;
-        ThreadMemoryReturnRequested?.Invoke();
+        ThreadMemoryReturnRequested?.Invoke(obj: false);
+    }
+    /// <summary>Waits as an idle worker for its own queue, giving back the native memory the calling thread holds: an
+    /// unforced return as it goes idle (<see cref="ReturnThreadMemory"/>, skipped within
+    /// <see cref="ThreadReturnInterval"/> of the last), then, once it has waited that interval with no work, a settled
+    /// return of everything the thread's heap keeps, and a wait with no bound.</summary>
+    /// <remarks>Every free page reaches the allocator's shared storage once a worker has sat idle for the interval,
+    /// whatever returns the throttle skipped: a worker that goes idle twice in quick succession and then waits for
+    /// minutes would otherwise hold the workspace its last jobs freed. A worker woken within the interval pays only the
+    /// throttled unforced return, as before it waits.</remarks>
+    /// <typeparam name="TState">The wait's state.</typeparam>
+    /// <param name="state">The state the wait reads, such as the worker's wake handle.</param>
+    /// <param name="wait">The worker's wait: given the state and a timeout (<see cref="Timeout.InfiniteTimeSpan"/> for
+    /// none), it returns <see langword="true"/> when woken and <see langword="false"/> when the timeout passed.</param>
+    /// <returns><see langword="true"/>, once the worker is woken.</returns>
+    public bool WaitIdle<TState>(TState state, Func<TState, TimeSpan, bool> wait) {
+        ArgumentNullException.ThrowIfNull(argument: wait);
+
+        ReturnThreadMemory();
+        if (wait(arg1: state, arg2: ThreadSettleTime)) { return true; }
+        ThreadReturnedAt = Stopwatch.GetTimestamp();
+        ThreadMemoryReturnRequested?.Invoke(obj: true);
+        return wait(arg1: state, arg2: Timeout.InfiniteTimeSpan);
     }
 
     private readonly Action m_reclaim;
@@ -786,16 +814,18 @@ public sealed class MemoryAccount {
             var direct = Named(backing: MemoryBacking.NativeDirect, pool: PhysicalMemory.Host);
             var hostRows = new List<MemoryRowReading> {
                 Row(backing: MemoryBacking.DeviceBlocks, bytes: m_deviceBlocks[((int)PhysicalMemory.Host)], measured: false, name: "device-blocks", pool: PhysicalMemory.Host),
-                Row(backing: MemoryBacking.NativeAllocator, bytes: sample?.AllocatorCommitted, measured: true, name: "native-allocator", pool: PhysicalMemory.Host),
+                Row(backing: MemoryBacking.NativeAllocator, bytes: sample?.AllocatorResident, measured: true, name: "native-allocator", pool: PhysicalMemory.Host),
                 Row(backing: MemoryBacking.NativeDirect, bytes: direct, measured: false, name: "native-direct", pool: PhysicalMemory.Host),
                 Row(backing: MemoryBacking.Managed, bytes: sample?.ManagedCommitted, measured: true, name: "managed", pool: PhysicalMemory.Host),
             };
-            // What the walk's private bytes hold beyond the rows that lie in them: the runtime's code and loader heaps,
+            // The rows are resident memory, the one figure that is the same thing on every platform: the allocator's
+            // commit is a reservation on Linux (MimallocAllocator) and stays apart, beside the commit limit. What the
+            // walk's private resident bytes hold beyond the rows that lie in them: the runtime's code and loader heaps,
             // stacks and the driver's private memory. The host's write-combined and uncached views of graphics
             // allocations are left out: the ledgers count those blocks in the device-blocks rows, and a driver that maps
             // device memory into the process would otherwise charge the device's blocks to host memory a second time.
-            long? runtime = (((sample?.Walk is { } walk) && (sample.AllocatorCommitted is { } allocator))
-                ? ((walk.PrivateBytes - walk.DriverMappedBytes) - ((allocator + direct) + sample.ManagedCommitted))
+            long? runtime = (((sample?.Walk?.PrivateResident is { } resident) && (sample.AllocatorResident is { } allocator))
+                ? ((resident - (sample.Walk.DriverMappedResident ?? 0L)) - ((allocator + direct) + sample.ManagedCommitted))
                 : null);
 
             if (runtime is < 0) { m_negativeResiduals++; runtime = 0; }

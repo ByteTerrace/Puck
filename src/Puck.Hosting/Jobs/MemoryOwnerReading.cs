@@ -244,11 +244,13 @@ public readonly record struct MemorySegmentLimit(GpuMemorySegment Segment, long 
 /// <param name="NegativeResiduals">The readings, over the account's life, in which a row held less than its owners
 /// named, which sampling skew causes; each read such a residual as zero.</param>
 public sealed record MemoryPoolsReading(MemoryPoolReading Host, MemoryPoolReading Device, GpuMemoryReading DeviceReading, IReadOnlyList<MemorySegmentLimit> SegmentLimits, IReadOnlyList<MemorySegmentAdmission> SegmentAdmissions, HostMemorySample? Sample, TimeSpan? SampleAge, long NegativeResiduals);
-/// <summary>One sample of the host rows the account cannot count itself: the native allocator's committed bytes, the
-/// collector's committed bytes as its last collection left them, and optionally a walk of the process's address space.
-/// The figures are read one after another, so they describe nearby instants, not one.</summary>
+/// <summary>One sample of the host rows the account cannot count itself: the native allocator's commit as its own
+/// statistics count it, the collector's committed bytes as its last collection left them, and optionally a walk of the
+/// process's address space, which alone reads what is resident. The figures are read one after another, so they
+/// describe nearby instants, not one.</summary>
 /// <param name="AllocatorCommitted">The native allocator's committed bytes (<see cref="IAllocatorStatistics"/>),
-/// including its slack and metadata, or <see langword="null"/> for an allocator that reports none.</param>
+/// including its slack and metadata, or <see langword="null"/> for an allocator that reports none. A commit figure,
+/// which the commit limit bounds; never the memory the allocator holds resident.</param>
 /// <param name="ManagedCommitted">The bytes the collector has committed, as of its last collection
 /// (<see cref="GCMemoryInfo.TotalCommittedBytes"/>).</param>
 /// <param name="ManagedCollection">The index of the collection <paramref name="ManagedCommitted"/> describes
@@ -256,6 +258,11 @@ public sealed record MemoryPoolsReading(MemoryPoolReading Host, MemoryPoolReadin
 /// <param name="Walk">The process's address space (<see cref="HostMemory.WalkProcess"/>), or <see langword="null"/> when
 /// none was walked.</param>
 public sealed record HostMemorySample(long? AllocatorCommitted, long ManagedCommitted, long ManagedCollection, ProcessMemoryWalk? Walk) {
+    /// <summary>Gets the native allocator's resident bytes, read from its arenas' pages by the walk
+    /// (<see cref="ProcessMemoryWalk.AllocatorResident"/>), or <see langword="null"/> without a walk or an
+    /// allocator.</summary>
+    public long? AllocatorResident => Walk?.AllocatorResident;
+
     /// <summary>Takes a sample: the allocator's statistics, the collector's last reading and, when asked, a page walk of
     /// the process. Neither collects nor trims anything.</summary>
     /// <param name="allocator">The engine's native allocator, or <see langword="null"/> for none.</param>
@@ -265,12 +272,7 @@ public sealed record HostMemorySample(long? AllocatorCommitted, long ManagedComm
         var info = GC.GetGCMemoryInfo(kind: GCKind.Any);
         var statistics = (allocator as IAllocatorStatistics);
         var walked = (walk ? HostMemory.WalkProcess(allocatorOwns: ((statistics is null) ? null : statistics.Owns)) : null);
-        // The allocator's arenas as the walk read their pages, where it read them: mimalloc keeps statistics per thread
-        // and merges them late, so its own committed figure trails what its arenas hold by gigabytes on a busy process;
-        // the larger of the two stands, since an arena whose every committed page is free names no page.
-        var counted = statistics?.ReadStatistics().Committed;
-        var committed = (((walked?.AllocatorCommitted is { } arenas) && (arenas >= (counted ?? 0L))) ? arenas : counted);
 
-        return new(AllocatorCommitted: committed, ManagedCollection: info.Index, ManagedCommitted: info.TotalCommittedBytes, Walk: walked);
+        return new(AllocatorCommitted: statistics?.ReadStatistics().Committed, ManagedCollection: info.Index, ManagedCommitted: info.TotalCommittedBytes, Walk: walked);
     }
 }
