@@ -26,13 +26,14 @@ public interface IWorldEmbodiedSeats {
     bool IsOccupied(int slot);
     /// <summary>Publishes a new complete authority claim for local seat <paramref name="slot"/>.</summary>
     void PublishRoute(int slot, WorldAuthorityEndpoint endpoint, in WorldEntityAddress entity);
-    /// <summary>Carries local seat <paramref name="slot"/>'s view through a mapped arrival that turned its traveler by
-    /// <paramref name="yawDelta"/> (<c>WorldSeatViewState.Cross</c>), so the seat looks along what the door's window
-    /// showed.</summary>
+    /// <summary>Carries local seat <paramref name="slot"/>'s view through an in-place crossing that turned its traveler
+    /// by <paramref name="yawDelta"/> within the authority the seat is routed to (<c>WorldSeatViewState.Cross</c>), so
+    /// the seat looks along what the door's window showed. A crossing to another authority needs no call: the seat's
+    /// view keeps its place through the new route claim itself (<c>WorldSeatViewState.ObserveBody</c>).</summary>
     /// <param name="slot">The local seat.</param>
-    /// <param name="yawDelta">The arrival's turn about world up (<see cref="WorldFrameIsometry.YawDelta"/>), fixed-point
+    /// <param name="yawDelta">The crossing's turn about world up (<see cref="WorldFrameIsometry.YawDelta"/>), fixed-point
     /// radians.</param>
-    /// <param name="yawReference">The yaw reference of the world the seat arrives in.</param>
+    /// <param name="yawReference">The yaw reference of the world the seat is framed in.</param>
     void CrossView(int slot, Puck.Maths.FixedQ4816 yawDelta, WorldSeatYawReference yawReference);
     /// <summary>Retargets local seat <paramref name="slot"/>'s routed entity only if it is still routed through
     /// <paramref name="expectedEndpoint"/> — the route-level CAS a background federation callback uses so a stale
@@ -53,8 +54,7 @@ public interface IWorldEmbodiedSeats {
     /// thread and carry this step. A seat routed to such an endpoint holds its look step until
     /// <see cref="PresentSeatLook"/> names the endpoint, so a frame produced while the tick executes shows the look
     /// with the tick it still shows the body at.</param>
-    /// <param name="remoteInPlaceTurn">Receives any yaw turn applied from a remote authority's in-place portal carry.</param>
-    void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried, Action<int, Puck.Maths.FixedQ4816>? remoteInPlaceTurn = null);
+    void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried);
     /// <summary>Presents the look step held by every local seat routed to <paramref name="endpoint"/>, whose tick has
     /// been collected and its poses delivered.</summary>
     /// <param name="endpoint">The endpoint whose tick was collected, or <see langword="null"/> for every seat.</param>
@@ -74,7 +74,7 @@ public static class WorldEmbodiedSeats {
     private sealed class NoneSeats : IWorldEmbodiedSeats {
         public int SeatCount => 0;
 
-        public void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried, Action<int, Puck.Maths.FixedQ4816>? remoteInPlaceTurn = null) { }
+        public void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried) { }
         public void PresentSeatLook(WorldAuthorityEndpoint? endpoint) { }
         public void ClearAnalog() { }
         public void ClearHeld(int slot) { }
