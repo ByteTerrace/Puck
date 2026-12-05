@@ -21,6 +21,7 @@ namespace Puck.World;
 /// its counts.
 /// </para>
 /// </summary>
+[Puck.Abstractions.CodeIdentityBoundary]
 public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <summary>The name a counters report heads this source's section with.</summary>
     public const string SourceName = "world.boot";

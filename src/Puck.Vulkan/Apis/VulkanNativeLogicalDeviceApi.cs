@@ -268,12 +268,6 @@ public unsafe sealed class VulkanNativeLogicalDeviceApi : IVulkanLogicalDeviceAp
         );
         return queueHandle;
     }
-    /// <inheritdoc/>
-    public VkResult WaitIdle(VulkanDeviceCommands device) {
-        ArgumentNullException.ThrowIfNull(argument: device);
-
-        return device.DeviceWaitIdle(device.Handle);
-    }
 
     // A device whose command table could not be built is still a live VkDevice; destroy it before the failure
     // propagates, resolving vkDestroyDevice alone because no table exists to hold it.

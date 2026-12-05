@@ -16,8 +16,8 @@ namespace Puck.SdfVm;
 /// (<see cref="SdfMeshBakeReport"/>), which words, counts and writes what the bake says about itself and so changes no
 /// mesh, however its text or counters change; at the GPU region and its owed
 /// runs and bake-input transport, which allocate and carry a table's words rather than choose them, as the driver does; at
-/// host waits, measured GPU rates and work counters, which pace when and how much of the bake's work runs and count it,
-/// never what it makes; at
+/// host waits, measured GPU rates and work counters; at the demand lane and bake queues, which schedule stages whose
+/// callbacks are visible to the walk from their callers; at
 /// memory accounting and storage (the process memory account and the machine's free memory, which pace when a group is
 /// admitted to hold its final lattice, never what it meshes, and the allocators and owned buffers that hold the words the
 /// bake's own code writes and reads), as the runtime's arrays are; at the kernels' interfaces and
@@ -40,9 +40,7 @@ public sealed class SdfMeshBakeClosure {
         ("Puck.SignedDistance", "Puck.SignedDistance.SdfProgram", ".ctor"),
     ];
 
-    /// <summary>The roots of the bake's closure: each an assembly, a type's full name, and one method of it by name (every
-    /// overload), or <see langword="null"/> for every method of the type and of the types nested in it.</summary>
-    public static readonly IReadOnlyList<(string Assembly, string Type, string? Method)> BakeRoots = [
+    private static readonly (string Assembly, string Type, string? Method)[] MeshRoots = [
         // Positive production entries, including defaults, frame reconciliation and external GPU readback. The call
         // graph reaches planning, geometry, contours, material cuts, skin and levels; drawing is a separate type.
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshPathBake", ".ctor"),
@@ -50,15 +48,20 @@ public sealed class SdfMeshBakeClosure {
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshPathBake", "PlanAhead"),
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshPathBake", "TryTake"),
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshPathBake", "Complete"),
+        .. SampleInputs,
+    ];
+
+    /// <summary>The roots of the bake's closure: each an assembly, a type's full name, and one method of it by name (every
+    /// overload), or <see langword="null"/> for every method of the type and of the types nested in it.</summary>
+    public static readonly IReadOnlyList<(string Assembly, string Type, string? Method)> BakeRoots = [
+        .. MeshRoots,
         // A world's far product is kept in the same store under the same identity, so its derivation is the bake's code.
         ("Puck.SdfVm", "Puck.SdfVm.SdfFarProduct", nameof(SdfFarProduct.Build)),
-        .. SampleInputs,
         // The encoder and the vertex grid it codes on determine the stored product and the published mesh's planes.
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshStoreCodec", nameof(SdfMeshStoreCodec.Encode)),
         ("Puck.SdfVm.Model", "Puck.SdfVm.SdfMeshVertexGrid", null),
     ];
     private static readonly HashSet<string> StopTypes = new(collection: [
-        "Puck.Abstractions.CacheRetention",
         // Work counters count what the bake did and waits pace when it runs; neither changes what it makes.
         "Puck.Abstractions.Counting.WorkClass",
         "Puck.Abstractions.Counting.WorkCount",
@@ -152,11 +155,8 @@ public sealed class SdfMeshBakeClosure {
     /// <returns>The bake closure.</returns>
     public static SdfMeshBakeClosure Of(string directory) {
         var codec = typeof(SdfMeshStoreCodec).FullName!;
-        var grid = typeof(SdfMeshVertexGrid).FullName!;
         var simplification = typeof(SdfMeshPathBake.SimplificationStage).FullName!.Replace('+', '/');
         var contourStops = new HashSet<string>(StopTypes, StringComparer.Ordinal) { simplification };
-        // A contour checkpoint is stored exact, off the vertex grid, so neither the encoder nor the grid keys it.
-        var contourRoots = BakeRoots.Where(root => (root.Type != codec) && (root.Type != grid)).ToArray();
         (string Assembly, string Type, string? Method)[] sampleRoots = [
             .. SampleInputs,
             ("Puck.SdfVm", typeof(SdfMeshPathBake).FullName!, "SampleInput"),
@@ -167,7 +167,7 @@ public sealed class SdfMeshBakeClosure {
             ("Puck.SdfVm", typeof(SdfMeshStore).FullName!, nameof(SdfMeshStore.WriteSamples)),
         ];
         var sampling = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: sampleRoots);
-        var contouring = Puck.Assets.CodeIdentity.Of(directory: directory, roots: contourRoots, stopTypes: contourStops);
+        var contouring = Puck.Assets.CodeIdentity.Of(directory: directory, roots: MeshRoots, stopTypes: contourStops);
         var meshCheckpoints = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [
             ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodeExact)),
             ("Puck.SdfVm", typeof(SdfMeshStoreDecoder).FullName!, nameof(SdfMeshStoreDecoder.TryDecode)),
