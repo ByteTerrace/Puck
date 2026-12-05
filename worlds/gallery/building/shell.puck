@@ -470,8 +470,9 @@ let shaftDoorHeight = 2.7
 let shaftHeader = 0.3
 let shaftBeam = 0.3
 let shaftWing = (galleryTile / 2)
+// The base ring and the posts stand on the floor's top, so no face of the shaft lies in the slab's underside.
 let shaftRings = concat(
-  [[0, 0.12]],
+  [[galleryFloor[0], 0.12]],
   map(range(1, 4), k => [(galleryFloor[k] - shaftBeam), galleryFloor[k]]),
   [[(shaftTop - shaftBeam), shaftTop]]
 )
@@ -488,7 +489,7 @@ template shellLiftShaft(car) {
         label: $"post-{side}-{end}",
         x0: x,
         x1: (x + shaftPost),
-        y0: 0,
+        y0: galleryFloor[0],
         y1: shaftTop,
         z0: z,
         z1: (z + shaftPost),
@@ -1010,6 +1011,10 @@ template shellForecourt() {
 // stands unturned and the south row turned a half turn, so at the west end (the wall at -x) a north pier stops its -x side
 // and a south pier its +x side, and the east end the other way about.
 let shellPierWallReach = (shellTileHalf + (galleryWall / 2))
+// A pier's half depth across the arcade. The top storey's terrace wall stands on the south arcade's line with its inner
+// face at terraceNorth, 0.325 from the pier's centre; the haunch, 0.82 of this deep, stands nearly 3 cm proud of that
+// face rather than in it.
+let shellPierDepth = 0.43
 let shellPierEnds = [
   { suffix: "", reach: null }
   { suffix: "-neg", reach [shellPierWallReach, (arcadePitch / 2)] }
@@ -1596,6 +1601,7 @@ template shellPrototypes(frame, has) {
           base: 0,
           height: (galleryCeiling[0] - galleryFloor[0]),
           span: (arcadePitch / 2),
+          depth: shellPierDepth,
           foot: [shellTileHalf, shellTileHalf],
           reach: end.reach
         )
@@ -1614,6 +1620,7 @@ template shellPrototypes(frame, has) {
             base: 0,
             height: (galleryCeiling[0] - galleryFloor[0]),
             span: (arcadePitch / 2),
+            depth: shellPierDepth,
             foot: [shellTileHalf, shellTileHalf],
             reach: end.reach
           )
@@ -1650,7 +1657,7 @@ template shellPrototypes(frame, has) {
       name: "gallery-bay"
       schema: "puck.creation.v2"
       palette: shellKit
-      windowBay(base: 0, width: bayWidth, height: bayHeight, sill: baySill, wall: galleryWall)
+      windowBay(base: 0, width: bayWidth, height: bayHeight, sill: baySill, wall: galleryWall, jamb: bayJamb, overhang: bayOverhang)
     }
   }
   prototype "gallery-bay-tall" {

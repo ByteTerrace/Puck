@@ -37,6 +37,7 @@ import "look"
 // level 1's open bay and level 2's and 3's doorways. The bark limb under it, widths and depths at the pad and at the
 // balcony, swelled where it leaves the bough that carries it.
 let treeDeck = 0.2
+let treeDeckTuck = 0.005
 let treeDeckWidth = [1.8, 1.6]
 let treeBranchWidth = [1.7, 1.25]
 let treeBranchDepth = [1, 0.5]
@@ -722,11 +723,13 @@ template galleryTree(frame) {
             segments: treeBranchSegments,
             smooth: 0.3
           )
+          // The deck's end stops treeDeckTuck under the floor's top, so where its rounded end runs onto the balcony
+          // the floor's face covers it rather than lying in its top.
           deckedLimb(
             label: $"deck-{i}",
             a: line[0],
             b: line[1],
-            c: line[2],
+            c: (line[2] - [0, treeDeckTuck, 0]),
             width: treeDeckWidth,
             thickness: treeDeck,
             material: treeDeckTimber(i),
