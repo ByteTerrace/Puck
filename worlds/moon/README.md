@@ -17,7 +17,7 @@ so the package's day (`systemDay*`) and `sunTurn` stay out of the importer's sco
 | File | What it holds |
 |---|---|
 | [frame.puck](frame.puck) | The system: where the moon stands against the planet, both pulls, the seam derived from them, the shared sun and day, and `moonView`, the sky layer a planet shows the moon with |
-| [surface.puck](surface.puck) | The ground: eight octant sectors of one cratered sphere, and the pad at the north pole |
+| [surface.puck](surface.puck) | The cratered shell, divided into source tiles by the bake, and the pad at the north pole |
 | [moon.puck](moon.puck) | The world: its pull and tides, the pad, the frame that sends each traveller back, the beacon, its sky and exposure, and the rows that follow the planet |
 | [link.puck](link.puck) | What a linking world writes: `moonEntry`, the moon as its portal library names it, and `moonDoor`, a gilt frame wired to it |
 | [link-sky.puck](link-sky.puck) | A linking world's sky: the system's sun and day, with the moon hanging where `moonCentre` puts it |

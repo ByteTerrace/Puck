@@ -215,15 +215,7 @@ public sealed partial class SdfFieldEvaluator {
             : ((spread.Upper >= FixedQ4816.One) ? (false, true, amount) : (false, false, amount)));
     }
     // The interval a coordinate turned or reflected about the origin lies in: within the largest magnitude either way.
-    private static FixedInterval Spread(FixedInterval magnitude) {
-        if (magnitude.IsUnbounded) {
-            return FixedInterval.Entire;
-        }
-
-        var reach = (magnitude.Upper + RenderBoundSlack);
-
-        return new FixedInterval(lower: -reach, upper: reach);
-    }
+    private static FixedInterval Spread(FixedInterval magnitude) => (magnitude + Point(RenderBoundSlack)).SymmetricHull();
     private static IntervalVector3 Widen(IntervalVector3 box, FixedVector3 reach) => new(
         X: (box.X + new FixedInterval(lower: -reach.X, upper: reach.X)),
         Y: (box.Y + new FixedInterval(lower: -reach.Y, upper: reach.Y)),
