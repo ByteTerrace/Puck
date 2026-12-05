@@ -1395,7 +1395,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     internal void NotePublished(SdfMeshProbePublishStep step) {
         lock (m_gate) {
             if (m_disposed || (step.Publication != m_publication)) { return; }
-            m_shown = step.Generation;
+            // Steps run on the device in order, and two in flight may be answered out of it: the later one's answer
+            // already proves the earlier ran.
+            m_shown = Math.Max(val1: m_shown, val2: step.Generation);
             for (var row = 0; (row < step.Count); row++) {
                 var slot = step.Destinations[row];
 
@@ -3664,11 +3666,26 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Waits out every publish step the worker began, oldest first: each ran on the device, or was cancelled with its
     // publication, which throws here unless the worker is already leaving on a failure.
+    // Invariant: the worker leaves a listing with the device showing every generation the volume accepted, or with the
+    // publication ended. Once no step is left to wait for, a generation accepted and not shown is one whose step never
+    // ran, however that came about, and the publication ends here (EndPublication); only this worker accepts, so nothing
+    // is in flight to explain the difference.
     private void FinishPublishing(bool faulted) {
-        while (m_publishing.TryDequeue(out var step)) {
-            try {
-                _ = step.Service.Answer(call: step.Call);
-            } catch (Exception) when (faulted) {
+        try {
+            while (m_publishing.TryDequeue(out var step)) {
+                try {
+                    _ = step.Service.Answer(call: step.Call);
+                } catch (Exception) when (faulted) {
+                }
+            }
+        } finally {
+            if (m_publishing.Count == 0) {
+                lock (m_gate) {
+                    if (m_shown != m_generation) {
+                        Counters.Count(kind: PublicationsLost);
+                        EndPublication();
+                    }
+                }
             }
         }
     }
@@ -4718,6 +4735,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture,
                 $"[world.probe: point={new VectorText(decimals: 3, value: point)} normal={new VectorText(decimals: 2, value: normal)} level={level} measured={(selection.Measured ? 1 : 0)} share={selection.Share:0.####} remainder-level={selection.RemainderLevel} remainder-measured={(selection.RemainderMeasured ? 1 : 0)} spacing={SpacingText(spacing: layout.SpacingOf(level: level))} window=({low.X}, {low.Y}, {low.Z})+{layout.DimsOf(level: level).X}x{layout.DimsOf(level: level).Y}x{layout.DimsOf(level: level).Z} answering={answering} weight={total:0.####} picked={pickedText} relighting={(m_owed ? 1 : 0)} indirect-sky={new VectorText(decimals: 1, value: sky)} indirect-bounce={new VectorText(decimals: 1, value: bounce)}{stampText}]"));
             lines.Add(item: Describe());
+            // The device generation the corners below were read at, beside the volume's own (Describe's `generation`): a
+            // corner is described only from an entry accepted at or before it (ReadCpuQuery).
+            if (GpuTrace is not null) { lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture, $"[world.probe: reading publication={m_queryReadingPublication} generation={m_queryReadingKey.Generation}]")); }
 
             if (pickedOnly) {
                 if (pickedSlot < 0) {

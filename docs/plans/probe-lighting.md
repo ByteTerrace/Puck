@@ -147,7 +147,9 @@ What enforces it:
   however the batch was cut and whenever its parts ran.
 - **No lost step.** A step handed back before any of it reached the queue is
   offered again ahead of every other job. A step that cannot run ends its
-  publication (`LosePublication`).
+  publication (`LosePublication`). The worker leaves a listing only once it has
+  waited out every step it began, and a generation still accepted and not
+  shown then ends the publication too (`FinishPublishing`).
 - **Nothing outlives its publication.** `EndPublication` is the one writer of
   the publication's serial. The slot keys lie in words made for one publication
   (`VolumeWords.Publication`), the hit slots and their owners are kept for the
@@ -337,12 +339,12 @@ things keep it so:
   returns, so the next drain meets the room and never the same refusal. A
   write that replaces a key the cache holds needs no room.
 - **What a relight reads is fixed by order.** A batch reads the device's volume
-  with the publish steps begun before it and no others. A batch is landed, and
-  its step begun, only at fixed points of the worker's order: once more than
-  `RelightsAhead` batches wait, before a batch that traces, and as a pass ends.
-  So a batch of a pass reads the steps of the batches that had landed when it
-  was begun, the same ones in every run, and each pass ends with the device
-  showing every generation it accepted.
+  with the publish steps begun before it and no others. The worker takes a
+  batch's answer, and begins its step, only at fixed points of its own order:
+  once more than `RelightsAhead` batches wait, before a batch that traces, and
+  as a pass ends. So a batch of a pass reads the steps of the batches accepted
+  before it was begun, the same ones in every run, and each pass ends with the
+  device showing every generation it accepted.
 
 Within a pass a batch therefore reads the batches up to `RelightsAhead` behind
 it as they stood before the pass, so the bounce crosses a pass a little more
