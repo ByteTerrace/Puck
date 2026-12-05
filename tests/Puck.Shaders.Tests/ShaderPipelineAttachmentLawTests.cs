@@ -292,11 +292,12 @@ public sealed class ShaderPipelineAttachmentLawTests {
             )
         );
         Assert.Null(@object: begun.Pass.Depth);
-        // The image it loads is the one seed wrote in general layout, which the planned barrier moves into the attachment
-        // layout; publication moves it back.
+        // The image it loads is the one seed wrote in general layout: seed's hand-back is a same-layout barrier naming the
+        // image, the planned barrier moves it into the attachment layout, and publication moves it back.
         Assert.Equal(
             actual: gpu.Barriers.Where(predicate: static recorded => (recorded.Barrier.Kind == ShaderPipelineBarrierKind.Image)).Select(selector: static recorded => (recorded.Barrier.OldLayout, recorded.Barrier.NewLayout, recorded.Handle)),
             expected: [
+                (GpuImageLayout.General, GpuImageLayout.General, color),
                 (GpuImageLayout.General, GpuImageLayout.RenderTarget, color),
                 (GpuImageLayout.RenderTarget, GpuImageLayout.General, color),
             ]
