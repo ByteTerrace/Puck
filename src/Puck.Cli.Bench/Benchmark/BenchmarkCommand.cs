@@ -88,7 +88,7 @@ public static partial class BenchmarkCommand {
     }
 
     /// <summary>Validates and trims repeatable <c>--setting</c> console lines so each entry is a single nonempty command.</summary>
-    internal static string[] ValidateConsoleSettings(string[]? values) {
+    public static string[] ValidateConsoleSettings(string[]? values) {
         if (values is not { Length: > 0 }) { return []; }
         var normalized = new string[values.Length];
         for (var i = 0; (i < values.Length); i++) {
