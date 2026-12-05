@@ -32,6 +32,8 @@ public static class StartupBake {
                     reasons.Add($"world.residency omitted a residency identity: {report}");
                     continue;
                 }
+                // A residency that holds no groups (one a view draws from the far tier alone) owes no bake.
+                if (CliLineFields.Field(report, "groups") == "0") { continue; }
                 reported[id] = CliLineFields.Field(report, "residency") ?? id;
                 continue;
             }
