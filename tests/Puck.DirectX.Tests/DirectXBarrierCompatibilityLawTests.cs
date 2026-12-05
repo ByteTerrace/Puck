@@ -21,10 +21,6 @@ public sealed unsafe class DirectXBarrierCompatibilityLawTests {
 
         foreach (var oldLayout in Enum.GetValues<GpuImageLayout>()) {
             foreach (var newLayout in Enum.GetValues<GpuImageLayout>()) {
-                if (!DirectXBarriers.ChangesLayout(newLayout: newLayout, oldLayout: oldLayout)) {
-                    continue;
-                }
-
                 foreach (var stages in AllStages()) {
                     var barrier = DirectXBarriers.Texture(
                         destinationStages: stages,
@@ -76,11 +72,15 @@ public sealed unsafe class DirectXBarrierCompatibilityLawTests {
             for (var bits = 0U; (bits <= AllAccess); ++bits) {
                 var access = ((GpuAccess)bits);
 
-                CheckGlobal(
-                    barrier: DirectXBarriers.Global(destinationAccess: access, destinationStages: stages, sourceAccess: access, sourceStages: stages),
-                    context: $"memory access={access} stages={stages}",
-                    failures: failures
-                );
+                // An attachment access exists only inside a layout, which a global barrier does not carry
+                // (TheGlobalBarrierRefusesAnAccessOnlyALayoutPermits).
+                if ((access & AttachmentAccess) == 0) {
+                    CheckGlobal(
+                        barrier: DirectXBarriers.Global(destinationAccess: access, destinationStages: stages, sourceAccess: access, sourceStages: stages),
+                        context: $"memory access={access} stages={stages}",
+                        failures: failures
+                    );
+                }
 
                 foreach (var unordered in (ReadOnlySpan<bool>)[false, true]) {
                     var barrier = DirectXBarriers.Buffer(
@@ -143,6 +143,17 @@ public sealed unsafe class DirectXBarrierCompatibilityLawTests {
         );
     }
 
+    [Fact]
+    public void TheGlobalBarrierRefusesAnAccessOnlyALayoutPermits() {
+        foreach (var access in (ReadOnlySpan<GpuAccess>)[GpuAccess.ColorAttachmentRead, GpuAccess.ColorAttachmentWrite, GpuAccess.DepthAttachmentRead, GpuAccess.DepthAttachmentWrite]) {
+            var named = access;
+
+            _ = Assert.Throws<ArgumentException>(testCode: () => DirectXBarriers.Global(destinationAccess: named, destinationStages: GpuStage.ColorAttachmentOutput | GpuStage.FragmentTests, sourceAccess: GpuAccess.ShaderRead, sourceStages: GpuStage.FragmentShader));
+            _ = Assert.Throws<ArgumentException>(testCode: () => DirectXBarriers.Global(destinationAccess: GpuAccess.ShaderRead, destinationStages: GpuStage.FragmentShader, sourceAccess: named, sourceStages: GpuStage.ColorAttachmentOutput | GpuStage.FragmentTests));
+        }
+    }
+
+    private const GpuAccess AttachmentAccess = (GpuAccess.ColorAttachmentRead | GpuAccess.ColorAttachmentWrite | GpuAccess.DepthAttachmentRead | GpuAccess.DepthAttachmentWrite);
     private const uint AllAccess = 0x7FFU;
     private const uint AllStageBits = 0x1FFU;
 

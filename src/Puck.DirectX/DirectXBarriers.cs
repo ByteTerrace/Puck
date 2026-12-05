@@ -134,13 +134,6 @@ public static unsafe class DirectXBarriers {
             pResource = resource,
         };
     }
-    /// <summary>Whether a transition between two neutral layouts changes the enhanced layout: one that does not records
-    /// nothing, since a barrier that keeps the layout is a memory barrier.</summary>
-    /// <param name="oldLayout">The layout the texture is in.</param>
-    /// <param name="newLayout">The layout the texture moves to.</param>
-    /// <returns><see langword="true"/> when a texture barrier is needed.</returns>
-    public static bool ChangesLayout(GpuImageLayout oldLayout, GpuImageLayout newLayout) =>
-        (Layout(layout: oldLayout) != Layout(layout: Entered(layout: newLayout)));
     /// <summary>Builds the global barrier that stands for a layout transition of a texture whose layout cannot change: a
     /// simultaneous-access texture is in the common layout for life, so a transition of one orders its accesses alone.</summary>
     /// <param name="oldLayout">The layout the caller leaves.</param>
@@ -162,11 +155,22 @@ public static unsafe class DirectXBarriers {
     /// <param name="sourceStages">The stages whose accesses the barrier waits for.</param>
     /// <param name="destinationStages">The stages that wait for the barrier.</param>
     /// <returns>The barrier.</returns>
-    public static D3D12_GLOBAL_BARRIER Global(GpuAccess sourceAccess, GpuAccess destinationAccess, GpuStage sourceStages, GpuStage destinationStages) =>
-        Sides(
-            after: Side(access: destinationAccess, buffer: false, stages: destinationStages),
-            before: Side(access: sourceAccess, buffer: false, stages: sourceStages)
+    /// <exception cref="ArgumentException">A mask names an access only a texture layout permits (<see cref="LayoutBound"/>):
+    /// a global barrier has no layout transition to carry it, and such an access orders a texture through a texture
+    /// barrier naming it ("Global Barriers have no effect on texture layout" and "may not be used in transitions that
+    /// otherwise would require a layout change", Enhanced Barriers specification).</exception>
+    public static D3D12_GLOBAL_BARRIER Global(GpuAccess sourceAccess, GpuAccess destinationAccess, GpuStage sourceStages, GpuStage destinationStages) {
+        var after = Side(access: destinationAccess, buffer: false, stages: destinationStages);
+        var before = Side(access: sourceAccess, buffer: false, stages: sourceStages);
+
+        RefuseLayoutBound(access: before.Access, side: "source");
+        RefuseLayoutBound(access: after.Access, side: "destination");
+
+        return Sides(
+            after: after,
+            before: before
         );
+    }
     /// <summary>Builds the barrier that orders a default-heap buffer's accesses. A buffer has no layout. A source that
     /// names no device work (a host write, a first use) still waits for every earlier access with every access, since an
     /// earlier list in the same execution may have touched the buffer, and a buffer that cannot be unordered-accessed
@@ -331,6 +335,24 @@ public static unsafe class DirectXBarriers {
             SyncAfter = after.Sync,
             SyncBefore = before.Sync,
         };
+    /// <summary>The accesses that exist only inside a texture layout: render target, depth read and write, resolve and
+    /// shading-rate source. A global barrier cannot state them, because it changes no layout.</summary>
+    public const D3D12_BARRIER_ACCESS LayoutBound = (
+        D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_RENDER_TARGET |
+        D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ |
+        D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE |
+        D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_RESOLVE_DEST |
+        D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_RESOLVE_SOURCE |
+        D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_SHADING_RATE_SOURCE
+    );
+
+    private static void RefuseLayoutBound(D3D12_BARRIER_ACCESS access, string side) {
+        var bound = (access & LayoutBound);
+
+        if (bound != D3D12_BARRIER_ACCESS.D3D12_BARRIER_ACCESS_NO_ACCESS) {
+            throw new ArgumentException(message: $"A Direct3D 12 global barrier cannot state the texture access {bound} on its {side} side: it has no layout transition to carry it, so the texture takes a texture barrier naming it.");
+        }
+    }
     // Every sync bit, for an access that accepts any; never ANDed into a sync except with a real one.
     private const D3D12_BARRIER_SYNC AnySync = ~D3D12_BARRIER_SYNC.D3D12_BARRIER_SYNC_NONE;
     // The three programmable shader stages a stage mask names.
