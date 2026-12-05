@@ -1131,7 +1131,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var any = false;
         var hasThin = false;
 
-        int CellIndex(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: cellsX, height: cellsY);
         // Whether one of the four lattice lines beside sample `at`'s line along `axis` holds two neighbouring samples
         // inside (`inside`), or outside, from `first` to `last` along it: the solid or gap there is a step thick or
         // more. A sheet or gap thinner than a step, crossed along a line within a step, is as thin along the lines beside
@@ -1653,19 +1652,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             SdfLatticeAxes.MaxOf(ReferenceRequests(cell), Along(detailAxis, DetailSplit(DetailAt(cell))));
 
         int RingDelta(int cell, int change) {
-            var x = cell % cellsX;
-            var y = (cell / cellsX) % cellsY;
-            var z = cell / (cellsX * cellsY);
             var delta = 0;
 
-            for (var dz = Math.Max(0, z - 1); dz <= Math.Min(cellsZ - 1, z + 1); dz++) {
-                for (var dy = Math.Max(0, y - 1); dy <= Math.Min(cellsY - 1, y + 1); dy++) {
-                    for (var dx = Math.Max(0, x - 1); dx <= Math.Min(cellsX - 1, x + 1); dx++) {
-                        ref var holders = ref ring[CellIndex(x: dx, y: dy, z: dz)];
-                        delta += ((change > 0 ? holders : holders - 1) == 0) ? 1 : 0;
-                        holders = (byte)(holders + change);
-                    }
-                }
+            foreach (var (x, y, z) in CellsAround(cell)) {
+                ref var holders = ref ring[CellIndex(x, y, z)];
+                delta += ((change > 0 ? holders : holders - 1) == 0) ? 1 : 0;
+                holders = (byte)(holders + change);
             }
             return delta;
         }
@@ -1735,7 +1727,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var cellsZ = (m_samplesZ - 1);
         var cellCount = ((cellsX * cellsY) * cellsZ);
 
-        int CellIndex(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: cellsX, height: cellsY);
 
         // Every cell touching a measured cell contours at the fine spacing too, from its coarse corners, so no cell that
         // contours whole meets a measured fine sample.
@@ -2219,17 +2210,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // Whether a measured cell beside two-round cell `cell`, across a face, edge or corner, measures at a stride finer than
     // `step`, the cell's first round: only such a cell holds samples on this cell's faces between its sub-cells' corners.
     private bool FinerBeside(int cell, SdfLatticeAxes step) {
-        var (cellsX, cellsY, cellsZ) = ((m_samplesX - 1), (m_samplesY - 1), (m_samplesZ - 1));
-        var (cx, cy, cz) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
-
-        for (var z = Math.Max(val1: 0, val2: (cz - 1)); (z <= Math.Min(val1: (cellsZ - 1), val2: (cz + 1))); z++) {
-            for (var y = Math.Max(val1: 0, val2: (cy - 1)); (y <= Math.Min(val1: (cellsY - 1), val2: (cy + 1))); y++) {
-                for (var x = Math.Max(val1: 0, val2: (cx - 1)); (x <= Math.Min(val1: (cellsX - 1), val2: (cx + 1))); x++) {
-                    var beside = (x + (cellsX * (y + (cellsY * z))));
-
-                    if ((beside != cell) && (m_cellBlocks[beside] >= 0) && (CoarsestStride(cell: beside) is var nearby) && (nearby.X < step.X || nearby.Y < step.Y || nearby.Z < step.Z)) { return true; }
-                }
-            }
+        foreach (var (x, y, z) in CellsAround(cell)) {
+            var beside = CellIndex(x, y, z);
+            if (beside == cell || m_cellBlocks[beside] < 0) { continue; }
+            var nearby = CoarsestStride(beside);
+            if (nearby.X < step.X || nearby.Y < step.Y || nearby.Z < step.Z) { return true; }
         }
 
         return false;
@@ -2839,6 +2824,14 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
     // The word of a plane laid out as m_cellMarks' that holds coarse cell (x, y, z)'s bit, x & 63.
     private int CellWord(int x, int y, int z) => (((y + ((m_samplesY - 1) * z)) * m_cellRowWords) + (x >> 6));
+
+    private BoxCells3.RangeCells CellsAround(int cell) {
+        var (width, height, depth) = (m_samplesX - 1, m_samplesY - 1, m_samplesZ - 1);
+        var (x, y, z) = (cell % width, (cell / width) % height, cell / (width * height));
+        return BoxCells3.Range(
+            low: (Math.Max(0, x - 1), Math.Max(0, y - 1), Math.Max(0, z - 1)),
+            high: (Math.Min(width - 1, x + 1), Math.Min(height - 1, y + 1), Math.Min(depth - 1, z + 1)));
+    }
     // The first and last of `count` closed spans `span` wide, laid end to end from zero, that hold place `at`, given
     // at / span as `quotient`.
     private static (int Low, int High) SpansHolding(int at, int quotient, int span, int count) =>
@@ -2903,24 +2896,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // sub-cells), since a finest holder's stride divides each holder's; and for a cell not measured, the widest of a
     // measured cell about it, since only those hold samples on its faces.
     private SdfLatticeAxes SignBlockSide(int cell) {
-        var cellsX = (m_samplesX - 1);
-        var cellsY = (m_samplesY - 1);
-        var cellsZ = (m_samplesZ - 1);
         var stride = SdfLatticeAxes.One;
 
         if (m_measured[cell]) {
             stride = CoarsestStride(cell: cell);
         } else {
-            var (cx, cy, cz) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
-
-            for (var z = Math.Max(val1: 0, val2: (cz - 1)); (z <= Math.Min(val1: (cellsZ - 1), val2: (cz + 1))); z++) {
-                for (var y = Math.Max(val1: 0, val2: (cy - 1)); (y <= Math.Min(val1: (cellsY - 1), val2: (cy + 1))); y++) {
-                    for (var x = Math.Max(val1: 0, val2: (cx - 1)); (x <= Math.Min(val1: (cellsX - 1), val2: (cx + 1))); x++) {
-                        var beside = (x + (cellsX * (y + (cellsY * z))));
-
-                        if (m_measured[beside]) { stride = SdfLatticeAxes.MaxOf(stride, CoarsestStride(cell: beside)); }
-                    }
-                }
+            foreach (var (x, y, z) in CellsAround(cell)) {
+                stride = SdfLatticeAxes.MaxOf(stride, CoarsestStride(CellIndex(x, y, z)));
             }
         }
 
@@ -4313,6 +4295,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return (RentedScope.Copy<int>(products, keptQuads.GetSpan()), RentedScope.Copy<int>(products, keptMaterials.GetSpan()), RentedScope.Copy<sbyte>(products, keptAxes.GetSpan()));
     }
     private int Index(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: m_samplesX, height: m_samplesY);
+    private int CellIndex(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: m_samplesX - 1, height: m_samplesY - 1);
     private long FineKey(int x, int y, int z) => x + ((long)m_fineRowLength * (y + ((long)m_fineColumnLength * z)));
 
     private (int X, int Y, int Z) FineCoordinates(long key) {
@@ -4738,9 +4721,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         public ReadOnlySpan<SdfCrossedCell> CrossedFineCells => owner.m_crossedFineCells.GetSpan();
         public (int X, int Y, int Z) Coordinates(long corner) => owner.FineCoordinates(corner);
 
-        public bool Refined(int x, int y, int z) => owner.m_refined[(x + ((owner.m_samplesX - 1) * (y + ((owner.m_samplesY - 1) * z))))];
-        public bool Measured(int x, int y, int z) => owner.m_measured[(x + ((owner.m_samplesX - 1) * (y + ((owner.m_samplesY - 1) * z))))];
-        public SdfLatticeAxes Stride(int x, int y, int z) => owner.StrideOf(x + ((owner.m_samplesX - 1) * (y + ((owner.m_samplesY - 1) * z))));
+        public bool Refined(int x, int y, int z) => owner.m_refined[owner.CellIndex(x, y, z)];
+        public bool Measured(int x, int y, int z) => owner.m_measured[owner.CellIndex(x, y, z)];
+        public SdfLatticeAxes Stride(int x, int y, int z) => owner.StrideOf(owner.CellIndex(x, y, z));
         public bool CoarseInside(int x, int y, int z) => (owner.Values[owner.Index(x: x, y: y, z: z)] < 0f);
         public long Corner(int x, int y, int z) => owner.FineKey(x, y, z);
         public bool Inside(long corner) => owner.FineInside(key: corner);
