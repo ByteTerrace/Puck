@@ -290,8 +290,8 @@ public sealed partial class ShaderPipelineRenderNode {
                 command: command, instance: namedInstance, recorder: recorder, resource: named);
         }
 
-        ShaderPipelineBarrier? handBack = null;
-
+        // Each hand-back names its image, even one that keeps its layout: a barrier naming no image cannot carry the
+        // accesses only a layout permits.
         foreach (var resource in m_resources) {
             if (
                 !resource.Spec.IsExternal ||
@@ -299,40 +299,16 @@ public sealed partial class ShaderPipelineRenderNode {
             ) {
                 continue;
             }
-            var host = ShaderPipelineAccessState.Host(layout: ResolveExternalLayout(name: resource.Spec.Name));
-            var barrier = Present(
-                instance: 0,
-                resource: resource,
-                use: host
-            );
-
-            // A memory barrier names no image, so every hand-back that keeps its layout joins one barrier.
-            if (barrier.Kind == ShaderPipelineBarrierKind.Memory) {
-                handBack = ((handBack is { } joined)
-                    ? joined with {
-                        DestinationAccess = joined.DestinationAccess | barrier.DestinationAccess,
-                        DestinationStage = joined.DestinationStage | barrier.DestinationStage,
-                        SourceAccess = joined.SourceAccess | barrier.SourceAccess,
-                        SourceStage = joined.SourceStage | barrier.SourceStage,
-                    }
-                    : barrier);
-                continue;
-            }
             RecordBarrier(
-                barrier: barrier,
+                barrier: Present(
+                    instance: 0,
+                    resource: resource,
+                    use: ShaderPipelineAccessState.Host(layout: ResolveExternalLayout(name: resource.Spec.Name))
+                ),
                 command: command,
                 instance: 0,
                 recorder: recorder,
                 resource: resource
-            );
-        }
-        if (handBack is { } memory) {
-            recorder.MemoryBarrier(
-                command,
-                memory.SourceAccess,
-                memory.DestinationAccess,
-                memory.SourceStage,
-                memory.DestinationStage
             );
         }
     }

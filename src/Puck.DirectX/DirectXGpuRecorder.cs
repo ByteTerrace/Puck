@@ -39,6 +39,8 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         deviceContext.DescriptorHeaps.Bind(commandList: commandList);
     }
     /// <inheritdoc/>
+    /// <remarks>A failed close (the runtime refuses an invalid recording) discards the buffer's allocator and list for
+    /// new ones before the failure propagates, so the buffer records again; the handle stays valid.</remarks>
     public void EndCommandBuffer(nint commandBufferHandle) {
         var state = DecodeState(commandBufferHandle);
         var list = (ID3D12GraphicsCommandList*)state.CommandList;
@@ -47,9 +49,25 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
                 calls: DirectXDeviceCommandCalls.Of(deviceContext: deviceContext),
                 commandList: list
             );
+        } catch (DirectXException) {
+            deviceContext.DrainDebugMessages();
+            Renew(state: state);
+            throw;
         } catch {
             deviceContext.DrainDebugMessages();
             throw;
+        }
+    }
+    // Gives a buffer whose close failed a new allocator and list. When even those cannot be made, the close's own
+    // failure is the one reported, and the next begin reports the pair's.
+    private void Renew(DirectXCommandBufferState state) {
+        try {
+            DirectXGpuCommandPool.Replace(
+                deviceContext: deviceContext,
+                state: state
+            );
+        } catch (Exception renewal) when (renewal is DirectXException or DeviceLostException) {
+            // The pair stays as it was; the failure being reported is the close's.
         }
     }
     /// <inheritdoc/>
@@ -371,9 +389,10 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     /// <inheritdoc/>
     /// <remarks>An enhanced texture barrier over every subresource, stating the accesses the two layouts permit and the
     /// stages the masks name (<see cref="DirectXBarriers.Texture"/>); the access masks serve Vulkan's finer layouts and are
-    /// not read. A transition between two layouts that map to one enhanced layout records nothing: a barrier that keeps
-    /// the layout is a <see cref="MemoryBarrier"/>. A simultaneous-access texture never changes layout, so its
-    /// transition is a global barrier over the same stages.</remarks>
+    /// not read. Two layouts that map to one enhanced layout record a texture barrier that keeps it, which orders the
+    /// texture's accesses alone and names the texture, so it carries the accesses only a layout permits. A
+    /// simultaneous-access texture never changes layout, so its transition is a global barrier over the same
+    /// stages.</remarks>
     public void TransitionImageLayout(
         nint commandBufferHandle,
         nint imageHandle,
@@ -384,10 +403,6 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         GpuStage sourceStageMask,
         GpuStage destinationStageMask
     ) {
-        if (!DirectXBarriers.ChangesLayout(newLayout: newLayout, oldLayout: oldLayout)) {
-            return;
-        }
-
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var resource = ((ID3D12Resource*)imageHandle);
 

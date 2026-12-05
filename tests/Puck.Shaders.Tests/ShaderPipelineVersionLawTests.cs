@@ -136,11 +136,6 @@ public sealed class ShaderPipelineVersionLawTests {
             )
         );
     }
-    // A memory barrier carries no layout to the recorder.
-    private static ShaderPipelineBarrier AsRecorded(ShaderPipelineBarrier barrier) =>
-        ((barrier.Kind == ShaderPipelineBarrierKind.Memory)
-            ? (barrier with { NewLayout = GpuImageLayout.Undefined, OldLayout = GpuImageLayout.Undefined })
-            : barrier);
     private static ShaderPipelineRenderNode InstalledNode(FakePipelineGpu gpu, ShaderPipelinePlan plan) {
         var node = new ShaderPipelineRenderNode(
             pipelines: new GpuPassPipelineCache(),
@@ -308,7 +303,7 @@ public sealed class ShaderPipelineVersionLawTests {
                 ("seed", "c0", GpuAccess.ShaderWrite, ShaderPipelineBarrierKind.Image, GpuImageLayout.ShaderReadOnly, GpuImageLayout.General),
                 ("peek", "c0", GpuAccess.ShaderRead, ShaderPipelineBarrierKind.Image, GpuImageLayout.General, GpuImageLayout.ShaderReadOnly),
                 ("first", "c1", GpuAccess.ShaderRead | GpuAccess.ShaderWrite, ShaderPipelineBarrierKind.Image, GpuImageLayout.ShaderReadOnly, GpuImageLayout.General),
-                ("second", "c2", GpuAccess.ShaderRead | GpuAccess.ShaderWrite, ShaderPipelineBarrierKind.Memory, GpuImageLayout.General, GpuImageLayout.General),
+                ("second", "c2", GpuAccess.ShaderRead | GpuAccess.ShaderWrite, ShaderPipelineBarrierKind.Image, GpuImageLayout.General, GpuImageLayout.General),
                 ("sample", "c2", GpuAccess.ShaderRead, ShaderPipelineBarrierKind.Image, GpuImageLayout.General, GpuImageLayout.ShaderReadOnly),
             ]
         );
@@ -388,20 +383,20 @@ public sealed class ShaderPipelineVersionLawTests {
                     ) {
                         onChain.Add(item: expected.Count);
                     }
-                    expected.Add(item: AsRecorded(barrier: barrier));
+                    expected.Add(item: barrier);
                 }
             }
         }
-        expected.Add(item: AsRecorded(barrier: ShaderPipelineBarrier.Between(
+        expected.Add(item: ShaderPipelineBarrier.Between(
             kind: ShaderPipelineResourceKind.Image,
             prior: plan.Storages[imageStorage].FrameEnd,
             use: published
-        )));
-        expected.Add(item: AsRecorded(barrier: ShaderPipelineBarrier.Between(
+        ));
+        expected.Add(item: ShaderPipelineBarrier.Between(
             kind: ShaderPipelineResourceKind.Image,
             prior: plan.Storages[plan.FindResource(name: "peeked")!.Storage].FrameEnd,
             use: published
-        )));
+        ));
 
         gpu.Recording = true;
         _ = node.ProduceFrame(context: default);
@@ -412,7 +407,7 @@ public sealed class ShaderPipelineVersionLawTests {
         );
         // The three versions of the chain are one image: every transition on them names the same handle.
         Assert.Equal(
-            expected: 4,
+            expected: 5,
             actual: onChain.Count
         );
         Assert.Single(collection: onChain.Select(selector: index => gpu.Barriers[index].Handle).Distinct());
