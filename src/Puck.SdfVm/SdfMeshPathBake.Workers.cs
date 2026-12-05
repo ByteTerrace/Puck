@@ -6,6 +6,35 @@ using Puck.Abstractions.Memory;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
+    // Takes the group's job count before handing off an ordinary stage.
+    private bool ScheduleStage(Group group, Action work, int size = 0) {
+        if (!group.QueueWork()) { return false; }
+        group.EndAwaiting();
+        EnqueueStage(group: group, urgent: false, work: work, size: size);
+        return true;
+    }
+
+    // The bake owns fault handling and refuses retired stages even if the pool ran them. Urgent work runs to release
+    // the samples or reservation it owns. The caller has already taken the group's job count.
+    private void EnqueueStage(Group group, Action work, bool urgent, int size = 0) {
+        void Run() {
+            try {
+                if (urgent || !group.Retired) { work(); }
+            } catch (Exception exception) {
+                if (HostMemoryRefusedException.Of(exception: exception) is { } refused) {
+                    Readmit(group: group, refused: refused);
+                } else {
+                    Fail(exception: exception, group: group);
+                }
+            } finally {
+                group.EndWork();
+                Offer();
+                Refinement.Start();
+            }
+        }
+        BakeWorkers.Enqueue(group: group, urgent: urgent, work: Run, size: size);
+    }
+
     [CodeIdentityBoundary]
     private static class BakeWorkers {
         // The work waiting off the frame's thread (a store load, a contour stage, a landing) for every bake in the process,
@@ -44,17 +73,6 @@ public sealed partial class SdfMeshPathBake {
         // reads idle but its threads would only take processors from the workers.
         public static Func<bool> HelpersIdle { get; } = static () => (Volatile.Read(location: ref IdleWorkers) > Volatile.Read(location: ref PendingWakes));
 
-        // Queues a group's work off the frame's thread, taken by priority (TakeWork) or, urgent, before any other in the
-        // order it came, and starts a worker for it if one is free. Work that takes the bake's gate waits while a caller
-        // holds it, as a restart does.
-        public static bool Schedule(SdfMeshPathBake owner, Group group, Action work, int size = 0) {
-            if (!group.QueueWork()) { return false; }
-            // The first stage queued after a group's admission ends its lead.
-            EndLead(group: group);
-            Enqueue(owner: owner, group: group, size: size, urgent: false, work: work);
-            return true;
-        }
-
         // Advances Progress and wakes its waiters: a pool worker finishing a work item does, and so does a batch's reader
         // (SdfMeshBakeGpuWork) once it has answered the batch, since a field slice's answer queues no work item.
         public static void Progressed() {
@@ -64,33 +82,13 @@ public sealed partial class SdfMeshPathBake {
             }
         }
 
-        // Queues work for which the group's job count is already taken (Group.QueueWork). A stage the host memory account
-        // refused starts its group's final lattice again under a larger admission (Readmit); any other stage that throws
-        // finishes its group with no new mesh (Fail), so its reservation and workspace are released and the bake still
-        // settles. An urgent answer runs even once its group retires, since it holds its answered samples and lets them go.
-        public static void Enqueue(SdfMeshPathBake owner, Group group, Action work, bool urgent, int size = 0) {
-            void Run() {
-                try {
-                    if (urgent || !group.Retired) { work(); }
-                } catch (Exception exception) {
-                    if (HostMemoryRefusedException.Of(exception: exception) is { } refused) {
-                        owner.Readmit(group: group, refused: refused);
-                    } else {
-                        owner.Fail(exception: exception, group: group);
-                    }
-                } finally {
-                    group.EndWork();
-                    owner.Offer();
-                    // A stage that ended may have given room back (a group done lets its reservation go), which the
-                    // refinement queue's head may be waiting for.
-                    Refinement.Start();
-                }
-            }
+        // Queues a bake-owned callback. Urgent callbacks run first and carry their own cleanup.
+        public static void Enqueue(Group group, Action work, bool urgent, int size) {
             lock (WorkGate) {
                 if (urgent) {
-                    AnswerQueue.Enqueue(item: Run);
+                    AnswerQueue.Enqueue(item: work);
                 } else {
-                    WorkQueue.Add(item: (group, Run, size));
+                    WorkQueue.Add(item: (group, work, size));
                 }
                 StartWorkers();
             }

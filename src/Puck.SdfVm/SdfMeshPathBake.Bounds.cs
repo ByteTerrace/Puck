@@ -200,7 +200,7 @@ public sealed partial class SdfMeshPathBake {
         var request = next;
 
         group.Contouring = true;
-        BakeWorkers.Enqueue(owner: this, group: group, urgent: true, work: () => Bound(field: field, final: final, group: group, request: request));
+        EnqueueStage(group: group, urgent: true, work: () => Bound(field: field, final: final, group: group, request: request));
         return true;
     }
 

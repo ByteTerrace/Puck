@@ -26,13 +26,16 @@ public sealed class CodeIdentity {
     private readonly string m_directory;
     private readonly IReadOnlyList<(string Assembly, string Type, string? Method)> m_roots;
     private readonly IReadOnlySet<string> m_stopTypes;
+    private readonly IReadOnlyDictionary<string, string>? m_neutralHidden;
     private readonly Lazy<CodeClosure> m_closure;
     private readonly Lazy<UInt128> m_hash;
 
-    private CodeIdentity(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string> stopTypes) {
+    private CodeIdentity(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string> stopTypes,
+        IReadOnlyDictionary<string, string>? neutralHidden) {
         m_directory = Path.GetFullPath(path: directory);
         m_roots = roots;
         m_stopTypes = stopTypes;
+        m_neutralHidden = neutralHidden;
         m_closure = new Lazy<CodeClosure>(valueFactory: Walk);
         m_hash = new Lazy<UInt128>(valueFactory: Remembered);
     }
@@ -43,14 +46,16 @@ public sealed class CodeIdentity {
     /// <param name="roots">Assembly, full type name and method name (all overloads), or null for the whole type.</param>
     /// <param name="stopTypes">Full names of the types whose called bodies are transport or cache boundaries
     /// (<see cref="CodeClosure.Of"/>).</param>
+    /// <param name="neutralHidden">Exact hidden member names and the reason each is neutral for these roots.</param>
     /// <returns>The identity.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="directory"/> or <paramref name="roots"/> is
     /// <see langword="null"/>.</exception>
-    public static CodeIdentity Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null) {
+    public static CodeIdentity Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null,
+        IReadOnlyDictionary<string, string>? neutralHidden = null) {
         ArgumentNullException.ThrowIfNull(argument: directory);
         ArgumentNullException.ThrowIfNull(argument: roots);
 
-        return new CodeIdentity(directory: directory, roots: roots, stopTypes: (stopTypes ?? new HashSet<string>(comparer: StringComparer.Ordinal)));
+        return new CodeIdentity(directory: directory, roots: roots, stopTypes: (stopTypes ?? new HashSet<string>(comparer: StringComparer.Ordinal)), neutralHidden: neutralHidden);
     }
 
     /// <summary>Gets the identity of the reachable code and layouts (<see cref="CodeClosure.Hash"/>), remembered for the
@@ -75,7 +80,7 @@ public sealed class CodeIdentity {
         return ((applied.Length == 0) ? hash : $"{hash}.{applied}");
     }
 
-    private CodeClosure Walk() => CodeClosure.Of(directory: m_directory, roots: m_roots, stopTypes: m_stopTypes);
+    private CodeClosure Walk() => CodeClosure.Of(directory: m_directory, roots: m_roots, stopTypes: m_stopTypes, neutralHidden: m_neutralHidden);
 
     // The module version of the assembly that walks and records closures (CodeClosure, and this type), which every record
     // is a product of.
@@ -122,7 +127,7 @@ public sealed class CodeIdentity {
         return closure.Hash;
     }
 
-    // What the walk is asked: the roots and the stop types, in order, each delimited by its length. The build directory
+    // What the walk is asked: the roots, stop types and neutrality policy, each delimited by length. The build directory
     // is not asked: a closure's hash is a function of the code it reads, which its record pins by module version, so
     // every build on the machine (a checkout's bin, each World artifact, a worktree's) that carries the same assemblies
     // reads the one walk's record, and a build that differs keeps its own record beside the others (KeptRecords). The
@@ -137,6 +142,11 @@ public sealed class CodeIdentity {
         }
         foreach (var stop in m_stopTypes.Order(comparer: StringComparer.Ordinal)) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"s{stop.Length}:{stop}");
+        }
+        if (m_neutralHidden is not null) {
+            foreach (var (member, reason) in m_neutralHidden.OrderBy(static pair => pair.Key, StringComparer.Ordinal)) {
+                _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"n{member.Length}:{member}{reason.Length}:{reason}");
+            }
         }
         return ContentPin.OfText(text: text);
     }

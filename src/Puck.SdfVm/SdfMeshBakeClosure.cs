@@ -27,7 +27,7 @@ namespace Puck.SdfVm;
 /// synthesized printing and equality follow its layout. Code the bake reaches only through reflection, or through a
 /// runtime callback into a type it never constructs, is outside the walk and needs a root. Immutable.</para>
 /// </summary>
-public sealed class SdfMeshBakeClosure {
+public sealed partial class SdfMeshBakeClosure {
     private static readonly (string Assembly, string Type, string? Method)[] SampleInputs = [
         // The words and addresses read by the sampling kernels, including the field and the glyph atlas.
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshBakeBatch", "PointRuns"),
@@ -68,6 +68,11 @@ public sealed class SdfMeshBakeClosure {
         "Puck.Abstractions.Counting.WorkCounterSet",
         "Puck.Abstractions.Counting.WorkKind",
         "Puck.Abstractions.Counting.WorkKindRegistry",
+        "Puck.Abstractions.Counting.RuntimeEvents",
+        "Puck.Abstractions.Gpu.GpuFenceBlocking",
+        "Puck.Abstractions.Jobs.HostThreads",
+        "Puck.Hosting.HostFrameWork",
+        "Puck.Hosting.Jobs.IJobLaneUnit",
         "Puck.Abstractions.Gpu.GpuRegion",
         "Puck.Abstractions.Gpu.GpuUploadRuns",
         // Memory accounting and storage: admission paces when a group holds its final lattice, never what it meshes, and a
@@ -145,6 +150,8 @@ public sealed class SdfMeshBakeClosure {
     public IReadOnlyDictionary<string, UInt128> Members => m_code.Closure.Members;
     /// <summary>Gets the first member reaching each member; walks the closure on first use.</summary>
     public IReadOnlyDictionary<string, string> Reasons => m_code.Closure.Reasons;
+    /// <summary>Gets the members reached only through a marked boundary, with their reachability and neutrality reasons.</summary>
+    public IReadOnlyDictionary<string, (string Chain, string Reason)> Hidden => m_code.Closure.Hidden;
     /// <summary>Whether the closure reads an updated type.</summary>
     /// <param name="type">The updated type.</param>
     /// <returns>Whether it is read.</returns>
@@ -167,7 +174,7 @@ public sealed class SdfMeshBakeClosure {
             ("Puck.SdfVm", typeof(SdfMeshStore).FullName!, nameof(SdfMeshStore.WriteSamples)),
         ];
         var sampling = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: sampleRoots);
-        var contouring = Puck.Assets.CodeIdentity.Of(directory: directory, roots: MeshRoots, stopTypes: contourStops);
+        var contouring = Puck.Assets.CodeIdentity.Of(directory: directory, roots: MeshRoots, stopTypes: contourStops, neutralHidden: DemandMeasureMembers);
         var meshCheckpoints = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [
             ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodeExact)),
             ("Puck.SdfVm", typeof(SdfMeshStoreDecoder).FullName!, nameof(SdfMeshStoreDecoder.TryDecode)),
@@ -176,7 +183,7 @@ public sealed class SdfMeshBakeClosure {
             ("Puck.SdfVm", simplification, null),
         ]);
         return new SdfMeshBakeClosure(
-            Puck.Assets.CodeIdentity.Of(directory: directory, roots: BakeRoots, stopTypes: StopTypes), ReadEntryVersion(directory: directory),
+            Puck.Assets.CodeIdentity.Of(directory: directory, roots: BakeRoots, stopTypes: StopTypes, neutralHidden: DemandMeasureMembers), ReadEntryVersion(directory: directory),
             sampling: sampling, contouring: contouring, simplification: simplified, checkpoints: meshCheckpoints);
     }
     /// <summary>Names explicit roots with the bake's transport boundaries.</summary>

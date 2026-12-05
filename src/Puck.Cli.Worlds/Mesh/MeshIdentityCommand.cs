@@ -61,6 +61,10 @@ public static class MeshIdentityCommand {
         foreach (var (stage, hash) in identity.Stages) {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  {stage} {hash:x32}\n");
         }
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"  hidden members {identity.Hidden.Count}\n");
+        foreach (var (member, (chain, reason)) in identity.Hidden) {
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {member}\n      {reason}\n      from {chain}\n");
+        }
         if (members) {
             foreach (var (member, hash) in identity.Members) {
                 output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {hash:x32} {member}\n");
