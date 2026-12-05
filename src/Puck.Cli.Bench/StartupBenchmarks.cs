@@ -115,6 +115,7 @@ public static class StartupBenchmarks {
                         row = StartupBake.Assess(row, result) with {
                             BakeEstimates = StartupBakeEstimates.Read(lines: result.OutputLines),
                             BakeMemory = StartupBakeMemory.Read(lines: result.OutputLines),
+                            BakeSurface = StartupBakeSurface.Read(lines: result.OutputLines),
                             BakeCensus = StartupBakeCensus.Read(lines: result.OutputLines),
                             BakeCollapse = StartupBakeCollapse.Read(lines: result.OutputLines),
                         };
@@ -126,6 +127,9 @@ public static class StartupBenchmarks {
                 progress.WriteLine(value: ((row.Error is null)
                     ? (bake ? $"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: cold bake {row.BakeMilliseconds:F1} ms; {row.BakeMemory?.Describe() ?? "no host.memory answer"}; {row.BakeEstimates?.Describe() ?? "no job lines"}; {row.BakeCensus?.Describe() ?? "no owner census"}; {row.BakeCollapse?.Describe() ?? "no collapse counters"}" :$"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: console {row.ConsoleMilliseconds:F1} ms, capture {row.CaptureMilliseconds:F1} ms")
                     : $"FAIL {CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: {row.Error}"));
+                if (row.BakeSurface is { } surfaces) {
+                    foreach (var line in surfaces.Describe()) { progress.WriteLine(line); }
+                }
                 // Persist partial evidence after every child; interruption never turns the completed prefix into a full run.
                 _ = Report(finished: false).Write(directory: run);
             }
@@ -225,6 +229,7 @@ public sealed record StartupSample(string World, int Sample, double? ConsoleMill
     /// <summary>Gets how far the bake's GPU job estimates landed from what the jobs measured, or <see langword="null"/>
     /// when no job line was written.</summary>
     public StartupBakeEstimates? BakeEstimates { get; init; }
+    public StartupBakeSurface? BakeSurface { get; init; }
     /// <summary>Gets who held the host's memory when the native allocator's committed bytes stood highest among the owner
     /// censuses the sample read during the bake, or <see langword="null"/> without a bake or a census.</summary>
     public StartupBakeCensus? BakeCensus { get; init; }

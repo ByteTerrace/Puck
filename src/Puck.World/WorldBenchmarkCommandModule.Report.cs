@@ -312,6 +312,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["endPlaces"] = PlacesOf(read: chapter.EndPlaces),
             ["placesVisited"] = (chapter.Driven ? Strings(values: chapter.Visited.Select(selector: static visit => visit.Place)) : Visited(chapter: chapter)),
             ["stateHash"] = chapter.Hash?.Answer,
+            ["stateComponents"] = chapter.Components?.Answer,
             ["stateCheck"] = chapter.StateCheck?.DeepClone(),
             ["disturbed"] = Strings(values: Disturbances(chapter: chapter, statistics: statistics)),
             ["ticksShed"] = chapter.Shed,

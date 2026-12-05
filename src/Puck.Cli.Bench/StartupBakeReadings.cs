@@ -143,7 +143,8 @@ public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFrom
         foreach (var line in lines) {
             var text = line.Line;
 
-            if (!text.StartsWith(value: "[sdf.mesh-bake] job ", comparisonType: StringComparison.Ordinal)) { continue; }
+            if (!text.StartsWith(value: "[sdf.mesh-bake] job ", comparisonType: StringComparison.Ordinal) ||
+                text.Contains(value: " kind=surface ", comparisonType: StringComparison.Ordinal)) { continue; }
 
             double? Real(string name) => (double.TryParse(s: CliLineFields.Field(line: text, name: name), provider: CultureInfo.InvariantCulture, result: out var value) ? value : null);
             long? Integer(string name) => (long.TryParse(s: CliLineFields.Field(line: text, name: name), provider: CultureInfo.InvariantCulture, result: out var value) ? value : null);
@@ -194,6 +195,55 @@ public sealed record StartupBakeEstimates(int Jobs, int Measured, int PricedFrom
         handler: $"gpu/estimate p50 {Text(value: P50)} p90 {Text(value: P90)} p99 {Text(value: P99)} max {Text(value: Max)} over {(Measured - PricedFromPrior)} jobs ({Jobs} answered, {PricedFromPrior} priced from the prior); worst [{string.Join(separator: ", ", values: Worst.Select(selector: static job => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Text(value: job.Factor)}x {job.Missed}")))}]; {Tiny} tiny (estimated under {(Puck.SdfVm.SdfGpuWork.LeastEstimateSeconds * 1e3):0.###} ms) measured at least {Text(value: TinyFloorMilliseconds)} ms");
 
     private static string Text(double? value) => ((value is { } known) ? known.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "?");
+}
+
+public sealed record StartupBakeSurfaceRow(string Class, long Triangles, double CrossingsEstimateMilliseconds, double ContourEstimateMilliseconds);
+
+public sealed record StartupBakeSurface(IReadOnlyList<StartupBakeSurfaceRow> Rows, int Empty, int Solid, int SolidWithCaps, int Undecided, int Unknown, int HeightFunctions) {
+    public static StartupBakeSurface? Read(IEnumerable<CliProcessOutputLine> lines) {
+        string[] classes = ["outer-ground", "hollow", "cut-faces", "other"];
+        var triangles = new long[classes.Length];
+        var crossings = new double[classes.Length];
+        var contour = new double[classes.Length];
+        var (empty, solid, capped, undecided, unknown, heightFunctions) = (0, 0, 0, 0, 0, 0);
+        var found = false;
+
+        foreach (var line in lines) {
+            var text = line.Line;
+            if (!text.StartsWith("[sdf.mesh-bake] job ", StringComparison.Ordinal) || !text.Contains(" kind=surface ", StringComparison.Ordinal)) { continue; }
+            found = true;
+            for (var at = 0; (at < classes.Length); at++) {
+                var cells = CliLineFields.Field(text, classes[at])?.Split(',');
+                if (cells is not [var count, var crossingMs, var contourMs]) { continue; }
+                if (long.TryParse(count, CultureInfo.InvariantCulture, out var n)) { triangles[at] += n; }
+                if (double.TryParse(crossingMs, CultureInfo.InvariantCulture, out var x)) { crossings[at] += x; }
+                if (double.TryParse(contourMs, CultureInfo.InvariantCulture, out var c)) { contour[at] += c; }
+            }
+            empty += CliLineFields.Count(text, "boxes-empty");
+            solid += CliLineFields.Count(text, "boxes-solid");
+            capped += CliLineFields.Count(text, "boxes-solid-with-caps");
+            undecided += CliLineFields.Count(text, "boxes-undecided");
+            unknown += CliLineFields.Count(text, "boxes-unknown");
+            heightFunctions += CliLineFields.Count(text, "height-functions");
+        }
+        if (!found) { return null; }
+
+        var rows = new StartupBakeSurfaceRow[classes.Length];
+        for (var at = 0; (at < rows.Length); at++) {
+            rows[at] = new(classes[at], triangles[at], crossings[at], contour[at]);
+        }
+        return new(rows, empty, solid, capped, undecided, unknown, heightFunctions);
+    }
+
+    public IEnumerable<string> Describe() {
+        yield return $"  boxes: {Empty} empty, {Solid} solid, {SolidWithCaps} solid with caps, {Undecided} undecided, {Unknown} unreadable";
+        yield return $"  height functions: {HeightFunctions} tiles with a certified chart slope";
+        yield return $"  {"surface",-15} {"triangles",12} {"crossings est. ms",18} {"contour est. ms",17}";
+        foreach (var row in Rows) {
+            yield return string.Create(CultureInfo.InvariantCulture,
+                $"  {row.Class,-15} {row.Triangles,12} {row.CrossingsEstimateMilliseconds,18:F2} {row.ContourEstimateMilliseconds,17:F2}");
+        }
+    }
 }
 
 /// <summary>One owner name of a census row: the account's owners of that name summed.</summary>

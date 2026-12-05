@@ -112,6 +112,36 @@ internal static class SdfMeshBakeReport {
     /// <summary>The counters the done line reports. A bake clears them as a new bake starts; the threads that count
     /// into them each own a field, or add through <see cref="Interlocked"/> (the stage ticks).</summary>
     public sealed class Accounts {
+        private readonly long[][] m_surfaceWork = [new long[4], new long[4], new long[4]];
+        private readonly long[] m_surfaceBoxes = new long[Enum.GetValues<SdfBakeBoxSign>().Length];
+        private long m_heightFunctions;
+
+        // Crossings and contour wall time are apportioned by the rows and quads they produced. Work with no output
+        // belongs to "other". Triangle counts are tallied on the landed mesh.
+        internal void SurfaceWork(int column, long total, SdfMeshBakeSurface.Counts counts) {
+            var values = m_surfaceWork[column];
+            var weight = counts.Total;
+            var assigned = 0L;
+
+            for (var surface = 0; (weight > 0) && (surface < values.Length - 1); surface++) {
+                var share = (column == 2) ? counts.At(surface) : ((long)(total * (counts.At(surface) / (double)weight)));
+                assigned += share;
+                _ = Interlocked.Add(location1: ref values[surface], value: share);
+            }
+            _ = Interlocked.Add(location1: ref values[^1], value: (total - assigned));
+        }
+
+        internal void SurfaceBox(SdfBakeBoxSign sign, bool heightFunction) {
+            _ = Interlocked.Increment(location: ref m_surfaceBoxes[(int)sign]);
+            if (heightFunction) { _ = Interlocked.Increment(location: ref m_heightFunctions); }
+        }
+
+        internal string SurfaceFields() {
+            string ClassOf(int at) => string.Create(CultureInfo.InvariantCulture,
+                $"{m_surfaceWork[2][at]},{(1e3 * m_surfaceWork[0][at] / Stopwatch.Frequency):0.0000},{(1e3 * m_surfaceWork[1][at] / Stopwatch.Frequency):0.0000}");
+
+            return $"outer-ground={ClassOf(0)} hollow={ClassOf(1)} cut-faces={ClassOf(2)} other={ClassOf(3)} boxes-unknown={m_surfaceBoxes[(int)SdfBakeBoxSign.Unknown]} boxes-undecided={m_surfaceBoxes[(int)SdfBakeBoxSign.MixedOrUndecided]} boxes-empty={m_surfaceBoxes[(int)SdfBakeBoxSign.Empty]} boxes-solid={m_surfaceBoxes[(int)SdfBakeBoxSign.Solid]} boxes-solid-with-caps={m_surfaceBoxes[(int)SdfBakeBoxSign.SolidWithCaps]} height-functions={m_heightFunctions}";
+        }
         /// <summary>The samples answered by the lattices of each <see cref="Kind"/>, indexed by it.</summary>
         public readonly long[] KindSamples = new long[Enum.GetValues<Kind>().Length];
         /// <summary>Stopwatch ticks each stage spent, summed over the threads that ran it: its wall time, waits and
@@ -293,6 +323,9 @@ internal static class SdfMeshBakeReport {
         /// <summary>Clears every counter for a new bake.</summary>
         public void Clear() {
             Array.Clear(array: StageTicks);
+            foreach (var column in m_surfaceWork) { Array.Clear(column); }
+            Array.Clear(m_surfaceBoxes);
+            m_heightFunctions = 0;
             Array.Clear(array: m_stageCpuTicks);
             Array.Clear(array: m_stageCpuUnavailable);
             Array.Clear(array: m_stageAllocated);
@@ -468,6 +501,7 @@ internal static class SdfMeshBakeReport {
     }
 
     private static EngineDiagnostics.Destination? Output => EngineDiagnostics.For(source: "Puck.SdfVm");
+    internal static bool ReadsSurfaces => Output is not null;
 
     /// <summary>Notes that the calling thread took a bake's gate, so the lines it writes meanwhile wait for the gate's
     /// release (<see cref="GateLeft"/>).</summary>
@@ -615,6 +649,7 @@ internal static class SdfMeshBakeReport {
         // nothing that settles, so a window no quiet reservation covered, or load past its limit, is what makes them no verdict.
         var provenance = Puck.Hosting.ReadingProvenance.Since(from: (Stopwatch.GetTimestamp() - ((long)(seconds * Stopwatch.Frequency))), settled: Puck.Hosting.SettledEnds.NotApplicable, timing: true);
 
+        Say(output: output, line: $"[sdf.mesh-bake] job residency-id={residencyId} kind=surface columns=triangles,crossings-estimate-ms,contour-estimate-ms {accounts.SurfaceFields()}");
         Say(output: output, line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} timing=[{provenance.Quiet!.Stamp}] seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + $" provenance=[{provenance}]"));
     }
     /// <summary>Writes the line for one answered GPU job of a bake: the GPU time the background work charged it before it

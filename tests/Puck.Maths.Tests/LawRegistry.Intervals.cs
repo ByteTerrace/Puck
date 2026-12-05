@@ -40,6 +40,12 @@ internal static partial class LawRegistry {
 
     private static LawCase[] FixedIntervalCases() => [
         SweptCase(
+            claim: Subjects.IntervalDualEnclosesDirectionalDerivative,
+            domain: IntervalArithmetic,
+            id: "interval.dual-encloses-directional-derivative",
+            width: 4
+        ),
+        SweptCase(
             claim: Subjects.FixedIntervalArithmeticIsTheDirectedHull,
             domain: IntervalArithmetic,
             id: "interval.arithmetic-is-the-directed-hull",
