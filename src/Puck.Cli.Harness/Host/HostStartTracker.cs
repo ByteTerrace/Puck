@@ -186,8 +186,8 @@ public sealed class HostStartTracker {
     // (no other Puck process holding commit or still growing), its commit is held to its least possible figure, its expected
     // private working set: every privately resident page is committed, so no start of it can need less, and the first start
     // runs and records what it reached. Beside other work commit judges the whole guess, so admitted work never grows into a
-    // start that guessed low. A step is never tracked once it runs, so no start of it teaches a lower figure, and commit
-    // judges its whole guess alone too. A measured profile is never clamped: its own record says what it needs. Nor is a
+    // start that guessed low. A step and an offline bake are never tracked once they run, so no start of either teaches a
+    // lower figure, and commit judges the whole guess alone too. A measured profile is never clamped: its own record says what it needs. Nor is a
     // windowed World with a cold store: its figure (a cold window of this document, else of any document, else the cold
     // fallback) is what a bake of every mesh reaches, which is no guess at a play session, and a cold bake let in at a warm
     // session's least commit exhausts the machine's memory before it can teach the window anything.
@@ -200,7 +200,7 @@ public sealed class HostStartTracker {
 
         if (Measured(kind: kind)) { return new HostPeaks(PrivateGb: commit, ResidentGb: resident, WorkingSetGb: learned.WorkingSetGb); }
 
-        return new HostPeaks(PrivateGb: ((alone && (kind.Kind != HostStartKind.Step)) ? Math.Min(commit, resident) : commit), ResidentGb: Math.Min(resident, thresholds.PhysicalRoomGb(reading: idle)), WorkingSetGb: learned.WorkingSetGb);
+        return new HostPeaks(PrivateGb: ((alone && (kind.Kind is not (HostStartKind.Step or HostStartKind.OfflineBake))) ? Math.Min(commit, resident) : commit), ResidentGb: Math.Min(resident, thresholds.PhysicalRoomGb(reading: idle)), WorkingSetGb: learned.WorkingSetGb);
     }
     // A live process's peaks as one reading shows them.
     private static HostPeaks Reading(HostRunningStart start) => new(PrivateGb: start.PrivateGb, ResidentGb: start.ResidentGb, WorkingSetGb: start.HeldGb);
