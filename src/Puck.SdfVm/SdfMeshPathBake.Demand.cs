@@ -236,7 +236,7 @@ public sealed partial class SdfMeshPathBake {
 
     private readonly record struct CopyPose(Matrix4x4 Matrix, int FrameSlot);
 
-    // The measure's lane, which runs one measure a frame beside the rest of the frame (PostMeasure), whether a measure is
+    // The measure's lane, which runs one measure beside the rest of the frame (DemandMeasure.Post), whether a measure is
     // posted and not yet joined, and the gate both of those move under, which any thread may take to join.
     //
     // Invariant: while a measure is posted, nothing but the measure reads or writes the demand watch's state (the groups'
@@ -250,17 +250,21 @@ public sealed partial class SdfMeshPathBake {
     // frame's later entries (Pending, the take, ServeAhead, the dress) never wait on it, and neither does a frame prepared
     // or observed while it runs. Workers write none of the watch's state; the one group flag they move that the measure reads, Retired, only ever turns on, and a
     // measure that reads it late measures a retired group, which the next decision drops.
-    private readonly Lock m_measureGate = new();
-    private JobLane? m_measureLane;
-    private DemandMeasure? m_measure;
-    private bool m_measurePosted;
-    private bool m_measureRetired;
-    [ThreadStatic] private static bool ThreadMeasuring;
+    private readonly DemandMeasure m_measure;
 
-    private static readonly WaitReason MeasureWait = new(Subsystem: "sdf.bake", WaitsFor: "the demand measure");
+    /// <summary>Initializes a bake and its demand measure.</summary>
+    public SdfMeshPathBake() => m_measure = new(owner: this);
 
-    // One frame's demand measure and the groups' share of priorities (Prioritize), run on the bake's measure lane.
+    [Puck.Abstractions.CodeIdentityBoundary]
     private sealed class DemandMeasure(SdfMeshPathBake owner) : IJobLaneUnit {
+        private readonly Lock m_gate = new();
+        private JobLane? m_lane;
+        private bool m_posted;
+        private bool m_retired;
+        [ThreadStatic] private static bool ThreadMeasuring;
+
+        private static readonly WaitReason MeasureWait = new(Subsystem: "sdf.bake", WaitsFor: "the demand measure");
+
         public void Run() {
             ThreadMeasuring = true;
             try {
@@ -268,83 +272,89 @@ public sealed partial class SdfMeshPathBake {
                 owner.Prioritize();
             } finally { ThreadMeasuring = false; }
         }
-    }
 
-    // Hands the frame's demand measure to the measure lane once the frame's tier decision has read the one before; it
-    // runs while the frame is dressed, packed and recorded, and the next PrepareFrame joins it. A retired bake measures
-    // on the caller's thread. Under the gate, on the frame's thread.
-    private void PostMeasure() {
-        lock (m_measureGate) {
-            if (m_measurePosted) { throw new InvalidOperationException(message: "A demand measure is posted already; PrepareFrame joins it before posting the next."); }
-            if (Demand.BeforeChange is null) {
-                Demand.BeforeChange = JoinMeasure;
-                Demand.MayChange = MeasureCollected;
-            } else if (!ReferenceEquals(objA: Demand.BeforeChange.Target, objB: this)) {
-                throw new InvalidOperationException(message: "Another bake measures by these demand points.");
+        public bool Running {
+            get {
+                lock (m_gate) { return m_posted && !m_lane!.Ready; }
             }
-            if (m_measureRetired) {
-                MeasureDemands();
-                Prioritize();
-                return;
-            }
-            m_measureLane ??= new JobLane(name: ("Puck demand measure: " + Residency), threadClass: JobPool.WorkerClass);
-            m_measureLane.Post(unit: (m_measure ??= new DemandMeasure(owner: this)));
-            m_measurePosted = true;
-            m_groups.Frozen = true;
         }
-    }
-    // Waits for the posted demand measure, if any, and takes it: what it read may change and what it wrote may be read
-    // once this returns. Rethrows what the measure threw. Any thread.
-    private void JoinMeasure() {
-        lock (m_measureGate) {
-            if (!m_measurePosted) { return; }
 
-            var lane = m_measureLane!;
-            var waits = !lane.Ready;
+        // Hands the frame's demand measure to the measure lane once the frame's tier decision has read the one before; it
+        // runs while the frame is dressed, packed and recorded, and the next PrepareFrame joins it. A retired bake measures
+        // on the caller's thread. Under the gate, on the frame's thread.
+        public void Post() {
+            lock (m_gate) {
+                if (m_posted) { throw new InvalidOperationException(message: "A demand measure is posted already; PrepareFrame joins it before posting the next."); }
+                if (owner.Demand.BeforeChange is null) {
+                    owner.Demand.BeforeChange = JoinMeasure;
+                    owner.Demand.MayChange = MeasureCollected;
+                } else if (!ReferenceEquals(objA: owner.Demand.BeforeChange.Target, objB: this)) {
+                    throw new InvalidOperationException(message: "Another bake measures by these demand points.");
+                }
+                if (m_retired) {
+                    owner.MeasureDemands();
+                    owner.Prioritize();
+                    return;
+                }
+                m_lane ??= new JobLane(name: ("Puck demand measure: " + owner.Residency), threadClass: JobPool.WorkerClass);
+                m_lane.Post(unit: this);
+                m_posted = true;
+                owner.m_groups.Frozen = true;
+            }
+        }
+        // Waits for the posted demand measure, if any, and takes it: what it read may change and what it wrote may be read
+        // once this returns. Rethrows what the measure threw. Any thread.
+        public void JoinMeasure() {
+            lock (m_gate) {
+                if (!m_posted) { return; }
 
-            if (waits) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DemandJoinWaits); }
-            try {
-                // A wait on the frame thread is its own part of host.frames, apart from the capture it holds up.
-                using var work = (waits ? HostFrameWork.Measure(HostFrameWorkPart.DemandWait) : default);
+                var lane = m_lane!;
+                var waits = !lane.Ready;
 
-                // The measure reads the frozen groups, so the door returns only once it has finished.
-                lane.Collect(reason: in MeasureWait);
-            } finally {
-                // A measure that threw is collected too: the lane is free, and the throw reaches the caller.
-                if (!lane.InFlight) {
-                    m_measurePosted = false;
-                    m_groups.Frozen = false;
+                if (waits) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DemandJoinWaits); }
+                try {
+                    // A wait on the frame thread is its own part of host.frames, apart from the capture it holds up.
+                    using var work = (waits ? HostFrameWork.Measure(HostFrameWorkPart.DemandWait) : default);
+
+                    // The measure reads the frozen groups, so the door returns only once it has finished.
+                    lane.Collect(reason: in MeasureWait);
+                } finally {
+                    // A measure that threw is collected too: the lane is free, and the throw reaches the caller.
+                    if (!lane.InFlight) {
+                        m_posted = false;
+                        owner.m_groups.Frozen = false;
+                    }
                 }
             }
         }
-    }
-    // Whether no measure is posted, collecting a posted one that has finished; false, waiting for nothing, while one still
-    // runs. Any thread.
-    private bool MeasureCollected() {
-        lock (m_measureGate) {
-            if (!m_measurePosted) { return true; }
-            if (!m_measureLane!.Ready) { return false; }
+        // Whether no measure is posted, collecting a posted one that has finished; false, waiting for nothing, while one still
+        // runs. Any thread.
+        private bool MeasureCollected() {
+            lock (m_gate) {
+                if (!m_posted) { return true; }
+                if (!m_lane!.Ready) { return false; }
+            }
+            JoinMeasure();
+            return true;
         }
-        JoinMeasure();
-        return true;
-    }
-    // Joins the measure and stops its lane for a bake retired: a frame prepared after measures on its own thread, under
-    // the measure gate (PostMeasure), so the watch's native storage is freed under that gate too and a later measure
-    // takes it afresh.
-    private void RetireMeasure() {
-        JoinMeasure();
-        lock (m_measureGate) {
-            m_measureRetired = true;
-            m_measureLane?.Dispose();
-            m_measureLane = null;
-            m_watches.Free();
-            m_readings.Free();
-            m_chosenWatches.Free();
+        // Joins the measure and stops its lane for a bake retired: a frame prepared after measures on its own thread, under
+        // the measure gate (Post), so the watch's native storage is freed under that gate too and a later measure
+        // takes it afresh.
+        public void Retire() {
+            JoinMeasure();
+            lock (m_gate) {
+                m_retired = true;
+                m_lane?.Dispose();
+                m_lane = null;
+                owner.m_watches.Free();
+                owner.m_readings.Free();
+                owner.m_chosenWatches.Free();
+            }
         }
-    }
-    // Throws when the demand watch's state is touched off the measure while a measure is posted (the invariant above).
-    private void ThrowIfMeasuring() {
-        if (m_groups.Frozen && !ThreadMeasuring) { throw new InvalidOperationException(message: "The demand watch is read and written only by the posted measure until PrepareFrame joins it."); }
+        // Throws when the demand watch's state is touched off the measure while a measure is posted (the invariant above).
+        public void ThrowIfMeasuring() {
+            if (owner.m_groups.Frozen && !ThreadMeasuring) { throw new InvalidOperationException(message: "The demand watch is read and written only by the posted measure until PrepareFrame joins it."); }
+        }
     }
 
     // Copies what the demand reads of the frame into the bake's own (m_slotPoses, m_copyPoses), in proportion to what
@@ -452,7 +462,7 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // Measures again the groups whose demand may have moved since the frame before, as the header says, from the inputs
-    // the frame copied into the bake's own (CopyFrameInputs). On the measure's lane, outside the gate (PostMeasure).
+    // the frame copied into the bake's own (CopyFrameInputs). On the measure's lane, outside the gate (DemandMeasure.Post).
     private void MeasureDemands() {
         var clocks = Clocks();
         var bias = Volatile.Read(location: ref m_bias);

@@ -33,6 +33,7 @@ public interface IJobLaneUnit {
 /// </summary>
 /// <remarks>Post and collect are one owner's, in turn; the lane's gate makes each of them safe against the lane's
 /// thread, not against a second owner.</remarks>
+[CodeIdentityBoundary]
 public sealed class JobLane : IDisposable {
     private static readonly WaitReason IdleWait = new(Subsystem: "jobs", WaitsFor: "a lane's next unit");
     private static readonly WaitReason StartWait = new(Subsystem: "jobs", WaitsFor: "a lane's thread to start");
