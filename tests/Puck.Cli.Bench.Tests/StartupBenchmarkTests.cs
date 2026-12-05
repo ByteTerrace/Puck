@@ -137,4 +137,13 @@ public sealed class StartupBenchmarkTests {
         Assert.NotEmpty(collection: result.OutputLines);
         Assert.All(result.OutputLines, line => Assert.True(condition: (line.ElapsedMilliseconds > 0), userMessage: $"line {line.Sequence} carries {line.ElapsedMilliseconds} ms"));
     }
+
+    [Fact]
+    public void BakeTimeoutDefaultsToAnHourWhileStartupDefaultsToTwoMinutes() {
+        Assert.Equal(StartupBenchmarks.DefaultStartupTimeoutSeconds, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: null, bake: false));
+        Assert.Equal(StartupBenchmarks.DefaultBakeTimeoutSeconds, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: null, bake: true));
+        Assert.True(StartupBenchmarks.DefaultBakeTimeoutSeconds > StartupBenchmarks.DefaultStartupTimeoutSeconds);
+        Assert.Equal(45, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: 45, bake: true));
+        Assert.Equal(300, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: 300, bake: false));
+    }
 }

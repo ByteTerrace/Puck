@@ -157,7 +157,10 @@ public sealed class FractionalFactorialDesign {
 
     /// <summary>Returns the contrast sign (<c>-1</c> or <c>+1</c>) of orthogonal column <paramref name="baseMask"/> in
     /// canonical treatment run <paramref name="run"/>.</summary>
-    internal static int ContrastSign(int run, uint baseMask) =>
+    /// <param name="run">The zero-based canonical run index.</param>
+    /// <param name="baseMask">The base-factor column bitmask.</param>
+    /// <returns><c>-1</c> or <c>+1</c>.</returns>
+    public static int ContrastSign(int run, uint baseMask) =>
         (((BitOperations.PopCount(value: ((~((uint)run)) & baseMask)) & 1) == 0) ? 1 : -1);
 
     private static IEnumerable<uint> MasksOfOrder(int factors, int order) {

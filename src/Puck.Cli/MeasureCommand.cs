@@ -75,6 +75,9 @@ public static class MeasureCommand {
 
                 Console.WriteLine(value: $"{item.Id} {state} {item.Name}: {item.Decides}; before build={StampOf(side: item.Before)} after build={StampOf(side: item.After)}{((item.Report is null) ? "" : $"; {Usable(report: item.Report)}; {item.Report}")}{((item.Failure is null) ? "" : $"; {item.Failure}")}{((item.Withdrawn is null) ? "" : $"; withdrawn: {item.Withdrawn}")}");
             }
+            if (MeasureExperiment.CountQueued(queue: queue) is var experiments and > 0) {
+                Console.WriteLine(value: $"measure: {experiments} factorial experiment(s) in queue; run 'puck measure experiment list' to inspect.");
+            }
             return 0;
         });
         var withdrawn = new Argument<string>(name: "request") { Description = "The pending or failed request's ID." };
@@ -422,7 +425,12 @@ public static class MeasureCommand {
                 lines.Add(item: arguments[i]["--setting=".Length..]);
             }
         }
-        if (lines.Count > 0) { _ = BenchmarkCommand.ValidateConsoleSettings(values: [.. lines]); }
+        if (lines.Count > 0) {
+            if (!MeasureExperiment.SupportsConsoleSettings(command: arguments)) {
+                throw new ArgumentException(message: "--setting is supported only by benchmark and bench frames.");
+            }
+            _ = BenchmarkCommand.ValidateConsoleSettings(values: [.. lines]);
+        }
     }
 
     private static async Task<MeasurementSample> SampleAsync(MeasurementRequest item, string side, int round, string directory, int timeout, CancellationToken token) {
@@ -512,8 +520,7 @@ public static class MeasureCommand {
 
         var settled = (stated.FirstOrDefault(predicate: static each => !each.Settled.Settled) ?? stated.FirstOrDefault(predicate: static each => each.Settled.Applies))?.Settled ?? Puck.Hosting.SettledEnds.NotApplicable;
         var build = Puck.Hosting.BuildStamp.OfExecutable(entryAssembly: side.Artifact);
-
-        return Puck.Hosting.ReadingProvenance.Of(
+        var outer = Puck.Hosting.ReadingProvenance.Of(
             build: ((build.Known || (side.Revision is null)) ? build : new Puck.Hosting.BuildStamp(Revision: side.Revision, Tree: string.Empty)),
             competitors: competitors,
             device: stated.Select(selector: static each => each.Device).FirstOrDefault(predicate: static device => device is not null),
@@ -521,6 +528,13 @@ public static class MeasureCommand {
             settled: settled,
             timing: true
         );
+
+        // One quiet verdict, not two: if the child instrument observed a non-quiet window (disturbed load or missing
+        // reservation), never mask it with a quiet outer stamp.
+        if ((outer.Quiet is { Quiet: true }) && (stated.FirstOrDefault(predicate: static each => (each.Quiet is { Quiet: false })) is { Quiet: { } childQuiet } child)) {
+            return (outer with { Load = child.Load, Quiet = childQuiet });
+        }
+        return outer;
     }
 
     // A frozen side's build stamp: its own, or the commit it was frozen from when the build recorded none.

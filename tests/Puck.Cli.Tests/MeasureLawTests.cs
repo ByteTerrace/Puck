@@ -438,4 +438,237 @@ public sealed class MeasureLawTests {
         Assert.Throws<ArgumentException>(() => MeasureCommand.FreezeCommand(tree.Root, ["bench", "world", "../outside.puck"]));
         Assert.Throws<ArgumentException>(() => MeasureCommand.FreezeCommand(tree.Root, ["sweep", "--plan", target.PathOf("external.json")]));
     }
+
+    [Fact]
+    public async Task FrozenTreeResolvesEnclosingCheckoutLeaseRootWithoutClaimingItsCommit() {
+        using var tree = new GitScratchCheckout();
+        tree.Write("Puck.slnx", "<Solution />");
+        tree.Commit("root");
+
+        var frozen = Path.Combine(tree.Root, ".claude/scratch/measure/req/before/tree");
+        Directory.CreateDirectory(frozen);
+        File.WriteAllText(Path.Combine(frozen, "Puck.slnx"), "<Solution />");
+
+        var expectedLeases = await CliLease.RootAsync(tree.Root, TestContext.Current.CancellationToken);
+        Assert.Equal(Puck.Abstractions.PuckPaths.Normalize(expectedLeases), Puck.Abstractions.PuckPaths.Normalize(Puck.Hosting.LeaseFiles.RootOf(frozen)!));
+        Assert.Null(Puck.Hosting.CheckoutPosition.Read(frozen));
+
+        // A standalone scratch repository inside the checkout keeps its own isolated lease root.
+        using var isolated = new GitScratchCheckout();
+        isolated.Write("Puck.slnx", "<Solution />");
+        isolated.Commit("isolated");
+        var isolatedLeases = Path.Combine(isolated.Root, ".claude/leases");
+        Assert.Equal(Puck.Abstractions.PuckPaths.Normalize(isolatedLeases), Puck.Abstractions.PuckPaths.Normalize(Puck.Hosting.LeaseFiles.RootOf(isolated.Root)!));
+
+        // An extracted archive outside any repository resolves no lease directory.
+        using var external = new Puck.Testing.TemporaryDirectory(prefix: "puck-archive-");
+        File.WriteAllText(external.PathOf("Puck.slnx"), "<Solution />");
+        Assert.Null(Puck.Hosting.LeaseFiles.RootOf(external.RootPath));
+    }
+
+    [Fact]
+    public async Task DesignedExperimentEstimatesMainEffectsInteractionsAliasChainsAndExcludesPartialBlocks() {
+        using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-measure-exp-");
+
+        // 1. Factor parsing: console setting shorthand, explicit CLI options, empty baseline, and refusals.
+        var parsed = MeasureExperiment.ParseFactors(
+            ["views-rate=world.views-rate 1|world.views-rate 2", "shadows=--setting \"world.shadows low\"|--setting \"world.shadows high\"", "uncapped=|--uncapped"],
+            ["benchmark", "--route", "gallery-quick"],
+            temporary.RootPath
+        );
+        Assert.Equal(["--setting", "world.views-rate 1"], parsed[0].LowArguments);
+        Assert.Equal(["--setting", "world.views-rate 2"], parsed[0].HighArguments);
+        Assert.Equal(["--setting", "world.shadows low"], parsed[1].LowArguments);
+        Assert.Equal(["--setting", "world.shadows high"], parsed[1].HighArguments);
+        Assert.Empty(parsed[2].LowArguments);
+        Assert.Equal(["--uncapped"], parsed[2].HighArguments);
+        Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("bad=world.shadows low|world.shadows high", ["bench", "startup", "--bake"], temporary.RootPath));
+        Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("same=world.shadows low|world.shadows low", ["benchmark"], temporary.RootPath));
+
+        // 2. Full 2^2 factorial with 4 replicates where replicate #2 has one partial run (excluded whole -> 3 balanced blocks).
+        ExperimentFactor[] factors = [
+            new("views-rate", ["--setting", "world.views-rate 1"], ["--setting", "world.views-rate 2"]),
+            new("shadows", ["--setting", "world.shadows low"], ["--setting", "world.shadows high"]),
+        ];
+        var request = new ExperimentRequest(
+            Id: "exp1",
+            Name: "frame-knobs",
+            Checkout: temporary.RootPath,
+            Created: DateTimeOffset.UnixEpoch,
+            Build: new("a", "tree-a", "deadbeef"),
+            Command: ["bench", "frames", "--all-gpu-passes", "--samples", "1"],
+            Factors: factors,
+            Fraction: 0,
+            Generators: null,
+            MaxOrder: 2,
+            Metrics: [],
+            Decides: "views-rate and shadows effects and interaction",
+            Report: null,
+            Figures: MeasureFigures.GpuPasses
+        );
+        var path = temporary.PathOf("exp1/experiment.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var loaded = Quiet with { OthersCpuSeconds = 40, OthersShare = 0.25, OthersCores = 4 };
+        double[,] noise = {
+            { -0.04, 0.03, 0.02, -0.01 },
+            { 0.05, -0.02, -0.03, 0.04 },
+            { 0.00, 0.00, 0.00, 0.00 }, // replicate 2 (will be excluded whole)
+            { -0.01, -0.01, 0.01, -0.03 },
+        };
+        using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
+        var (exit, output, error) = await ConsoleCapture.RunSplitAsync(() => MeasureExperiment.DrainAsync(
+            [(path, request)],
+            repeats: 4,
+            seed: 7UL,
+            sampleAsync: (item, design, replicate, position, treatment, expanded, directory, token) => {
+                var a = design.Level(treatment, 0);
+                var b = design.Level(treatment, 1);
+                var eps = noise[replicate, treatment];
+                // True effects: A shifts views by -2.0 (half-effect -1.0), B shifts surface by +0.8 (half-effect +0.4),
+                // interaction A*B shifts views by -0.6 (half-effect -0.3); resolve is pure noise.
+                var readings = new Dictionary<string, double>(StringComparer.Ordinal) {
+                    ["/metrics/boot.gpu.world~1views/median"] = 8.0 + (-1.0 * a) + (-0.3 * a * b) + eps,
+                    ["/metrics/boot.gpu.world~1surface/median"] = 2.0 + (0.4 * b) - (0.5 * eps),
+                    ["/metrics/boot.gpu.world~1resolve/median"] = 1.5 + (0.25 * eps),
+                };
+                if (a > 0) { readings["/metrics/boot.gpu.world~1optional/median"] = 0.3; }
+                var sampleLoad = ((replicate == 2) && (position == 1)) ? loaded : Quiet;
+                var provenance = Puck.Hosting.ReadingProvenance.Of(load: sampleLoad, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false).ToJson();
+                return Task.FromResult(new ExperimentSample(replicate, position, treatment, [a, b], readings, "fixture", Provenance: provenance));
+            },
+            token: CancellationToken.None,
+            windowDeadline: deadline
+        ));
+
+        Assert.True(exit == CliExit.Success, output + error);
+        Assert.Contains("replicate #3: PARTIAL, excluded whole to preserve balance", output);
+        Assert.Contains("3 of 4 replicate block(s) usable", output);
+        Assert.Contains("unmatched figures", output);
+        var reportPath = Directory.GetFiles(temporary.PathOf("exp1/answers"), "report.json", SearchOption.AllDirectories).Single();
+        var report = JsonSerializer.Deserialize<ExperimentReport>(File.ReadAllText(reportPath))!;
+        Assert.Single(report.Excluded!);
+        Assert.Equal(["/metrics/boot.gpu.world~1optional/median"], report.UnmatchedFigures!);
+        Assert.Equal(3, report.Effects.Length);
+        var effectA = report.Effects.Single(e => e.Name == "views-rate");
+        var effectB = report.Effects.Single(e => e.Name == "shadows");
+        var effectAB = report.Effects.Single(e => e.Name == "views-rate*shadows");
+        Assert.True(effectA.Joint.Changed);
+        Assert.Contains("/metrics/boot.gpu.world~1views/median", effectA.Joint.Carriers);
+        Assert.InRange(effectA.Metrics.Single(m => m.Metric == "/metrics/boot.gpu.world~1views/median").MeanDifference!.Value, -2.15, -1.85);
+        Assert.True(effectB.Joint.Changed);
+        Assert.Contains("/metrics/boot.gpu.world~1surface/median", effectB.Joint.Carriers);
+        Assert.InRange(effectB.Metrics.Single(m => m.Metric == "/metrics/boot.gpu.world~1surface/median").MeanDifference!.Value, 0.7, 0.9);
+        Assert.True(effectAB.Joint.Changed);
+        Assert.Contains("/metrics/boot.gpu.world~1views/median", effectAB.Joint.Carriers);
+        Assert.InRange(effectAB.Metrics.Single(m => m.Metric == "/metrics/boot.gpu.world~1views/median").MeanDifference!.Value, -0.75, -0.45);
+
+        // 3. Fractional 2^(4-1) resolution IV with --unit chapter and custom generator D=A*B*C:
+        // main effects are clear, 2FIs carry exact alias chains (a*b = c*d).
+        ExperimentFactor[] fourFactors = [
+            new("a", ["--setting", "a 0"], ["--setting", "a 1"]),
+            new("b", ["--setting", "b 0"], ["--setting", "b 1"]),
+            new("c", ["--setting", "c 0"], ["--setting", "c 1"]),
+            new("d", ["--setting", "d 0"], ["--setting", "d 1"]),
+        ];
+        var (fracDesign, fracP, fracGens) = MeasureExperiment.BuildDesign(fourFactors, fraction: 0, generatorSpecs: ["d=a*b*c"]);
+        Assert.Equal(1, fracP);
+        Assert.Equal(4, fracDesign.Resolution);
+        var fracRequest = request with { Id = "exp2", Name = "frac-iv", Factors = fourFactors, Fraction = fracP, Generators = fracGens, Command = ["benchmark", "--route", "gallery-quick"] };
+        var fracPath = temporary.PathOf("exp2/experiment.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(fracPath)!);
+        var chapterAnalysis = new MeasurementAnalysisOptions(Puck.Maths.JointComparisonOptions.Default, MeasurementUnit.Chapter);
+        var (fracExit, fracOut, fracErr) = await ConsoleCapture.RunSplitAsync(() => MeasureExperiment.DrainAsync(
+            [(fracPath, fracRequest)],
+            repeats: 1,
+            seed: 3UL,
+            sampleAsync: (item, design, replicate, position, treatment, expanded, directory, token) => {
+                var lv = new int[4];
+                design.Levels(treatment, lv);
+                MeasurementChapter[] chapters = [
+                    new("ch1", new Dictionary<string, double> { ["gpu.views.mean"] = 10.0 + (-1.2 * lv[0]) + (0.04 * lv[1]), ["gpu.surface.mean"] = 2.0 + (0.02 * lv[2]) }),
+                    new("ch2", new Dictionary<string, double> { ["gpu.views.mean"] = 12.0 + (-1.1 * lv[0]) - (0.03 * lv[1]), ["gpu.surface.mean"] = 2.4 - (0.01 * lv[2]) }),
+                    new("ch3", new Dictionary<string, double> { ["gpu.views.mean"] = 9.5 + (-1.3 * lv[0]) + (0.02 * lv[1]), ["gpu.surface.mean"] = 1.9 + (0.03 * lv[2]) }),
+                    new("ch4", new Dictionary<string, double> { ["gpu.views.mean"] = 11.0 + (-1.15 * lv[0]) - (0.02 * lv[1]), ["gpu.surface.mean"] = 2.2 - (0.02 * lv[2]) }),
+                ];
+                var provenance = Puck.Hosting.ReadingProvenance.Of(load: Quiet, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false).ToJson();
+                return Task.FromResult(new ExperimentSample(replicate, position, treatment, lv, new Dictionary<string, double>(), "fixture", Provenance: provenance, Chapters: chapters));
+            },
+            token: CancellationToken.None,
+            windowDeadline: deadline,
+            analysis: chapterAnalysis
+        ));
+
+        Assert.True(fracExit == CliExit.Success, fracOut + fracErr);
+        Assert.Contains("effect a [clear]", fracOut);
+        Assert.Contains("effect a*b (= c*d)", fracOut);
+        var fracReport = JsonSerializer.Deserialize<ExperimentReport>(File.ReadAllText(Directory.GetFiles(temporary.PathOf("exp2/answers"), "report.json", SearchOption.AllDirectories).Single()))!;
+        Assert.True(fracReport.Effects.Single(e => e.Name == "a").Joint.Changed);
+        Assert.False(fracReport.Effects.Single(e => e.Name == "b").Joint.Changed);
+        Assert.Equal(["c*d"], fracReport.Effects.Single(e => e.Name == "a*b").Aliases);
+
+        // 4. Provenance mismatch across runs fails the experiment.
+        var badRequest = request with { Id = "exp3", Name = "mismatch" };
+        var badPath = temporary.PathOf("exp3/experiment.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(badPath)!);
+        var (badExit, _, badErr) = await ConsoleCapture.RunSplitAsync(() => MeasureExperiment.DrainAsync(
+            [(badPath, badRequest)],
+            repeats: 2,
+            seed: 1UL,
+            sampleAsync: (item, design, replicate, position, treatment, expanded, directory, token) => {
+                var provenance = Puck.Hosting.ReadingProvenance.Of(load: Quiet, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false, device: ((position == 0) ? "rtx4070" : "rtx2060")).ToJson();
+                return Task.FromResult(new ExperimentSample(replicate, position, treatment, [1, 1], new Dictionary<string, double> { ["/metrics/boot.gpu.world~1views/median"] = 5.0 }, "fixture", Provenance: provenance));
+            },
+            token: CancellationToken.None,
+            windowDeadline: deadline
+        ));
+        Assert.Equal(CliExit.Refused, badExit);
+        Assert.Contains("differ in device", badErr);
+    }
+
+    [Fact]
+    public async Task ExperimentRequestFreezesOneBuildAndRefusesResolutionBelowThreeBeforeFreezing() {
+        using var tree = new GitScratchCheckout();
+        tree.Write("Puck.slnx", "<Solution />");
+        tree.Write("worlds/debug/debug.puck", "frozen world");
+        tree.Write("build/Puck.World.dll", "fixture build");
+        tree.Commit("inputs");
+
+        var ok = await CliProcess.RunAsync("dotnet", [typeof(MeasureCommand).Assembly.Location, "measure", "experiment", "request",
+            "--name", "render-knobs",
+            "--world-artifact", Path.Combine(tree.Root, "build/Puck.World.dll"),
+            "--input-tree", tree.Root,
+            "--factor", "views-rate=world.views-rate 1|world.views-rate 2",
+            "--factor", "shadows=world.shadows low|world.shadows high",
+            "--factor", "gi=world.gi off|world.gi on",
+            "--fraction", "1",
+            "--figures", "gpu-passes",
+            "--decides", "separate views-rate, shadows and gi main effects",
+            "--", "benchmark", "--route", "gallery-quick", "--backend", "directx"],
+            workingDirectory: tree.Root, timeout: TimeSpan.FromSeconds(30), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(ok.ExitCode == 0, ok.Stdout + ok.Stderr);
+        Assert.Contains("2^(3-1) resolution III, 4 runs/replicate", ok.Stdout);
+        Assert.Contains("effect views-rate (= shadows*gi)", ok.Stdout);
+        var manifest = Directory.GetFiles(Path.Combine(tree.Root, ".claude/scratch/measure/experiments"), "experiment.json", SearchOption.AllDirectories).Single();
+        var item = JsonSerializer.Deserialize<ExperimentRequest>(File.ReadAllText(manifest))!;
+        Assert.Equal(3, item.Factors.Length);
+        Assert.Equal(["--setting", "world.views-rate 1"], item.Factors[0].LowArguments);
+        Assert.Equal(["--setting", "world.views-rate 2"], item.Factors[0].HighArguments);
+
+        var bad = await CliProcess.RunAsync("dotnet", [typeof(MeasureCommand).Assembly.Location, "measure", "experiment", "request",
+            "--name", "bad-res",
+            "--world-artifact", Path.Combine(tree.Root, "build/Puck.World.dll"),
+            "--input-tree", tree.Root,
+            "--factor", "a=world.a 0|world.a 1",
+            "--factor", "b=world.b 0|world.b 1",
+            "--factor", "c=world.c 0|world.c 1",
+            "--factor", "d=world.d 0|world.d 1",
+            "--generator", "c=a*b",
+            "--generator", "d=a*b",
+            "--figures", "gpu-passes",
+            "--decides", "refused",
+            "--", "benchmark", "--route", "gallery-quick"],
+            workingDirectory: tree.Root, timeout: TimeSpan.FromSeconds(30), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotEqual(0, bad.ExitCode);
+        Assert.Contains("resolution 2", bad.Stderr);
+    }
 }
