@@ -368,7 +368,7 @@ public sealed partial class WorldInstanceHost {
         if (
             (sourceRate <= 0) ||
             !FixedTickConversion.TryDurationEngineTicksExact(
-            seconds: ((decimal)transfer.HoldSeconds),
+            seconds: DecimalSpelling.Of(value: transfer.HoldSeconds),
             ticks: out var holdEngineTicks
         )
         ) {

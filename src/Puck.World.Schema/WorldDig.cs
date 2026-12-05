@@ -107,10 +107,10 @@ public static class WorldDig {
     /// <summary>Returns the quantum steps along one axis at which a brush stays inside the dig's bounds, brush and all, a
     /// brush that meets a bound exactly included; a seat's targeting clamps to them and the authority refuses a step
     /// outside them (<see cref="Holds"/>).</summary>
-    /// <remarks>The test reads the decimals the author wrote, not their binary floats: each authored value is taken as
-    /// the decimal its float holds to seven significant digits, the float's own precision, and the bounds are found
-    /// exactly in decimal arithmetic. A binary test would refuse a brush that meets a bound: a box 1.1 high centred at
-    /// 1.0 reaches −0.1000000238 against a bound of −0.1000000015, since 1.1 and 0.1 round apart in binary.</remarks>
+    /// <remarks>The test reads the decimals the author wrote, not their binary floats (<see cref="DecimalSpelling"/>),
+    /// and finds the steps exactly in decimal arithmetic. A binary test would refuse a brush that meets a bound: a box
+    /// 1.1 high centred at 1.0 reaches −0.1000000238 against a bound of −0.1000000015, since 1.1 and 0.1 round apart
+    /// in binary.</remarks>
     /// <param name="dig">The dig facet.</param>
     /// <param name="brush">The brush.</param>
     /// <param name="axis">The axis: 0 for x, 1 for y, 2 for z.</param>
@@ -123,27 +123,22 @@ public static class WorldDig {
         ArgumentNullException.ThrowIfNull(argument: brush);
 
         if (
-            !TryAuthored(value: dig.Quantum, exact: out var quantum) || (quantum <= 0m) ||
-            !TryAuthored(value: brush.HalfExtent[axis], exact: out var half) ||
-            !TryAuthored(value: dig.Bounds.Min[axis], exact: out var min) ||
-            !TryAuthored(value: dig.Bounds.Max[axis], exact: out var max)
+            !DecimalSpelling.TryOf(exact: out var quantum, value: dig.Quantum) || (quantum <= 0m) ||
+            !DecimalSpelling.TryOf(exact: out var half, value: brush.HalfExtent[axis]) ||
+            !DecimalSpelling.TryOf(exact: out var min, value: dig.Bounds.Min[axis]) ||
+            !DecimalSpelling.TryOf(exact: out var max, value: dig.Bounds.Max[axis])
         ) {
             return null;
         }
 
-        var low = decimal.Ceiling(d: ((min + half) / quantum));
-        var high = decimal.Floor(d: ((max - half) / quantum));
+        try {
+            var low = decimal.Ceiling(d: ((min + half) / quantum));
+            var high = decimal.Floor(d: ((max - half) / quantum));
 
-        return ((low <= high) && (low >= int.MinValue) && (high <= int.MaxValue)) ? ((int)low, (int)high) : null;
-    }
-    // The decimal an authored float holds: the cast rounds to the float's seven significant digits, which is the decimal
-    // the author wrote whenever it fits a float. Beyond decimal's range, or not finite, it is no authored length.
-    private static bool TryAuthored(float value, out decimal exact) {
-        exact = 0m;
-        if (!float.IsFinite(f: value) || (MathF.Abs(x: value) >= 1e27f)) { return false; }
-
-        exact = (decimal)value;
-        return true;
+            return ((low <= high) && (low >= int.MinValue) && (high <= int.MaxValue)) ? ((int)low, (int)high) : null;
+        } catch (OverflowException) {
+            return null;
+        }
     }
     /// <summary>Returns the creation document with a stroke appended after every shape it holds, the stroke a brush
     /// shape named <c>stroke$&lt;n&gt;</c>: a subtraction for a cut, a union for a fill, in the dig facet's material.
