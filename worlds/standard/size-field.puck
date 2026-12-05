@@ -77,6 +77,13 @@
 //   passes:   body registers that, nonzero, give a body `passSize` inside every zone
 //   passSize: the key of `sizes` a pass holder takes (omitted: the first size)
 //   frame:    the frame the zones and sizes stand in (omitted: the world's own, frameIdentity)
+//   liveScale: { row, key }, the world cell holding the frame's scale while the World runs (omitted: fixed at
+//             `frame.scale`); the zones read a body's place in the scaled frame and give sizes at its scale
+//   keep:     boxes, { x0, x1, y0, y1, z0, z1 } in the frame's coordinates, that a live scale carries a body in without
+//             sizing it (omitted: none): a body a keep box holds, and no zone, keeps the size it last took, multiplied
+//             by each change of the live scale, so everyone inside a building grows and shrinks with it and a small body
+//             stays small. Each body's last applied scale is the body register `<name>SizeRatio`, which the field
+//             declares.
 // )
 
 import "frame"
@@ -190,7 +197,16 @@ function sizeFieldCurve(z) = {
   from [(z.ax ? z.from[0] : 0), (z.ay ? z.from[1] : 0), (z.az ? z.from[2] : 0)]
 }
 
-template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "") {
+template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "", keep = []) {
+  // The keep boxes, carried into the world, and the body register each body's last applied live ratio lives in; both
+  // only where a live scale can change under them.
+  let keeps = ((liveScale == null) ? [] : map(keep, b => frameBox(frame, b)))
+  let ratioRegister = $"{name}SizeRatio"
+  for unused in ((length(keeps) == 0) ? [] : [0]) {
+    state {
+      body [{ name: ratioRegister, kind: "Counter", initial: 1 }]
+    }
+  }
   state {
     world {
       table $"sizeField-{name}": Fixed capacity(auto) {
@@ -373,11 +389,33 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     for binding in ((liveScale == null) ? [] : [liveScale]) {
       local target = ratio * fieldSize
     }
-    when ((inside or hold) and bodyState(each, register) != target) or (hold == 1 and not inside)
+    for unused in ((length(keeps) == 0) ? [0] : []) {
+      local drift = 0
+    }
+    // A keep box: the live ratio the body's size was last scaled to, and whether a keep box holds it.
+    for unused in ((length(keeps) == 0) ? [] : [0]) {
+      local last = bodyState(each, ratioRegister)
+      local kept0 = 0
+      for (b, k) in keeps {
+        local $"kept{k + 1}" = $"kept{k}" or
+          ((px >= b.x0) and (px <= b.x1) and (py >= b.y0) and (py <= b.y1) and (pz >= b.z0) and (pz <= b.z1))
+      }
+      local kept = $"kept{length(keeps)}"
+      local drift = last != ratio
+    }
+    when ((inside or hold) and bodyState(each, register) != target) or (hold == 1 and not inside) or drift
     mode: Level
     forEach: $players
     if (inside or hold) and bodyState(each, register) != target {
       setBodyState(key: $each, state: register, expression: target)
+    }
+    for unused in ((length(keeps) == 0) ? [] : [0]) {
+      if (not (inside or hold)) and kept and drift {
+        setBodyState(key: $each, state: register, expression: bodyState(each, register) * ratio / last)
+      }
+      if drift {
+        setBodyState(key: $each, state: ratioRegister, expression: ratio)
+      }
     }
     if hold == 1 and not inside {
       setBodyState(key: $each, state: "sizeHold", expression: 0.0)
