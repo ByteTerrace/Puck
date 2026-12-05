@@ -93,6 +93,7 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
     private const uint XcbEventMaskPointerMotion = 64;
     private const uint XcbEventMaskStructureNotify = 131072;
     private const byte XcbExpose = 12;
+    private const byte XcbFocusIn = 9;
     private const byte XcbFocusOut = 10;
     private const byte XcbKeyPress = 2;
     private const byte XcbKeyRelease = 3;
@@ -365,6 +366,12 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
                     ptr: eventPointer
                 ));
                 return;
+            case XcbFocusIn:
+                if (IsKeyboardFocusChange(eventPointer: eventPointer)) {
+                    m_pendingInput.Enqueue(item: WindowInputEvent.FocusGained());
+                }
+
+                return;
             case XcbFocusOut:
                 HandleFocusOut(eventPointer: eventPointer);
                 return;
@@ -376,15 +383,13 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
                 return;
         }
     }
-    // xcb_focus_out_event_t carries 'detail' at byte offset 1 and 'mode' at byte offset 8. Many window managers
-    // grab the keyboard for their own global hotkeys, which delivers FocusOut with mode = XcbNotifyGrab (and the
-    // matching FocusIn back with XcbNotifyUngrab) even though this window never stopped being the keyboard focus —
-    // treating that as a real loss would cancel every held command on each hotkey press. detail = XcbNotifyPointer
-    // (a pointer-relative notice) and XcbNotifyVirtual (an inferior-relative notice) are likewise not losses of
-    // this top-level window's keyboard focus. The X11 twin of Win32's WM_KILLFOCUS otherwise: a modifier key's own
-    // release can go to whatever window the window manager just handed focus to and never reach this process at
-    // all. See Win32NativeWindow's WmKillFocus case for the full hazard.
-    private void HandleFocusOut(nint eventPointer) {
+    // xcb_focus_in_event_t and xcb_focus_out_event_t carry 'detail' at byte offset 1 and 'mode' at byte offset 8.
+    // Many window managers grab the keyboard for their own global hotkeys, which delivers FocusOut with
+    // mode = XcbNotifyGrab (and the matching FocusIn back with XcbNotifyUngrab) even though this window never
+    // stopped being the keyboard focus — treating that as a real loss would cancel every held command on each
+    // hotkey press. detail = XcbNotifyPointer (a pointer-relative notice) and XcbNotifyVirtual (an inferior-relative
+    // notice) are likewise not changes of this top-level window's keyboard focus.
+    private static bool IsKeyboardFocusChange(nint eventPointer) {
         var detail = Marshal.ReadByte(
             ofs: 1,
             ptr: eventPointer
@@ -394,12 +399,18 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             ptr: eventPointer
         );
 
-        if (
+        return !(
             (mode == XcbNotifyGrab) ||
             (mode == XcbNotifyUngrab) ||
             (detail == XcbNotifyPointer) ||
             (detail == XcbNotifyVirtual)
-        ) {
+        );
+    }
+    // The X11 twin of Win32's WM_KILLFOCUS: a modifier key's own release can go to whatever window the window manager
+    // just handed focus to and never reach this process at all. See Win32NativeWindow's WmKillFocus case for the full
+    // hazard.
+    private void HandleFocusOut(nint eventPointer) {
+        if (!IsKeyboardFocusChange(eventPointer: eventPointer)) {
             return;
         }
 

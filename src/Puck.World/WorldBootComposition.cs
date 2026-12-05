@@ -1798,25 +1798,33 @@ public static class WorldBootComposition {
             )
         ));
         services.AddSingleton<ICommandModule, WorldRecordingCommandModule>();
-        // Controllers, first-class beside the keyboard: the hardware manager (HID + the Xbox XInput/GameInput poll
-        // thread), the focus-gated snapshot capture binding the sticks to the player's Axis2D channels, and the
-        // hosted service that governs device lifetime (hotplug rescans every ~1.5 s). Presentation-only — a headless
-        // host has no window to give input focus to, so nothing here would ever fire.
+        // Controllers, first-class beside the keyboard: the hardware manager (HID, plus the Xbox XInput/GameInput
+        // poll thread on Windows), the focus-gated snapshot capture binding the sticks to the player's Axis2D
+        // channels, and the hosted service that governs device lifetime (hotplug rescans every ~1.5 s).
+        // Presentation-only — a headless host has no window to give input focus to, so nothing here would ever fire.
         if (
             physicalDevices &&
-            OperatingSystem.IsWindowsVersionAtLeast(
+            (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        ) {
+            if (OperatingSystem.IsWindowsVersionAtLeast(
                 major: 10,
                 minor: 0,
                 build: 10240
-            )
-        ) {
-            services.AddSingleton(implementationFactory: static _ => new Puck.Input.Lighting.LampLegendDriver(
-                open: static () => new Puck.Platform.Windows.Lighting.Win32LampArrayDeviceSource()
-            ));
-            services.AddSingleton(implementationFactory: static sp => WindowsInputTransports.CreateGamepadManager(
-                clock: sp.GetRequiredService<IInputClock>(),
-                diagnostics: static message => Console.Error.WriteLine(value: message)
-            ));
+            )) {
+                services.AddSingleton(implementationFactory: static _ => new Puck.Input.Lighting.LampLegendDriver(
+                    open: static () => new Puck.Platform.Windows.Lighting.Win32LampArrayDeviceSource()
+                ));
+                services.AddSingleton(implementationFactory: static sp => WindowsInputTransports.CreateGamepadManager(
+                    clock: sp.GetRequiredService<IInputClock>(),
+                    diagnostics: static message => Console.Error.WriteLine(value: message)
+                ));
+            } else {
+                services.AddSingleton(implementationFactory: static sp => Puck.Platform.Linux.LinuxInputTransports.CreateGamepadManager(
+                    clock: sp.GetRequiredService<IInputClock>(),
+                    diagnostics: static message => Console.Error.WriteLine(value: message)
+                ));
+            }
+
             services.AddSingleton<IInputArbiter>(implementationFactory: static sp => new InputArbiter(manager: sp.GetRequiredService<GamepadManager>()));
             services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => {
                 var roster = sp.GetRequiredService<PlayerRoster>();

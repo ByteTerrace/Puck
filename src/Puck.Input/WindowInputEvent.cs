@@ -33,6 +33,11 @@ public enum WindowInputKind {
     /// <see cref="WindowInputMapper"/>: the pump intercepts it before mapping.</summary>
     FocusLost,
 
+    /// <summary>The window gained OS input focus — carries no other data. A platform without an equivalent event
+    /// (Wayland today) never emits this kind. It reaches only the window input observer, never
+    /// <see cref="WindowInputMapper"/>.</summary>
+    FocusGained,
+
     /// <summary>The pointer left the window's client area, so the window reports no absolute position until the next
     /// <see cref="PointerPosition"/> — carries no other data. A platform without an equivalent event never emits this
     /// kind. Never reaches <see cref="WindowInputMapper"/>: the pump intercepts it before mapping.</summary>
@@ -129,6 +134,10 @@ public readonly record struct WindowInputEvent(
     /// <summary>A neutral OS-focus-lost notification.</summary>
     public static WindowInputEvent FocusLost() {
         return new WindowInputEvent(Kind: WindowInputKind.FocusLost);
+    }
+    /// <summary>A neutral OS-focus-gained notification.</summary>
+    public static WindowInputEvent FocusGained() {
+        return new WindowInputEvent(Kind: WindowInputKind.FocusGained);
     }
     /// <summary>A neutral pointer-left-the-client-area notification.</summary>
     public static WindowInputEvent PointerLeft() {
