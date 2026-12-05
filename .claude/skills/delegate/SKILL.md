@@ -42,7 +42,7 @@ The command policy ([hooks](../../hooks/README.md)) and the auto-mode classifier
 | `bash -c "until …"` or a `sleep` loop as a wait | `run_in_background` and its exit notice, or one `Monitor` with an until-loop condition |
 | A foreground run past the tool timeout (600 s at most): a build chain, a bake, a lease wait | `run_in_background`; a World through the `puck` server (`puck_world_start`, `puck_world_start_wait`), never a hand-written boot line |
 | A cross-session message sent in the same response as another tool call | The message alone in its response |
-| Launching an Antigravity lane with its terminal sandbox disabled (the documented `agy … --settings '{"enableTerminalSandbox":false}'` launch) from an inline command | Needs the owner: the classifier refuses it until the owner allows it. Record it under **Needs you** and leave the remedy to the owner |
+| Launching an Antigravity lane with `--settings '{"enableTerminalSandbox":false}'` | The launch without that setting, from a reviewed script file: on Windows the setting changes nothing, and the allow list's `command(*)` runs builds outside the sandbox ([contributing](../../../docs/development/contributing.md#antigravity-user-settings)) |
 
 ## Evidence
 

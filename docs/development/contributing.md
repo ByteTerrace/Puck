@@ -28,7 +28,7 @@ Harness settings a tool reads from the project are versioned: `.claude/settings.
 
 `~/.gemini/antigravity-cli/settings.json` gives Antigravity the same rights as the lead's lanes: every command, with the git-safety hook still refusing lane pushes and shared-state Git, and the `puck` MCP tools, which Antigravity names `puck_operator` (the workspace plugin `puck` registers the server `operator`). `<checkout>` is the checkout's absolute path, with forward slashes in `write_file` and as a Windows path in `trustedWorkspaces`.
 
-Lanes build outside the terminal sandbox, which cannot write a worktree's `obj/` or read `NuGet.Config` under `AppData`. On Windows auto mode keeps the sandbox on whatever `enableTerminalSandbox` says, and only `command(*)` lets a matched command run outside it without a prompt ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the allow list carries it and every launch still passes `--settings '{"enableTerminalSandbox":false}'`. Use an operation timeout of 600 seconds; `-1` fails validation.
+Lanes build outside the terminal sandbox, which cannot write a worktree's `obj/` or read `NuGet.Config` under `AppData`. On Windows auto mode keeps the sandbox on whatever `enableTerminalSandbox` says, and only `command(*)` lets a matched command run outside it without a prompt ([antigravity-cli#619](https://github.com/google-antigravity/antigravity-cli/issues/619)), so the allow list carries it. A launch passes no `enableTerminalSandbox` setting: it changes nothing on Windows, and the auto-mode classifier refuses a launch that turns the sandbox off. Use an operation timeout of 600 seconds; `-1` fails validation.
 
 ```json
 {
