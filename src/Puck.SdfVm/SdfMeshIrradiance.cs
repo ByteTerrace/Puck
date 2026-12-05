@@ -2572,8 +2572,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // key leaves the scene's materials out, so it moves only for a light switched, dimmed or edited, a gain or a
         // source, which starts a lighting epoch (Lighting.Epoch); the local key adds the materials, so a recolour or a
         // group bringing new materials moves it, and the jump it makes (Lighting.Jump), but not the epoch. A traced face
-        // (SdfLightKind.Face) bounces nothing, so its place and index, which are all its visibility bits read, join the
-        // local key: a screen's face that comes, goes or moves owes the probes a relight for their bits without starting
+        // (SdfLightKind.Face) bounces nothing, so its place, index and reach, which are all its visibility bits read, join
+        // the local key: a screen's face that comes, goes or moves owes the probes a relight for their bits without starting
         // an epoch, as an emitting patch the scene lands does.
         var lit = ProbeHash.Create();
         var faces = ProbeHash.Create();
@@ -2597,8 +2597,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             if (light.Kind == SdfLightKind.Face) {
                 if (light.IsTraced) {
+                    // Its place, index and reach are all its visibility bits read: the reach picks which levels' masks key
+                    // it (LightTablesOf) and which probes select it (SelectProbeLights).
                     faces.Add(value: unchecked((uint)index));
                     faces.AddBits(value: light.Direction.X); faces.AddBits(value: light.Direction.Y); faces.AddBits(value: light.Direction.Z);
+                    faces.AddBits(value: light.Param);
                 }
             } else if (light.IsTraced && (light.Kind != SdfLightKind.Directional)) {
                 AddLight(hash: ref lit, index: index, light: in light);
@@ -3646,8 +3649,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             lock (m_gate) {
                 foreach (var (level, cell) in m_landed) {
                     if (!InWindow(level, cell)) { continue; }
-                    if (!Holds(level, cell)) { m_levels[level].Unwritten--; }
                     var slot = VolumeSlot(level, cell);
+                    if (!Holds(level, cell)) { NoteLanded(level: level, slot: slot); }
                     m_volume.StoreKey(slot, cell);
                     _ = m_levels[level].Changed.Add(slot);
                 }
@@ -3678,7 +3681,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 for (var index = 0; (index < composed); index++) {
                     var (level, cell) = m_restoreCells[index];
 
-                    if (!Holds(cell: cell, level: level)) { m_levels[level].Unwritten--; }
+                    if (!Holds(cell: cell, level: level)) { NoteLanded(level: level, slot: VolumeSlot(cell: cell, level: level)); }
                     words.AsSpan(length: SdfMeshIrradianceProbe.ProbeWords, start: (index * SdfMeshIrradianceProbe.ProbeWords)).CopyTo(destination: SlotWords(cell: cell, level: level));
                 }
                 m_landed.Clear();
@@ -3972,7 +3975,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     // Selects up to SdfMeshIrradianceProbe.LightWords light rows for a probe at `origin`: directionals first in table
-    // order, then the nearest traced positional/face lights by squared distance (tie-broken by light index) sorted into
+    // order, then every traced positional/face light when they fit, else the nearest of those whose reach covers a
+    // receiver the probe answers (ReachesProbeReceivers), by squared distance tie-broken by light index, sorted into
     // ascending light-index order. Any reaching light past the list increments TracedLightsOverflow and evaluates
     // unoccluded at this probe. Returns the number of centre shadow rays the selected entries trace.
     private int SelectProbeLights(Lighting lighting, Vector3 origin, float receiverReach, bool reuseLocal, Span<uint> selectedRows, bool countOverflow = true) {
@@ -4009,6 +4013,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     var toward = (points[p].Position - origin);
                     var distSq = ((toward.X * toward.X) + (toward.Y * toward.Y) + (toward.Z * toward.Z));
 
+                    // Past the cap only a light that reaches a receiver the probe answers competes for a slot: a closer
+                    // light that reaches none changes nothing a reader sees, and would push out a farther one that does.
+                    if (!ReachesProbeReceivers(point: in points[p], distSq: distSq, receiverReach: receiverReach)) { continue; }
                     if (kept < pointCap) {
                         best[kept++] = (distSq, p, points[p].Index);
                         continue;
