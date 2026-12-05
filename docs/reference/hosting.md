@@ -532,7 +532,10 @@ named, while the fence stays unmoved, the queue is waiting on something else.
 The queue itself says where it is when its device keeps breadcrumbs
 (`GpuQueueBreadcrumbs`). Every command scope a recorder opens
 (`IGpuRecorder.BeginDebugGroup`: a render-graph pass, a background job's
-`gpu-work`, the residency's `upload`, `pose` and `shadows`) asks the queue to
+`gpu-work` and the steps inside a job (`SdfGpuWorkRecording.Step`: each mesh
+bake dispatch named by its kernel, such as `sdf-mesh-bake-gradient`, and a
+job's `gpu-work readback copy`), the residency's `upload`, `pose` and
+`shadows`) asks the queue to
 write its label and sequence into a host-readable buffer as it begins, and
 again as it closes once everything before has completed. Direct3D 12 writes them
 with `WriteBufferImmediate` (`MARKER_IN`, `MARKER_OUT`), Vulkan with
@@ -545,7 +548,8 @@ stalled wait on any thread reads the buffer:
 
 The queue has started the scope it began and finished everything up to the one
 it completed, so the work stuck is between the two: a single dispatch that never
-ends sits inside the begun scope, and a queue blocked by a wait on a fence
+ends sits inside the begun scope (inside a job, the begun step names its
+kernel), and a queue blocked by a wait on a fence
 (`ID3D12CommandQueue::Wait`, a Vulkan semaphore) shows both scopes standing
 still at a boundary. Equal sequences mean nothing begun is still running. A
 render graph that reports a frame still in flight with no thread waiting on it

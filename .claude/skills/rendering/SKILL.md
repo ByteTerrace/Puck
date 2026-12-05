@@ -42,6 +42,7 @@ Driver hazards every kernel edit respects:
 - Include shared headers as `Shared/<name>.hlsli`, never `../`.
 - Keep control flow uniform around barriers and groupshared gathers. Every kernel that counts work reaches `puckCountWork`'s group barrier, so a lane with nothing to shade stays, inactive, rather than returning while the rest of its group goes on (the binned quarter groups in `sdf-pixel-entry.hlsli`); only a whole group may leave early.
 - Visit the distinct values of a wave's lanes with a loop every lane stays in, exiting on a wave-uniform value and bounded by `WaveGetLaneCount()` visits, so it ends on any device whatever its wave width or wave-op behaviour (`puckCountDetail`, `sampleScreenSource`). No loop's exit may wait on another group's progress. DXC's `-O3` deletes the waterfall form, `if (WaveReadLaneFirst(x) == x) { …; break; }`, where only the matching lanes leave, so every lane runs the body as one; SPIR-V keeps it, so only D3D12 misbehaves.
+- Bound every loop whose exit is a computed value (a float compare, a wave result, a groupshared counter) by its documented maximum, counted lane-locally, so it ends on any conforming device ([the hazard](../../../docs/development/hazards.md#a-gpu-loop-whose-exit-rests-on-float-or-wave-semantics)). A background job names each dispatch as a step (`SdfGpuWorkRecording.Step`), so a stalled queue's breadcrumbs name the kernel.
 
 The upstream defects behind the NVIDIA Vulkan rules are in [NVIDIA Vulkan SPIR-V defects](../../../docs/upstream/nvidia-vulkan-spirv-defects.md).
 
