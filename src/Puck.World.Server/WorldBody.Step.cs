@@ -886,6 +886,7 @@ public sealed partial class WorldBody {
         var scalar = ProjectRelative(intent: composed);
 
         if (InputReadbacks.ReadScalar != scalar) { InputReadbacksEdit.ReadScalar = scalar; }
+        if (Action.TimerTicks[0] > 0) { System.IO.File.AppendAllText("D:/Source/ByteTerrace/Puck/.claude/worktrees/agent-a26a947a9fcaa7d6e/.claude/scratch/press-diag.txt", $"DIAG body tick={tick} timer={Action.TimerTicks[0]} acc={m_scriptAccepted[0]} scalar={scalar[0]} read={InputReadbacks.ReadScalar[0]}\n"); }
         return scalar;
     }
     // The planar (XZ) offset from one point to another, whose Yaw is the bearing from the first to the second.
