@@ -87,38 +87,12 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
     public IGpuReadbackBuffer CreateReadback(ulong sizeBytes, in GpuObjectName name) {
         ArgumentOutOfRangeException.ThrowIfZero(sizeBytes);
 
-        var buffer = DirectXBuffers.Create(
-            arena: deviceContext.HeapArena,
-            family: name.MemoryFamily(),
-            device: Device,
+        var buffer = CreateMappedResource(
             heapType: D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_READBACK,
             initialState: D3D12_RESOURCE_STATES.D3D12_RESOURCE_STATE_COPY_DEST,
-            memory: deviceContext.Memory,
+            mapped: out var mapped,
+            name: in name,
             sizeBytes: sizeBytes
-        );
-        void* mapped;
-
-        try {
-            mapped = DirectXCommandCalls.Map(
-                calls: new DirectXDeviceCommandCalls(device: Device),
-                family: name.MemoryFamily(),
-                resource: buffer,
-                sizeBytes: sizeBytes
-            );
-        } catch {
-            DirectXDeviceMemory.CountReleased(
-                memory: deviceContext.Memory,
-                resource: ((nint)buffer)
-            );
-            _ = ((IUnknown*)buffer)->Release();
-
-            throw;
-        }
-
-        Naming.Name(
-            handle: ((nint)buffer),
-            kind: GpuObjectKind.Buffer,
-            name: in name
         );
 
         return new DirectXGpuReadbackBuffer(
@@ -143,25 +117,42 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
             usage: usage
         );
 
-        var state = ((heapType == D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_UPLOAD)
-            ? HostVisibleState
-            : DeviceLocalState
-        );
-        var buffer = DirectXBuffers.Create(
-            arena: deviceContext.HeapArena,
-            family: name.MemoryFamily(),
-            device: Device,
+        var buffer = CreateMappedResource(
             heapType: heapType,
-            initialState: state,
+            initialState: ((heapType == D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_UPLOAD)
+                ? HostVisibleState
+                : DeviceLocalState
+            ),
+            mapped: out var mapped,
+            name: in name,
+            sizeBytes: sizeBytes
+        );
+
+        return new DirectXGpuStorageBuffer(
+            bufferHandle: ((nint)buffer),
+            mapped: mapped,
             memory: deviceContext.Memory,
             sizeBytes: sizeBytes
         );
-        void* mapped;
+    }
+    // Creates a buffer on a heap the host maps, maps it for its life and names it. The caller owns the resource and
+    // reports its release (DirectXDeviceMemory.CountReleased); a failed map releases it here.
+    private ID3D12Resource* CreateMappedResource(D3D12_HEAP_TYPE heapType, D3D12_RESOURCE_STATES initialState, ulong sizeBytes, in GpuObjectName name, out void* mapped) {
+        var family = name.MemoryFamily();
+        var buffer = DirectXBuffers.Create(
+            arena: deviceContext.HeapArena,
+            family: family,
+            device: Device,
+            heapType: heapType,
+            initialState: initialState,
+            memory: deviceContext.Memory,
+            sizeBytes: sizeBytes
+        );
 
         try {
             mapped = DirectXCommandCalls.Map(
                 calls: new DirectXDeviceCommandCalls(device: Device),
-                family: name.MemoryFamily(),
+                family: family,
                 resource: buffer,
                 sizeBytes: sizeBytes
             );
@@ -181,11 +172,6 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
             name: in name
         );
 
-        return new DirectXGpuStorageBuffer(
-            bufferHandle: ((nint)buffer),
-            mapped: mapped,
-            memory: deviceContext.Memory,
-            sizeBytes: sizeBytes
-        );
+        return buffer;
     }
 }

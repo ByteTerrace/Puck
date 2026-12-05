@@ -125,7 +125,7 @@ public static partial class HostMemory {
     public static long? PrivateResidentBytes(int processId) {
         if (OperatingSystem.IsLinux()) { return LinuxResidentBytes(processId: processId); }
 
-        return ((Counters(processId: processId) is { } counters) ? Saturated(bytes: counters.PrivateWorkingSetSize) : null);
+        return ((Counters(processId: processId) is { } counters) ? long.CreateSaturating(value: counters.PrivateWorkingSetSize) : null);
     }
     /// <summary>Reads how much physical memory a process holds as its own: its private resident bytes
     /// (<see cref="PrivateResidentBytes"/>) and the resident pages of the sections the paging file backs that it maps,
@@ -134,8 +134,9 @@ public static partial class HostMemory {
     /// is at most both the commit of the sections the process maps
     /// (<c>PROCESS_MEMORY_COUNTERS_EX2.SharedCommitUsage</c>) and the part of its working set that is not private, which
     /// also holds its images and mapped files; on Linux <see cref="PrivateResidentBytes"/> already counts shared memory.
-    /// The host memory account's bar (<see cref="Jobs.MemoryAccount.SetHostBar"/>) and the tools' admission of a start
-    /// read it.</summary>
+    /// The host memory account reads it for the bytes the process holds beyond its owners
+    /// (<see cref="Jobs.MemoryAdmissionReading.PrivateBeyondHeld"/>), which its host bar
+    /// (<see cref="Jobs.MemoryAccount.SetHostBar"/>) presses on.</summary>
     /// <param name="processId">The process to inspect.</param>
     /// <returns>The bytes, or <see langword="null"/> when they cannot be read (the process exited, belongs to another user,
     /// the system predates the counter, or the host is neither Windows nor Linux).</returns>
@@ -143,18 +144,17 @@ public static partial class HostMemory {
         if (OperatingSystem.IsLinux()) { return LinuxResidentBytes(processId: processId); }
         if (Counters(processId: processId) is not { } counters) { return null; }
 
-        var privateResident = Saturated(bytes: counters.PrivateWorkingSetSize);
-        var shareable = Math.Max(val1: 0L, val2: (Saturated(bytes: counters.WorkingSetSize) - privateResident));
+        var privateResident = long.CreateSaturating(value: counters.PrivateWorkingSetSize);
+        var shareable = Math.Max(val1: 0L, val2: (long.CreateSaturating(value: counters.WorkingSetSize) - privateResident));
 
-        return (privateResident + Math.Min(val1: shareable, val2: ((long)Math.Min(val1: counters.SharedCommitUsage, val2: long.MaxValue))));
+        return (privateResident + Math.Min(val1: shareable, val2: long.CreateSaturating(value: counters.SharedCommitUsage)));
     }
     /// <summary>Reads the commit of the sections the paging file backs that a process maps
     /// (<c>PROCESS_MEMORY_COUNTERS_EX2.SharedCommitUsage</c>), resident or not.</summary>
     /// <param name="processId">The process to inspect.</param>
     /// <returns>The bytes, or <see langword="null"/> when they cannot be read or the host is not Windows.</returns>
-    public static long? SharedCommitBytes(int processId) => ((Counters(processId: processId) is { } counters) ? ((long)Math.Min(val1: counters.SharedCommitUsage, val2: long.MaxValue)) : null);
+    public static long? SharedCommitBytes(int processId) => ((Counters(processId: processId) is { } counters) ? long.CreateSaturating(value: counters.SharedCommitUsage) : null);
 
-    private static long Saturated(nuint bytes) => ((long)Math.Min(val1: ((ulong)bytes), val2: ((ulong)long.MaxValue)));
     // /proc/<pid>/status's RssAnon plus RssShmem, or null when it cannot be read.
     private static long? LinuxResidentBytes(int processId) {
         var status = ((processId == Environment.ProcessId)
