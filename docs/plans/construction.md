@@ -171,8 +171,7 @@ the commit that recorded this section.
 - **One record of what an edit reaches; each consumer narrows its own set.** A
   placement or shape change today installs whole (`WorldInstallKind.Full`),
   rebuilding the population and input; the indirect lighting relights the whole
-  box of a changed draw; the distant shadow map redraws whole on any static
-  change; and navigation rebakes its whole domain because a field collider
+  box of a changed draw; and navigation rebakes its whole domain because a field collider
   cannot answer `IRegionalContactField.TryDifference`. One door installs a
   surface edit and publishes its padded box, dirty pages and certificate change,
   computed by one pure function on each trust side.
@@ -268,7 +267,12 @@ the commit that recorded this section.
      install door. Not built here: the surface-edit door, a reach record, height
      grids and a dirty-page cache (steps 3 to 5).
 3. The surface-edit door and its one reach record, replacing the whole
-   install for edits, with each consumer narrowed by it.
+   install for edits, with each consumer narrowed by it. Its design is
+   [the change record](change-record.md): an edit is recorded once at the
+   authority's install door and, on a client, as staged draw changes through
+   the tables' one staging door, which the distant shadow map already reads by
+   rectangles. The light, the edit's reach function and the authority's
+   narrowed install are that plan's remaining steps.
 4. The height-grid producer on certified tiles, merged with `WorldFields` and
    the water's height field, judged against the contoured bake at matched
    error.

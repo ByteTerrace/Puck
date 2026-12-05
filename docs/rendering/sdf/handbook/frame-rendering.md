@@ -1813,10 +1813,14 @@ The indices and materials hold the rest.
 Detail is also given back by time and by a backlog. A group keeps a tier
 finer than its demand asks for `SdfMeshTier.SpareKeptFrames` while the budget
 has room and is then planned at the tier its demand asks, so what a viewer
-walked away from stops standing in the region. Under pressure the spare tiers
-hold the bias only while giving them all back could bring the draws under the
-budget (`SdfMeshPathBake`'s tier decision), so a backlog that could not no
-longer keeps the pool over a lowered limit for as long as its bakes take.
+walked away from stops standing in the region. The keep counts only up to the
+tier decision that last found the rung its demand selects moved
+(`SdfMeshTier.Of`), so a still view keeps every tier it draws until the
+budget presses and a settled scene owes no giveback; `world.residency`'s
+`spares-given` counts each giveback. Under pressure the spare tiers hold the
+bias only while giving them all back could bring the draws under the budget
+(`SdfMeshPathBake`'s tier decision), so a backlog that could not no longer
+keeps the pool over a lowered limit for as long as its bakes take.
 
 What gives way in the mesh region is decided in one order, in one place
 (`SdfMeshRegionArena.Plan`): the floors named ahead are placed first, so a draw
@@ -1943,8 +1947,8 @@ entry's tolerance (`farShadows.turnDegrees` and `distantShadows.turnDegrees`
 where authored, otherwise the turn that moves the shadow of a caster as tall as
 the entry's reach by a quarter of the penumbra the surface pass draws for it and
 a texel besides, `SdfWorldShadows.PenumbraShare`), its eye crosses into another
-cell or its texels change; the distant map also when a static draw changes
-(`SdfWorldTables.StaticDrawRevision`). A whole redraw is drawn in shares, and
+cell or its texels change; between those, an entry draws again by rectangles
+what changed. A whole redraw is drawn in shares, and
 the world schedules every entry's shares together under one vertex budget an
 upload (`SdfWorldShadows.UploadVertices`), each entry's shares sized by the
 vertices its last redraw measured and never fewer than the far rate's period
@@ -1992,8 +1996,23 @@ precision. A view's shadow tier halves its texels as it does the entries',
 down to 256. It draws only the static scene (`SdfMeshDraw.IsStatic`, derived
 from the draw: never a skinned or displaced draw, which moves without its record
 changing; the selection rejects a record carrying `SdfMeshRecord.DynamicFlag`),
-at the coarsest level whose error fits its texel, follows no motion, and spreads
-each redraw over at least `frames` frames (`SdfDistantShadows.Slices`), more where its measured work asks.
+at the coarsest level whose error fits its texel, and spreads each whole redraw
+over at least `frames` frames (`SdfDistantShadows.Slices`), more where its
+measured work asks. It follows no motion: between whole redraws it follows only
+its casters' changes. The tables' staging names each change to a static caster
+once (`SdfWorldShadows.CasterChanged`): a caster added or removed, one whose
+world placement, shadow flags, clip or mesh changed (`SdfMeshDraw.SameCaster`,
+which leaves out a bake group's tier swap and what only addresses a draw: a
+copy's roster position, slot, keys and palette offset), a static copy whose
+pose moved while its record stood, and a landing the map may have been drawn
+without. Each owes the rectangles of the box the caster held and the box it
+holds, drawn as the other entries draw theirs, so a construction edit or a
+thinned copy redraws its own part of the map. A tier swap, an eviction and a
+moving body owe it nothing. A caster's box is read from its draw, whose matrix
+a static copy keeps as the pose its root row holds; a mesh with members, which
+the host cannot box, owes the whole layer, and rectangles expected to cost more than one upload's
+rectangles may (`SdfWorldShadows.RectangleVertices`) are drawn instead by a
+whole redraw spread over its shares.
 
 A shadow handoff (`SdfShadowHandoff`) is a pass value: while one runs, the
 outgoing light fades from its stable slot's cascade by the handoff's weight, and

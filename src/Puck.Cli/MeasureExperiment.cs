@@ -13,7 +13,7 @@ namespace Puck.Cli;
 /// Designed-experiments mode (<c>puck measure experiment</c>): freezes one build plus named two-level factors
 /// (<c>--factor</c>, applied via <c>--setting</c> console lines or CLI flags), lays them out as a full or
 /// fractional-factorial <c>2^(k-p)</c> design via <see cref="FractionalFactorial"/>, executes randomized replicate
-/// blocks in one priority quiet window, excludes any replicate block with a partial run whole so orthogonality and
+/// blocks in one priority quiet window, excludes any replicate block with a failed or partial run whole so orthogonality and
 /// balance stay intact, and reports each estimable effect's alias chain, joint Hotelling verdict, carriers and
 /// per-figure bootstrap intervals.
 /// </summary>
@@ -267,7 +267,7 @@ public static class MeasureExperiment {
                 foreach (var (_, item) in left) { Console.WriteLine(value: $"measure experiment: pending {item.Id} {item.Name}"); }
             }
         });
-        run.Detail(detail: "Use: puck measure experiment run [experiment-ids...] [--window-seconds 600] [--repeats 3] [--wait 600] [--settle 30] [--confidence 0.95] [--shrinkage 0.5] [--resamples 2000] [--block-length 1] [--unit run|chapter] [--seed 1]\nTakes one priority quiet lease for the pending experiment snapshot and runs each experiment's randomized replicate blocks in order (Pcg32XshRr.Shuffle per replicate). Every run's provenance must match on build, machine, device and checkout; any replicate block containing a partial run is excluded whole so the 2^q design stays balanced and orthogonal. Computes grand means and, for every estimable main effect and interaction up to --max-order, its alias chain, orthogonal high-minus-low contrast per replicate (or per aligned chapter), regularized Hotelling joint verdict, carriers and resampled confidence intervals.");
+        run.Detail(detail: "Use: puck measure experiment run [experiment-ids...] [--window-seconds 600] [--repeats 3] [--wait 600] [--settle 30] [--confidence 0.95] [--shrinkage 0.5] [--resamples 2000] [--block-length 1] [--unit run|chapter] [--seed 1]\nTakes one priority quiet lease for the pending experiment snapshot and runs each experiment's randomized replicate blocks in order (Pcg32XshRr.Shuffle per replicate). A failed or partial run excludes its entire replicate block. The remaining blocks still run. Usable runs must match on build, machine, device and checkout. Computes grand means and, for every estimable main effect and interaction up to --max-order, its alias chain, orthogonal high-minus-low contrast per replicate (or per aligned chapter), regularized Hotelling joint verdict, carriers and resampled confidence intervals.");
 
         var experiment = new Command(description: "Queue and run full or fractional-factorial designed experiments over named settings in a priority quiet window.", name: "experiment") {
             request, list, withdraw, run,
@@ -476,7 +476,7 @@ public static class MeasureExperiment {
         : $"2^({design.Factors}-{design.Fraction}) resolution {RomanResolution(resolution: design.Resolution!.Value)}, {design.RunCount} runs/replicate");
 
     /// <summary>Executes pending experiments in randomized replicate blocks, excluding any replicate block containing a
-    /// partial run whole, verifying identical provenance across every run, and computing grand means and per-effect
+    /// failed or partial run whole, verifying identical provenance across usable runs, and computing grand means and per-effect
     /// joint verdicts.</summary>
     public static async Task<int> DrainAsync(
         IEnumerable<(string Path, ExperimentRequest Item)> pending,
@@ -510,8 +510,12 @@ public static class MeasureExperiment {
             var excluded = new List<string>();
             var excludedReplicates = new HashSet<int>();
             var replicateWalls = new List<double>();
+            var usableReplicates = 0;
             var report = Path.Combine(path1: directory, path2: "report.json");
             ReadingProvenance? referenceProvenance = null;
+            ExperimentReport Evidence() => new(item, repeats, seed, design.RunCount, design.Resolution, [], [.. samples], [],
+                ReplicateWallSeconds: [.. replicateWalls], Excluded: [.. excluded], UsableReplicates: usableReplicates,
+                PartialReplicates: (excluded.Count + (((samples.Count % design.RunCount) > 0) ? 1 : 0)));
 
             try {
                 for (var replicate = 0; (replicate < repeats); replicate++) {
@@ -523,14 +527,14 @@ public static class MeasureExperiment {
                         var treatment = order[position];
                         var expanded = ExpandCommand(baseCommand: item.Command, factors: item.Factors, design: design, treatment: treatment);
                         var started = clock.GetTimestamp();
-                        var sample = await sampleAsync(item, design, replicate, position, treatment, expanded, directory, windowDeadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+                        var sample = await MeasureCommand.CaptureSampleAsync(
+                            run: () => sampleAsync(item, design, replicate, position, treatment, expanded, directory, windowDeadline.Token),
+                            failed: reason => NewSample(item, design, replicate, position, treatment, directory) with { Failure = reason },
+                            token: windowDeadline.Token
+                        ).ConfigureAwait(continueOnCapturedContext: false);
 
                         samples.Add(item: sample with { WallSeconds = clock.GetElapsedTime(startingTimestamp: started).TotalSeconds });
-                        MeasureCommand.Write(
-                            report,
-                            new ExperimentReport(item, repeats, seed, design.RunCount, design.Resolution, new Dictionary<string, double>(), [.. samples], [], ReplicateWallSeconds: [.. replicateWalls], Excluded: [.. excluded]),
-                            MeasureJsonContext.Default.ExperimentReport
-                        );
+                        if (position < (order.Length - 1)) { MeasureCommand.Write(report, Evidence(), MeasureJsonContext.Default.ExperimentReport); }
                     }
 
                     var blockSamples = samples.GetRange(index: replicateStart, count: order.Length);
@@ -546,12 +550,14 @@ public static class MeasureExperiment {
                         excluded.Add(item: $"replicate #{(replicate + 1)}: {partial}");
                         _ = excludedReplicates.Add(item: replicate);
                         Console.WriteLine(value: $"measure experiment: {item.Name} replicate #{(replicate + 1)}: {ReadingProvenance.PartialMark}, excluded whole to preserve balance: {partial}");
+                    } else {
+                        usableReplicates++;
                     }
+                    MeasureCommand.Write(report, Evidence(), MeasureJsonContext.Default.ExperimentReport);
                 }
                 windowDeadline.Token.ThrowIfCancellationRequested();
 
                 var usable = samples.Where(predicate: sample => !excludedReplicates.Contains(item: sample.Replicate)).ToArray();
-                var usableReplicates = (repeats - excludedReplicates.Count);
                 var requiredReplicates = ((analysisOptions.Unit == MeasurementUnit.Chapter) ? 1 : MinimumRunReplicates);
 
                 if (usableReplicates < requiredReplicates) {
@@ -559,31 +565,19 @@ public static class MeasureExperiment {
                 }
 
                 var (grandMean, effects, unmatched) = Analyze(request: item, usableSamples: usable, options: analysisOptions);
-                var finalReport = new ExperimentReport(
-                    Request: item,
-                    Repeats: repeats,
-                    Seed: seed,
-                    RunsPerReplicate: design.RunCount,
-                    Resolution: design.Resolution,
-                    GrandMean: grandMean,
-                    Samples: [.. samples],
-                    Effects: effects,
-                    ReplicateWallSeconds: [.. replicateWalls],
-                    Excluded: [.. excluded],
-                    UnmatchedFigures: ((unmatched is { Length: > 0 }) ? unmatched : null)
-                );
+                var finalReport = Evidence() with { GrandMean = grandMean, Effects = effects, UnmatchedFigures = ((unmatched is { Length: > 0 }) ? unmatched : null) };
 
                 MeasureCommand.Write(report, finalReport, MeasureJsonContext.Default.ExperimentReport);
                 foreach (var line in FormatVerdictLines(report: finalReport, design: design, usableReplicates: usableReplicates)) { Console.WriteLine(value: line); }
-                MeasureCommand.Write(path, item with { Report = PuckPaths.Normalize(path: report) }, MeasureJsonContext.Default.ExperimentRequest);
+                MeasureCommand.Write(path, item with { Report = PuckPaths.Normalize(path: report), Failure = null }, MeasureJsonContext.Default.ExperimentRequest);
                 Console.WriteLine(value: $"measure experiment: answered {item.Id}; {item.Decides}; report {PuckPaths.Normalize(path: report)}");
             } catch (OperationCanceledException) when (windowDeadline.IsExpired && !token.IsCancellationRequested) {
                 MeasureCommand.Write(
                     report,
-                    new ExperimentReport(item, repeats, seed, design.RunCount, design.Resolution, new Dictionary<string, double>(), [.. samples], [], Failure: "Window deadline reached; experiment remains pending.", ReplicateWallSeconds: [.. replicateWalls], Excluded: [.. excluded]),
+                    Evidence() with { Failure = "Window deadline reached; experiment remains pending." },
                     MeasureJsonContext.Default.ExperimentReport
                 );
-                MeasureCommand.Write(path, item, MeasureJsonContext.Default.ExperimentRequest);
+                MeasureCommand.Write(path, item with { Failure = null }, MeasureJsonContext.Default.ExperimentRequest);
                 break;
             } catch (Exception error) when ((error is InvalidDataException or InvalidOperationException or ArgumentException or IOException)) {
                 failed = true;
@@ -591,7 +585,7 @@ public static class MeasureExperiment {
 
                 MeasureCommand.Write(
                     report,
-                    new ExperimentReport(item, repeats, seed, design.RunCount, design.Resolution, new Dictionary<string, double>(), [.. samples], [], Failure: reason, ReplicateWallSeconds: [.. replicateWalls], Excluded: [.. excluded]),
+                    Evidence() with { Failure = reason },
                     MeasureJsonContext.Default.ExperimentReport
                 );
                 MeasureCommand.Write(path, item with { Failure = reason }, MeasureJsonContext.Default.ExperimentRequest);
@@ -718,38 +712,40 @@ public static class MeasureExperiment {
         int timeout,
         CancellationToken token
     ) {
-        var output = Path.Combine(path1: directory, path2: $"r{replicate:D2}-p{position:D2}-t{treatment:D2}");
-        var levels = new int[design.Factors];
-
-        design.Levels(run: treatment, destination: levels);
-        var levelTag = string.Join(separator: ' ', values: item.Factors.Select(selector: (factor, index) => $"{factor.Name}={(levels[index] > 0 ? "+" : "-")}"));
+        var sample = NewSample(item, design, replicate, position, treatment, directory);
+        var levelTag = string.Join(separator: ' ', values: item.Factors.Select(selector: (factor, index) => $"{factor.Name}={(sample.Levels[index] > 0 ? "+" : "-")}"));
         var (readings, reportPath, provenance, chapters) = await MeasureCommand.ExecuteSampleAsync(
             name: item.Name,
             label: $"rep #{(replicate + 1)} run {(position + 1)}/{design.RunCount} (t={treatment}: {levelTag})",
             command: expandedCommand,
             frozen: item.Build,
-            outputDirectory: output,
+            outputDirectory: sample.SourceReport,
             metrics: item.Metrics,
             figures: item.Figures,
             timeout: timeout,
             token: token
         ).ConfigureAwait(continueOnCapturedContext: false);
 
-        return new ExperimentSample(
-            Replicate: replicate,
-            Position: position,
-            Treatment: treatment,
-            Levels: levels,
-            Metrics: readings,
-            SourceReport: reportPath,
-            Provenance: provenance.ToJson(),
-            Chapters: chapters
-        );
+        return sample with { Metrics = readings, SourceReport = reportPath, Provenance = provenance.ToJson(), Chapters = chapters };
+    }
+
+    private static ExperimentSample NewSample(ExperimentRequest item, FractionalFactorialDesign design, int replicate, int position, int treatment, string directory) {
+        var levels = new int[item.Factors.Length];
+
+        design.Levels(run: treatment, destination: levels);
+        return new(replicate, position, treatment, levels, [], PuckPaths.Normalize(path: Path.Combine(directory, $"r{replicate:D2}-p{position:D2}-t{treatment:D2}")));
     }
 
     private static string? ReplicatePartial(IReadOnlyList<ExperimentSample> samples, ref ReadingProvenance? reference) {
         var reasons = new List<string>();
 
+        foreach (var sample in samples) {
+            if (sample.Failure is { } failure) { reasons.Add(item: $"treatment {sample.Treatment}: {failure}"); }
+        }
+        // A failed block supplies neither data nor the provenance other blocks must match.
+        if (reasons.Count > 0) { return string.Join(separator: "; ", values: reasons); }
+
+        var blockReference = reference;
         foreach (var sample in samples) {
             var current = ReadingProvenance.FromJson(json: sample.Provenance);
 
@@ -757,15 +753,16 @@ public static class MeasureExperiment {
                 reasons.Add(item: $"treatment {sample.Treatment}: carries no provenance");
                 continue;
             }
-            if (reference is null) {
-                reference = current;
-            } else if (reference.Differences(other: current) is { Count: > 0 } unlike) {
-                throw new InvalidDataException(message: $"experiment runs differ in {string.Join(separator: ", ", values: unlike)}: {reference} against {current}");
+            if (blockReference is null) {
+                blockReference = current;
+            } else if (blockReference.Differences(other: current) is { Count: > 0 } unlike) {
+                throw new InvalidDataException(message: $"experiment runs differ in {string.Join(separator: ", ", values: unlike)}: {blockReference} against {current}");
             }
             if (current.PartialReasons.Count > 0) {
                 reasons.Add(item: $"treatment {sample.Treatment}: {string.Join(separator: "; ", values: current.PartialReasons)}");
             }
         }
+        if (reasons.Count == 0) { reference = blockReference; }
         return ((reasons.Count == 0) ? null : string.Join(separator: "; ", values: reasons));
     }
 
@@ -832,7 +829,7 @@ public static class MeasureExperiment {
     }
 
     private static IEnumerable<string> FormatVerdictLines(ExperimentReport report, FractionalFactorialDesign design, int usableReplicates) {
-        yield return $"measure experiment {report.Request.Name} design: {DescribeDesign(design: design)}; {usableReplicates} of {report.Repeats} replicate block(s) usable; seed={report.Seed}";
+        yield return $"measure experiment {report.Request.Name} design: {DescribeDesign(design: design)}; {usableReplicates} of {report.Repeats} replicate block(s) usable, {report.PartialReplicates} partial; seed={report.Seed}";
         if (report.UnmatchedFigures is { Length: > 0 }) {
             yield return $"measure experiment {report.Request.Name} unmatched figures (absent in at least one treatment run, excluded from joint vector): {string.Join(separator: ", ", values: report.UnmatchedFigures)}";
         }
@@ -896,6 +893,7 @@ public static class MeasureExperiment {
         }
 
         var normalized = BenchmarkCommand.ValidateConsoleSettings(values: [trimmed]);
+        Puck.World.WorldConsoleVerbCatalog.ValidateLine(line: normalized[0]);
 
         return ["--setting", normalized[0]];
     }
@@ -957,7 +955,8 @@ public sealed record ExperimentSample(
     string SourceReport,
     double WallSeconds = 0,
     System.Text.Json.Nodes.JsonObject? Provenance = null,
-    MeasurementChapter[]? Chapters = null
+    MeasurementChapter[]? Chapters = null,
+    string? Failure = null
 );
 
 /// <summary>One estimable main effect or interaction with its alias chain, per-figure contrast summaries and
@@ -986,5 +985,7 @@ public sealed record ExperimentReport(
     string? Failure = null,
     double[]? ReplicateWallSeconds = null,
     string[]? Excluded = null,
-    string[]? UnmatchedFigures = null
+    string[]? UnmatchedFigures = null,
+    int UsableReplicates = 0,
+    int PartialReplicates = 0
 );

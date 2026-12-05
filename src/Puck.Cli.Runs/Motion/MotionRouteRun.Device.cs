@@ -226,7 +226,7 @@ public static class MotionRouteRun {
                     problems.Add(item: $"Post-window presented PNG did not complete outside measurement: {image}; {completed.Output}.");
                 }
             }
-            _ = process.Send(line: "quit");
+            _ = process.Quit();
             if (process.WaitForExit(TimeSpan.FromSeconds(seconds: 60), cancellation: cancellationToken) is not 0) { problems.Add(item: "The route World did not exit cleanly."); }
             // JoinPumps above closes both output streams before collecting pinned answers.
             var executed = new List<MotionPinnedAnswer>();

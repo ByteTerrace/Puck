@@ -32,7 +32,8 @@ namespace Puck.World;
 /// <param name="measurement">Optional world measurement state used to stamp probe readouts.</param>
 public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings settings, WorldServer server, IServerLink link, WorldRenderProbe renderProbe, IMeasurementState? measurement = null) : ICommandModule, IWorldQualityPresets {
     private static readonly CommandForms WorldSkyLayerForms = CommandForms.Of(verb: "world.sky-layer", "[solo <index>|solo off|mute <index> on|off]");
-    private static readonly CommandForms WorldShadowsForms = CommandForms.Of(verb: "world.shadows", "[off|low|medium|high]");
+    private static readonly CommandForms WorldShadowsForms = CommandForms.Of(verb: "world.shadows",
+        $"[{string.Join(separator: '|', values: Enum.GetValues<ShadowTier>().Select(selector: ShadowTierName))}]");
     private static readonly CommandForms WorldAoForms = CommandForms.Of(verb: "world.ao", "[on|off]");
     private static readonly CommandForms WorldRaysForms = CommandForms.Of(verb: "world.rays", "[on|off]");
     private static readonly CommandForms WorldReflectionsForms = CommandForms.Of(verb: "world.reflections", "[off|half|full] [<steps>]");
@@ -438,13 +439,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     return new CommandResult(Output: ShadowEcho(settings: settings));
                 }
 
-                var tier = ((args.Count != 1) ? ((ShadowTier?)null) : args[0] switch {
-                    "off" => ShadowTier.Off,
-                    "low" => ShadowTier.Low,
-                    "medium" => ShadowTier.Medium,
-                    "high" => ShadowTier.High,
-                    _ => ((ShadowTier?)null),
-                });
+                ShadowTier? tier = null;
+                if ((args.Count == 1) && Enum.TryParse(value: args[0], ignoreCase: true, result: out ShadowTier parsed) &&
+                    args.Is(index: 0, value: ShadowTierName(tier: parsed))) {
+                    tier = parsed;
+                }
 
                 if (tier is not { } selected) {
                     return WorldShadowsForms.Refuse(args: in args, got: args[0].ToString());

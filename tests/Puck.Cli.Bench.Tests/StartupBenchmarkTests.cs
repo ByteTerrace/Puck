@@ -16,7 +16,7 @@ public sealed class StartupBenchmarkTests {
             BakeLine(200, "[sdf.mesh-bake] done residency=same residency-id=a groups=1"),
             BakeLine(secondStart, "[sdf.mesh-bake] start residency=same residency-id=b groups=1"),
             BakeLine(400, "[sdf.mesh-bake] done residency=same residency-id=b groups=1"),
-            BakeLine(500, "[bakes: settled at tick 0]"),
+            BakeLine(500, "[bakes: settled at tick 0, world.wait released]"),
             BakeLine(510, "[world.residency: residency=same residency-id=a groups=1", true),
             BakeLine(511, "residency=same residency-id=b groups=1]", true),
         ]);
@@ -29,20 +29,25 @@ public sealed class StartupBenchmarkTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ReportedResidencyWithoutCompletionFailsWithItsIdentity(bool started) {
+    public void ColdBakeTakesSettlednessFromTheWaitAndKeepsTheLaterCensus(bool settled) {
         var transcript = Transcript(extra: [
             BakeLine(100, "[sdf.mesh-bake] start residency=same residency-id=a groups=1"),
             BakeLine(200, "[sdf.mesh-bake] done residency=same residency-id=a groups=1"),
-            .. (started ? new[] { BakeLine(250, "[sdf.mesh-bake] start residency=same residency-id=b groups=1") } : []),
-            BakeLine(500, "[bakes: not settled after 1 seconds, so world.wait released: still baking b]"),
+            BakeLine(400, "[bakes: settled at tick 0]"),
+            BakeLine(500, settled ? "[bakes: settled at tick 0, world.wait released]" : "[bakes: not settled after 1 seconds, so world.wait released: still baking b]"),
             BakeLine(510, "[world.residency: residency=same residency-id=a groups=1", true),
             BakeLine(511, "residency=same residency-id=b groups=1]", true),
         ]);
         var sample = StartupBake.Assess(StartupBenchmarks.Assess("world", 1, transcript, true, "unused"), transcript);
-        Assert.Contains("reported residency b (same) has no complete bake", sample.Error);
-        Assert.Contains("still baking b", sample.Error);
-        Assert.Null(sample.BakeMilliseconds);
-        Assert.Null(StartupBenchmarks.Summarize([sample], 1, false, true));
+        Assert.Null(sample.BakeResidencies!.Single(residency => residency.Id == "b").DoneMilliseconds);
+        if (settled) {
+            Assert.Null(sample.Error);
+            Assert.Equal(100, sample.BakeMilliseconds);
+        } else {
+            Assert.Contains("still baking b", sample.Error);
+            Assert.Null(sample.BakeMilliseconds);
+            Assert.Null(StartupBenchmarks.Summarize([sample], 1, false, true));
+        }
     }
 
     private static CliProcessResult Transcript(int exit = 0, bool timeout = false, params CliProcessOutputLine[] extra) =>
@@ -104,7 +109,7 @@ public sealed class StartupBenchmarkTests {
             BakeLine(200, "[sdf.mesh-bake] done residency=world residency-id=a groups=2 stages=[bound:wall=1.25s/cpu=1.20s/alloc=1.0MB/runs=2,crossings:wall=42.50s/cpu=40.00s/alloc=5.0MB/runs=2,merge:wall=12.00s/cpu=11.00s/alloc=2.0MB/runs=2] host-refusals=[deferred:3,admission-wait:2.5s] managed=[allocated:4.50GB,gc-pause:1.25s,collections:10/2/1,full-blocking:[index:1,pause:0.500s],latest-load:2.00/8.00GB]"),
             BakeLine(210, "[sdf.mesh-bake] start residency=moon residency-id=b groups=1"),
             BakeLine(350, "[sdf.mesh-bake] done residency=moon residency-id=b groups=1 stages=[bound:wall=0.75s/cpu=0.70s/alloc=0.5MB/runs=1,crossings:wall=7.50s/cpu=7.00s/alloc=1.0MB/runs=1] host-refusals=[deferred:0,admission-wait:0.5s] managed=[allocated:5.25GB,gc-pause:1.50s]"),
-            BakeLine(400, "[bakes: settled at tick 0]"),
+            BakeLine(400, "[bakes: settled at tick 0, world.wait released]"),
             BakeLine(410, "[world.residency: residency=world residency-id=a groups=2", true),
             BakeLine(411, "residency=moon residency-id=b groups=1]", true),
             BakeLine(420, "[host.memory: process ws=512 peak-ws=1024 private=400 MiB | managed heap=200 committed=250 fragmented=10 MiB pinned-objects=0 allocated-bytes=5368709120 | account bytes allocator-stats-committed=104857600 allocator-stats-committed-peak=209715200 process-private-resident=419430400 | pool host physical=419430400 private-resident-peak=838860800 refusals=4 forced-jobs=1]", true),

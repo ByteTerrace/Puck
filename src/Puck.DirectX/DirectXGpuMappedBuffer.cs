@@ -1,9 +1,13 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interop;
 using Puck.Maths;
+using Windows.Win32;
+using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D12;
 using Windows.Win32.Graphics.Dxgi.Common;
+using Windows.Win32.Security;
 using Windows.Win32.System.Com;
 
 namespace Puck.DirectX;
@@ -232,9 +236,7 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         // device runs nothing further, so its tiles go back with it, and a loss's teardown disposes the buffer through here.
         try {
             if ((m_returning.Count > 0) && (DirectXSharedFence.ReadCompletedValue(fence: ((ID3D12Fence*)m_fence)) < m_fenceValue)) {
-                // A null event has the call return once the fence reaches the value; the handle is typed so the call takes it, never the
-                // safe-handle overload, which refuses null.
-                ((ID3D12Fence*)m_fence)->SetEventOnCompletion(Value: m_fenceValue, hEvent: default(Windows.Win32.Foundation.HANDLE));
+                WaitForFence();
             }
         } catch (Exception exception) when (exception is DeviceLostException or System.Runtime.InteropServices.COMException) {
         }
@@ -255,6 +257,34 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         m_mapped = 0UL;
     }
 
+    // Blocks until the fence reaches the last value signalled, through the one fence wait (DirectXCommandCalls.Wait, so a
+    // removal ends it and a stall is logged). The event is the wait's alone and lives only as long as it.
+    private void WaitForFence() {
+        var fenceEvent = PInvoke.CreateEvent(
+            bInitialState: false,
+            bManualReset: false,
+            lpEventAttributes: ((SECURITY_ATTRIBUTES*)null),
+            lpName: default(PCWSTR)
+        );
+
+        if (fenceEvent.IsNull) {
+            throw new DirectXException(
+                operation: "CreateEventW",
+                result: Marshal.GetHRForLastWin32Error()
+            );
+        }
+
+        try {
+            DirectXCommandCalls.Wait(
+                calls: DirectXDeviceCommandCalls.Of(deviceContext: m_context),
+                fence: ((ID3D12Fence*)m_fence),
+                fenceEvent: fenceEvent,
+                value: m_fenceValue
+            );
+        } finally {
+            _ = PInvoke.CloseHandle(hObject: fenceEvent);
+        }
+    }
     // The tiles of a chunk: ChunkTiles, or fewer for the last chunk of a reservation that is not a whole number of them.
     private uint TilesOf(int chunk) => Math.Min(val1: ChunkTiles, val2: (m_tiles - (((uint)chunk) * ChunkTiles)));
     // Releases revoked chunks once their readers have finished: queues their unmapping, in order after every submission

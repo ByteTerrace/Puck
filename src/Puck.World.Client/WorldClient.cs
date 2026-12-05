@@ -1230,9 +1230,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <param name="carried">Whether a tick of the authority behind an endpoint is about to execute beside the frame
     /// and carry this step: a seat routed to such an endpoint holds its step until <see cref="PresentSeatLook"/>
     /// names the endpoint (<see cref="WorldSeatViewState.CompleteTick"/>).</param>
-    /// <param name="remoteInPlaceTurn">Receives any yaw turn applied from a remote authority's in-place portal carry.</param>
     /// <exception cref="ArgumentNullException"><paramref name="carried"/> is <see langword="null"/>.</exception>
-    public void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried, Action<int, FixedQ4816>? remoteInPlaceTurn = null) {
+    public void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried) {
         ArgumentNullException.ThrowIfNull(argument: carried);
         SeatClockSeconds += deltaSeconds;
 
@@ -1244,7 +1243,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             seat.View.BeginTick();
             AdvanceSeatView(
                 deltaSeconds: deltaSeconds,
-                remoteInPlaceTurn: remoteInPlaceTurn,
                 seat: seat,
                 slot: slot
             );
@@ -1265,7 +1263,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
     }
 
-    private void AdvanceSeatView(SeatController seat, int slot, float deltaSeconds, Action<int, FixedQ4816>? remoteInPlaceTurn) {
+    private void AdvanceSeatView(SeatController seat, int slot, float deltaSeconds) {
         var route = m_seatRouter.Route(slot: slot);
         var definition = route.Endpoint.Definition;
 
@@ -1294,25 +1292,24 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             routeEpoch: route.Epoch,
             yawReference: definition.Views.SeatControl.YawReference
         );
-        if (inPlaceTurn != FixedQ4816.Zero) {
-            if ((definition.Views.SeatControl.YawReference == WorldSeatYawReference.World) && (seat.CameraFrameYaw is { } carriedFrame)) {
-                seat.CameraFrameYaw = VectorFunctions.WrapAngle(radians: (carriedFrame + ((float)inPlaceTurn)));
-            }
-            remoteInPlaceTurn?.Invoke(arg1: slot, arg2: inPlaceTurn);
+        if (inPlaceTurn != 0f) {
+            seat.TurnCameraFrame(turn: inPlaceTurn, yawReference: definition.Views.SeatControl.YawReference);
         }
 
-        // A body posed or teleported to a new heading carries a world-referenced look with it, ahead of this tick's nudge.
+        // A body that jumped (posed, teleported, or handed to another authority) carries the look with it, ahead of
+        // this tick's nudge.
         if (route.Endpoint.TryEntityHeading(
             index: route.EntityIndex,
             heading: out var observedHeading,
             poseEpoch: out var observedEpoch
         ) && seat.View.ObserveBody(
+            control: definition.Views.SeatControl,
             heading: observedHeading,
+            keptTurn: out var keptTurn,
             poseEpoch: observedEpoch,
-            routeEpoch: route.Epoch,
-            yawReference: definition.Views.SeatControl.YawReference
+            routeEpoch: route.Epoch
         )) {
-            seat.CameraFrameYaw = null;
+            seat.TurnCameraFrame(turn: keptTurn, yawReference: definition.Views.SeatControl.YawReference);
         }
 
         seat.View.Nudge(

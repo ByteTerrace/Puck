@@ -4571,6 +4571,11 @@ public sealed partial class SdfMeshPathBake {
         // The frames in a row the demand has asked a coarser tier than it draws, and, for a tier's replacement, the
         // bytes of mesh region it is expected to add (a finer tier) or give back (a coarser one, negative).
         public int SpareFrames { get; set; }
+        // Of those frames, the ones up to the latest tier decision that found the rung the demand pixel selects
+        // (SdfMeshTier.Of) moved, and that rung: how long the demand has moved away while the group stayed spare, which a
+        // still demand never advances (SdfMeshTier.SpareKeptFrames).
+        public int SpareMovedFrames { get; set; }
+        public int SpareMovedRung { get; set; }
         public long RetierDeltaBytes { get; set; }
         public bool RetierRefused { get; set; }
         // Whether the group arrived with nothing to draw and planned its floor first, so it owes its demanded tier, which

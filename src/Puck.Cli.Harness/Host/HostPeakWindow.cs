@@ -25,18 +25,14 @@ public readonly record struct HostPeaks(double PrivateGb, double ResidentGb, dou
 
 /// <summary>
 /// The recent distribution of one start kind's observed peaks: the last <see cref="Capacity"/> distinct processes, each as
-/// its <see cref="HostPeaks"/>, and the high percentile of each quantity that <see cref="HostStartTracker"/> expects the next
-/// start of the kind to reach. One process is one observation, keyed by its id and start ticks (a recycled id is another
-/// process), so every CLI process that watches the same start contributes the same entry and a repeat changes nothing. An
-/// outlier (one unusually long session) holds the estimate up only until <see cref="Capacity"/> newer starts push it out of
-/// the window, and not at all once five observations exist, because the percentile then falls below the largest; a
-/// sustained rise (a fifth of the window or more) is the estimate within that many starts. The estimate follows the
-/// ordinary start in both directions, never below what most recent starts of the kind actually reached.
+/// its <see cref="HostPeaks"/>. The upper percentile learns the ordinary start. A cold bake must cover the largest recent
+/// peak because its costly concurrent stages can align differently from boot to boot. One process is one observation,
+/// keyed by its id and start ticks, so every CLI that watches the same start contributes the same entry.
 /// <para>The window persists as one text file per kind, a line per observation in order of recency
 /// (<c>startTicks id privateGb privateResidentGb workingSetGb</c>), merged under an exclusive guard by <see cref="Merge"/>:
 /// the file is the truth and this process adds only what it observed since it last wrote.</para>
 /// </summary>
-internal sealed class HostPeakWindow {
+internal sealed class HostPeakWindow(bool cold) {
     /// <summary>How many recent observations the window keeps.</summary>
     public const int Capacity = 10;
     // The nearest-rank percentile (OrderStatistics.NearestRank) at Numerator / Denominator: 8 of 10 (the fourth fifth), so a
@@ -49,15 +45,16 @@ internal sealed class HostPeakWindow {
 
     /// <summary>Gets how many observations the window holds.</summary>
     public int Count => m_entries.Count;
-    /// <summary>Gets the expected private-byte peak: the window's high percentile, or NaN when it is empty.</summary>
-    public double PrivateGb => Percentile(quantity: static peaks => peaks.PrivateGb);
-    /// <summary>Gets the expected private working-set peak: the window's high percentile, or NaN when it is empty.</summary>
-    public double ResidentGb => Percentile(quantity: static peaks => peaks.ResidentGb);
-    /// <summary>Gets the expected whole working-set peak: the window's high percentile, or NaN when it is empty.</summary>
-    public double WorkingSetGb => Percentile(quantity: static peaks => peaks.WorkingSetGb);
+    /// <summary>Gets the expected private-byte peak, or NaN when the window is empty.</summary>
+    public double PrivateGb => Expected(quantity: static peaks => peaks.PrivateGb);
+    /// <summary>Gets the expected private working-set peak, or NaN when the window is empty.</summary>
+    public double ResidentGb => Expected(quantity: static peaks => peaks.ResidentGb);
+    /// <summary>Gets the expected whole working-set peak, or NaN when the window is empty.</summary>
+    public double WorkingSetGb => Expected(quantity: static peaks => peaks.WorkingSetGb);
 
-    private double Percentile(Func<HostPeaks, double> quantity) {
+    private double Expected(Func<HostPeaks, double> quantity) {
         if (m_entries.Count == 0) { return double.NaN; }
+        if (cold) { return m_entries.Max(selector: entry => quantity(arg: entry.Peaks)); }
 
         return OrderStatistics.NearestRank(ascending: m_entries.Select(selector: entry => quantity(arg: entry.Peaks)).Order().ToArray(), numerator: Numerator, denominator: Denominator);
     }
