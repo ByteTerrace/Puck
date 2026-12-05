@@ -2465,6 +2465,11 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
+- [low] **A `puck shaders` check for short-circuit flags ahead of a
+  barrier.** The rendering skill's rule to combine dispatch-wide flags with
+  `and()` and `or()` before a groupshared fill is prose only. A check on the
+  DXIL would flag an `i1` `phi` from a short-circuit branch that dominates a
+  group barrier ([the Turing miscompile](../upstream/nvidia-turing-resolve-fill.md)).
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.

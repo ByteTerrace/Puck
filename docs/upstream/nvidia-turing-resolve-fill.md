@@ -10,8 +10,7 @@ crawls in the same way.
 **Where.**
 
 - **Seen on:** an RTX 2060 (Turing, TU106) under Direct3D 12, NVIDIA driver 621.47.
-- **Not seen on:** an RTX 4070 (Ada) on driver 617.42, given the same DXIL.
-- The architecture and the driver both differ between those two machines, so it is not known which one matters. Separating them needs a driver change on one machine.
+- **Not seen on:** an RTX 4070 (Ada, AD104) on the same driver, 621.47, given the same DXIL. So the architecture decides, not the driver.
 - **Compiler:** the DXIL comes from DXC (Vulkan SDK 1.4.363.1) at `cs_6_6 -O3`. At `-O0` it is correct.
 
 **Why it is the driver.**
