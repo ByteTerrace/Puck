@@ -253,42 +253,47 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
             ? sdfViewsRateTiles[sdfViewsRateTileWord(0u, ((tile.y * tiles.x) + tile.x))] : 0u);
     }
 
-    uint samples = (uint)(sdfResolveTileSize.x * sdfResolveTileSize.y);
-
-    [loop] for (uint entry = lane; entry < samples; entry += 64u) {
-        int2 local = int2((int)(entry % (uint)sdfResolveTileSize.x), (int)(entry / (uint)sdfResolveTileSize.x));
-        uint stored = (uint)((local.y * SdfResolveTileEdge) + local.x);
-        uint2 pixel = sdfResolveClamp((sdfResolveTileOrigin + local), render);
-        uint record = sdfVisibilityRecord(pixel, 0u, render);
-        SdfVisibility visibility = sdfLoadVisibility(record);
-        bool hit = sdfVisibilityHit(visibility);
-
-        sdfResolveTileColor[stored] = puckPackHalf4(currentColor.Load(int3(pixel, 0)));
-        sdfResolveTileSurface[stored] = uint2((hit ? visibility.identity : 0u), asuint(visibility.t));
-        if (temporal) {
-            // The tangent plane: the normal with the distance times the cosine the sample's own jittered ray meets it at,
-            // which carries the plane to any other ray (sdfResolveReceiverDistance).
-            float4 plane = float4(0.0, 0.0, 0.0, 0.0);
-
-            if (hit) {
-                float3 direction = cameraRayDirection(worldView(), ((float2(pixel) + 0.5) / float2(render)));
-                float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
-
-                plane = float4(normal, (visibility.t * dot(normal, direction)));
-            }
-            sdfResolveTilePlane[stored] = plane;
-            sdfResolveTileReactive[stored] = reactivity[sdfReactivityIndex(pixel, 0u, render)];
-        }
-
-        uint slot;
+    // Every entry of the tile is written on every pass of a fixed-count loop, the rectangle's from its samples and the rest
+    // as zero, which no read reaches (sdfResolveTileEntry): the rectangle saves the loads, not the stores.
+    [loop] for (uint entry = lane; entry < SdfResolveTileSamples; entry += 64u) {
+        int2 local = int2((int)(entry % (uint)SdfResolveTileEdge), (int)(entry / (uint)SdfResolveTileEdge));
+        uint2 color = uint2(0u, 0u);
+        uint2 surface = uint2(0u, 0u);
+        float4 plane = float4(0.0, 0.0, 0.0, 0.0);
+        float reactive = 0.0;
         uint glass = 0u;
 
-        if (glassRead && sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot)) {
-            uint filter = sdfGlassImage[sdfGlassImageFilterWord(slot, sdfGlassTilePlace(pixel))];
+        if (all(local < sdfResolveTileSize)) {
+            uint2 pixel = sdfResolveClamp((sdfResolveTileOrigin + local), render);
+            uint record = sdfVisibilityRecord(pixel, 0u, render);
+            SdfVisibility visibility = sdfLoadVisibility(record);
+            bool hit = sdfVisibilityHit(visibility);
+            uint slot;
 
-            glass = ((slot + 1u) | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u));
+            color = puckPackHalf4(currentColor.Load(int3(pixel, 0)));
+            surface = uint2((hit ? visibility.identity : 0u), asuint(visibility.t));
+            if (temporal) {
+                // The tangent plane: the normal with the distance times the cosine the sample's own jittered ray meets it
+                // at, which carries the plane to any other ray (sdfResolveReceiverDistance).
+                if (hit) {
+                    float3 direction = cameraRayDirection(worldView(), ((float2(pixel) + 0.5) / float2(render)));
+                    float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
+
+                    plane = float4(normal, (visibility.t * dot(normal, direction)));
+                }
+                reactive = reactivity[sdfReactivityIndex(pixel, 0u, render)];
+            }
+            if (glassRead && sdfGlassTileShownSlot(sdfGlassTiles, pixel, render, slot)) {
+                uint filter = sdfGlassImage[sdfGlassImageFilterWord(slot, sdfGlassTilePlace(pixel))];
+
+                glass = ((slot + 1u) | (((filter & SdfGlassSkyFilterWritten) != 0u) ? SdfResolveGlassCovered : 0u));
+            }
         }
-        sdfResolveTileGlass[stored] = glass;
+        sdfResolveTileColor[entry] = color;
+        sdfResolveTileSurface[entry] = surface;
+        sdfResolveTilePlane[entry] = plane;
+        sdfResolveTileReactive[entry] = reactive;
+        sdfResolveTileGlass[entry] = glass;
     }
     GroupMemoryBarrierWithGroupSync();
 }
