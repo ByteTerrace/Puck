@@ -1778,7 +1778,7 @@ public sealed partial class SdfMeshPathBake {
                     throw;
                 }
                 using (EnterGate(site: BakeGate.Ticket)) { _ = MoveTicket(batch, index, SdfMeshBakeTicket.Answered, from: SdfMeshBakeTicket.Decoding); }
-                BakeWorkers.Enqueue(owner: this, group: group, urgent: true, work: () => {
+                EnqueueStage(group: group, urgent: true, work: () => {
                     using (answer) { AnswerGroup(answer: answer, group: group, request: in lattice); }
                 });
                 continue;
@@ -2884,7 +2884,9 @@ public sealed partial class SdfMeshPathBake {
         // samples it will measure, not their bound; it then waits in the queue for room for that peak, holding the lattice,
         // the plan's masks and no worker (Refinement).
         if (!planned) { PlanRefinement(group: group, final: final); }
-        Refinement.Enqueue(bake: this, final: final, group: group, run: static refinement => refinement.Bake.Run(refinement: refinement));
+        Refinement.Enqueue(bake: this, final: final, group: group, peak: Math.Max(val1: PeakOf(final: final), val2: group.PeakFloor),
+            hold: static group => group.HoldRefinement(),
+            run: static refinement => refinement.Bake.Run(refinement: refinement));
     }
     // Builds a group's sampled lattice from its final lattice and chooses the cells it refines (SdfSampledLattice.Plan),
     // recording how many fine samples the choice measures at most (FinalLattice.PlannedFine) or why the lattice was
@@ -2926,6 +2928,7 @@ public sealed partial class SdfMeshPathBake {
 
         var group = refinement.Group;
         var final = refinement.Final;
+        if (!RefinementIsCurrent(group: group, final: final)) { return; }
         ReadOnlyMemory<Vector4> points = default;
         var refusal = final.PlanRefusal;
         var started = SdfMeshBakeReport.StageStart.Now();
@@ -2950,7 +2953,8 @@ public sealed partial class SdfMeshPathBake {
         var empty = ((refusal is not null) || (points.Length == 0));
 
         if (empty) {
-            if (refusal is not null) { SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector); } else { StoreEmpty(group); }
+            if (refusal is not null) { SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector); }
+            else if (RefinementIsCurrent(group: group, final: final)) { StoreEmpty(group); }
         } else {
             // The refinement now names its fine samples, so the reservation the queue's door took narrows from the plan's
             // bound of them to their count; a lattice whose second round is still to choose holds the plan's bound until
@@ -2962,8 +2966,8 @@ public sealed partial class SdfMeshPathBake {
         FinalLattice? emptied = null;
 
         using (EnterGate(site: BakeGate.Prepare)) {
+            if (!RefinementIsCurrent(group: group, final: final) || !GroupList.Holds(group: group)) { return; }
             group.Contouring = false;
-            if (!GroupList.Holds(group: group)) { return; }
             if (empty) {
                 group.Outcome = ((refusal is null) ? "no crossed cell in the final lattice" : "lattice refused");
                 emptied = group.Final;
@@ -3309,11 +3313,11 @@ public sealed partial class SdfMeshPathBake {
     }
     // A stage's scheduling is a method of its own: a lambda that captures a parameter makes its method allocate the
     // closure on entry, before any early return, and the answer methods return early on every chunk but a round's last.
-    private void ScheduleLoad(Group group) => BakeWorkers.Schedule(owner: this, group: group, work: () => Load(group: group));
-    private void ScheduleChooseSurface(Group group, FinalLattice final) => BakeWorkers.Schedule(owner: this, group: group, work: () => ChooseSurface(final: final, group: group));
-    private void ScheduleContour(Group group, SdfSampledLattice lattice) => BakeWorkers.Schedule(owner: this, group: group, work: () => Contour(group: group, lattice: lattice));
-    private void ScheduleSplit(Group group) => BakeWorkers.Schedule(owner: this, group: group, work: () => Split(group: group));
-    private void ScheduleAdvance(Group group) => BakeWorkers.Schedule(owner: this, group: group, work: () => Advance(group: group));
+    private void ScheduleLoad(Group group) => ScheduleStage(group: group, work: () => Load(group: group));
+    private void ScheduleChooseSurface(Group group, FinalLattice final) => ScheduleStage(group: group, work: () => ChooseSurface(final: final, group: group));
+    private void ScheduleContour(Group group, SdfSampledLattice lattice) => ScheduleStage(group: group, work: () => Contour(group: group, lattice: lattice));
+    private void ScheduleSplit(Group group) => ScheduleStage(group: group, work: () => Split(group: group));
+    private void ScheduleAdvance(Group group) => ScheduleStage(group: group, work: () => Advance(group: group));
     // Moves one vertex no crossing pins onto the field's surface by its value and gradient there, as AnswerCreases
     // describes; whether it moved.
     private static bool ProjectCrease(SdfContour contour, ContourProjection projection, int vertex, float value, Vector3 gradient, float tolerance, float slope) {
@@ -3614,7 +3618,7 @@ public sealed partial class SdfMeshPathBake {
         }
     }
     // Its own method, so each piece's closure captures its own part.
-    private bool SchedulePiece(Group group, PieceLanding landing, int part) => BakeWorkers.Schedule(owner: this, group: group, size: landing.Pieces.TriangleCount(part: part), work: () => LandPiece(group: group, landing: landing, part: part));
+    private bool SchedulePiece(Group group, PieceLanding landing, int part) => ScheduleStage(group: group, size: landing.Pieces.TriangleCount(part: part), work: () => LandPiece(group: group, landing: landing, part: part));
     // Levels one piece of a group's mesh, on the pool; the last piece's worker joins them and lands the mesh.
     private void LandPiece(Group group, PieceLanding landing, int part) {
         var started = SdfMeshBakeReport.StageStart.Now();
@@ -4375,6 +4379,7 @@ public sealed partial class SdfMeshPathBake {
 
         public void HoldRefinement() {
             if (Interlocked.Exchange(location1: ref m_holdsRefinement, value: 1) == 0) { _ = Interlocked.Increment(location: ref RefinementsHeldCount); }
+            if (Retired) { EndRefinement(); }
         }
         public void EndRefinement() {
             if (Interlocked.Exchange(location1: ref m_holdsRefinement, value: 0) == 1) { _ = Interlocked.Decrement(location: ref RefinementsHeldCount); }

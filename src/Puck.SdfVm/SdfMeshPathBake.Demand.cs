@@ -253,10 +253,19 @@ public sealed partial class SdfMeshPathBake {
     private readonly DemandMeasure m_measure;
 
     /// <summary>Initializes a bake and its demand measure.</summary>
-    public SdfMeshPathBake() => m_measure = new(owner: this);
+    public SdfMeshPathBake() => m_measure = new(owner: this, bind: BindDemandMeasure, freeze: frozen => m_groups.Frozen = frozen);
+
+    private void BindDemandMeasure(DemandMeasure measure) {
+        if (Demand.BeforeChange is null) {
+            Demand.BeforeChange = measure.JoinMeasure;
+            Demand.MayChange = measure.MeasureCollected;
+        } else if (!ReferenceEquals(objA: Demand.BeforeChange.Target, objB: measure)) {
+            throw new InvalidOperationException(message: "Another bake measures by these demand points.");
+        }
+    }
 
     [Puck.Abstractions.CodeIdentityBoundary]
-    private sealed class DemandMeasure(SdfMeshPathBake owner) : IJobLaneUnit {
+    private sealed class DemandMeasure(SdfMeshPathBake owner, Action<DemandMeasure> bind, Action<bool> freeze) : IJobLaneUnit {
         private readonly Lock m_gate = new();
         private JobLane? m_lane;
         private bool m_posted;
@@ -269,7 +278,6 @@ public sealed partial class SdfMeshPathBake {
             ThreadMeasuring = true;
             try {
                 owner.MeasureDemands();
-                owner.Prioritize();
             } finally { ThreadMeasuring = false; }
         }
 
@@ -285,21 +293,15 @@ public sealed partial class SdfMeshPathBake {
         public void Post() {
             lock (m_gate) {
                 if (m_posted) { throw new InvalidOperationException(message: "A demand measure is posted already; PrepareFrame joins it before posting the next."); }
-                if (owner.Demand.BeforeChange is null) {
-                    owner.Demand.BeforeChange = JoinMeasure;
-                    owner.Demand.MayChange = MeasureCollected;
-                } else if (!ReferenceEquals(objA: owner.Demand.BeforeChange.Target, objB: this)) {
-                    throw new InvalidOperationException(message: "Another bake measures by these demand points.");
-                }
+                bind(this);
                 if (m_retired) {
                     owner.MeasureDemands();
-                    owner.Prioritize();
                     return;
                 }
                 m_lane ??= new JobLane(name: ("Puck demand measure: " + owner.Residency), threadClass: JobPool.WorkerClass);
                 m_lane.Post(unit: this);
                 m_posted = true;
-                owner.m_groups.Frozen = true;
+                freeze(true);
             }
         }
         // Waits for the posted demand measure, if any, and takes it: what it read may change and what it wrote may be read
@@ -322,14 +324,14 @@ public sealed partial class SdfMeshPathBake {
                     // A measure that threw is collected too: the lane is free, and the throw reaches the caller.
                     if (!lane.InFlight) {
                         m_posted = false;
-                        owner.m_groups.Frozen = false;
+                        freeze(false);
                     }
                 }
             }
         }
         // Whether no measure is posted, collecting a posted one that has finished; false, waiting for nothing, while one still
         // runs. Any thread.
-        private bool MeasureCollected() {
+        public bool MeasureCollected() {
             lock (m_gate) {
                 if (!m_posted) { return true; }
                 if (!m_lane!.Ready) { return false; }
@@ -650,6 +652,7 @@ public sealed partial class SdfMeshPathBake {
         SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.DemandCopied, amount: copied);
         SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.DemandReached, amount: reached);
         SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.DemandChanged, amount: changed);
+        Prioritize();
 
         // Measures the groups that carry a copy's geometry: its template range's and the one it stands in on (StandIns),
         // or its asset slots'.

@@ -218,7 +218,7 @@ public sealed partial class SdfMeshPathBake {
         var pending = request;
 
         GrantReadback(bytes: request.OutputBytes);
-        BakeWorkers.Enqueue(owner: this, group: group, urgent: true, work: () => LoadSamples(group, pending, keys));
+        EnqueueStage(group: group, urgent: true, work: () => LoadSamples(group, pending, keys));
     }
 
     // Keys a probed lattice's samples, reads them and answers the group with them, or hands the lattice back to the next

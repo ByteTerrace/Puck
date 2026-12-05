@@ -798,15 +798,16 @@ code identity passes through: the mesh bake and its stages, the compiled world's
 chunks, the compile cache, the composition layers and `DerivedBytes`. It
 remembers each walk's hash beside the module version of every assembly the walk
 read, and the entry stands only while each of those assemblies still carries
-that version. The entry is keyed by the build's directory as well as the walk's
-roots, because one store serves every build on the machine: keyed by the roots
-alone, two builds would overwrite each other's entry and each would walk again
-on every process. A process of a build an earlier process walked therefore reads
-the hash back and walks nothing, while an edit to an assembly a walk read walks
-it again. The walk reads every reached method's IL, and before it was
-remembered, it was the largest single cost of a warm boot before the first
-frame. A hot-reloaded process still walks, since it asks what the closure reads
-to fold the applied update in.
+that version. Builds with the same roots and assemblies share a record across
+directories. A hot-reloaded process walks to find which types an applied
+update touches, including the types behind marked boundaries.
+
+`CodeIdentityBoundaryAttribute` marks infrastructure such as a job queue. A
+scheduling boundary decides when work runs. The derivation decides whether the
+work is still current, handles faults, and passes its callbacks from code the
+main walk reaches. `CodeClosure` follows marked bodies in a shadow walk and
+requires a reason for every non-boundary member reached only there. The shadow
+walk contributes no bytes to the hash.
 
 Why: the owner's ruling. Shipped bake products are acceptable so long as Puck
 never again becomes a slave to a recorded artifact, as it did with the deleted

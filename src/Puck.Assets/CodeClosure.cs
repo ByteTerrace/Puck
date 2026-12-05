@@ -12,14 +12,16 @@ namespace Puck.Assets;
 
 /// <summary>The normalized IL and type layouts reachable from production entry methods in a deployed Puck build.
 /// Calls, delegates, constructed overrides and static field data join the identity; unrelated members do not.
-/// Types marked <see cref="CodeIdentityBoundaryAttribute"/> and their nested types are opaque to the walk.
+/// Types marked <see cref="CodeIdentityBoundaryAttribute"/> and their nested types contribute only to the shadow walk.
 /// Reflection and callbacks into types the roots never construct require explicit roots.</summary>
 public sealed partial class CodeClosure {
     private readonly HashSet<string> m_types;
-    private CodeClosure(SortedDictionary<string, UInt128> members, SortedDictionary<string, string> reasons, HashSet<string> types) {
+    private CodeClosure(SortedDictionary<string, UInt128> members, SortedDictionary<string, string> reasons, HashSet<string> types,
+        IReadOnlyDictionary<string, (string Chain, string Reason)> hidden) {
         m_types = types;
         Members = members;
         Reasons = reasons;
+        Hidden = hidden;
         var hash = new XxHash128();
         Span<byte> value = stackalloc byte[16];
         foreach (var (member, memberHash) in members) {
@@ -35,6 +37,8 @@ public sealed partial class CodeClosure {
     public IReadOnlyDictionary<string, UInt128> Members { get; }
     /// <summary>Gets the first member reaching each member, or root.</summary>
     public IReadOnlyDictionary<string, string> Reasons { get; }
+    /// <summary>Gets the members reached only through a marked boundary, with their reachability and neutrality reasons.</summary>
+    public IReadOnlyDictionary<string, (string Chain, string Reason)> Hidden { get; }
     /// <summary>Gets each <c>Puck</c> assembly the walk read and its module version identity, the empty identity for one
     /// the build does not hold, in ordinal order, whatever other walks of a shared <see cref="ModuleSet"/> read. The
     /// hash depends on nothing else in the build (<see cref="CodeIdentity"/>).</summary>
@@ -44,6 +48,7 @@ public sealed partial class CodeClosure {
     /// <returns>Whether the closure reads it.</returns>
     public bool Reads(Type type) {
         ArgumentNullException.ThrowIfNull(argument: type);
+        if (type.IsConstructedGenericType) { type = type.GetGenericTypeDefinition(); }
         var name = CanonicalTypeName(name: type.FullName ?? type.Name);
         return m_types.Contains(item: ((type.Assembly.GetName().Name ?? string.Empty) + "!" + name));
     }
@@ -52,10 +57,12 @@ public sealed partial class CodeClosure {
     /// <param name="roots">Assembly, full type name and method name (all overloads), or null for the whole type.</param>
     /// <param name="stopTypes">Full names of the types whose called bodies are transport or cache boundaries, a nested type
     /// spelled <c>Outer/Nested</c>; a stop type stops the types nested in it, and explicit roots still run.</param>
+    /// <param name="neutralHidden">Exact hidden member names and the reason each is neutral for these roots.</param>
     /// <returns>The immutable closure.</returns>
-    public static CodeClosure Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null) {
+    public static CodeClosure Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null,
+        IReadOnlyDictionary<string, string>? neutralHidden = null) {
         using var modules = ModuleSet.Acquire(directory: directory);
-        return modules.Of(roots, stopTypes);
+        return modules.Of(roots, stopTypes, neutralHidden);
     }
 
     /// <summary>Assembly images shared by independent closure walks of one deployed build, on any threads: each image is
@@ -104,23 +111,45 @@ public sealed partial class CodeClosure {
         /// <summary>Walks these roots with an independent reachability set.</summary>
         /// <param name="roots">Assembly, full type name and method name (all overloads), or null for the whole type.</param>
         /// <param name="stopTypes">Full names of the types whose called bodies are transport or cache boundaries.</param>
+        /// <param name="neutralHidden">Exact hidden member names and the reason each is neutral for these roots.</param>
         /// <returns>The closure, whose <see cref="Assemblies"/> are the ones this walk read.</returns>
-        public CodeClosure Of(IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null) {
+        public CodeClosure Of(IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null,
+            IReadOnlyDictionary<string, string>? neutralHidden = null) {
             ArgumentNullException.ThrowIfNull(roots);
             // The modules this walk asked for, by name: the walk's own record of what it read, apart from what other walks
             // of the set read, and its answer without the set's lock on every reference it resolves.
             var asked = new Dictionary<string, Module?>(StringComparer.Ordinal);
-            var walk = new Walk(m_directory, stopTypes ?? new HashSet<string>(), name => {
+            Module? Read(string name) {
                 if (!asked.TryGetValue(name, out var module)) { asked[name] = module = Load(name); }
                 return module;
-            }, m_byReader);
+            }
+            stopTypes ??= new HashSet<string>(comparer: StringComparer.Ordinal);
+            var walk = new Walk(m_directory, stopTypes, Read, m_byReader);
             var members = walk.Run(roots);
+            var hidden = new SortedDictionary<string, (string Chain, string Reason)>(comparer: StringComparer.Ordinal);
+            var unexplained = new List<string>();
+            walk.RunShadow();
+            foreach (var (member, from) in walk.ShadowReasons) {
+                if (members.ContainsKey(member) || walk.BoundaryMembers.Contains(member)) { continue; }
+                var chain = new StringBuilder(from);
+                for (var step = from; walk.ShadowReasons.TryGetValue(step, out var next) || walk.Reasons.TryGetValue(step, out next); step = next) {
+                    chain.Append(" <- ").Append(next);
+                }
+                if ((neutralHidden is null) || !neutralHidden.TryGetValue(member, out var reason) || string.IsNullOrWhiteSpace(reason)) {
+                    unexplained.Add($"{member} <- {chain}");
+                } else {
+                    hidden.Add(member, (chain.ToString(), reason));
+                }
+            }
+            if (unexplained.Count > 0) {
+                throw new InvalidOperationException($"Code identity for {roots[0].Assembly}!{roots[0].Type} hides members without a neutrality reason:\n{string.Join('\n', unexplained)}");
+            }
             var read = new SortedDictionary<string, Guid>(comparer: StringComparer.Ordinal);
 
             foreach (var (name, module) in asked) {
                 if (name.StartsWith("Puck.", StringComparison.Ordinal)) { read[name] = (module?.Version ?? Guid.Empty); }
             }
-            return new CodeClosure(members, walk.Reasons, walk.Types) { Assemblies = read };
+            return new CodeClosure(members, walk.Reasons, walk.Types, hidden) { Assemblies = read };
         }
 
         private Module? Load(string name) {
@@ -346,15 +375,26 @@ public sealed partial class CodeClosure {
         private readonly List<(Module, TypeDefinitionHandle)> m_byTouch = [];
         // The member each entity was first reached from, and the member being hashed, which reaches whatever it names.
         private readonly Dictionary<(Module, EntityHandle), string> m_from = [];
+        // Continue from the marked edges after hashing. The visited sets keep shared bodies from being read twice.
+        private readonly Dictionary<(Module, MethodDefinitionHandle), string> m_boundaryMethods = [];
+        private readonly Dictionary<(Module, TypeDefinitionHandle), string> m_boundaryTypes = [];
+        private readonly Dictionary<(Module, TypeDefinitionHandle), string> m_boundaryConstruction = [];
         private string m_current = "root";
+        private bool m_shadow;
         // While a layout or a signature is named, the types it names join nothing.
         private bool m_quiet;
 
         public SortedDictionary<string, string> Reasons { get; } = new(comparer: StringComparer.Ordinal);
-        // The type of each member the walk hashes, as "assembly!type".
+        public SortedDictionary<string, string> ShadowReasons { get; } = new(comparer: StringComparer.Ordinal);
+        // The declaring types of the reached members, as "assembly!type".
         public HashSet<string> Types { get; } = new(comparer: StringComparer.Ordinal);
+        public HashSet<string> BoundaryMembers { get; } = new(comparer: StringComparer.Ordinal);
 
-        private void Declares(Module module, TypeDefinitionHandle type) => _ = Types.Add(item: (module.Name + "!" + module.FullName(handle: type)));
+        private void Reached(Module module, TypeDefinitionHandle type, EntityHandle member) {
+            (m_shadow ? ShadowReasons : Reasons)[m_current] = m_from[(module, member)];
+            _ = Types.Add(item: (module.Name + "!" + module.FullName(handle: type)));
+            if (m_shadow && (BoundaryOf(module, type) == Boundary.Marked)) { _ = BoundaryMembers.Add(m_current); }
+        }
 
         public SortedDictionary<string, UInt128> Run(IReadOnlyList<(string Assembly, string Type, string? Method)> roots) {
             foreach (var (assembly, type, method) in roots) {
@@ -362,6 +402,33 @@ public sealed partial class CodeClosure {
 
                 Root(method: method, module: module, type: module.Types[CanonicalTypeName(name: type)]);
             }
+            Drain();
+            foreach (var (module, type) in m_byTouch) {
+                HashLayout(module: module, type: type, touchedOnly: !m_constructed.Contains(item: (module, type)) || !IsRecord(module: module, type: type));
+            }
+            return m_members;
+        }
+
+        public void RunShadow() {
+            m_shadow = true;
+            foreach (var ((module, method), from) in m_boundaryMethods) {
+                m_current = from;
+                Enqueue(module, method);
+            }
+            foreach (var ((module, type), from) in m_boundaryTypes) {
+                m_current = from;
+                Mention(module, type);
+            }
+            foreach (var ((module, type), from) in m_boundaryConstruction) {
+                m_current = from;
+                Mention(module, type);
+                m_current = LayoutName(module, type);
+                Construct(module, type);
+            }
+            Drain();
+        }
+
+        private void Drain() {
             while ((m_methods.Count > 0) || (m_types.Count > 0)) {
                 if (m_types.TryDequeue(result: out var type)) {
                     HashType(module: type.Item1, type: type.Item2);
@@ -371,11 +438,6 @@ public sealed partial class CodeClosure {
                     HashMethod(method: method, module: module);
                 }
             }
-            foreach (var (module, type) in m_byTouch) {
-                HashLayout(module: module, type: type, touchedOnly: !m_constructed.Contains(item: (module, type)) || !IsRecord(module: module, type: type));
-            }
-
-            return m_members;
         }
 
         // A root type's methods of a name, or every method of it and of the types nested in it.
@@ -419,16 +481,27 @@ public sealed partial class CodeClosure {
 
             return ((blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance) && (blob.ReadSignatureTypeCode() is SignatureTypeCode.TypeHandle) ? Resolve(handle: blob.ReadTypeHandle(), module: module) : null);
         }
-        // A boundary applies to the type and its nested types, including generated state machines and closures.
-        private bool Stopped(Module module, TypeDefinitionHandle type) {
-            if (m_stopped.TryGetValue(key: (module, type), value: out var held)) { return held; }
+        private enum Boundary { Open, Marked, Stop }
+        private readonly Dictionary<(Module, TypeDefinitionHandle), Boundary> m_boundaries = [];
 
+        // An explicit stop applies to both walks. Both boundary kinds include nested types.
+        private Boundary BoundaryOf(Module module, TypeDefinitionHandle type) {
+            if (m_boundaries.TryGetValue((module, type), out var held)) { return held; }
             var definition = module.Metadata.GetTypeDefinition(handle: type);
             var outer = definition.GetDeclaringType();
+            var boundary = outer.IsNil ? Boundary.Open : BoundaryOf(module, outer);
 
-            return m_stopped[(module, type)] = stopTypes.Contains(item: module.FullName(handle: type))
-                || (!outer.IsNil && Stopped(module: module, type: outer))
-                || HasIdentityBoundary(module, definition.GetCustomAttributes());
+            if ((boundary == Boundary.Stop) || stopTypes.Contains(module.FullName(type))) { boundary = Boundary.Stop; }
+            else if ((boundary == Boundary.Open) && HasIdentityBoundary(module, definition.GetCustomAttributes())) { boundary = Boundary.Marked; }
+            return m_boundaries[(module, type)] = boundary;
+        }
+
+        private bool Blocked<THandle>(Module module, TypeDefinitionHandle type, THandle handle, Dictionary<(Module, THandle), string> deferred) {
+            var boundary = BoundaryOf(module, type);
+            if (boundary == Boundary.Stop) { return true; }
+            if (m_shadow || (boundary == Boundary.Open)) { return false; }
+            _ = deferred.TryAdd((module, handle), m_current);
+            return true;
         }
 
         private bool HasIdentityBoundary(Module module, CustomAttributeHandleCollection attributes) {
@@ -453,17 +526,18 @@ public sealed partial class CodeClosure {
             }
             return false;
         }
-        // Each type's answer to Stopped, which every call, field and mention the walk follows asks again.
-        private readonly Dictionary<(Module, TypeDefinitionHandle), bool> m_stopped = [];
         private void Enqueue(Module module, MethodDefinitionHandle method, bool root = false) {
-            if ((root || !Stopped(module: module, type: module.Metadata.GetMethodDefinition(handle: method).GetDeclaringType())) && m_methodsSeen.Add(item: (module, method))) {
+            var type = module.Metadata.GetMethodDefinition(method).GetDeclaringType();
+            if (!root && Blocked(module, type, method, m_boundaryMethods)) { return; }
+            if (m_methodsSeen.Add(item: (module, method))) {
                 m_methods.Enqueue(item: (module, method));
                 m_from[(module, method)] = (root ? "root" : m_current);
             }
         }
         // A type the closure names: its layout is hashed.
         private void Mention(Module module, TypeDefinitionHandle type) {
-            if (!m_quiet && !Stopped(module: module, type: type) && m_typesSeen.Add(item: (module, type))) {
+            if (m_quiet || Blocked(module, type, type, m_boundaryTypes)) { return; }
+            if (m_typesSeen.Add(item: (module, type))) {
                 m_types.Enqueue(item: (module, type));
                 m_from[(module, type)] = m_current;
             }
@@ -481,7 +555,8 @@ public sealed partial class CodeClosure {
         // closure makes are every implementation such a call can reach, and a type that merely derives from the callee's
         // (a job unit another caller posts to the same lane, an evaluator the walk never builds) joins nothing.
         private void Construct(Module module, TypeDefinitionHandle type) {
-            if (Stopped(module: module, type: type) || !m_constructed.Add(item: (module, type))) { return; }
+            if (Blocked(module, type, type, m_boundaryConstruction)) { return; }
+            if (!m_constructed.Add(item: (module, type))) { return; }
 
             var definition = module.Metadata.GetTypeDefinition(handle: type);
 
@@ -504,24 +579,26 @@ public sealed partial class CodeClosure {
             var definition = module.Metadata.GetTypeDefinition(handle: type);
             var baseName = (definition.BaseType.IsNil ? string.Empty : Quiet(name: () => TypeName(handle: definition.BaseType, module: module)));
 
-            m_current = (module.Name + "!" + module.FullName(handle: type) + " [layout]");
-            Reasons[m_current] = m_from[(module, type)];
-            Declares(module: module, type: type);
+            m_current = LayoutName(module, type);
+            Reached(module, type, type);
             if (!definition.BaseType.IsNil && (Resolve(handle: definition.BaseType, module: module) is { } parent)) { Mention(module: parent.Item1, type: parent.Item2); }
             if (baseName is "System.ValueType" or "System.Enum") {
                 // A value type is made wherever it is named, with no constructor call to show it.
                 Construct(module: module, type: type);
                 HashLayout(module: module, type: type, touchedOnly: false);
-            } else {
+            } else if (!m_shadow) {
                 m_byTouch.Add(item: (module, type));
             }
         }
+        private static string LayoutName(Module module, TypeDefinitionHandle type) => (module.Name + "!" + module.FullName(handle: type) + " [layout]");
+
         private void HashLayout(Module module, TypeDefinitionHandle type, bool touchedOnly) {
+            if (m_shadow) { return; }
             var reader = module.Metadata;
             var definition = reader.GetTypeDefinition(handle: type);
             var text = new StringBuilder();
             var layout = definition.GetLayout();
-            var key = (module.Name + "!" + module.FullName(handle: type) + " [layout]");
+            var key = LayoutName(module, type);
             var baseName = (definition.BaseType.IsNil ? string.Empty : Quiet(name: () => TypeName(handle: definition.BaseType, module: module)));
 
             text.Append(value: (int)definition.Attributes).Append(value: ' ').Append(value: layout.PackingSize).Append(value: ' ').Append(value: layout.Size).Append(value: " : ").Append(value: baseName);
@@ -556,8 +633,7 @@ public sealed partial class CodeClosure {
             var key = (module.Name + "!" + module.FullName(handle: definition.GetDeclaringType()) + "." + module.NameOf(method: method) + signature);
 
             m_current = key;
-            Reasons[key] = m_from[(module, method)];
-            Declares(module: module, type: definition.GetDeclaringType());
+            Reached(module, definition.GetDeclaringType(), method);
             Mention(module: module, type: definition.GetDeclaringType());
             text.Append(value: (int)definition.Attributes).Append(value: ' ').Append(value: (int)definition.ImplAttributes).Append(value: ' ').Append(value: signature);
             if ((definition.RelativeVirtualAddress != 0) && !IsCopy(method: method, module: module, signature: signature)) {
@@ -572,7 +648,7 @@ public sealed partial class CodeClosure {
                 Instructions(module: module, reader: body.GetILReader(), text: text);
             }
 
-            m_members[key] = XxHash128.HashToUInt128(source: Encoding.UTF8.GetBytes(s: text.ToString()));
+            if (!m_shadow) { m_members[key] = XxHash128.HashToUInt128(source: Encoding.UTF8.GetBytes(s: text.ToString())); }
         }
         // The method's instructions, each token operand written as the entity it names and followed into the closure, each
         // other operand as its bytes.
@@ -611,7 +687,7 @@ public sealed partial class CodeClosure {
                         var declaring = definition.GetDeclaringType();
 
                         Enqueue(method: resolved.Item2, module: resolved.Item1);
-                        if (Stopped(module: resolved.Item1, type: declaring)) { return name; }
+                        if (BoundaryOf(resolved.Item1, declaring) == Boundary.Stop) { return name; }
                         if ((code == OpCodes.Newobj) || resolved.Item1.Metadata.StringComparer.Equals(handle: definition.Name, value: ".ctor")) { Construct(module: resolved.Item1, type: declaring); }
                         if ((definition.Attributes & MethodAttributes.Static) != 0) { Initialize(module: resolved.Item1, type: declaring); }
                     }
@@ -626,11 +702,13 @@ public sealed partial class CodeClosure {
                         var resolved = fieldModule!.Metadata.GetFieldDefinition(handle: handled);
 
                         var declaring = resolved.GetDeclaringType();
-                        if (Stopped(module: fieldModule, type: declaring)) { return owner; }
+                        var boundary = BoundaryOf(fieldModule, declaring);
+                        if (boundary == Boundary.Stop) { return owner; }
 
-                        _ = m_touched.Add(item: (fieldModule, handled));
                         Mention(module: fieldModule, type: declaring);
                         if ((code == OpCodes.Ldsfld) || (code == OpCodes.Ldsflda) || (code == OpCodes.Stsfld)) { Initialize(module: fieldModule, type: declaring); }
+                        if (m_shadow || (boundary == Boundary.Marked)) { return owner; }
+                        _ = m_touched.Add(item: (fieldModule, handled));
 
                         return (owner + FieldData(field: resolved, module: fieldModule));
                     }
