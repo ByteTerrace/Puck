@@ -80,11 +80,13 @@ public sealed class WorldSeatViewState {
     private float m_pitch;
     private float m_yaw;
     private float? m_distance;
-    // The authority claim, pose epoch, carry epoch and heading of the body the live yaw last observed (ObserveBody).
+    // The authority claim, pose epoch, carry epoch, heading and yaw reference of the body the live yaw last observed
+    // (ObserveBody).
     private float m_observedHeading;
     private int m_observedPose;
     private int m_observedCarry;
     private ulong m_observedRoute = ulong.MaxValue;
+    private WorldSeatYawReference m_observedReference;
 
     /// <summary>Returns the requested boom distance, or the authored orbit distance before the first input.</summary>
     public float BoomDistance(WorldViewDefaults views) {
@@ -574,21 +576,27 @@ public sealed class WorldSeatViewState {
         angle: ((float)yawDelta),
         axis: Vector3.UnitY
     );
-    /// <summary>Carries the seat's view through a mapped arrival that turns its traveler by
-    /// <paramref name="turn"/>, so the seat looks through the door it walked through as a window onto the same door
-    /// showed it. A world-referenced live yaw turns with the traveler; a body-referenced one already rides the
-    /// traveler's turned heading. The eased chase boom turns either way.</summary>
-    /// <param name="turn">The arrival's turn (<see cref="ArrivalTurn"/>).</param>
-    /// <param name="yawReference">The yaw reference of the world the seat arrives in.</param>
+    /// <summary>Carries the seat's view through an in-place crossing (a turned door or seam within the authority the
+    /// seat is routed to) that turns its traveler by <paramref name="turn"/>, so the seat looks through the door it
+    /// walked through as a window onto the same door showed it (<see cref="KeepPlace"/>). A crossing that hands the
+    /// traveler to another authority turns the view through <see cref="ObserveBody"/> instead.</summary>
+    /// <param name="turn">The crossing's turn (<see cref="ArrivalTurn"/>).</param>
+    /// <param name="yawReference">The yaw reference of the world the seat is framed in.</param>
     public void Cross(Quaternion turn, WorldSeatYawReference yawReference) {
         lock (m_gate) {
-            if (yawReference == WorldSeatYawReference.World) {
-                m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + VectorFunctions.YawOf(attitude: turn)));
-            }
-
-            m_boom.Rotate(rotation: turn);
-            CutTickStep();
+            KeepPlace(
+                boomTurn: turn,
+                yawTurn: ((yawReference == WorldSeatYawReference.World) ? VectorFunctions.YawOf(attitude: turn) : 0f)
+            );
         }
+    }
+    // The one way a view keeps its place around a body that turned without the look steering it (a crossing, a carry,
+    // a jump): the live yaw takes the part of the turn its reference does not already ride, and the eased boom, which
+    // holds the eye's offset in world axes, turns whole. A cut, so no tick step is interpolated across it.
+    private void KeepPlace(float yawTurn, Quaternion boomTurn) {
+        m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + yawTurn));
+        m_boom.Rotate(rotation: boomTurn);
+        CutTickStep();
     }
     /// <summary>Resets the live orbit and boom to the authored frame: behind the body (see <see cref="RecenterLook"/>),
     /// at the authored pitch and distance, with the eased boom reseeded.</summary>
@@ -614,10 +622,17 @@ public sealed class WorldSeatViewState {
         ? 0f
         : VectorFunctions.WrapAngle(radians: heading));
     /// <summary>Carries the seat's view through any in-place portal crossings (<see cref="Puck.World.Protocol.EntityContinuityKind.Carry"/>)
-    /// delivered by a remote authority under the current route claim, returning the net yaw turn applied.</summary>
-    public FixedQ4816 ObserveCarry(ulong routeEpoch, Puck.World.Protocol.WorldPoseCarries carries, int index, WorldSeatYawReference yawReference, bool clockOwnedHere) {
+    /// delivered by a remote authority under the current route claim (<see cref="KeepPlace"/>).</summary>
+    /// <param name="routeEpoch">The seat's authority claim epoch; carries are taken only under the claim last observed.</param>
+    /// <param name="carries">The routed endpoint's carry log.</param>
+    /// <param name="index">The routed body's entity index.</param>
+    /// <param name="yawReference">The yaw reference of the world the seat is framed in.</param>
+    /// <param name="clockOwnedHere">Whether this process steps the routed world, whose crossings turn the view through
+    /// <see cref="Cross"/> instead.</param>
+    /// <returns>The net yaw turn the carries applied to the body, in radians; zero for none.</returns>
+    public float ObserveCarry(ulong routeEpoch, Puck.World.Protocol.WorldPoseCarries carries, int index, WorldSeatYawReference yawReference, bool clockOwnedHere) {
         var current = carries.Epoch(index: index);
-        var turnApplied = FixedQ4816.Zero;
+        var turnApplied = 0f;
 
         lock (m_gate) {
             if (!clockOwnedHere && (m_observedRoute == routeEpoch) && (m_observedCarry != current)) {
@@ -625,12 +640,11 @@ public sealed class WorldSeatViewState {
                     var yawDelta = VectorFunctions.YawOf(attitude: carry.Rotation);
 
                     if (yawDelta != 0f) {
-                        if (yawReference == WorldSeatYawReference.World) {
-                            m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + yawDelta));
-                        }
-                        m_boom.Rotate(rotation: carry.Rotation);
-                        CutTickStep();
-                        turnApplied = FixedQ4816.FromDouble(value: yawDelta);
+                        KeepPlace(
+                            boomTurn: carry.Rotation,
+                            yawTurn: ((yawReference == WorldSeatYawReference.World) ? yawDelta : 0f)
+                        );
+                        turnApplied = yawDelta;
                     }
                 }
             }
@@ -639,20 +653,30 @@ public sealed class WorldSeatViewState {
 
         return turnApplied;
     }
-    /// <summary>Carries a body that was moved discontinuously (posed, teleported, its model switched) into the live
-    /// look (the first body a view frames seats the orbit behind it), when the pose epoch the body is seen at differs from the last one observed under the same authority claim.
-    /// A first-person look is the body's facing, and the facing it steers the body to, so the teleport's heading
-    /// commands it: the look lands level on that heading and keeps nothing of where it pointed before. A third-person
-    /// world-referenced live yaw turns by the heading the body turned by, as it does through a portal
-    /// (<see cref="Cross"/>), so the camera keeps its place around the body; a body-referenced yaw already rides the
-    /// heading. Every call records the heading the next jump is measured from.</summary>
-    /// <param name="routeEpoch">The seat's authority claim epoch; a new claim records the body without turning the look
-    /// (a mapped arrival turns it through <see cref="Cross"/>).</param>
+    /// <summary>Carries a body that jumped into the live look. A jump is a new authority claim (a door, seam or spawn
+    /// that handed the body to another world, or the seat routed to another body) or, under the same claim, a new pose
+    /// epoch (posed, teleported, its model switched). The first body a view frames has no place to keep, so the orbit
+    /// starts behind it. A first-person look is the body's facing, and the facing it steers the body to, so a jump's
+    /// heading commands it: the look lands level on that heading and keeps nothing of where it pointed before. A
+    /// third-person look does what <paramref name="control"/>'s <see cref="WorldSeatViewControl.Jump"/> says: it keeps
+    /// its place around the body (<see cref="KeepPlace"/>), turning by the turn the body was seen to take since the last
+    /// observation, which through a door is the door's frame change, or cuts to behind the new heading. Every call
+    /// records the heading, claim and reference the next jump is measured from.</summary>
+    /// <param name="routeEpoch">The seat's authority claim epoch.</param>
     /// <param name="poseEpoch">The body's pose-discontinuity counter.</param>
     /// <param name="heading">The body's authoritative heading, in radians about world up.</param>
-    /// <param name="yawReference">The yaw reference of the world the seat is framed in.</param>
-    public bool ObserveBody(ulong routeEpoch, int poseEpoch, float heading, WorldSeatYawReference yawReference) {
+    /// <param name="control">The seat control of the world the seat is framed in.</param>
+    /// <param name="keptTurn">The turn the body took, in radians, when a third-person look kept its place through a
+    /// jump; otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the body jumped since the last observation; the first observation is not a
+    /// jump.</returns>
+    public bool ObserveBody(ulong routeEpoch, int poseEpoch, float heading, WorldSeatViewControl control, out float? keptTurn) {
+        ArgumentNullException.ThrowIfNull(argument: control);
+
+        var yawReference = control.YawReference;
         var jumped = false;
+
+        keptTurn = null;
 
         lock (m_gate) {
             if (m_observedRoute == ulong.MaxValue) {
@@ -660,23 +684,32 @@ public sealed class WorldSeatViewState {
                 // yaw the body's spawn heading has no part in.
                 m_yaw = BehindYaw(heading: heading, yawReference: yawReference);
                 CutTickStep();
-            } else if ((m_observedRoute == routeEpoch) && (m_observedPose != poseEpoch)) {
+            } else if ((m_observedRoute != routeEpoch) || (m_observedPose != poseEpoch)) {
                 jumped = true;
                 // A carried first-person offset would steer the posed body off its posed heading on the next tick, and
                 // a recenter after that tick centres on the turned body, so the offset would outlive every pose.
-                if (m_viewTransition.LookFirstPerson) {
+                if (m_viewTransition.LookFirstPerson || (control.Jump == WorldSeatJump.Recenter)) {
                     m_yaw = BehindYaw(heading: heading, yawReference: yawReference);
-                    m_pitch = 0f;
+                    if (m_viewTransition.LookFirstPerson) { m_pitch = 0f; }
+                    m_boom.Reseed();
                     CutTickStep();
-                } else if (yawReference == WorldSeatYawReference.World) {
-                    m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + VectorFunctions.WrapAngle(radians: (heading - m_observedHeading))));
-                    CutTickStep();
+                } else {
+                    var turn = VectorFunctions.WrapAngle(radians: (heading - m_observedHeading));
+
+                    // The live yaw's offset from behind the body is what keeps; the reference on either side says how
+                    // much of the heading the live yaw carries, so a door into a world of the other reference keeps it too.
+                    KeepPlace(
+                        boomTurn: Quaternion.CreateFromAxisAngle(angle: turn, axis: Vector3.UnitY),
+                        yawTurn: (BehindYaw(heading: heading, yawReference: yawReference) - BehindYaw(heading: m_observedHeading, yawReference: m_observedReference))
+                    );
+                    keptTurn = turn;
                 }
             }
 
             m_observedRoute = routeEpoch;
             m_observedPose = poseEpoch;
             m_observedHeading = heading;
+            m_observedReference = yawReference;
         }
 
         return jumped;

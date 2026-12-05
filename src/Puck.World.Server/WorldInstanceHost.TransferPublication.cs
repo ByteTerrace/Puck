@@ -58,8 +58,7 @@ public sealed partial class WorldInstanceHost {
                             pending,
                             pending.TargetAuthority!.Value,
                             pending.TargetName,
-                            [.. landedOrdinals.Select(selector: ordinal => pending.Landed[ordinal])],
-                            [.. landedOrdinals.Select(selector: ordinal => pending.CommitMembers[ordinal])]
+                            [.. landedOrdinals.Select(selector: ordinal => pending.Landed[ordinal])]
                         );
                         if (!TrySettle(
                             arrived: true,
@@ -88,8 +87,7 @@ public sealed partial class WorldInstanceHost {
                 pending,
                 pending.TargetAuthority!.Value,
                 pending.TargetName,
-                pending.Landed,
-                pending.CommitMembers
+                pending.Landed
             );
             // Written ahead of the acknowledgement that lets the destination retire its exact commit receipt.
             return TrySettle(
@@ -113,14 +111,14 @@ public sealed partial class WorldInstanceHost {
     // record is durable; a second publication would replace the forwarding arm, which releases the traveler's held
     // input, and narrate the arrival again. A publication an I/O failure interrupts is not marked and runs again,
     // which the seat route claims tolerate.
-    private void PublishCommittedTransfer(InDoubtTransfer pending, WorldPeerCall targetAuthority, string targetName, List<LandedMember> landed, List<WorldTransferCommitMember> commits) {
+    private void PublishCommittedTransfer(InDoubtTransfer pending, WorldPeerCall targetAuthority, string targetName, List<LandedMember> landed) {
         if (pending.Published) {
             return;
         }
-        PublishCommittedCohort(commits: commits, landed: landed, pending: pending, targetAuthority: targetAuthority, targetName: targetName);
+        PublishCommittedCohort(landed: landed, pending: pending, targetAuthority: targetAuthority, targetName: targetName);
         pending.Published = true;
     }
-    private void PublishCommittedCohort(InDoubtTransfer pending, WorldPeerCall targetAuthority, string targetName, List<LandedMember> landed, List<WorldTransferCommitMember> commits) {
+    private void PublishCommittedCohort(InDoubtTransfer pending, WorldPeerCall targetAuthority, string targetName, List<LandedMember> landed) {
         // Copied for the same reason ApplyTransfer copies it — an `in` parameter cannot be captured into Narrate's
         // deferred formatter.
         var transfer = pending.Transfer;
@@ -299,28 +297,13 @@ public sealed partial class WorldInstanceHost {
                                 ) {
                                     publishedEndpoint.SeedRoute(route: in route);
 
-                                    // The traveler may have gone on through turned doors of its own: the seat's view
-                                    // turns by the turn the route accumulated since this host last turned it.
-                                    if (!m_seats.TryUpdateRoutedEntity(
+                                    // The traveler may have gone on through turned doors of its own: the new claim
+                                    // turns the seat's view by the turn the body took (WorldSeatViewState.ObserveBody).
+                                    _ = m_seats.TryUpdateRoutedEntity(
                                         slot: trackedSlot,
                                         expectedEndpoint: expectedEndpoint,
                                         replacement: route.Entity
-                                    )) {
-                                        return;
-                                    }
-
-                                    var turn = m_routedTurns.Follow(
-                                        slot: trackedSlot,
-                                        travelTurn: route.TravelTurn
                                     );
-
-                                    if (turn != FixedQ4816.Zero) {
-                                        m_seats.CrossView(
-                                            slot: trackedSlot,
-                                            yawDelta: turn,
-                                            yawReference: route.Definition.Views.SeatControl.YawReference
-                                        );
-                                    }
                                 }
                             }
                         );
@@ -368,11 +351,6 @@ public sealed partial class WorldInstanceHost {
                     Generation: (targetAuthority.Local?.Server.Population.Generation(index: member.TargetSlot) ?? 0)
                 ));
 
-                // Held before the route is published, so a route the destination describes at once turns nothing.
-                m_routedTurns.Hold(
-                    slot: followedSlot,
-                    travelTurn: commits[landedOrdinal].TravelTurn
-                );
                 void PublishSeatRoute() => m_seats.PublishRoute(
                     endpoint: endpoint,
                     entity: routedEntity,
@@ -391,19 +369,8 @@ public sealed partial class WorldInstanceHost {
                     PublishSeatRoute();
                 }
 
-                // A mapped or posed arrival turned the body by the turn between the landed member's departure yaw and
-                // the commit member's arrival yaw, at the same ordinal. The seat's view turns with it, so it looks along
-                // what the door's window showed, or the way the spawn point faces.
-                if (commits[landedOrdinal].Arrival != WorldTransferArrival.Spawn) {
-                    m_seats.CrossView(
-                        slot: followedSlot,
-                        yawDelta: WorldFrameIsometry.TurnBetween(
-                            after: commits[landedOrdinal].YawRadians,
-                            before: member.Yaw
-                        ),
-                        yawReference: (targetAuthority.Local?.Server.Definition ?? targetAuthority.Remote!.Definition).Views.SeatControl.YawReference
-                    );
-                }
+                // The published claim is the seat view's jump: it keeps its place around the body through the turn the
+                // arrival gave it (WorldSeatViewState.ObserveBody), whatever kind of arrival it was.
             }
 
             // Scoped to the BOOT instance on each side independently, because that is the only instance a

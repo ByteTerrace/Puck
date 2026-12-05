@@ -108,6 +108,16 @@ public sealed class SeatController {
     /// and follows live look yaw. <see langword="null"/> while no latched producer moves. Presentation-side
     /// composition state, like the camera itself.</summary>
     public float? CameraFrameYaw { get; set; }
+    /// <summary>Turns a latched <see cref="CameraFrameYaw"/> with a view that kept its place around a turned body, so a
+    /// held push keeps moving the body the same way on screen, under a world-referenced yaw; drops the latch when the
+    /// view cut instead, so the next push latches afresh.</summary>
+    /// <param name="turn">The turn the view kept its place through, in radians; <see langword="null"/> when it cut.</param>
+    /// <param name="yawReference">The yaw reference of the world the seat is framed in.</param>
+    public void TurnCameraFrame(float? turn, WorldSeatYawReference yawReference) => CameraFrameYaw = (turn is not { } kept)
+        ? null
+        : (((yawReference == WorldSeatYawReference.World) && (CameraFrameYaw is { } latched))
+            ? VectorFunctions.WrapAngle(radians: (latched + kept))
+            : CameraFrameYaw);
     /// <summary>Gets or sets the seat's routed channel table — the one its bindings lower channel names through, which
     /// resolves each ordinal's role and each composition ordinal's shape for <see cref="HeldChannels"/>'s end clamp.
     /// The roster seeds it from <see cref="WorldSeatBindings.Channels"/> and the host's post-step seat sync keeps it
