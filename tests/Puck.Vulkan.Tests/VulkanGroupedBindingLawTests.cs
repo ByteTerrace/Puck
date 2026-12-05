@@ -215,7 +215,6 @@ public sealed unsafe class VulkanGroupedBindingLawTests {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) { }
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) => VkResult.Success;
     }
     private sealed class RecordingDescriptorApi : IVulkanDescriptorApi {
         private nint m_nextSet = GroupSet;

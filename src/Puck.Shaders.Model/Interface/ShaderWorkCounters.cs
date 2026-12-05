@@ -242,13 +242,17 @@ public static class ShaderWorkCounters {
             // rather than once a lane. Every active lane stays in the loop, whose exit is a wave-uniform value: the waterfall
             // form (loop until WaveReadLaneFirst(detail) == detail, then break) leaves the other lanes in a loop with no side
             // effect, which DXC's -O3 assumes terminates, so it deletes the test and every lane adds into the first lane's row.
+            // Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
+            // WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
+            // any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
             void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
                 if (passGroup.{{DetailRow}} == 0u) {
                     return;
                 }
                 bool pending = true;
+                uint visits = WaveGetLaneCount();
 
-                [loop] for (;;) {
+                [loop] for (uint visit = 0u; (visit < visits); visit++) {
                     uint next = WaveActiveMin(pending ? detail : 0xFFFFFFFFu);
 
                     if (next == 0xFFFFFFFFu) {

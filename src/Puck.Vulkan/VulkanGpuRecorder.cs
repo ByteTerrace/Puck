@@ -18,8 +18,14 @@ namespace Puck.Vulkan;
 /// <param name="recordingApi">The native recording API.</param>
 /// <param name="labels">Whether <see cref="BeginDebugGroup"/> records a debug label: on for a device that names its
 /// objects (<c>GpuDeviceOptions.NameObjects</c>), off otherwise.</param>
-public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulkanCommandBufferRecordingApi recordingApi, bool labels = false) : IGpuRecorder {
+/// <param name="breadcrumbBuffers">The buffer API that creates the queue's breadcrumb buffer
+/// (<see cref="VulkanLogicalDevice.OpenQueueBreadcrumbs"/>) on a device created with
+/// <see cref="VulkanBufferMarkers.ExtensionName"/>, or <see langword="null"/> to record no breadcrumbs.</param>
+public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulkanCommandBufferRecordingApi recordingApi, bool labels = false, IVulkanBufferApi? breadcrumbBuffers = null) : IGpuRecorder {
     private VulkanDeviceCommands Device => deviceContext.LogicalDevice.Commands;
+    private GpuQueueBreadcrumbs? Breadcrumbs => ((breadcrumbBuffers is null)
+        ? null
+        : deviceContext.LogicalDevice.OpenQueueBreadcrumbs(bufferApi: breadcrumbBuffers, deviceContext: deviceContext));
     // The open runs of barriers (BeginBarriers), by command buffer; a command buffer records on one thread at a time.
     private readonly Dictionary<nint, BarrierBatch> m_batches = [];
     // Closed runs, emptied and kept for the next BeginBarriers, so recording a frame allocates no run.
@@ -135,15 +141,19 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
 
     /// <inheritdoc/>
-    public void BeginCommandBuffer(nint commandBufferHandle) =>
+    public void BeginCommandBuffer(nint commandBufferHandle) {
         recordingApi.BeginCommandBuffer(
             commandBufferHandle: commandBufferHandle,
             device: Device
         ).ThrowIfFailed(device: Device, operation: "vkBeginCommandBuffer");
+        Breadcrumbs?.Reset(commandBuffer: commandBufferHandle);
+    }
     /// <inheritdoc/>
-    /// <remarks>The label is also the device's breadcrumb (<see cref="VulkanDeviceCheckpoints"/>), marked whether or not
-    /// the recorder records labels.</remarks>
+    /// <remarks>The label is also the device's loss checkpoint (<see cref="VulkanDeviceCheckpoints"/>), marked whether or
+    /// not the recorder records labels, and its queue's live breadcrumb (<see cref="VulkanLogicalDevice.QueueBreadcrumbs"/>)
+    /// when it keeps them.</remarks>
     public void BeginDebugGroup(nint commandBufferHandle, string label) {
+        Breadcrumbs?.Open(commandBuffer: commandBufferHandle, label: label);
         if (labels) {
             recordingApi.BeginDebugLabel(
                 commandBufferHandle: commandBufferHandle,
@@ -423,6 +433,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
                 device: Device
             );
         }
+        Breadcrumbs?.Close(commandBuffer: commandBufferHandle);
     }
     /// <inheritdoc/>
     public void MemoryBarrier(nint commandBufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) {

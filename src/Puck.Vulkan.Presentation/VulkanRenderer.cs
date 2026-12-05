@@ -311,7 +311,7 @@ public sealed class VulkanRenderer(
 
         PresentationResourcesRecreated?.Invoke();
     }
-    // A wait-for-idle that tolerates an already-lost device: vkDeviceWaitIdle returns VK_ERROR_DEVICE_LOST on a lost
+    // A wait-for-idle that tolerates an already-lost device: the drain's fence wait returns VK_ERROR_DEVICE_LOST on a lost
     // device (surfaced as DeviceLostException), which during teardown means "nothing left to drain" — swallow it.
     private void TryWaitIdle() {
         if (m_device is null) {
@@ -539,7 +539,7 @@ public sealed class VulkanRenderer(
             return;
         }
 
-        // Unbounded like vkDeviceWaitIdle; a device loss surfaces as the neutral DeviceLostException for recovery.
+        // Unbounded like a device drain; a device loss surfaces as the neutral DeviceLostException for recovery.
         synchronization.WaitForInFlightFence().ThrowIfFailed(device: synchronization.Device, operation: "vkWaitForFences");
     }
     public void WaitForGpuIdle() {

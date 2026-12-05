@@ -56,6 +56,7 @@ public static class DirectXPresenterServiceRegistration {
             pipelineCacheStore: sp.GetService<GpuPipelineCacheStore>(),
             pipelineCacheWork: sp.GetRequiredKeyedService<GpuPipelineCacheWork>(serviceKey: PipelineCacheBackend)
         ) {
+            Breadcrumbs = (sp.GetService<GpuDeviceOptions>()?.Breadcrumbs ?? false),
             NameObjects = (sp.GetService<GpuDeviceOptions>()?.NameObjects ?? false),
             Validation = (sp.GetService<GpuDeviceOptions>()?.Validation ?? GpuValidation.Off),
             Withheld = (sp.GetService<GpuDeviceOptions>()?.Withheld ?? GpuOptionalCapabilities.None),

@@ -55,6 +55,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     // The current device's budget reading, created with it; the serial its predecessor reached, so a recreated device's
     // serial moves on; and whether a device was ever brought up, which tells a lost reading from an absent one.
     private DirectXVideoMemory? m_videoMemory;
+    private GpuQueueBreadcrumbs? m_breadcrumbs;
     private ulong m_readingSerial;
     private bool m_broughtUp;
     // Whether the current device and every object its bring-up creates stand: set last by the bring-up, under
@@ -271,6 +272,14 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// messages and a GPU capture. The presenter registration sets it from <c>GpuDeviceOptions.NameObjects</c>; the
     /// objects are named whenever <see cref="RecordRemoval"/> is on as well.</summary>
     public bool NameObjects { get; init; }
+    /// <summary>Gets whether the device's direct queue writes live breadcrumbs (<see cref="QueueBreadcrumbs"/>). The
+    /// presenter registration sets it from <c>GpuDeviceOptions.Breadcrumbs</c>.</summary>
+    public bool Breadcrumbs { get; init; }
+    /// <summary>Gets the current device's queue breadcrumbs, which every command scope the recorder opens marks
+    /// (<see cref="DirectXGpuRecorder.BeginDebugGroup"/>); <see langword="null"/> while no device exists, when
+    /// <see cref="Breadcrumbs"/> is off, or when the device cannot write them. Created with the device and released with
+    /// it.</summary>
+    public GpuQueueBreadcrumbs? QueueBreadcrumbs => Volatile.Read(location: ref m_breadcrumbs);
     /// <summary>Gets the optional capabilities the device is created without even where it reports them
     /// (<see cref="GpuDeviceCapabilities.Withheld"/>). The presenter registration sets it from
     /// <c>GpuDeviceOptions.Withheld</c>.</summary>
@@ -468,6 +477,10 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             );
         }
 
+        if (Breadcrumbs) {
+            Volatile.Write(location: ref m_breadcrumbs, value: DirectXBreadcrumbWriter.Open(device: ((ID3D12Device*)m_device.Handle), memory: Memory));
+        }
+
         if (m_pipelineCacheWork is not null) {
             // The file is named from the identity read above, the one read of the adapter and driver: a driver version
             // CheckInterfaceSupport would not report is zero there, and still names a file on disk.
@@ -540,6 +553,10 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         )) {
             output.WriteLine(value: line);
         }
+        // The readback heap is host memory and stays mapped after a removal, so the breadcrumbs still read.
+        if (QueueBreadcrumbs is { } breadcrumbs) {
+            output.WriteLine(value: breadcrumbs.Describe());
+        }
     }
 
     /// <summary>Removes the current device on purpose (<c>ID3D12Device5::RemoveDevice</c>), as a hang or a fault would,
@@ -575,6 +592,8 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     // still holds once the context's own are gone (reportLive), while the info queue that reports them stands.
     private void ReleaseDeviceObjects(bool reportLive = false) {
         m_created = false;
+        // The breadcrumbs' buffer is the device's, so it goes with it, and their report with it.
+        Interlocked.Exchange(location1: ref m_breadcrumbs, value: null)?.Dispose();
         ReleaseQueueObjects();
         ReleaseDispatchSignature();
         ReleaseVideoMemory();

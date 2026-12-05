@@ -6,11 +6,13 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
+using Puck.Abstractions;
 
 namespace Puck.Assets;
 
 /// <summary>The normalized IL and type layouts reachable from production entry methods in a deployed Puck build.
 /// Calls, delegates, constructed overrides and static field data join the identity; unrelated members do not.
+/// Types marked <see cref="CodeIdentityBoundaryAttribute"/> and their nested types are opaque to the walk.
 /// Reflection and callbacks into types the roots never construct require explicit roots.</summary>
 public sealed partial class CodeClosure {
     private readonly HashSet<string> m_types;
@@ -417,13 +419,39 @@ public sealed partial class CodeClosure {
 
             return ((blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance) && (blob.ReadSignatureTypeCode() is SignatureTypeCode.TypeHandle) ? Resolve(handle: blob.ReadTypeHandle(), module: module) : null);
         }
-        // A stop type stops the types nested in it too; a nested type named alone stops only itself and its own nested types.
+        // A boundary applies to the type and its nested types, including generated state machines and closures.
         private bool Stopped(Module module, TypeDefinitionHandle type) {
             if (m_stopped.TryGetValue(key: (module, type), value: out var held)) { return held; }
-            for (var name = module.FullName(handle: type); ; name = name[..name.LastIndexOf(value: '/')]) {
-                if (stopTypes.Contains(item: name)) { return m_stopped[(module, type)] = true; }
-                if (!name.Contains(value: '/')) { return m_stopped[(module, type)] = false; }
+
+            var definition = module.Metadata.GetTypeDefinition(handle: type);
+            var outer = definition.GetDeclaringType();
+
+            return m_stopped[(module, type)] = stopTypes.Contains(item: module.FullName(handle: type))
+                || (!outer.IsNil && Stopped(module: module, type: outer))
+                || HasIdentityBoundary(module, definition.GetCustomAttributes());
+        }
+
+        private bool HasIdentityBoundary(Module module, CustomAttributeHandleCollection attributes) {
+            var reader = module.Metadata;
+            foreach (var handle in attributes) {
+                var constructor = reader.GetCustomAttribute(handle: handle).Constructor;
+                var type = constructor.Kind switch {
+                    HandleKind.MethodDefinition => (EntityHandle)reader.GetMethodDefinition(handle: (MethodDefinitionHandle)constructor).GetDeclaringType(),
+                    HandleKind.MemberReference => reader.GetMemberReference(handle: (MemberReferenceHandle)constructor).Parent,
+                    _ => default,
+                };
+                var name = type.Kind switch {
+                    HandleKind.TypeDefinition => reader.GetTypeDefinition(handle: (TypeDefinitionHandle)type).Name,
+                    HandleKind.TypeReference => reader.GetTypeReference(handle: (TypeReferenceHandle)type).Name,
+                    _ => default,
+                };
+
+                if (!name.IsNil && reader.StringComparer.Equals(handle: name, value: nameof(CodeIdentityBoundaryAttribute))
+                    && Resolve(module: module, handle: type) is { } resolved
+                    && (resolved.Item1.Name == "Puck.Abstractions")
+                    && (resolved.Item1.FullName(handle: resolved.Item2) == typeof(CodeIdentityBoundaryAttribute).FullName)) { return true; }
             }
+            return false;
         }
         // Each type's answer to Stopped, which every call, field and mention the walk follows asks again.
         private readonly Dictionary<(Module, TypeDefinitionHandle), bool> m_stopped = [];
@@ -453,7 +481,7 @@ public sealed partial class CodeClosure {
         // closure makes are every implementation such a call can reach, and a type that merely derives from the callee's
         // (a job unit another caller posts to the same lane, an evaluator the walk never builds) joins nothing.
         private void Construct(Module module, TypeDefinitionHandle type) {
-            if (!m_constructed.Add(item: (module, type))) { return; }
+            if (Stopped(module: module, type: type) || !m_constructed.Add(item: (module, type))) { return; }
 
             var definition = module.Metadata.GetTypeDefinition(handle: type);
 
@@ -597,11 +625,12 @@ public sealed partial class CodeClosure {
                     if (field is { } handled) {
                         var resolved = fieldModule!.Metadata.GetFieldDefinition(handle: handled);
 
-                        if (!Stopped(module: fieldModule, type: resolved.GetDeclaringType())) {
-                            _ = m_touched.Add(item: (fieldModule, handled));
-                            Mention(module: fieldModule, type: resolved.GetDeclaringType());
-                            if ((code == OpCodes.Ldsfld) || (code == OpCodes.Ldsflda) || (code == OpCodes.Stsfld)) { Initialize(module: fieldModule, type: resolved.GetDeclaringType()); }
-                        }
+                        var declaring = resolved.GetDeclaringType();
+                        if (Stopped(module: fieldModule, type: declaring)) { return owner; }
+
+                        _ = m_touched.Add(item: (fieldModule, handled));
+                        Mention(module: fieldModule, type: declaring);
+                        if ((code == OpCodes.Ldsfld) || (code == OpCodes.Ldsflda) || (code == OpCodes.Stsfld)) { Initialize(module: fieldModule, type: declaring); }
 
                         return (owner + FieldData(field: resolved, module: fieldModule));
                     }

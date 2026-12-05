@@ -46,7 +46,7 @@ second pool.
 workers (`JobWorkers.MachineWorkers`): every logical processor less the frame
 thread, the simulation step's thread and the audio render thread; the Steam
 Deck runs 5. Nothing else in the engine starts a CPU worker, so these move
-onto it: the bake's own pool (`SdfMeshPathBake.Workers`, its work and answer
+onto it: the bake's own pool (`SdfMeshPathBake.BakeWorkers`, its work and answer
 queues and its floor judge), the irradiance volume's workers and
 `Parallel.For` sites (`SdfMeshIrradiance`, its placement and scene builds),
 the other runtime `Parallel.For` sites (`SdfMeshChunks`, `SdfMeshCpuField`,

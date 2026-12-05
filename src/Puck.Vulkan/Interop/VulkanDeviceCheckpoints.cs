@@ -21,10 +21,8 @@ public sealed unsafe class VulkanDeviceCheckpoints {
     private readonly delegate* unmanaged[Cdecl]<nint, nint, void> m_mark;
     private readonly delegate* unmanaged[Cdecl]<nint, uint*, VkCheckpointDataNv*, void> m_read;
 
-    private readonly Lock m_lock = new();
-    // Every label marked, by its marker less one; a label keeps its first marker.
-    private readonly List<string> m_labels = [];
-    private readonly Dictionary<string, nint> m_markers = new(comparer: StringComparer.Ordinal);
+    // Each marker is its label's number in the device's table, which the queue's breadcrumbs share.
+    private readonly GpuLabelTable m_labels;
 
     private nint m_queue;
 
@@ -32,9 +30,14 @@ public sealed unsafe class VulkanDeviceCheckpoints {
     /// <param name="device">The owning device handle.</param>
     /// <param name="procedures">The device's procedure resolver.</param>
     /// <param name="enabled">Whether device creation enabled the extension.</param>
-    public VulkanDeviceCheckpoints(nint device, VulkanProcResolver procedures, bool enabled) {
+    /// <param name="labels">The device's label numbers, which name each checkpoint's marker.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="procedures"/> or <paramref name="labels"/> is
+    /// <see langword="null"/>.</exception>
+    public VulkanDeviceCheckpoints(nint device, VulkanProcResolver procedures, bool enabled, GpuLabelTable labels) {
         ArgumentNullException.ThrowIfNull(argument: procedures);
+        ArgumentNullException.ThrowIfNull(argument: labels);
 
+        m_labels = labels;
         if (enabled) {
             m_mark = ((delegate* unmanaged[Cdecl]<nint, nint, void>)procedures.ResolveOptionalDeviceProc(deviceHandle: device, functionName: "vkCmdSetCheckpointNV"u8));
             m_read = ((delegate* unmanaged[Cdecl]<nint, uint*, VkCheckpointDataNv*, void>)procedures.ResolveOptionalDeviceProc(deviceHandle: device, functionName: "vkGetQueueCheckpointDataNV"u8));
@@ -56,16 +59,7 @@ public sealed unsafe class VulkanDeviceCheckpoints {
             return;
         }
 
-        nint marker;
-
-        lock (m_lock) {
-            if (!m_markers.TryGetValue(key: label, value: out marker)) {
-                m_labels.Add(item: label);
-                marker = m_labels.Count;
-                m_markers.Add(key: label, value: marker);
-            }
-        }
-        m_mark(commandBuffer, marker);
+        m_mark(commandBuffer, ((nint)m_labels.Number(label: label)));
     }
     /// <summary>Reads the watched queue's last checkpoints after a device loss.</summary>
     /// <returns>Each checkpoint's stage and label, or why there are none.</returns>
@@ -92,18 +86,16 @@ public sealed unsafe class VulkanDeviceCheckpoints {
 
         var report = new StringBuilder(value: $"{ExtensionName}: the queue's last checkpoints");
 
-        lock (m_lock) {
-            for (var index = 0; (index < Math.Min(val1: count, val2: ((uint)data.Length))); index++) {
-                var stage = data[index].Stage switch {
-                    StageTopOfPipe => "started",
-                    StageBottomOfPipe => "finished every pass before",
-                    var other => $"reached stage 0x{other:x} at",
-                };
-                var marker = data[index].PCheckpointMarker;
-                var label = (((marker > 0) && (marker <= m_labels.Count)) ? m_labels[((int)(marker - 1))] : $"unknown marker 0x{marker:x}");
+        for (var index = 0; (index < Math.Min(val1: count, val2: ((uint)data.Length))); index++) {
+            var stage = data[index].Stage switch {
+                StageTopOfPipe => "started",
+                StageBottomOfPipe => "finished every pass before",
+                var other => $"reached stage 0x{other:x} at",
+            };
+            var marker = data[index].PCheckpointMarker;
+            var label = (((marker > 0) && (marker <= uint.MaxValue)) ? m_labels.Label(number: ((uint)marker)) : null) ?? $"unknown marker 0x{marker:x}";
 
-                report.Append(handler: $"\n  {stage} '{label}'");
-            }
+            report.Append(handler: $"\n  {stage} '{label}'");
         }
 
         return report.ToString();

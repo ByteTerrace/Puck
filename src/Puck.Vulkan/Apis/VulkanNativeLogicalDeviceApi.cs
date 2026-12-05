@@ -206,6 +206,7 @@ public unsafe sealed class VulkanNativeLogicalDeviceApi : IVulkanLogicalDeviceAp
                 try {
                     device = new VulkanDeviceCommands(
                         addressBindings: (request.ExtensionNames.Contains(value: VulkanDeviceAddressBindings.ExtensionName) ? request.AddressBindings : null),
+                        bufferMarkersEnabled: request.ExtensionNames.Contains(value: VulkanBufferMarkers.ExtensionName),
                         deviceHandle: deviceHandle,
                         checkpointsEnabled: request.ExtensionNames.Contains(value: VulkanDeviceCheckpoints.ExtensionName),
                         deviceFaultEnabled: (request.ExtensionNames.Contains(value: VulkanDeviceFault.ExtensionName) && request.EnabledFeatureStructureTypes.Contains(value: VulkanDeviceFault.FeatureStructureType)),
@@ -266,12 +267,6 @@ public unsafe sealed class VulkanNativeLogicalDeviceApi : IVulkanLogicalDeviceAp
             out var queueHandle
         );
         return queueHandle;
-    }
-    /// <inheritdoc/>
-    public VkResult WaitIdle(VulkanDeviceCommands device) {
-        ArgumentNullException.ThrowIfNull(argument: device);
-
-        return device.DeviceWaitIdle(device.Handle);
     }
 
     // A device whose command table could not be built is still a live VkDevice; destroy it before the failure

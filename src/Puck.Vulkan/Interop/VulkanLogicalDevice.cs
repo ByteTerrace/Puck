@@ -1,5 +1,7 @@
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
+using Puck.Vulkan.Messages;
 
 namespace Puck.Vulkan.Interop;
 
@@ -11,11 +13,47 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     private readonly IVulkanLogicalDeviceApi m_logicalDeviceApi;
     private readonly VkQueue m_graphicsQueue;
     private readonly VkQueue m_presentQueue;
+    private readonly IVulkanFrameSynchronizationApi m_synchronization;
+    // The fence every drain of the device arms in turn (WaitIdle), created with the first, under m_drainGate.
+    private readonly Lock m_drainGate = new();
 
+    private nint m_drainFence;
     private bool m_disposed;
     private VulkanQueueTimeline? m_timeline;
+    // The graphics queue's breadcrumbs, opened once under the gate by the first recorder that asks; disposed before the
+    // device, since their buffer is the device's.
+    private readonly Lock m_breadcrumbsGate = new();
+    private GpuQueueBreadcrumbs? m_breadcrumbs;
+    private bool m_breadcrumbsAsked;
 
     internal GpuQueueTimeline Timeline => (m_timeline ??= new VulkanQueueTimeline(device: this));
+
+    /// <summary>Gets the graphics queue's live breadcrumbs once a recorder opened them
+    /// (<see cref="OpenQueueBreadcrumbs"/>), or <see langword="null"/>.</summary>
+    public GpuQueueBreadcrumbs? QueueBreadcrumbs => Volatile.Read(location: ref m_breadcrumbs);
+
+    /// <summary>Returns the graphics queue's live breadcrumbs, opening them the first time a device whose buffer markers
+    /// are enabled (<see cref="VulkanDeviceCommands.BufferMarkers"/>) is asked. A failure to open them is written to the
+    /// diagnostics once and leaves the device without breadcrumbs.</summary>
+    /// <param name="deviceContext">The device context whose logical device this is.</param>
+    /// <param name="bufferApi">The buffer API that creates the breadcrumb buffer.</param>
+    /// <returns>The breadcrumbs, or <see langword="null"/> when the device keeps none.</returns>
+    public GpuQueueBreadcrumbs? OpenQueueBreadcrumbs(IVulkanDeviceContext deviceContext, IVulkanBufferApi bufferApi) {
+        if (Volatile.Read(location: ref m_breadcrumbs) is { } open) { return open; }
+        if (!Commands.BufferMarkers.IsEnabled || Volatile.Read(location: ref m_breadcrumbsAsked)) { return null; }
+
+        lock (m_breadcrumbsGate) {
+            if (m_breadcrumbsAsked || m_disposed) { return m_breadcrumbs; }
+            m_breadcrumbsAsked = true;
+            try {
+                Volatile.Write(location: ref m_breadcrumbs, value: VulkanBufferMarkers.Open(bufferApi: bufferApi, deviceContext: deviceContext));
+            } catch (Exception failure) {
+                EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[vulkan] queue breadcrumbs unavailable: {failure.GetType().Name}: {failure.Message}");
+            }
+
+            return m_breadcrumbs;
+        }
+    }
     // Assigned only by the factory after enabling both sparse buffer features and requesting this queue family.
     internal VkQueue? SparseQueue { get; }
 
@@ -257,6 +295,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     /// <param name="presentQueue">The present queue.</param>
     /// <param name="logicalDeviceApi">The API used to destroy the device and wait for it to idle.</param>
     /// <param name="sparseQueue">The requested sparse queue, only when both sparse buffer features were enabled.</param>
+    /// <param name="synchronization">The fence calls the device's drains use; the native calls when <see langword="null"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="device"/> or <paramref name="logicalDeviceApi"/> is <see langword="null"/>.</exception>
     public VulkanLogicalDevice(
         VulkanDeviceCommands device,
@@ -264,7 +303,8 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         VkQueue graphicsQueue,
         VkQueue presentQueue,
         IVulkanLogicalDeviceApi logicalDeviceApi,
-        VkQueue? sparseQueue = null
+        VkQueue? sparseQueue = null,
+        IVulkanFrameSynchronizationApi? synchronization = null
     ) {
         ArgumentNullException.ThrowIfNull(argument: device);
         ArgumentNullException.ThrowIfNull(argument: logicalDeviceApi);
@@ -276,6 +316,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         SparseQueue = sparseQueue;
         Batch = new VulkanSubmissionBatch(device: device, queue: graphicsQueue, issue: IssueSparse);
         m_logicalDeviceApi = logicalDeviceApi;
+        m_synchronization = (synchronization ?? new VulkanNativeFrameSynchronizationApi());
         device.Checkpoints.Watch(queue: graphicsQueue.Handle);
     }
 
@@ -291,13 +332,21 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         AbandonSparse();
         PipelineCache?.Dispose();
         m_timeline?.Dispose();
+        lock (m_breadcrumbsGate) {
+            m_breadcrumbsAsked = true;
+            Interlocked.Exchange(location1: ref m_breadcrumbs, value: null)?.Dispose();
+        }
+        lock (m_drainGate) {
+            m_synchronization.DestroyFence(device: Commands, fenceHandle: m_drainFence);
+            m_drainFence = 0;
+        }
         Commands.Arena.FreeAll();
         m_logicalDeviceApi.DestroyDevice(device: Commands);
         Commands.MarkDestroyed();
         m_disposed = true;
         Commands.Memory?.EndDevice(device: Commands.Handle);
     }
-    /// <summary>Drains the device, tolerating an already-LOST device: <c>vkDeviceWaitIdle</c> returns
+    /// <summary>Drains the device, tolerating an already-LOST device: the drain's submit or fence wait returns
     /// <c>VK_ERROR_DEVICE_LOST</c> on a lost device (surfaced as <see cref="DeviceLostException"/>), which during
     /// TEARDOWN just means "there is nothing left to drain". For use in Dispose / device-loss paths only — the frame loop
     /// calls the throwing <see cref="WaitIdle"/> so a genuine loss surfaces and triggers recovery. A no-op once disposed.</summary>
@@ -312,9 +361,13 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
             // The device is already lost; nothing in flight will ever complete, so there is nothing to drain.
         }
     }
-    /// <summary>Blocks until all queues on the device have completed their outstanding work.</summary>
+    /// <summary>Blocks until every queue the device submits to has completed its outstanding work, by arming a fence behind
+    /// each queue's work and waiting on it through <see cref="VulkanFenceWait"/>, so a slow drain writes a stall line and
+    /// a removal ends it. The graphics queue's fence also covers every sparse binding issued here, since the graphics
+    /// queue waits the last bind. The present queue is drained when it is a different queue.</summary>
     /// <exception cref="ObjectDisposedException">The device has been disposed.</exception>
-    /// <exception cref="VulkanException">The underlying <c>vkDeviceWaitIdle</c> call failed.</exception>
+    /// <exception cref="DeviceLostException">The driver reported the device lost.</exception>
+    /// <exception cref="VulkanException">A submit or fence call failed.</exception>
     public void WaitIdle() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
@@ -326,8 +379,24 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         Batch.Split(cause: GpuQueueCause.Drain);
         IssueSparse();
 
-        var result = m_logicalDeviceApi.WaitIdle(device: Commands);
+        using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Drain);
 
-        result.ThrowIfFailed(device: Commands, operation: "vkDeviceWaitIdle");
+        lock (m_drainGate) {
+            if (m_drainFence == 0) {
+                m_synchronization.CreateFence(
+                    fenceHandle: out m_drainFence,
+                    request: new VulkanFrameSynchronizationCreateRequest(
+                        Device: Commands,
+                        StartSignaled: false
+                    )
+                ).ThrowIfFailed(device: Commands, operation: "vkCreateFence");
+            }
+
+            VulkanQueueSubmitter.Drain(fence: m_drainFence, queue: m_graphicsQueue, device: Commands, synchronization: m_synchronization);
+
+            if (m_presentQueue.Handle != m_graphicsQueue.Handle) {
+                VulkanQueueSubmitter.Drain(fence: m_drainFence, queue: m_presentQueue, device: Commands, synchronization: m_synchronization);
+            }
+        }
     }
 }
