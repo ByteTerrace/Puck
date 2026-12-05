@@ -236,6 +236,9 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
     /// <inheritdoc/>
     public void WriteCompactedSize(nint commandBufferHandle, IGpuAccelerationStructure source, IGpuBuffer destination, ulong destinationOffsetBytes) {
+        // The structure's query pool is created by the first recording that asks its compacted size, on that thread.
+        using var hold = deviceContext.HoldDevice();
+
         recordingApi.PipelineMemoryBarrier(commandBufferHandle: commandBufferHandle, device: Device,
             destinationAccessMask: AccessTransferWrite, destinationStageMask: StageTransfer,
             sourceAccessMask: 0U, sourceStageMask: StageTransfer);

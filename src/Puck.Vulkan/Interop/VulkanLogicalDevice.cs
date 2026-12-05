@@ -31,7 +31,8 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     private GpuQueueBreadcrumbs? m_breadcrumbs;
     private bool m_breadcrumbsAsked;
 
-    internal GpuQueueTimeline Timeline => (m_timeline ??= new VulkanQueueTimeline(device: this));
+    // Created on its first read, on whichever thread reads it first (a retirement poll beside the frame included).
+    internal GpuQueueTimeline Timeline => (Volatile.Read(location: ref m_timeline) ?? CreateTimeline());
 
     /// <summary>Gets the graphics queue's live breadcrumbs once a recorder opened them
     /// (<see cref="OpenQueueBreadcrumbs"/>), or <see langword="null"/>.</summary>
@@ -49,6 +50,10 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
 
         lock (m_breadcrumbsGate) {
             if (m_breadcrumbsAsked || m_disposed) { return m_breadcrumbs; }
+            // The first recorder to ask opens them, on its own thread; a device being destroyed opens none.
+            if (!TryHold(hold: out var hold)) { return null; }
+            using var held = hold;
+
             m_breadcrumbsAsked = true;
             try {
                 Volatile.Write(location: ref m_breadcrumbs, value: VulkanBufferMarkers.Open(bufferApi: bufferApi, deviceContext: deviceContext));
@@ -151,7 +156,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     private void IssueSparse() {
         if (m_sparseIssuingNow || !SparseBuffersEnabled || m_disposed) { return; }
 
-        var timeline = (m_timeline ??= new VulkanQueueTimeline(device: this));
+        var timeline = (Volatile.Read(location: ref m_timeline) ?? CreateTimeline());
 
         if (timeline.IsSignaling) { return; }
 
@@ -332,9 +337,31 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     /// <exception cref="DeviceLostException">The device is being destroyed or has been; the creation was for a device
     /// that is gone.</exception>
     public ReleaseGate.Hold Hold() =>
-        m_creations.TryEnter(hold: out var hold)
+        TryHold(hold: out var hold)
             ? hold
             : throw new DeviceLostException(message: "The Vulkan device is being destroyed; a creation for it is refused.");
+    /// <summary>Holds the device for one creation on any thread, as <see cref="Hold"/> does, or refuses at once once its
+    /// destruction has begun.</summary>
+    /// <param name="hold">The hold, which the creation disposes once; a hold of nothing when refused.</param>
+    /// <returns><see langword="true"/> when the device is held; <see langword="false"/> when it is being destroyed or has
+    /// been.</returns>
+    public bool TryHold(out ReleaseGate.Hold hold) => m_creations.TryEnter(hold: out hold);
+
+    // Creates the timeline and publishes it while the device is held, so Dispose, which closes the creation gate before it
+    // disposes the timeline, finds every timeline made on this device. A racing first read keeps the one published first.
+    private VulkanQueueTimeline CreateTimeline() {
+        using var hold = Hold();
+        var created = new VulkanQueueTimeline(device: this);
+        var raced = Interlocked.CompareExchange(comparand: null, location1: ref m_timeline, value: created);
+
+        if (raced is null) {
+            return created;
+        }
+
+        created.Dispose();
+
+        return raced;
+    }
     /// <summary>Destroys the owned device, then ends its entries in the device's memory counts, once every creation
     /// holding it (<see cref="Hold"/>) has finished; a hold asked for once this begins is refused. Safe to call more than
     /// once.</summary>
@@ -348,7 +375,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         m_creations.Close();
         AbandonSparse();
         PipelineCache?.Dispose();
-        m_timeline?.Dispose();
+        Interlocked.Exchange(location1: ref m_timeline, value: null)?.Dispose();
         lock (m_breadcrumbsGate) {
             m_breadcrumbsAsked = true;
             Interlocked.Exchange(location1: ref m_breadcrumbs, value: null)?.Dispose();
@@ -400,6 +427,9 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
 
         lock (m_drainGate) {
             if (m_drainFence == 0) {
+                // Any thread may drain first; Dispose takes the drain gate only once the holds have left.
+                using var hold = Hold();
+
                 m_synchronization.CreateFence(
                     fenceHandle: out m_drainFence,
                     request: new VulkanFrameSynchronizationCreateRequest(

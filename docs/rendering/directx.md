@@ -501,15 +501,24 @@ waits on the lane's monitor, and the process ends without waiting for them.
 
 Those creations run on other threads than the pump's device recovery, so each
 holds the device for its whole length, naming included:
-`DirectXDeviceContext.HoldDevice` hands it the device and its pipeline library,
-which nothing else reaches. A recreation (`Recreate`) or disposal releases
-nothing until every hold has been disposed: its release closes the holds' gate
-(a `ReleaseGate`), which refuses later holds and waits for the standing ones,
-writing a stall line each 30 s. A creation refused that way throws
-`DeviceLostException`, or `ObjectDisposedException` once the context is
-disposed; the pass-pipeline cache carries either to the holder that polls the
-build. Holds open again once the recreated device is up. Vulkan holds its
-logical device the same way (`VulkanLogicalDevice.Hold`).
+`DirectXDeviceContext.HoldDevice` hands it the device, its heap arena and its
+pipeline library, and the arena and library are reachable no other way. Every
+other device-object creation that can run off the pump holds the same way:
+every call through the context's services passes `GpuCreationDoor`, which
+holds the device around it, and what the backend creates off the services (a
+mapped buffer's tiles, a replaced command list, a surface import, a submission
+fence, the queue timeline, the command signatures and clear descriptors made on
+first use) takes a hold of its own. Bring-up's objects (the queue, the idle
+fence, the descriptor heaps, the breadcrumbs, the library) and the presenter's
+swapchain need none: only the thread that releases the device makes them. A
+recreation (`Recreate`) or disposal releases nothing until every hold has been
+disposed: its release closes the holds' gate (a `ReleaseGate`), which refuses
+later holds at once and waits for the standing ones, writing a stall line each
+30 s. A creation refused that way throws `DeviceLostException`, or
+`ObjectDisposedException` once the context is disposed; the pass-pipeline cache
+carries either to the holder that polls the build. Holds open again once the
+recreated device is up. Vulkan holds its logical device the same way
+([Vulkan](vulkan.md#constraints-and-invariants)).
 
 The file's location, the shared-root write, and the per-backend counts are the
 same as on Vulkan, and so is retention: Direct3D 12 keeps its eight most

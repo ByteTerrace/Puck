@@ -567,7 +567,7 @@ The synchronous job doors that wait on CPU work
 return only once the work has finished, writing a `[jobs: …; waiting on]` line
 each 30 seconds they wait. A device's release waits the same way for the
 creations holding the device (`ReleaseGate.Close`, under
-`DirectXDeviceContext.HoldDevice` and `VulkanLogicalDevice.Hold`), writing
+`DirectXDeviceContext.HoldDevice` and `IVulkanDeviceContext.HoldDevice`), writing
 `[directx: …; waiting on]` or `[vulkan: …; waiting on]`.
 
 On Direct3D 12 both hosts follow one retry rule, in

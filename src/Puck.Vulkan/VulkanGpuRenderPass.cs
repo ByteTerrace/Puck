@@ -312,11 +312,6 @@ public sealed class VulkanGpuRenderPassFactory(IVulkanDeviceContext deviceContex
     /// <inheritdoc/>
     public IGpuRenderPass Create(GpuRenderPassDescription description, in GpuObjectName name) {
         var logicalDevice = deviceContext.LogicalDevice;
-
-        // Held across the creation and its naming, as a pipeline's is (VulkanGpuPipelineFactory), so a recreation waits
-        // for it.
-        using var hold = logicalDevice.Hold();
-
         var renderPass = VulkanGpuRenderPass.Create(
             description: description,
             device: logicalDevice.Commands,

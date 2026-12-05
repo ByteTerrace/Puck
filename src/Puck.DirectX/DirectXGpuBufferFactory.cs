@@ -34,10 +34,12 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
             usage: usage
         );
 
+        using var hold = deviceContext.HoldDevice();
+
         var buffer = DirectXBuffers.Create(
-            arena: deviceContext.HeapArena,
+            arena: hold.HeapArena,
             family: name.MemoryFamily(),
-            device: Device,
+            device: hold.Device,
             flags: ((0 != (usage & GpuBufferUsage.Storage))
                 ? D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                 : D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_NONE
@@ -103,8 +105,6 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
         );
     }
 
-    private ID3D12Device* Device =>
-        ((ID3D12Device*)deviceContext.Device.Handle);
     private GpuObjectNaming Naming =>
         deviceContext.Services.Naming;
 
@@ -139,10 +139,13 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
     // reports its release (DirectXDeviceMemory.CountReleased); a failed map releases it here.
     private ID3D12Resource* CreateMappedResource(D3D12_HEAP_TYPE heapType, D3D12_RESOURCE_STATES initialState, ulong sizeBytes, in GpuObjectName name, out void* mapped) {
         var family = name.MemoryFamily();
+
+        using var hold = deviceContext.HoldDevice();
+
         var buffer = DirectXBuffers.Create(
-            arena: deviceContext.HeapArena,
+            arena: hold.HeapArena,
             family: family,
-            device: Device,
+            device: hold.Device,
             heapType: heapType,
             initialState: initialState,
             memory: deviceContext.Memory,
@@ -151,7 +154,7 @@ public sealed unsafe class DirectXGpuBufferFactory(DirectXDeviceContext deviceCo
 
         try {
             mapped = DirectXCommandCalls.Map(
-                calls: new DirectXDeviceCommandCalls(device: Device),
+                calls: new DirectXDeviceCommandCalls(device: hold.Device),
                 family: family,
                 resource: buffer,
                 sizeBytes: sizeBytes

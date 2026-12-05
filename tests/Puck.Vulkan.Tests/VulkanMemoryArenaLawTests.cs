@@ -160,7 +160,7 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
 
         work.BeginDevice(device: 17, segments: TenTypes);
         var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), default, new LogicalApi());
-        var sync = new SynchronizationApi();
+        var sync = new SignaledFences();
         var queue = new VulkanGpuQueueSubmitter(new Context(logical: logical), new VulkanQueueSubmitter(), sync);
         var small = new VkMemoryRequirements { Alignment = 256UL, Size = 1000UL };
         var arena = device.Arena;
@@ -272,17 +272,5 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) => Calls!.Add(item: "destroy device");
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-    }
-    // One fence, signaled until the device is lost.
-    private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {
-        public bool Lost;
-
-        public VkResult CreateFence(VulkanFrameSynchronizationCreateRequest request, out nint fenceHandle) { fenceHandle = 23; return VkResult.Success; }
-        public VkResult CreateSemaphore(VulkanFrameSynchronizationCreateRequest request, out nint semaphoreHandle) => throw new NotSupportedException();
-        public void DestroyFence(VulkanDeviceCommands device, nint fenceHandle) { }
-        public void DestroySemaphore(VulkanDeviceCommands device, nint semaphoreHandle) => throw new NotSupportedException();
-        public VkResult GetFenceStatus(VulkanDeviceCommands device, nint fenceHandle) => (Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
-        public VkResult ResetFence(VulkanDeviceCommands device, nint fenceHandle) => VkResult.Success;
-        public VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout) => (Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
     }
 }

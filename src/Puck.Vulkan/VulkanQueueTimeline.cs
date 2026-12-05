@@ -73,6 +73,9 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
     // The binary semaphore the graphics join waits on, created with the first issue that binds.
     private nint Joined() {
         if (m_joined == 0) {
+            // Made by whichever thread's queue door issues first.
+            using var hold = device.Hold();
+
             Synchronization.CreateSemaphore(
                 request: new VulkanFrameSynchronizationCreateRequest(Device: device.Commands, StartSignaled: false),
                 semaphoreHandle: out m_joined

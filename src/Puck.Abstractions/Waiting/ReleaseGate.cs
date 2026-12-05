@@ -16,71 +16,72 @@ namespace Puck.Abstractions.Waiting;
 /// be a use after free: each <see cref="WaitDeadline.SynchronousBudget"/> it outlasts is written to the diagnostics with
 /// the gate's reason and the holders still inside, and the wait goes on. A holder must not wait, while it holds, for
 /// anything the releaser holds while it closes, and a thread that holds must not close the gate itself; either waits
-/// forever, named each budget.
+/// forever, named each budget. An entry never waits: a holder entering a closed gate, a nested one included, is refused
+/// at once.
+/// </para>
+/// <para>
+/// Entering and leaving take no lock: the gate is one word, whose top bit says it is closed and whose other bits count the
+/// holders inside, so a hold costs two interlocked operations and a door may hold around every call it makes into the
+/// device. Only the releaser's wait, and the last holder to leave a closed gate, take the monitor.
 /// </para>
 /// </summary>
 /// <param name="reason">What the releaser waits for when it closes, such as a device's creations.</param>
 /// <param name="open">Whether holders may enter from the start; a gate whose thing does not stand yet starts closed.</param>
 public sealed class ReleaseGate(WaitReason reason, bool open) {
-    // A monitor rather than a System.Threading.Lock, which has no Monitor.Wait.
+    // The word's top bit: set while the gate is closed. The other bits count the holders inside.
+    private const int ClosedBit = int.MinValue;
+    private const int HolderBits = int.MaxValue;
+
+    // A monitor rather than a System.Threading.Lock, which has no Monitor.Wait; taken only by the releaser's wait and the
+    // last holder to leave a closed gate.
     private readonly object m_gate = new();
 
-    private int m_holders;
-    private bool m_open = open;
+    private int m_state = (open ? 0 : ClosedBit);
 
     /// <summary>Gets how many holders are inside.</summary>
-    public int Holders {
-        get {
-            lock (m_gate) {
-                return m_holders;
-            }
-        }
-    }
+    public int Holders => (Volatile.Read(location: ref m_state) & HolderBits);
     /// <summary>Gets whether holders may enter.</summary>
-    public bool IsOpen {
-        get {
-            lock (m_gate) {
-                return m_open;
-            }
-        }
-    }
+    public bool IsOpen => (Volatile.Read(location: ref m_state) >= 0);
 
-    /// <summary>Enters as a holder unless the gate is closed.</summary>
+    /// <summary>Enters as a holder unless the gate is closed; never waits.</summary>
     /// <param name="hold">The hold, which the holder disposes exactly once, after its last use; default when refused.</param>
     /// <returns><see langword="true"/> when the holder entered; <see langword="false"/> when the gate is closed, in which
     /// case the holder must not use what the gate guards.</returns>
     public bool TryEnter(out Hold hold) {
-        lock (m_gate) {
-            if (!m_open) {
+        var state = Volatile.Read(location: ref m_state);
+
+        while (true) {
+            if (state < 0) {
                 hold = default;
 
                 return false;
             }
 
-            m_holders++;
+            var seen = Interlocked.CompareExchange(comparand: state, location1: ref m_state, value: (state + 1));
+
+            if (seen == state) {
+                hold = new Hold(gate: this);
+
+                return true;
+            }
+
+            state = seen;
         }
-
-        hold = new Hold(gate: this);
-
-        return true;
     }
     /// <summary>Lets holders enter again, once what the gate guards stands.</summary>
-    public void Open() {
-        lock (m_gate) {
-            m_open = true;
-        }
-    }
+    public void Open() => _ = Interlocked.And(location1: ref m_state, value: HolderBits);
     /// <summary>Refuses every later entry and waits until every holder inside has left, however long that takes. Closing a
     /// closed gate waits the same way and returns at once when no holder is inside.</summary>
     public void Close() {
-        lock (m_gate) {
-            m_open = false;
+        _ = Interlocked.Or(location1: ref m_state, value: ClosedBit);
 
+        lock (m_gate) {
             var deadline = WaitDeadline.Synchronous();
 
-            while (m_holders > 0) {
-                if ((HostWaits.OnCondition(deadline: deadline, monitor: m_gate, reason: in reason) == WaitOutcome.DeadlinePassed) && (m_holders > 0)) {
-                    EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[{reason.Subsystem}: a release has waited {WaitDeadline.SynchronousBudget.TotalSeconds:0} s more for {m_holders} holder(s) to leave ({reason.WaitsFor}); waiting on]");
+            // The last holder to leave pulses under the monitor, so a leave after this test wakes the wait below.
+            while (Holders > 0) {
+                if ((HostWaits.OnCondition(deadline: deadline, monitor: m_gate, reason: in reason) == WaitOutcome.DeadlinePassed) && (Holders > 0)) {
+                    EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[{reason.Subsystem}: a release has waited {WaitDeadline.SynchronousBudget.TotalSeconds:0} s more for {Holders} holder(s) to leave ({reason.WaitsFor}); waiting on]");
                     deadline = WaitDeadline.Synchronous();
                 }
             }
@@ -88,12 +89,24 @@ public sealed class ReleaseGate(WaitReason reason, bool open) {
     }
 
     private void Exit() {
-        lock (m_gate) {
-            if (m_holders <= 0) {
+        var state = Volatile.Read(location: ref m_state);
+
+        while (true) {
+            if ((state & HolderBits) == 0) {
                 throw new InvalidOperationException(message: $"A hold on a release gate ({reason}) was left twice.");
             }
 
-            if ((--m_holders == 0) && !m_open) {
+            var seen = Interlocked.CompareExchange(comparand: state, location1: ref m_state, value: (state - 1));
+
+            if (seen == state) {
+                break;
+            }
+
+            state = seen;
+        }
+        // The last holder to leave a closed gate wakes its releaser.
+        if ((state - 1) == ClosedBit) {
+            lock (m_gate) {
                 Monitor.PulseAll(obj: m_gate);
             }
         }

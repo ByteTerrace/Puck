@@ -20,9 +20,10 @@ namespace Puck.Vulkan;
 /// <see cref="GpuGraphicsPipelineDescription"/>) is created with the pipeline layout <see cref="VulkanPipelineLayouts"/>
 /// creates from <see cref="VulkanGroupLayouts.Plan"/>: a set layout per planned set and the planned push range, which
 /// the pipeline owns.</para>
-/// <para>Each creation holds the logical device it read from the context for its whole length, naming included
-/// (<see cref="VulkanLogicalDevice.Hold"/>), so a recreation that destroys that device on another thread waits for it;
-/// one that began first refuses the creation with <see cref="DeviceLostException"/>.</para>
+/// <para>The context's services reach it only through their door (<see cref="GpuCreationDoor"/>), which holds the
+/// logical device for each creation's whole length, naming included (<see cref="IVulkanDeviceContext.HoldDevice"/>), so
+/// a recreation that destroys that device on another thread waits for it; one that began first refuses the creation with
+/// <see cref="DeviceLostException"/>.</para>
 /// </summary>
 /// <param name="deviceContext">The device context whose current logical device creates every pipeline.</param>
 /// <param name="computePipelineApi">The compute pipeline API.</param>
@@ -84,9 +85,6 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
     /// <inheritdoc/>
     public IGpuComputePipeline Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) {
         var logicalDevice = deviceContext.LogicalDevice;
-
-        using var hold = logicalDevice.Hold();
-
         var pipeline = CreateCompute(
             computeShaderModule: computeShaderModule,
             description: description,
@@ -212,9 +210,6 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
         in GpuObjectName name
     ) {
         var logicalDevice = deviceContext.LogicalDevice;
-
-        using var hold = logicalDevice.Hold();
-
         var pipeline = CreateGraphics(
             description: description,
             fragmentShaderModule: fragmentShaderModule,

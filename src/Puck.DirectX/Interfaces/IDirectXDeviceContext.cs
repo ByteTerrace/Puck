@@ -20,8 +20,15 @@ public interface IDirectXDeviceContext {
     /// queue submitter has deferred in an open batch reaches the queue before the handle is returned, so an execute,
     /// signal or drain put on it follows them.</summary>
     nint CommandQueueHandle { get; }
-    /// <summary>Gets the owning Direct3D 12 device.</summary>
+    /// <summary>Gets the owning Direct3D 12 device, read bare only on the thread that recreates and disposes the context;
+    /// a creation reaches it through <see cref="HoldDevice"/>.</summary>
     DirectXDevice Device { get; }
+    /// <summary>Holds the current device, its heaps and its pipeline library for one creation on any thread, so the
+    /// context's release waits for the creation before it frees them.</summary>
+    /// <returns>The hold, which the creation disposes once, after its last call into the device.</returns>
+    /// <exception cref="ObjectDisposedException">The context is disposed or being disposed.</exception>
+    /// <exception cref="DeviceLostException">The device is being released for a recreation.</exception>
+    DirectXDeviceHold HoldDevice();
     /// <summary>Gets the feature level the device was created with.</summary>
     DirectXFeatureLevel FeatureLevel { get; }
     /// <summary>Gets a value indicating whether the context has been fully initialized.</summary>
