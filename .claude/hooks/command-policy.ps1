@@ -17,6 +17,7 @@ $script:PolicyChecks = [ordered]@{
     'no-coauthor'    = 'Test-NoCoauthorPolicy'
     'no-node-reuse'  = 'Test-NoNodeReusePolicy'
     'world-devices'  = 'Test-WorldDevicesPolicy'
+    'no-tracked-write' = 'Test-NoTrackedWritePolicy'
     'opaque-command' = 'Test-OpaqueCommandPolicy'
 }
 
