@@ -146,6 +146,8 @@ public abstract class GpuSubmissionBatch<TEntry> : GpuSubmissionBatch {
         var owners = m_owners;
         var fences = m_fences;
         var owner = ((fences.Count == 0) ? null : fences[^1]);
+        // Taken before the hand-over, which moves it when it drains the queue behind a refused signal.
+        var ownerGeneration = (owner?.Generation ?? 0L);
         var jobs = m_jobs;
         var lateJobs = m_lateJobs;
 
@@ -169,7 +171,7 @@ public abstract class GpuSubmissionBatch<TEntry> : GpuSubmissionBatch {
                 foreach (var fence in fences) { fence.MarkAbandoned(); }
             } else {
                 foreach (var fence in fences) {
-                    if (!ReferenceEquals(objA: fence, objB: owner)) { fence.Alias(owner: owner!); }
+                    if (!ReferenceEquals(objA: fence, objB: owner)) { fence.Alias(generation: ownerGeneration, owner: owner!); }
                 }
             }
             entries.Clear();

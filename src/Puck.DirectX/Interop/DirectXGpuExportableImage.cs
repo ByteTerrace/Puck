@@ -258,17 +258,12 @@ public sealed unsafe class DirectXGpuExportableImage : IGpuExportableImage {
             return 0UL;
         }
 
-        var value = m_fenceValue;
-
-        DirectXCommandCalls.Signal(
+        return DirectXCommandCalls.SignalNext(
             calls: DirectXDeviceCommandCalls.Of(deviceContext: m_deviceContext),
             fence: ((ID3D12Fence*)m_fence),
-            queue: ((ID3D12CommandQueue*)m_deviceContext.CommandQueueHandle),
-            value: value
+            next: ref m_fenceValue,
+            queue: ((ID3D12CommandQueue*)m_deviceContext.CommandQueueHandle)
         );
-        m_fenceValue++;
-
-        return value;
     }
     /// <summary>Waits for the producer queue, then releases the texture, its shared handle and its fence. Safe to call
     /// more than once.</summary>

@@ -53,6 +53,16 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         return (result is VkResult.ErrorOutOfDateKhr
             or VkResult.SuboptimalKhr);
     }
+    // A refused vkQueueSubmit signals nothing, and the in-flight fence was reset for it. An empty submit, the fence alone
+    // and no batch, puts the fence back on the queue behind the work already there (the Vulkan specification's
+    // vkQueueSubmit: a fence with submitCount zero signals once every earlier submission completes), so the slot's next
+    // wait is answered rather than sleeping on a fence nothing will signal. Should the queue refuse that as well, the next
+    // wait stalls on the fence and its stall line names it.
+    private static unsafe void RestoreInFlightFence(VulkanLogicalDevice logicalDevice, nint fenceHandle) {
+        var none = default(VkSubmitInfo);
+
+        _ = logicalDevice.Commands.QueueSubmit(logicalDevice.GraphicsQueue.Handle, 0U, in none, fenceHandle);
+    }
     private static bool NeedsVulkanReset(VkResult result, VulkanDeviceCommands device) {
         if (result == VkResult.ErrorDeviceLost) { EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: device.Fault.ReadAfterDeviceLoss()); }
         return (result is VkResult.ErrorDeviceLost
@@ -218,6 +228,13 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
             RenderFinishedSemaphoreHandle: renderFinishedSemaphoreHandle
         );
         var submitResult = m_framePresentationApi.Submit(request: submitRequest);
+
+        if (submitResult != VkResult.Success) {
+            RestoreInFlightFence(
+                fenceHandle: frameSynchronization.InFlightFenceHandle,
+                logicalDevice: logicalDevice
+            );
+        }
 
         if (NeedsVulkanReset(device: logicalDevice.Commands, result: submitResult)) {
             return VulkanFramePresentationOutcome.FromResult(result: VulkanFramePresentationResult.ResetVulkanResources);
