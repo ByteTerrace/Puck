@@ -280,6 +280,16 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the residency's tables, or <see langword="null"/> before its pipeline set is built and its first
     /// frame captured, and after a device loss until they are rebuilt.</summary>
     public SdfWorldTables? Tables => m_tables;
+    /// <summary>The mapped display inputs of the latest captured scene.</summary>
+    public SdfDisplayDemand DisplayDemand { get; private set; } = SdfDisplayDemand.Empty;
+    /// <summary>Reads readiness on the frame thread, including the dependency used by static lighting.</summary>
+    public SdfResidencyReadiness Readiness => new(
+        TablesGeneration: TablesGeneration,
+        KernelGeneration: ShaderReloadStatus.Generation,
+        StaticGeometryPending: MeshPathBake.Program is null || MeshPathBake.IrradiancePending,
+        BakePending: MeshPathBake.Program is null || MeshPathBake.StillPending,
+        DeviceRowsPending: m_tables is not { MeshesResident: true, DrawsAwaitMeshes: false },
+        Parked: StandsParked);
     /// <summary>Names what keeps the meshes from being resident (<see cref="SdfWorldTables.MeshResidencyPending"/>),
     /// or <see langword="null"/> once resident. Read on the frame thread; never waits.</summary>
     public string? MeshResidencyPending => ((m_tables is { } tables) ? tables.MeshResidencyPending() : "its tables are not built");
@@ -1609,7 +1619,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // held (a converging capture's frozen frame, the content hold's fitted views).
     private void PublishCaptured(SdfFrame frame, bool full) {
         // Every view draws the program's baked meshes, landed first where its views stand.
-        MeshDemand.Observe(frame: frame, height: m_height);
+        DisplayDemand = SdfDisplayDemand.Capture(frame: frame, height: m_height, previous: DisplayDemand);
+        MeshDemand.Observe(demand: DisplayDemand);
         try { frame = m_meshDresser.Dress(frame: frame); } catch (SdfDressFaultException) {
             // The diagnostic deliberately leaves a partial publication. Retry through the ordinary pending door
             // before any consumer sees it; that door starts over, including an ownerless allocation.

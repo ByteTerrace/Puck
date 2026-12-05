@@ -207,27 +207,19 @@ public sealed class SdfMeshDemand {
     /// and any other change is listed (<see cref="Changes"/>). While the bake that measures by these points still runs a
     /// measure, the points stand as they were and the observation takes effect once that measure completes, the latest
     /// observation replacing any held before it; this never waits for the measure.</summary>
-    /// <param name="frame">The frame.</param>
-    /// <param name="height">The output's height in display pixels.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
-    public void Observe(SdfFrame frame, uint height) {
-        ArgumentNullException.ThrowIfNull(argument: frame);
-        Stage(frame: frame, height: height);
+    /// <param name="demand">The latest mapped display demand.</param>
+    public void Observe(SdfDisplayDemand demand) {
+        Stage(demand: demand);
         if (MayChange?.Invoke() ?? true) {
             ApplyStaged();
         } else {
             SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DemandObservationsHeld);
         }
     }
-    // Reads a frame's views into the staged observation, replacing one not yet applied: the views another residency
-    // renders, hidden views and views with no finite camera or field of view stage nothing.
-    private void Stage(SdfFrame frame, uint height) {
-        var views = frame.Views;
-        var others = frame.Content.DemandViews;
-        var ahead = frame.Content.AnticipatedViews;
-        var total = (views.Count + others.Count + ahead.Count);
-        var count = 0;
-        var undisplayed = 0;
+    // Replaces the staged observation with the presentation's latest mapped cameras.
+    private void Stage(SdfDisplayDemand demand) {
+        var observers = demand.Observers;
+        var total = observers.Length;
 
         if (m_staged.Length < total) {
             var capacity = ArrayCapacity.Grown(m_staged.Length, total);
@@ -237,26 +229,17 @@ public sealed class SdfMeshDemand {
             Array.Resize(array: ref m_stagedCuts, newSize: capacity);
         }
         for (var index = 0; (index < total); index++) {
-            var view = ((index < views.Count)
-                ? views[index]
-                : ((index < (views.Count + others.Count)) ? others[index - views.Count] : ahead[index - views.Count - others.Count]));
+            var view = observers[index];
             var camera = view.Camera;
-            var tan = camera.TanHalfFieldOfView;
-
-            if (!view.HasDisplayDemand || !(tan > 0f) || !float.IsFinite(f: camera.Position.X)) { continue; }
-
-            var focal = ((MathF.Max(1f, view.DetailHeight(height)) * 0.5f) / tan);
-            if (view.DisplayHeight == 0f) { undisplayed++; }
+            var focal = ((MathF.Max(1f, view.PixelHeight) * 0.5f) / camera.TanHalfFieldOfView);
             var held = camera with { Near = camera.Near * SdfMeshCull.NearKeeps };
 
-            m_staged[count] = new Viewpoint(Camera: held, Eye: camera.Position, Focal: focal, Framed: true, Within: true);
-            m_stagedSources[count] = view.Source;
-            m_stagedCuts[count] = view.CutRevision;
-            count++;
+            m_staged[index] = new Viewpoint(Camera: held, Eye: camera.Position, Focal: focal, Framed: true, Within: true);
+            m_stagedSources[index] = view.Source;
+            m_stagedCuts[index] = view.CutRevision;
         }
-        for (var index = count; (index < m_stagedCount); index++) { m_stagedSources[index] = null; }
-        m_stagedCount = count;
-        if (undisplayed > 0) { SdfResidencyWork.ProcessWork.Add(kind: SdfResidencyWork.UndisplayedDemandPoints, amount: undisplayed); }
+        for (var index = total; (index < m_stagedCount); index++) { m_stagedSources[index] = null; }
+        m_stagedCount = total;
         m_stagedOwed = true;
     }
     // Applies the staged observation to the points, when one is staged: each staged view is matched to the point it held
