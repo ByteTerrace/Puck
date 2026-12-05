@@ -112,7 +112,7 @@ public sealed class StartupBenchmarkTests {
             BakeLine(400, "[bakes: settled at tick 0, world.wait released]"),
             BakeLine(410, "[world.residency: residency=world residency-id=a groups=2", true),
             BakeLine(411, "residency=moon residency-id=b groups=1]", true),
-            BakeLine(420, "[host.memory: process ws=512 peak-ws=1024 private=400 MiB | managed heap=200 committed=250 fragmented=10 MiB pinned-objects=0 allocated-bytes=5368709120 | account bytes allocator-stats-committed=104857600 allocator-stats-committed-peak=209715200 process-private-resident=419430400 | pool host physical=419430400 private-resident-peak=838860800 refusals=4 forced-jobs=1]", true),
+            BakeLine(420, "[host.memory: process ws=512 peak-ws=1024 private=400 MiB | managed heap=200 committed=250 fragmented=10 MiB pinned-objects=0 allocated-bytes=5368709120 | account bytes allocator-stats-committed=104857600 allocator-stats-committed-peak=209715200 process-private-resident=419430400 | pool host physical=419430400 private-resident-peak=838860800 refusals=4 overrun=1]", true),
         ]);
         var sample = StartupBake.Assess(StartupBenchmarks.Assess("world", 1, transcript, true, "unused"), transcript) with {
             BakeMemory = StartupBakeMemory.Read(lines: transcript.OutputLines),

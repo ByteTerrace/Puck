@@ -290,20 +290,16 @@ internal static class SdfMeshBakeReport {
         public long StopTaps;
         // The takes that stopped at a lattice the readback reservation had no room left for, the lattices the account had no
         // room to promise readback for, the refinements that waited at the head of the refinement queue for room for their
-        // peak (SdfMeshPathBake.Refinements, written with Interlocked by whichever thread ran the queue's door), the copies
-        // into the library the host memory account deferred, and the groups whose refused stage started their final lattice
-        // again (SdfMeshPathBake.Refusals).
+        // peak (SdfMeshPathBake.Refinements, written with Interlocked by whichever thread ran the queue's door), and the
+        // copies into the library play's room deferred (SdfMeshPathBake.Refusals).
         public long StopReadback;
         public long ReadbackWaits;
         public long RefinementWaits;
-        // The groups whose admission the account deferred for room, the groups admitted past the room as forced jobs, and
-        // the Stopwatch ticks the deferred groups waited from their first deferral to their admission, summed: how long
-        // the bake's starts stood behind memory.
+        // The groups whose sampling job waited for a slot, and the Stopwatch ticks they waited from their first deferral to
+        // their admission, summed: how long the bake's starts stood behind memory.
         public long Deferrals;
-        public long ForcedAdmissions;
         public long AdmissionWaitTicks;
         public long CopyWaits;
-        public long Readmissions;
         public long Takes;
         // Counted with Samples, and as load-dependent.
         public long Taps;
@@ -336,7 +332,8 @@ internal static class SdfMeshBakeReport {
             Array.Clear(array: KernelWork);
             SurfaceSearched = SurfaceWalks = SurfaceLongest = SurfacePulledWalks = SurfaceUnpulledWalks = 0;
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
-            ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = Deferrals = ForcedAdmissions = AdmissionWaitTicks = 0;
+            ReadbackWaits = RefinementWaits = CopyWaits = Deferrals = AdmissionWaitTicks = 0;
+            lock (m_overrunGate) { (m_overrunBytes, m_overrunStages, m_worstOverrun) = (0L, 0L, default); }
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
             Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = Samples = Taps = Discarded = Returned = RefinedCells = FineThin = FinePatches = FineRegion = FineGap = CutEdges = Softened = Merged = Loaded = 0;
@@ -388,6 +385,30 @@ internal static class SdfMeshBakeReport {
             FrameGateWaitMax = Math.Max(val1: FrameGateWaitMax, val2: waited);
             FrameGateWaitsSlow += ((waited > (Stopwatch.Frequency / 1000)) ? 1 : 0);
         }
+        private readonly Lock m_overrunGate = new();
+        private long m_overrunBytes;
+        private long m_overrunStages;
+        private (long Bytes, int Selector, Stage Stage) m_worstOverrun;
+
+        /// <summary>Counts what a group's stage charged past the group's slot of the authoring pool, keeping the stage
+        /// that charged most.</summary>
+        /// <param name="bytes">The bytes charged past the slot during the stage; nothing is counted when zero or less.</param>
+        /// <param name="selector">The group's selector.</param>
+        /// <param name="stage">The stage.</param>
+        public void Overran(long bytes, int selector, Stage stage) {
+            if (bytes <= 0L) { return; }
+            lock (m_overrunGate) {
+                m_overrunBytes += bytes;
+                m_overrunStages++;
+                if (bytes > m_worstOverrun.Bytes) { m_worstOverrun = (bytes, selector, stage); }
+            }
+        }
+        // The overrun as a done-line field: its bytes, the stages that made it, and the worst of them.
+        private string DescribeOverrun() {
+            lock (m_overrunGate) {
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"overrun=[bytes:{m_overrunBytes},stages:{m_overrunStages}{((m_worstOverrun.Bytes > 0L) ? $",worst:group-{m_worstOverrun.Selector}/{m_worstOverrun.Stage.ToString().ToLowerInvariant()}/{m_worstOverrun.Bytes}" : string.Empty)}]");
+            }
+        }
         /// <summary>Adds a stage that began on the calling thread to its account: the wall time and the thread's work since
         /// it began.</summary>
         /// <param name="stage">The stage.</param>
@@ -428,7 +449,7 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] collapse=[{DescribeCollapse()}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions},deferred:{Deferrals},forced:{ForcedAdmissions},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)},gap:{Interlocked.Read(location: ref FineGap)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] collapse=[{DescribeCollapse()}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},deferred:{Deferrals},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] {DescribeOverrun()} per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
         }
         // Each part of the bake's measured jobs: its GPU milliseconds, rows and prior-priced work, the field work a row
         // took on the GPU for its milliseconds (nanoseconds a thousand units), and, for the surface kernel, its searches'
@@ -773,12 +794,12 @@ internal static class SdfMeshBakeReport {
 
         Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] slow residency={residency} group={selector} {(dynamic ? "dynamic" : $"instances={instances}")} stage={stage.ToString().ToLowerInvariant()} seconds={(ticks / ((double)Stopwatch.Frequency)):0.00} {text}"));
     }
-    // The bake's own room, which its admissions are refused on: the machine's limit on play and authoring together and
-    // what authoring has left of the machine's measured room past its margin (play's room in a player's build).
+    // The bake's own pool, which its admissions wait on: the authoring pool's budget and its free and carved slots by
+    // class (play's room in a player's build), the progress slot's takes and the bytes charged past slots.
     private static string AuthoringRoom(MemoryAccount account) {
         var host = account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host);
 
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"machine-limit={host.MachineLimit} low-memory={(host.MachineLowMemory ? "yes" : "no")} authoring={(host.AuthoringOnPlayBar ? "on-play-bar" : "apart")} room={host.RoomFor(allowance: MemoryAllowance.Authoring)} forced={host.Forced} forced-passed={host.Passed}");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"authoring={(host.AuthoringOnPlayBar ? "on-play-bar" : "apart")} budget={host.AuthoringBudget} slots=[{host.AuthoringSlots}] alone={host.Alone} overrun={host.Overrun} low-memory={(host.MachineLowMemory ? "yes" : "no")}");
     }
     /// <summary>Writes the line for a group the memory account could not admit beside the groups already admitted.</summary>
     /// <param name="account">The account the bake reserves in.</param>
@@ -788,15 +809,6 @@ internal static class SdfMeshBakeReport {
     /// <param name="admitted">The groups admitted this take.</param>
     public static void Deferred(MemoryAccount account, string residency, int selector, long peak, int admitted) {
         if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] deferred residency={residency} group={selector} peak={peak} admitted={admitted} {AuthoringRoom(account: account)}"); }
-    }
-    /// <summary>Writes the line for a group admitted alone as the process's one forced job, whatever the account's host
-    /// pool holds.</summary>
-    /// <param name="account">The account the bake reserves in.</param>
-    /// <param name="residency">The residency's name.</param>
-    /// <param name="selector">The group's selector.</param>
-    /// <param name="peak">The group's peak bytes.</param>
-    public static void AdmittedAlone(MemoryAccount account, string residency, int selector, long peak) {
-        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] admitted alone residency={residency} group={selector} peak={peak} {AuthoringRoom(account: account)}"); }
     }
     /// <summary>Writes the line for a bake whose take found no room to promise the readback that answers a lattice; the
     /// lattice waits for a later take.</summary>
@@ -827,17 +839,6 @@ internal static class SdfMeshBakeReport {
     /// <param name="bytes">The bytes the copy waits for.</param>
     public static void CopyDeferred(MemoryAccount account, string residency, int selector, string owner, long bytes) {
         if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] copy deferred residency={residency} group={selector} owner={owner} bytes={bytes} room={account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host).Room}"); }
-    }
-    /// <summary>Writes the line for a group whose stage the host memory account refused, which starts its final lattice
-    /// again under an admission of at least <paramref name="floor"/> bytes.</summary>
-    /// <param name="residency">The residency's name.</param>
-    /// <param name="selector">The group's selector.</param>
-    /// <param name="owner">The memory owner the account refused.</param>
-    /// <param name="bytes">The bytes refused.</param>
-    /// <param name="floor">The peak the group's next admission reserves at least.</param>
-    /// <param name="refusal">The refusal, whose stack names the allocation no admission covered.</param>
-    public static void Readmitted(string residency, int selector, string owner, long bytes, long floor, Exception refusal) {
-        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] readmitted residency={residency} group={selector} owner={owner} refused={bytes} floor={floor}\n{refusal.StackTrace}"); }
     }
     /// <summary>Writes the line for a group whose bake refused.</summary>
     /// <param name="selector">The group's selector.</param>

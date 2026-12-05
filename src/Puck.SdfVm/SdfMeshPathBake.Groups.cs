@@ -307,8 +307,7 @@ public sealed partial class SdfMeshPathBake {
                 lock (m_gate) { return (ReadbackBytes - m_pending); }
             }
         }
-        // Under m_gate: lets the window go, and the forced allowance with it where the readback still holds it, once no
-        // answer is in flight or promised and no group's admission holds it.
+        // Under m_gate: lets the window's slot go once no answer is in flight or promised and no group's admission holds it.
         private void SettleWindow() {
             if ((m_window is not { } window) || (m_pending != 0L) || (m_taking != 0L) || (!m_retired && (m_holding > 0))) { return; }
             m_window = null;

@@ -6,7 +6,8 @@ namespace Puck.Cli.Bench;
 /// <summary>The host memory a cold bake left and the most it held, read from the World's own <c>host.memory</c> answer
 /// after the bake settled and from the bakes' done lines; the World keeps one account, and this reads it.</summary>
 /// <param name="Refusals">The host pool's admission refusals over the process's life, which holds the bake.</param>
-/// <param name="ForcedJobs">The jobs the host pool admitted past its limit so the work could progress.</param>
+/// <param name="Overrun">The bytes authoring work charged past its slots in the host pool's authoring pool: the error in
+/// the bake's own estimates.</param>
 /// <param name="AdmissionWaitSeconds">The time the bakes' workers waited for admission, summed over every done line.</param>
 /// <param name="Deferrals">The bake work admission deferred, summed over every done line.</param>
 /// <param name="AllocatorCommittedBytes">The native allocator's committed bytes as its own statistics count them: a
@@ -22,7 +23,7 @@ namespace Puck.Cli.Bench;
 /// reports (<c>allocated-bytes</c>), or <see langword="null"/> when absent.</param>
 public sealed record StartupBakeMemory(
     long? Refusals,
-    long? ForcedJobs,
+    long? Overrun,
     double AdmissionWaitSeconds,
     long Deferrals,
     long? AllocatorCommittedBytes,
@@ -66,7 +67,7 @@ public sealed record StartupBakeMemory(
             AllocatorCommittedBytes: Number(segment: account, name: "allocator-stats-committed"),
             AllocatorCommittedPeakBytes: Number(segment: account, name: "allocator-stats-committed-peak"),
             Deferrals: deferrals,
-            ForcedJobs: Number(segment: pool, name: "forced-jobs"),
+            Overrun: Number(segment: pool, name: "overrun"),
             HostPhysicalBytes: Number(segment: pool, name: "physical"),
             ManagedAllocatedBytes: Number(segment: managed, name: "allocated-bytes"),
             NativeAllocatorRowBytes: Number(segment: Segment(prefix: "row host.native-allocator "), name: "bytes"),
@@ -81,7 +82,7 @@ public sealed record StartupBakeMemory(
     /// and at its peak, in mebibytes.</summary>
     /// <returns>The text.</returns>
     public string Describe() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"admission wait {AdmissionWaitSeconds:F1} s, refusals {Text(value: Refusals)}, forced jobs {Text(value: ForcedJobs)}, deferred {Deferrals}; allocator committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB (peak {Mebibytes(bytes: AllocatorCommittedPeakBytes)}) against private resident {Mebibytes(bytes: PrivateResidentBytes)} MiB (peak {Mebibytes(bytes: PrivateResidentPeakBytes)}), working set {Text(value: WorkingSetMebibytes)} MiB (peak {Text(value: PeakWorkingSetMebibytes)})");
+        handler: $"admission wait {AdmissionWaitSeconds:F1} s, refusals {Text(value: Refusals)}, overrun {Text(value: Overrun)} bytes, deferred {Deferrals}; allocator committed {Mebibytes(bytes: AllocatorCommittedBytes)} MiB (peak {Mebibytes(bytes: AllocatorCommittedPeakBytes)}) against private resident {Mebibytes(bytes: PrivateResidentBytes)} MiB (peak {Mebibytes(bytes: PrivateResidentPeakBytes)}), working set {Text(value: WorkingSetMebibytes)} MiB (peak {Text(value: PeakWorkingSetMebibytes)})");
 
     private static string Text(long? value) => ((value is { } known) ? known.ToString(provider: CultureInfo.InvariantCulture) : "?");
     private static string Mebibytes(long? bytes) => Text(value: (bytes >> 20));

@@ -56,7 +56,7 @@ internal static class SdfMeshStoreDecoder {
             using var decoded = new OwnedBuffer<byte>(allocator: allocator, observer: owner);
 
             // The expanded planes are reserved before they are allocated, beside the entry's bytes and under the
-            // read's one owner, so a read admitted as the forced job is admitted whole. A decode that finds no room in
+            // read's one owner, so a read admitted alone is admitted whole. A decode that finds no room in
             // its patience declines the entry, which stays in the store: its caller misses, and the mesh is derived
             // or read again.
             if (!workspace.TryReserve(bytes: (((long)bytes.Length) + length), owner: owner)) {

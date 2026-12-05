@@ -3631,7 +3631,8 @@ frame capture and lighting convergence are outside that interval. Use it through
 A `--bake` sample does not hold the bake with one long wait. It drives the World interactively over `WorldProcess`, alternating `world.wait bakes 2` with `host.memory names 40` until `world.wait bakes` reports settled, so the World's owner census is read about every two seconds through the entire bake without a fixed buffer cutoff and stops as soon as the bakes finish (the wait holds only the sample's own console lines; the bake's workers run on, and the census takes the account's lock only for the owners' reads). Once the bakes settle it also asks `host.memory`
 and records what the bake cost the host, per sample and as `bake.*` metrics:
 
-- the host pool's refusals and forced jobs, and the admission wait and deferrals
+- the host pool's refusals and the bytes authoring charged past its slots
+  (`bake.overrun`), and the admission wait and deferrals
   summed over the bakes' done lines;
 - each CPU stage's summed worker wall time (`bake.stage.<stage>` in seconds, parsed from
   every done line's `stages=[…]`), the process's managed allocation (`bake.allocated` in

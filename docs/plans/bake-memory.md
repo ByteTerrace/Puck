@@ -20,23 +20,32 @@ A cold bake runs machines out of memory, refuses work it has admitted, and throw
 
 The bake had no `work failed` lines and 11 `readmitted` lines, and finished in about three minutes. The full `host.memory` lines are in the commit that adds this page.
 
-**RTX 2060 machine** (6 GB of VRAM), a cold bake of the debug world:
-- 94 `work failed` lines, each a `HostMemoryRefusedException` in `FinalLattice.Values` → `OwnedBuffer.Grow` (49 KB or 186 KB), inside `Decode`/`Complete` from `SdfMeshBakeGpuWork.Read`;
-- each catch calls `Abandon(batch, sampled: true)`, so GPU work already sampled is thrown away;
-- host pool `refusals=5409`, `play-refused:3408`;
-- `host.mapped` was 0.55 GB, a small driver cache.
+**RTX 2060 machine** (6 GB of VRAM), a cold D3D12 bake of the debug world under a 6 GB host budget and a 4.83 GB device budget. WARP's JIT held 2.7 GB until about mid-bake, so the run carries no timing. Readings are `host.memory` at three points, in GB:
+
+| | 69 s | 189 s (1,235 of 1,460 groups pending) | 918 s, done |
+|---|---|---|---|
+| Account live / reserved | 0.14 / 0.07 | 2.15 / 2.40 | 2.45 / 2.45 |
+| Native allocator committed (peak) | 0.12 | 2.71 (3.70) | 3.25 (4.95) |
+| Managed heap | 1.95 | 2.04 | 2.00 |
+| Private committed / resident | 3.63 / 2.83 | 8.59 / 5.94 | 10.93 / 5.46 |
+| Host pool held / peak / room | 0.40 / 0.40 / 5.51 | 0.88 / 3.62 / 1.05 | 2.38 / 4.61 / 0.64 |
+| Refusals / forced jobs | 0 / 0 | 88 / 69 | 1,729 / 974 |
+
+- `mapped` stayed under 0.3 GB: this driver maps its shader cache 1 MB at a time, not whole as on the RTX 4070. Driver-mapped graphics memory was 4.58 GB committed and 0.46 GB resident at the end.
+- This run had 2 `work failed` lines (94 in a run under heavier pressure) and 87 `readmitted` lines. Each `work failed` was a `HostMemoryRefusedException` in `FinalLattice.Values` → `OwnedBuffer.Grow` (49 KB or 186 KB) inside `Decode`/`Complete` from `SdfMeshBakeGpuWork.Read`, whose catch calls `Abandon(batch, sampled: true)` and throws the sampled GPU work away.
+- `play-refused` marks: 15, beside 10 `past-limit`; the heavier run had `play-refused:3408` of 5,409 refusals.
 
 **Steam Machine** (Linux, RADV): the official world's whole-world CPU audit was once killed by earlyoom. Freed workspace stayed in glibc's arenas until the CLI installed mimalloc. Its audit peak reached admission only as a fixed fallback (`HostLoadThresholds.DefaultPeakGb`), because a hold never teaches `HostStartTracker` a learned window.
 
 ## What the measurements say
 
-1. **The driver's shader cache is mapped whole when the device opens.** It is 8 GB resident here before any bake work, and its size follows the cache's accumulated size, not this run's compiles. It is memory the process does not own and cannot refuse, so it can only be read from the OS's available memory, and every budget has to start from that.
+1. **What a driver maps differs by machine.** On the RTX 4070 the shader cache is mapped whole when the device opens: 8 GB resident before any bake work, following the cache's accumulated size, not this run's compiles. On the RTX 2060 it is mapped a megabyte at a time and stays under 0.3 GB. It is memory the process does not own and cannot refuse, so it can only be read from the OS's available memory, and every budget has to start from that rather than assume either case.
 2. **The account sees about half of what the bake holds.** At its peak the bake's private resident memory was 9.5 GB against an account peak of 5.06 GB. Three things make up the difference:
    - the native allocator's committed pages beyond what its owners hold (up to 1.5 GB of slack, freed pages not yet returned);
    - a 1.7 GB managed heap with almost nothing named;
    - runtime and driver private memory of about 0.7–1.0 GB.
 3. **Admission thrashes instead of scheduling.** In one three-minute bake there were 3,761 refusals and 2,345 forced jobs. Work asks, is refused, and is forced through, so the account's answer is neither a budget the bake plans to nor a limit it keeps.
-4. **Admitted work can still be refused.** On the RTX 2060, a job admitted before its GPU submit asks for its decode memory after the GPU work is done, and a refusal there discards the work. Admission does not reserve what an admitted job needs to finish.
+4. **Admitted work can still be refused.** On the RTX 2060, a job admitted before its GPU submit asks for its decode memory after the GPU work is done, and a refusal there discards the work. Admission does not reserve what an admitted job needs to finish. The 2060's failure is inside the account (refusals and forced jobs growing through the bake while live lags the allocator's and the collector's commit); the 4070's is that and the memory outside it. One design covers both.
 5. **Other admissions are blind to the same memory.** The CLI's start admission (`HostProbe`) reads private resident bytes only, and an audit's peak reaches admission only as a fixed fallback.
 
 ## Questions the design answers
@@ -102,16 +111,17 @@ One rule set, after TigerBeetle's ("TigerStyle"): a budget read once, carved int
 ### The budget, read once
 
 - **When:** a pool is carved when the first authoring slot is asked for while no slot is held. It stays fixed while any slot is held, so a cold bake runs to one carving. The next bake, once every slot has come back, reads again.
-- **What:** the OS's admissible memory (free physical memory, no more than what is left of the commit limit), read fresh at the carving, plus what the account's owners held at that reading, less the margin (`AuthoringMargin`: an eighth of installed memory, at least the headroom), less what the host pool holds and has promised. The process's own garbage is given back first (`ReclaimForAuthoring`), since a carving that counted it as used would keep the bake small for its whole run.
+- **What:** the OS's admissible memory (free physical memory, no more than what is left of the commit limit), read fresh at the carving, plus what the account's owners held at that reading, less the margin (`AuthoringMargin`: an eighth of installed memory, at least the headroom), less what the host pool holds and has promised. The process's own garbage is given back first (`ReclaimForAuthoring`), since a carving that counted it as used would keep the bake small for its whole run: the native allocator returns its freed pages at every carving, and a managed collection runs when enough has been allocated since the last one to free anything.
 - **Memory the process cannot refuse comes out first, by construction.** The driver's mapped shader cache, mapped files, images, code, the runtime's and collector's heaps and the allocator's slack are all resident when the carving reads the OS, so its free memory already leaves them out. The account credits back only its own owners' bytes. On the RTX 4070 the 8 GB cache is gone from the 18.3 GB free at boot before the bake's carving reads anything.
 - **The walk** (`HostMemory.WalkProcess`) names those bytes in `host.memory`'s `mapped` and `runtime-and-driver` rows. It explains the budget and does not compute it.
 - **The carving prints one line:** `[memory.pool]` with the budget, the margin and the slots of each class.
 
 ### Slots by size class
 
-- **Classes:** five, each four times the last: 4, 16, 64, 256 and 1,024 MiB (`MemoryAccount.SlotBytes`). A request takes the smallest class that holds it, or a larger one when its own has none free.
+- **Classes:** five, each four times the last: 4, 16, 64, 256 and 1,024 MiB (`MemoryAccount.SlotBytesOf`). A request takes the smallest class that holds it, or a larger one when its own has none free. A peak past the largest class takes a largest slot and overruns it.
 - **The progress slot:** one 1,024 MiB slot that only work finishing an admitted job may take (`TryReserve(peak, finishing: true)`: a group's refinement). It exists in every carving, even one whose budget is smaller. It is why no admission is ever forced: while any finishing job is admitted it will end and give its slot back, and while none is, the progress slot is free for the head of the queue. The largest finishing job is bounded (`SdfSampledLattice.MaxFineSamples` fine samples and `SdfWorldPackage.MeshBakeMaxSamples` lattice samples come to about 0.55 GB), so it fits the progress slot.
-- **The rest of the budget** is split evenly in bytes across the five classes, each class getting as many whole slots as its share holds.
+- **The rest of the budget** is split evenly in bytes across the five classes, each class getting as many whole slots as its share holds and at least one. The least carving (one slot of each class and the progress slot, about 2.3 GiB) is what a machine at its margin gets, so a sampling job or readback window of any size always has a slot to wait for, as finishing work has the progress slot; the carving line marks a budget under it as short.
+- **The shares follow the work.** The even split is only the starting shape. A job whose class has no free slot splits the smallest larger free slot into four of each class below it, down to its own, or else merges free slots of smaller classes, largest first, whose bytes make one of its class (`MemoryAccount.TakeClassLocked`). The sizes divide each other, so the merge makes the bytes exactly whenever enough are free. A split or a merge moves free bytes between classes and never adds any, so the bytes carved stay the budget's, and no class starves while the pool's free bytes would hold its job. A fixed split would: if the debug world's groups were all 64 MiB jobs, the 4 and 16 MiB classes' two fifths of the budget would sit idle and the bake would run at three fifths of the concurrency its budget allows. Learning the split from earlier bakes, as `HostStartTracker` learns peaks, was weighed and not taken: a cold bake carves once, so a learned split helps only the next bake, and splitting and merging give the same shape within the first bake.
 - **A slot is a reservation, not a region.** Taking one sets the owner's reservation to the slot's size, which the account counts as promised, so play's limit sees it. Allocation still goes through the process's allocator (see "Departures").
 - **A slot moves down, never up, without asking.** A job that narrows its peak (a plan known, a stage finished) moves to a smaller class if one is free and gives the larger slot back. A job that needs more takes a larger slot only through the admission door, where it may wait.
 
@@ -142,13 +152,14 @@ A refinement waiting at the door holds back every new sampling admission, so the
 
 - **The budget is read per bake, not per process.** A World runs for hours, play's memory grows and shrinks, and other programs come and go. A budget read once at boot would be wrong by the first edit.
 - **A slot is a reservation, not a preallocated region.** The bake's storage is a dozen growable structures (lattices, contours, cuts, mesh levels) whose sizes follow the geometry. Carving physical regions would need an allocator inside each slot, and fragmentation inside it would need slack the slot does not have. The process's allocator (mimalloc) already gives each worker its own heap. A reservation gives what static allocation is for here: a known peak and no refusal mid-job.
-- **A job's estimate can be wrong.** A charge past the slot is granted and counted (`overrun`), because refusing it would lose admitted work. A count that grows is a defect in the estimate (`PeakOf`, `AdmissionPeakOf`), fixed there.
-- **The progress slot can overcommit a small machine.** On a machine whose budget is under 1 GiB, the one finishing job in the progress slot may take the machine below its margin, and the OS pages. That is the floor the scene sets, and the carving line says so.
-- **Managed allocations on the bake's paths** (a closure per scheduled stage, the take's lists) are outside this change. They are listed under open work.
+- **A job's estimate can be wrong.** A charge past the slot is granted, because refusing it would lose admitted work, and it is the one way a bake can still take more than its budget. So it is counted in bytes and in charges (`host.memory`'s `overrun` and `overrun-charges`), each group's overrun is put down to the stage that made it, and the bake's done line prints `overrun=[bytes,stages,worst:group/stage/bytes]`. Overrun past its bar (below) is a defect in that stage's estimate (`PeakOf`, `AdmissionPeakOf`), fixed there.
+- **The least carving can overcommit a small machine.** On a machine whose budget is under the least carving, the jobs in its slots may take the machine below its margin, and the OS pages. That is the floor the scene sets, and the carving line says so.
+- **The budget does not follow play mid-bake.** Play storage that cannot give way is admitted past its limit and counted, and play grows while slots are held; the next carving reads what it took.
+- **Managed allocations on the bake's paths stay.** A scheduled stage allocates its closure and the worker's wrapper, about four small objects (under 200 bytes); at about ten stages a group, the debug world's 1,460 groups allocate about 3 MB of them over a cold bake. The managed heap the readings show (1.7 to 2.0 GB) stands before the bake starts and stays flat through it on both machines, so it is the World's state, not the bake's. Pooling the closures would add a stage-kind switch over sixteen call sites for no measurable saving. The done line's per-stage `alloc=` figures name the stages that do allocate, and a stage they name is fixed where it allocates.
 
 ### Accounting
 
-- **What the account holds is what the process holds.** In a World (which always sets a host bar), the account samples the process's own bytes (`HostMemory.HeldBytes`) every quarter second off the frame's thread. So `held + private-beyond-held` equals the process's held bytes at each sample, and drifts by at most a quarter second of growth between samples. The physical rows (`native-allocator`, `managed`, `runtime-and-driver`, `mapped`) name where those bytes lie.
+- **What the account names is checked against what the allocators hold.** In a World (which always sets a host bar), the account samples the process's own bytes (`HostMemory.HeldBytes`) every quarter second off the frame's thread, and `private-beyond-held` is that figure less what the owners hold, so it says nothing of whether the owners are right. What can fail is each physical row against what its owners name: the `native-allocator` row (the allocator's arenas' resident pages) against the bake owners' native bytes, and the allocator's committed peak and the process's private resident peak against the pool's budget (the readings below).
 - **The pool does not depend on the unnamed bytes.** Its budget is read from the OS, which counts them.
 - **The allocator's slack is returned promptly.** A bake worker returns its thread's freed pages as each stage ends (`MemoryAccount.ReturnThreadMemory`, the existing door, at most every half second a thread), not only when it goes idle (`WaitIdle`), which a saturated pool never does. On the RTX 4070 that left up to 1.5 GB of `native-allocator` residual mid-bake.
 - **The managed heap** (1.7 GB, almost none of it named) is the World's own state, not the bake's. It stays a measured row.
@@ -184,19 +195,45 @@ Admission decides only when a job runs, never what it computes. The deleted `Rea
 | The readback window | A slot. |
 | The sample cache's drops, the library copy's park | Stay, as play's. |
 | A store read's wait | Stays. With no forced job, a store read waits, or is admitted alone while no other host owner holds a promise. |
-| Reclaim | Runs once, before a carving. |
+| Reclaim | Runs before a carving: the native pages every time, a managed collection when enough was allocated since the last. |
 | Pressure and trims | Stay, for play. |
 | `HostMemory.HeldBytes` | The one figure for what a process holds, read by the account and the CLI. |
 | `HostMemory.PrivateResidentBytes` | A row input and a reading; no admission reads it. |
 | `HostLoadThresholds` | Reads the one margin. |
-| `HostStartTracker` | Learns from holds as from starts. |
+| `HostStartTracker` | Learns from holds as from starts: a hold's tree reports its working set (`HostLeaseHold.WorkingSetGb`), so its peaks are an observation, and an offline bake is no longer exempt from being taught. |
 | `HostProbe` | Reads `HeldBytes`. |
 | `OwnedBuffer.Grow` | Unchanged. Its refusal can no longer come from authoring storage. |
 | `SdfMeshPathBakeRoomLawTests` | Rewritten for the pool. |
 
+## Checked against the audit
+
+A findings-only audit of the same code, by another model family, was read against this inventory. Each finding is closed by the model, or kept with its reason:
+
+| Finding | Here |
+|---|---|
+| Decode loses finished GPU work | Closed: the lattice is allocated at admission, and authoring charges are never refused |
+| A spare reservation checked and not held | Closed: the spare is deleted; a slot is held whole |
+| Refusal as the route to a second budget | Closed: no forced allowance |
+| Play storage committing past what reservation would decline (`FitsHostBar` alone) | Kept: play storage that cannot give way is admitted past its limit and counted, the play floor; the pool's next carving reads what it took |
+| A parked copy holding its product | Kept as play's, and named under open work |
+| Readmission's learned peak missing the first door | Closed: readmission is deleted |
+| Reclaim and native page return on different signals | Closed: both run at the carving, the native return every time |
+| A hold never teaching the tracker | Closed: a hold's tree reports its working set and is recorded live and when it ends |
+| No process-wide bound on admitted and finishing work | Closed: the pool's slots and the progress slot (the limits table) |
+| Native and managed growth with no shared door | Kept: managed allocation on the bake's paths is small (see departures); the allocator's slack is returned at each stage and each carving |
+| CPU audit output growing with the world | Open work |
+| The sample cache's read reserving its payload on two owners | Kept: the second reservation is the read's own workspace, a play owner's; the double count costs a cache miss, never admitted work |
+| `OwnedBuffer.Grow` charging both buffers on a discard growth | Kept: for authoring it now only inflates `overrun`, which the done line attributes; the estimate absorbs it |
+| A readback window held for an idle answer path | Kept: one 64 MiB slot a bake, the limit on its answers in flight |
+| CPU answers held twice (managed and native) | Kept: the managed copy lives for one batch |
+| Two answers to how much machine room there is | Closed for the margin (one `AuthoringMarginOf`); the CLI still judges commit separately, since a start's commit precedes its residency |
+| Two answers to how much a process holds | Closed: the CLI reads `HeldBytes`, as the account does |
+| Comments promising protections the code does not enforce | Rewritten with the code they describe |
+
 ## Open work
 
-- **Managed allocation on the bake's hot paths.** Each scheduled stage allocates a closure (`ScheduleStage`'s lambdas), and a take fills lists and arrays per batch. They become pooled work items and reused buffers, in their own change.
+- **A play copy parked holds its product without a slot.** A landed mesh whose copy into the library play's room refused waits parked (`Park`) holding the mesh, with its slot given back, and nothing bounds how many wait. It is play's room that refuses, so the bound belongs with play's, in the streaming plan.
+- **The CPU audit keeps every landed mesh until it drains** (`MeshCpuBake`), so its output grows with the world before the audit reads it. A whole-world audit on the Steam Machine is the reading that decides whether that, rather than the refusals this change removes, ended its run.
 - **Slots as regions.** If the overrun count stays at zero across the debug world, the official world and the gallery, a slot can become a mimalloc arena (`mi_reserve_os_memory_ex` with an exclusive arena and a heap in it), and the bake's allocations then come from the slot itself.
 
 ## Mechanical checks per step
@@ -209,12 +246,14 @@ Admission decides only when a job runs, never what it computes. The deleted `Rea
 
 ## Readings that decide it
 
-A cold D3D12 bake of `worlds/debug/debug.puck` into an empty `--cache-dir` on the RTX 4070, with `host.memory` at 40 s, mid-bake (about 110 s) and at settle, and the `[memory.pool]` line. It passes when:
-- **the account sees what the process holds:** `held` plus `private-beyond-held` is within 5% of the process's held bytes at all three points, and the `native-allocator` row's residual is at most 10% of what its owners name, plus 256 MiB, mid-bake and at settle;
-- **admission schedules:** play `refusals` are under 50, and `overrun` is under 5% of the authoring bytes held at the bake's peak;
+A cold D3D12 bake of `worlds/debug/debug.puck` into an empty `--cache-dir` on the RTX 4070, with `host.memory` at 40 s (the pre-bake baseline), mid-bake (about 110 s) and at settle, and the `[memory.pool]` line. It passes when:
+- **the account sees what the bake holds:** the `native-allocator` row's residual is at most 10% of what its owners name, plus 256 MiB, mid-bake and at settle; and `allocator-stats-committed-peak` is no more than the pool's budget plus the baseline's allocator committed bytes and 256 MiB;
+- **the bake stays in its budget:** the peak private resident bytes (`private-resident-peak`) are no more than the baseline's private resident bytes plus the pool's budget, plus 10% of the budget for the bake's managed and runtime bytes no slot names;
+- **admission schedules:** play `refusals` are under 50; `overrun` bytes are at most 2% of the authoring bytes held at the bake's peak, and the done line's `worst` names the stage to fix if not;
 - **nothing admitted fails:** no `work failed` and no `readmitted` line, and `discarded` in the done line is 0;
 - **the machine keeps its floor:** the OS's available memory at the readings is at least the margin (an eighth of installed memory, 3.9 GB on 31 GB) less the progress slot;
-- **the output is unchanged:** the mesh store's entries for the debug world have the same bytes as a cold bake of the base build.
+- **the output is unchanged:** the mesh store's entries for the debug world have the same bytes as a cold bake of the base build;
+- **the bake is no slower:** a `puck measure` cold-bake wall-time pair, the base build against this one, under the quiet lease, shows no regression past its spread.
 
-The RTX 2060 machine repeats the cold bake. It passes with no `work failed` lines and the same five figures.
+The RTX 2060 machine repeats the cold bake and the `puck measure` pair, and passes on the same figures. The Steam Machine repeats `puck mesh audit --cpu worlds/official`, which passes when it completes and prints its summary.
 

@@ -128,12 +128,18 @@ public sealed partial class SdfMeshPathBake {
         private readonly long HeldAt(long now) => Math.Max(val1: 0L, val2: ((now - m_entered) - Math.Max(val1: 0L, val2: (m_owner.m_accounts.GateNestedTicks - m_nested))));
     }
     // Adds a stage that began on this thread to its account; the report names a stage that held one group's worker for
-    // seconds, so the bake's long poles can be found.
+    // seconds, so the bake's long poles can be found, and the stage whose group charged most past its slot, so an
+    // estimate's error is found at the stage that made it (a group's stages run one at a time, so what its owner charged
+    // past its slot since its last stage ended is this stage's).
     private long Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default) {
         var ticks = m_accounts.Add(since: since, stage: stage);
 
         if (group is not null) {
             SdfMeshBakeReport.Slow(detail: detail, dynamic: group.Dynamic, instances: group.Instances, residency: Residency, selector: group.Selector, stage: stage, ticks: ticks);
+
+            var overrun = group.Memory.Overrun;
+
+            m_accounts.Overran(bytes: (overrun - Interlocked.Exchange(location1: ref group.OverrunAccounted, value: overrun)), selector: group.Selector, stage: stage);
         }
         return ticks;
     }

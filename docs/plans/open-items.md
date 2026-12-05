@@ -950,7 +950,8 @@ engine piece is proven in the lab first.
     ([lighting](#lighting-and-gi)), on the RTX 4070, RTX 2060 and Steam
     Machine:
     - floor admission never fires: under a device budget below the fixed
-      owners' total, `forced-jobs` stays `0` and refusals climb
+      owners' total, the device pool's `over-limit-grants` stay `0` and
+      refusals climb
       (`sdf.gpu-work/probe` on the 4070; `world shadows` on the 2060 and Steam
       Machine);
     - the irradiance floor law passed while the live path failed: make the
