@@ -192,7 +192,8 @@ public sealed partial class SdfMeshPathBake {
         // A group one of whose lattices priced its walks out samples its later lattices whole: they cover its box no more
         // emptily than the one before (a coarse search narrows toward the surface, and the final lattice spans the box it
         // converged on), so their walks would skip no more a walk, and the trial would be spent again for nothing.
-        if ((lattice.Samples < BoundLeastSamples) || group.BoundsPricedOut || !Boundable(group: group) || (m_program is null)) {
+        var checksTile = !group.BoxSign.HasValue && group.ClosingBox.HasValue;
+        if ((!checksTile && ((lattice.Samples < BoundLeastSamples) || group.BoundsPricedOut)) || !Boundable(group: group) || (m_program is null)) {
             if (final is null) { group.Next = (next with { Bounded = true }); }
             return false;
         }
@@ -261,48 +262,64 @@ public sealed partial class SdfMeshPathBake {
         var affineSettled = 0L;
         var pricedOut = false;
         var lattice = (final?.Lattice ?? request);
-        var firstBox = !group.BoxReported && !group.Dynamic && !group.IsWorld && SdfMeshBakeReport.ReadsSurfaces;
+        var tile = group.ClosingBox;
+        var firstBox = !group.BoxSign.HasValue && (tile.HasValue || (!group.Dynamic && !group.IsWorld && SdfMeshBakeReport.ReadsSurfaces));
         var sign = SdfBakeBoxSign.Unknown;
         var bracketed = false;
         if (firstBox && (evaluator is not null)) {
-            var low = group.PlannedLow;
-            var high = group.PlannedHigh;
-            var pad = BoundsPad(lattice, lattice.Cell.Length());
+            var (low, high) = (tile ?? (group.PlannedLow, group.PlannedHigh));
+            var cellReach = MathF.Max(lattice.Cell.Length(), SdfMeshTier.Cell(group.Tier) * MathF.Sqrt(3f));
+            var numericPad = BoundsPad(lattice, cellReach);
+            var stepScale = (float)(double)evaluator.StepScale;
+            var tapPad = (BoundBandDiagonals * cellReach) / stepScale;
 
-            sign = BoxSign(evaluator, low - pad, high + pad);
+            if ((stepScale > 0f) && float.IsFinite(tapPad)) {
+                var pad = numericPad + new Vector3(float.BitIncrement(tapPad));
+                sign = BoxSign(evaluator, low - pad, high + pad, numericPad.Length());
+                if (tile.HasValue && (sign == SdfBakeBoxSign.MixedOrUndecided) && SdfMeshBakeReport.ReadsSurfaces &&
+                    evaluator.TryBoundsBeforeClosingBox(lower: SdfMeshAudit.Fixed(low - pad), upper: SdfMeshAudit.Fixed(high + pad), distance: out var uncapped) &&
+                    (SignOf(uncapped, numericPad.Length()) == SdfBakeBoxSign.Solid)) {
+                    sign = SdfBakeBoxSign.SolidWithCaps;
+                }
+            }
             if (sign == SdfBakeBoxSign.MixedOrUndecided && group.Surface is { } surface) {
                 var axis = surface.ChartAxis(0.5f * (low + high));
                 var lowerFace = high;
                 var upperFace = low;
                 lowerFace[axis] = low[axis];
                 upperFace[axis] = high[axis];
-                var lower = BoxSign(evaluator, low - pad, lowerFace + pad);
-                var upper = BoxSign(evaluator, upperFace - pad, high + pad);
+                var lower = BoxSign(evaluator, low - numericPad, lowerFace + numericPad);
+                var upper = BoxSign(evaluator, upperFace - numericPad, high + numericPad);
                 // Opposite signs bracket at least one crossing on every column along this chart axis.
                 // Multiple crossings remain possible until interval derivatives can bound the interior.
                 bracketed = ((lower == SdfBakeBoxSign.Solid) && (upper == SdfBakeBoxSign.Empty)) ||
                     ((lower == SdfBakeBoxSign.Empty) && (upper == SdfBakeBoxSign.Solid));
             }
         }
+        // A boxed instance's closing intersection is positive outside the box. A positive enclosure of the entire
+        // padded box therefore rules out every triangle, including those a different tier could put on its caps.
+        // This is the only terminal certificate. The consumers read the finished group instead of checking the field.
+        var refusedTile = tile.HasValue && (sign == SdfBakeBoxSign.Empty);
         // What one sample of the lattice costs the GPU in the work units a take prices it in (TakeLimit.PerSample); zero
         // for a bake that samples on the CPU, whose bounds are never priced.
         var sampleWork = (SamplesOnGpu ? (((long)SampleSetupWork + group.FieldInstructions) * lattice.GpuTapsPerSample) : 0L);
-        var blocks = ((evaluator is null) ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, helpersIdle: WorkersIdle, instructions: out instructions, lattice: lattice, pricedOut: out pricedOut, sampleWork: sampleWork, trial: group.AffineTrial, walks: out walks));
-        var empty = (blocks is { Sampled: 0 });
+        var blocks = ((evaluator is null) || refusedTile ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, helpersIdle: WorkersIdle, instructions: out instructions, lattice: lattice, pricedOut: out pricedOut, sampleWork: sampleWork, trial: group.AffineTrial, walks: out walks));
+        var empty = refusedTile || (blocks is { Sampled: 0 });
 
         Account(detail: new(Count: ((int)Math.Min(val1: walks, val2: int.MaxValue)), Dims: lattice.Dims, Factor: null, Measured: null), group: group, since: started, stage: BakeStage.Bound);
         // Only the group's one running job reads or writes its trial.
         group.AffineTrial = ((group.AffineTrial.Walks + affineWalks), (group.AffineTrial.Settled + affineSettled));
 
-        if (empty) { StoreEmpty(group); }
+        if (empty && (Volatile.Read(location: ref m_field) == field)) { StoreEmpty(group); }
 
         FinalLattice? emptied = null;
 
         using (EnterGate(site: BakeGate.Slab)) {
             group.Contouring = false;
             if (!GroupList.Holds(group: group) || !ReferenceEquals(objA: group.Final, objB: final)) { return; }
-            if (firstBox && (Volatile.Read(location: ref m_field) == field)) {
-                group.BoxReported = true;
+            var current = (Volatile.Read(location: ref m_field) == field);
+            if (firstBox && current) {
+                group.BoxSign = sign;
                 m_accounts.SurfaceBox(sign, bracketed);
             }
             m_accounts.BoundWalks += walks;
@@ -314,11 +331,11 @@ public sealed partial class SdfMeshPathBake {
                 group.BoundsPricedOut = true;
             }
             // A field adopted since the bounds' program was read may have moved the surface: the lattice samples whole.
-            var bounded = ((blocks is not null) && (Volatile.Read(location: ref m_field) == field));
+            var bounded = ((refusedTile || (blocks is not null)) && current);
 
             if (bounded) {
                 m_accounts.BoundLattices++;
-                m_accounts.BoundSkipped += blocks!.Skipped;
+                m_accounts.BoundSkipped += (blocks?.Skipped ?? lattice.Samples);
             } else {
                 m_accounts.BoundRefused++;
             }
@@ -337,14 +354,20 @@ public sealed partial class SdfMeshPathBake {
             } else {
                 group.Next = (bounded ? blocks!.Request(end: blocks.Count.Z, first: 0, lattice: in request) : request) with { Bounded = true };
             }
+            if (refusedTile && current) { group.Outcome = "padded closing box is empty"; }
         }
         emptied?.Dispose();
     }
 
-    private static SdfBakeBoxSign BoxSign(SdfFieldEvaluator evaluator, Vector3 low, Vector3 high) {
-        if (!evaluator.TryDistanceBounds(lower: SdfMeshAudit.Fixed(point: low), upper: SdfMeshAudit.Fixed(point: high), distance: out var bounds) || bounds.IsUnbounded) { return SdfBakeBoxSign.Unknown; }
-        if (bounds.Lower > FixedQ4816.Zero) { return SdfBakeBoxSign.Empty; }
-        return bounds.Upper < FixedQ4816.Zero ? SdfBakeBoxSign.Solid : SdfBakeBoxSign.MixedOrUndecided;
+    private static SdfBakeBoxSign BoxSign(SdfFieldEvaluator evaluator, Vector3 low, Vector3 high, float margin = 0f) =>
+        evaluator.TryDistanceBounds(lower: SdfMeshAudit.Fixed(point: low), upper: SdfMeshAudit.Fixed(point: high), distance: out var bounds)
+            ? SignOf(bounds, margin)
+            : SdfBakeBoxSign.Unknown;
+
+    private static SdfBakeBoxSign SignOf(FixedInterval bounds, float margin) {
+        if (bounds.IsUnbounded) { return SdfBakeBoxSign.Unknown; }
+        if ((double)bounds.Lower > margin) { return SdfBakeBoxSign.Empty; }
+        return (double)bounds.Upper < -margin ? SdfBakeBoxSign.Solid : SdfBakeBoxSign.MixedOrUndecided;
     }
 
     // Past the float arithmetic of the kernel's positions and the fixed-point conversion of the interval endpoints.

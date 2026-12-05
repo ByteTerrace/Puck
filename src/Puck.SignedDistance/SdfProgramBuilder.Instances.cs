@@ -214,7 +214,22 @@ public sealed partial class SdfProgramBuilder {
     }
     /// <summary>Closes the currently open instance (see <see cref="BeginInstance"/>/<see cref="BeginInstanceDynamic"/>).</summary>
     /// <exception cref="InvalidOperationException">No instance is open.</exception>
-    public SdfProgramBuilder EndInstance() {
+    public SdfProgramBuilder EndInstance() => EndInstance(hasClosingBox: false);
+
+    /// <summary>Intersects a static instance's open field scope with its declared box, then closes both.</summary>
+    /// <param name="material">The material of the box's faces.</param>
+    /// <returns>This builder.</returns>
+    public SdfProgramBuilder EndBoxedInstance(int material) {
+        if (m_openInstanceIsDynamic || m_openInstanceBox is not { } box || m_fieldScopes is not { Count: 1 }) {
+            throw new InvalidOperationException(message: "A boxed instance needs a static box and one open field scope.");
+        }
+        _ = ResetPoint().Translate(offset: ((box.Low + box.High) * 0.5f)).Box(
+            blend: SdfBlendOp.Intersection, halfExtents: ((box.High - box.Low) * 0.5f), material: material, round: 0f
+        ).PopField();
+        return EndInstance(hasClosingBox: true);
+    }
+
+    private SdfProgramBuilder EndInstance(bool hasClosingBox) {
         if (m_openInstanceFirst < 0) {
             throw new InvalidOperationException(message: "EndInstance was called with no open instance (unbalanced Begin/EndInstance).");
         }
@@ -259,7 +274,7 @@ public sealed partial class SdfProgramBuilder {
             Active: m_openInstanceActive,
             BakeUnion: m_openInstanceBakeUnion,
             Detail: m_openInstanceDetail
-        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Part = PartKey(objectKey: m_objectKey, ordinal: m_objectInstances), Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin });
+        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, HasClosingBox = hasClosingBox, JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Part = PartKey(objectKey: m_objectKey, ordinal: m_objectInstances), Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin });
 
         if (m_objectInstances >= 0) {
             m_objectInstances++;

@@ -4281,7 +4281,8 @@ public sealed partial class SdfMeshPathBake {
             Settle();
         }
         public bool DeferredReported { get; set; }
-        public bool BoxReported { get; set; }
+        public SdfBakeBoxSign? BoxSign { get; set; }
+        public bool RefusedBox => ClosingBox.HasValue && (BoxSign == SdfBakeBoxSign.Empty);
         // When the account first deferred the group's admission (a Stopwatch timestamp), zero once admitted; under the gate.
         public long DeferredAt { get; set; }
         // The least peak the group's admission reserves, raised each time the account refused one of its stages
@@ -4443,7 +4444,8 @@ public sealed partial class SdfMeshPathBake {
         // half extents in world space or, for a dynamic group, its slot's frame and units.
         public Vector3 DemandCenter { get; private set; }
         public Vector3 DemandHalf { get; private set; }
-        public bool HasDemandBox { get; private set; }
+        private bool m_hasDemandBox;
+        public bool HasDemandBox => m_hasDemandBox && !RefusedBox;
         // When the frame thread first saw the group done, and its mesh's words in the mesh region (Stopwatch timestamps;
         // zero not yet).
         public long LandedAt { get; set; }
@@ -4616,10 +4618,10 @@ public sealed partial class SdfMeshPathBake {
 
         // Takes the demand box from the planned box, once.
         public void TakeDemandBox() {
-            if (HasDemandBox) { return; }
+            if (m_hasDemandBox) { return; }
             DemandCenter = ((Low + High) * 0.5f);
             DemandHalf = Vector3.Abs(value: ((High - Low) * 0.5f));
-            HasDemandBox = true;
+            m_hasDemandBox = true;
         }
         // Draws its mesh renumbered into a later program's material ids, which number its shapes place for place, and
         // keeps its floor in the same ids.

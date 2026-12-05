@@ -110,7 +110,20 @@ public sealed partial class SdfFieldEvaluator {
     public bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading, out FixedInterval distance, out int instructionsWalked) =>
         TryDistanceBounds(distance: out distance, instructionsWalked: out instructionsWalked, lower: lower, reading: reading, rotationsExpanded: out _, upper: upper);
 
-    private bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading, out FixedInterval distance, out int instructionsWalked, out int rotationsExpanded) {
+    /// <summary>Encloses the inner field of a mesh bake excerpt before its terminal box intersection.</summary>
+    /// <remarks>The excerpt's outer scope closes immediately after the box. The enclosure is used for its sign inside
+    /// that scope, before the positive step scale applied at the pop.</remarks>
+    public bool TryBoundsBeforeClosingBox(FixedPosition lower, FixedPosition upper, out FixedInterval distance) {
+        distance = FixedInterval.Entire;
+        if ((m_instructions.Length < 2) || (m_instructions[^1].Op != SdfOp.PopField)) { return false; }
+        ref readonly var cap = ref m_instructions[^2];
+        if ((cap.Op != SdfOp.ShapeBlend) || (cap.Shape != (uint)SdfShapeType.Box) || (cap.Blend != (uint)SdfBlendOp.Intersection)) { return false; }
+
+        return TryDistanceBounds(lower: lower, upper: upper, reading: SdfBoundsReading.Interval,
+            distance: out distance, instructionsWalked: out _, rotationsExpanded: out _, end: (m_instructions.Length - 2));
+    }
+
+    private bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading, out FixedInterval distance, out int instructionsWalked, out int rotationsExpanded, int? end = null) {
         distance = FixedInterval.FromPoint(value: FixedQ4816.Zero);
         instructionsWalked = 0;
         rotationsExpanded = 0;
@@ -139,8 +152,8 @@ public sealed partial class SdfFieldEvaluator {
         );
 
         // A stream too short to divide a region has nothing an index could drop.
-        distance = (((m_regions is null) || (m_instructions.Length <= RegionShortTape))
-            ? BoundsOver(affine: (reading == SdfBoundsReading.Affine), instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world)
+        distance = (((m_regions is null) || (m_instructions.Length <= RegionShortTape) || end.HasValue)
+            ? BoundsOver(affine: (reading == SdfBoundsReading.Affine), cull: !end.HasValue, end: end, instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world)
             : BoundsOverRegions(instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world));
 
         return true;
@@ -209,7 +222,7 @@ public sealed partial class SdfFieldEvaluator {
     // The bounds over a box whose every point the frame holds, and the instructions the walk visited. A culling walk
     // skips what the cull tables prove cannot change its interval (SdfFieldEvaluator.Cull.cs); the frame's own walks
     // skip nothing, so a frame rests on every instruction.
-    private FixedInterval BoundsOver(IntervalVector3 world, out int instructionsWalked, out int rotationsExpanded, bool cull = true, bool affine = false) {
+    private FixedInterval BoundsOver(IntervalVector3 world, out int instructionsWalked, out int rotationsExpanded, bool cull = true, bool affine = false, int? end = null) {
         var cullBounds = m_cullBounds;
         var reaches = BoxReaches();
         var primer = BoxPrimer.None;
@@ -228,7 +241,7 @@ public sealed partial class SdfFieldEvaluator {
         var result = WalkBounds(
             affine: affine,
             cull: cull,
-            end: m_instructions.Length,
+            end: (end ?? m_instructions.Length),
             first: 0,
             primer: ref primer,
             reaches: (cull ? reaches.AsSpan(start: 0, length: cullBounds.Length) : []),

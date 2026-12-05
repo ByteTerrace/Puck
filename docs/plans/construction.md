@@ -148,15 +148,10 @@ A research pass in three model families (Claude, Codex and Gemini), each
 reading this plan and the code, agreed on the following. Their sources are in
 the commit that recorded this section.
 
-- **Most of the moon's triangles may not be ground anyone sees.** A source tile
-  is emitted when a shape's box reaches it (`WorldPlacementStamper.SourceTilesOf`),
-  never refused because its field is wholly solid or wholly empty. Each moon
-  sector subtracts a hollow sphere inside an 80 m shell and is cut to its octant,
-  so the bake contours the buried hollow and the octant and tile cut faces with
-  full relief refinement. Refusing tiles the field's interval bound proves solid
-  or empty, and not refining buried faces, is the first and cheapest leap; it
-  helps every world, and it is measured before a height grid takes credit for
-  the moon's bake time.
+- **Measure the shell and its closures before changing the producer.** The
+  hollow is a surface of the shell. The bake also contours the box that
+  closes each source tile. Use the bake's surface attribution to see how much
+  time and geometry each consumes before judging the height-grid producer.
 - **A tile chooses its producer.** Where an interval bound on the field's
   derivative along the chart's up direction (the plane's, or the sphere's
   radius) proves one crossing per column, the tile is sampled column by column
@@ -200,20 +195,20 @@ the commit that recorded this section.
 
 ## Order
 
-1. Attribute the moon's triangles and crossing and contouring time by surface
-   (outer ground, the hollow, cut faces, wholly solid or empty tiles), and count
-   the tiles a derivative certificate would pass. CPU only.
-2. Refuse tiles the interval bound proves solid or empty, and stop refining
-   buried faces. Measure the cold bake on every machine.
-3. Interval derivatives in `Puck.Maths`, shared with field programs.
-4. The lab with the stock path: placing modules, digging and filling through
+1. Contour sibling closing faces at the tile's coarsest tier while retaining
+   fine exterior cells in the same mesh. Keep the closing box and certify
+   burial from the tile's own field. Measure the cold bake on every machine.
+2. Interval derivatives in `Puck.Maths`, shared with field programs. Use the
+   chart derivative certificate in place of the bake report's column-bracket
+   estimate.
+3. The lab with the stock path: placing modules, digging and filling through
    the authority, contact and undo, local and remote. Measure edit to contact
    and edit to first correct frame, split by consumer.
-5. The surface-edit door and its one reach record, replacing the whole
+4. The surface-edit door and its one reach record, replacing the whole
    install for edits, with each consumer narrowed by it.
-6. The height-grid producer on certified tiles, merged with `WorldFields` and
+5. The height-grid producer on certified tiles, merged with `WorldFields` and
    the water's height field, judged against the contoured bake at matched
    error.
-7. The dirty-page cache in the bake's lattice, only if the matched runs earn
+6. The dirty-page cache in the bake's lattice, only if the matched runs earn
    it; then the stroke-pile measurement, which decides the contact question.
-8. Integration into the gallery waits for the owner to say how.
+7. Integration into the gallery waits for the owner to say how.

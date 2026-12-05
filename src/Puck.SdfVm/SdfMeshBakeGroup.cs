@@ -86,6 +86,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     // Derived from the same instructions the group's geometry keys. Replanning a tier keeps the separation geometry.
     internal List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> Boxes { get; } = [];
     internal SdfMeshBakeSurface? Surface { get; private set; }
+    internal (Vector3 Low, Vector3 High)? ClosingBox { get; private set; }
 
     /// <summary>Gets the finest feature, in world units, any of the group's instances declares
     /// (<see cref="SdfInstanceRange.Detail"/>); zero for none.</summary>
@@ -363,6 +364,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         replanned.Members.AddRange(collection: group.Members);
         replanned.Boxes.AddRange(collection: group.Boxes);
         replanned.Surface = group.Surface;
+        replanned.ClosingBox = group.ClosingBox;
 
         foreach (var index in group.m_instances) {
             replanned.m_instances.Add(item: index);
@@ -473,6 +475,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             // A bound past the reach bakes over the reach instead, which the geometry then holds.
             group.Clamped |= (radius != instance.Radius);
             if (group.m_instances.Count == 0) { group.Part = instance.Part; }
+            group.ClosingBox = ((group.m_instances.Count == 0) && instance.HasClosingBox) ? instance.Box : null;
             group.m_instances.Add(item: index);
             group.Geometry.AppendInstance(instance: index, program: program, sampled: sampled, transforms: transforms);
             if (instance.IsDynamic) {
@@ -503,6 +506,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         var instructions = program.Instructions;
         var scopes = default(List<int>);
         SdfMeshBakeSurface? surface = null;
+        var readsSurfaces = SdfMeshBakeReport.ReadsSurfaces;
         var floor = boxes.Count;
         var center = Vector3.Zero;
         var rotation = Quaternion.Identity;
@@ -556,7 +560,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                 case SdfOp.ShapeBlend: {
                         edited = false;
                         shaped = true;
-                        if (rigid && SdfMeshBakeReport.ReadsSurfaces) {
+                        if (rigid && readsSurfaces) {
                             var blend = (SdfBlendOp)instruction.Blend;
 
                             if ((instruction.Shape == (uint)SdfShapeType.Box) && (blend == SdfBlendOp.Intersection) && (instruction.Data0.W == 0f)) {
