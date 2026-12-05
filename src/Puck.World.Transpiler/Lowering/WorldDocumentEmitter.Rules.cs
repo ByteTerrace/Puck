@@ -557,7 +557,7 @@ public static partial class WorldDocumentEmitter {
                     var left = FoldOperand(operand: cmp.Left, scope: scope);
                     var right = FoldOperand(operand: cmp.Right, scope: scope);
 
-                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (OperandBinder.FoldBinary(left: x, operation: cmp.Comparator, right: y) is { } decided)) {
+                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (OperandBinder.FoldBinary(left: x, operation: cmp.Comparator, right: y) is ExpressionSpelling.Literal decided)) {
                         return (null, (decided.Value != 0m));
                     }
                     // A truth test of a gate is the gate: comparisons, and, or and not already yield 0 or 1.
