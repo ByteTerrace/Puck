@@ -2514,8 +2514,9 @@ every count allocated (`world.counters.read`, measured with
 adds the `gpu` section. Its header names
 the device as its backend reported it at creation — `backend`, `adapter`, PCI
 `vendor` and `device`, the driver version as displayed (`driver`) and as
-reported (`driver.raw`), `api`, and on Vulkan `driver.name`, `driver.id`,
-`conformance` and `pipeline-cache.uuid` — or says `device unavailable` before the device is brought up.
+reported (`driver.raw`), `api`, on Vulkan `driver.name`, `driver.id`,
+`conformance` and `pipeline-cache.uuid`, and on Direct3D 12 the `runtime` its
+device was created from (`os <version>` or `agility <version>`) — or says `device unavailable` before the device is brought up.
 The identity is recorded, never branched on. Once the device is up, a
 `capabilities` line (and a `capabilities` object under `--json`) records what
 it can bind: `descriptor-sets` or `root-signature-words`,

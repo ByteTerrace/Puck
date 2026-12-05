@@ -65,11 +65,14 @@ public sealed record OperatorWorldLaunch(
 /// <see cref="OperatorWorlds.AdmitsEnvironment"/>; <see langword="null"/> for none.</param>
 /// <param name="Measure">Whether the World is started for measurement: under the machine's quiet reservation, held for its
 /// whole life, so its timing readings can stamp quiet.</param>
+/// <param name="Direct3DAgility">Whether the World's build carries the Direct3D 12 Agility SDK in its <c>D3D12</c> folder
+/// (<c>-p:PuckDirect3DAgility=true</c>), so its Direct3D 12 devices come from that runtime; the build without it uses the
+/// operating system's.</param>
 public sealed record OperatorWorldRequest(string Checkout, string Document, Puck.World.WorldBackendPreference? Backend, string? CacheDirectory, string? CaptureTool, string Holder, string? Lane,
     bool Windowed, bool OwnerPlay, bool Paused, bool Lockstep, string StateDirectory, string TemporaryDirectory, TimeSpan Wait,
     string? Listen = null, string? Connect = null, string? AuthorityNamespace = null, string? FederationKeyFile = null, string? FederationSubject = null, string? ConnectKey = null, int? Width = null, int? Height = null, string? FrameBar = null,
     IReadOnlyList<string>? WithheldGpu = null, Puck.Abstractions.Gpu.GpuValidation DebugLayers = Puck.Abstractions.Gpu.GpuValidation.Off,
-    IReadOnlyDictionary<string, string>? Environment = null, bool Measure = false);
+    IReadOnlyDictionary<string, string>? Environment = null, bool Measure = false, bool Direct3DAgility = false);
 /// <summary>A started World, or why none started.</summary>
 /// <param name="Process">The started World, its streams redirected and unread, or <see langword="null"/> when none started.</param>
 /// <param name="Build">The full path of the <c>Puck.World.dll</c> it runs, or <see langword="null"/>.</param>
@@ -210,6 +213,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         string? frameBar = null;
         string[]? withheldGpu = null;
         var debugLayers = Puck.Abstractions.Gpu.GpuValidation.Off;
+        var direct3dAgility = false;
         Dictionary<string, string>? environment = null;
 
         foreach (var (key, value) in (arguments ?? new Dictionary<string, JsonElement>())) {
@@ -255,6 +259,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 withheldGpu = withheld;
             } else if ((key == "debugLayers") && (value.ValueKind == JsonValueKind.String) && Puck.Abstractions.Documents.EnumWireName<Puck.Abstractions.Gpu.GpuValidation>.TryParse(name: (value.GetString() ?? string.Empty), value: out var level)) {
                 debugLayers = level;
+            } else if ((key == "direct3dAgility") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
+                direct3dAgility = value.GetBoolean();
             } else if ((key == "environment") && (value.ValueKind == JsonValueKind.Object)) {
                 environment = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
                 foreach (var variable in value.EnumerateObject()) {
@@ -329,7 +335,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 CallToolResult result;
 
                 try {
-                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, direct3dAgility, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (OperationCanceledException) {
                     result = Refuse($"Start {id} was cancelled or reached its {seconds}-second deadline; any World it launched was stopped.");
                 } catch (Exception error) {
@@ -372,7 +378,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     }
     private async Task<CallToolResult> StartWorldAsync(string checkout, string path, Puck.World.WorldBackendPreference? backend, string? cacheDirectory, string? captureTool, string holder, string? lane,
         bool windowed, bool ownerPlay, bool paused, bool lockstep, bool measure, string? listen, string? connect, string? authorityNamespace, string? federationKeyFile, string? federationSubject, string? connectKey, int? width, int? height, string? frameBar,
-        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, IReadOnlyDictionary<string, string>? environment, bool pins, int seconds, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
+        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, bool direct3dAgility, IReadOnlyDictionary<string, string>? environment, bool pins, int seconds, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
         var budget = TimeSpan.FromSeconds(seconds: seconds);
         var runDirectory = Path.Combine(
             path1: attachment.Target,
@@ -391,7 +397,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             start = await launch!.Start(
                 new OperatorWorldRequest(Backend: backend, CacheDirectory: cacheDirectory, CaptureTool: captureTool, Checkout: checkout, Document: path, Holder: holder, Lane: lane,
                     Lockstep: lockstep, OwnerPlay: ownerPlay, Paused: paused, StateDirectory: state, TemporaryDirectory: attachment.Target, Wait: budget, Windowed: windowed,
-                    Listen: listen, Connect: connect, AuthorityNamespace: authorityNamespace, FederationKeyFile: federationKeyFile, FederationSubject: federationSubject, ConnectKey: connectKey, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Environment: environment, Measure: measure),
+                    Listen: listen, Connect: connect, AuthorityNamespace: authorityNamespace, FederationKeyFile: federationKeyFile, FederationSubject: federationSubject, ConnectKey: connectKey, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Direct3DAgility: direct3dAgility, Environment: environment, Measure: measure),
                 text => progress.Stage = text,
                 cancellationToken
             ).ConfigureAwait(continueOnCapturedContext: false);

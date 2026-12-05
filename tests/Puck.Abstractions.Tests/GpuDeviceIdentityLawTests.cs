@@ -54,9 +54,18 @@ public sealed class GpuDeviceIdentityLawTests {
         }
 
         Assert.Equal(
-            expected: """{"backend":"directx","adapter":"Example GPU 4000","vendor":4318,"device":10118,"driver":"32.0.15.6636","driver.raw":9007199255730668,"api":"12_2","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":""}""",
+            expected: """{"backend":"directx","adapter":"Example GPU 4000","vendor":4318,"device":10118,"driver":"32.0.15.6636","driver.raw":9007199255730668,"api":"12_2","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":"","runtime":""}""",
             actual: Encoding.UTF8.GetString(bytes: buffer.WrittenSpan)
         );
+    }
+    [Fact]
+    public void TheRuntimeNamesItsOwnCacheDirectory() {
+        var agility = (DirectX with { Runtime = "agility 1.621" });
+        var system = (DirectX with { Runtime = "os 10.0.26100.7019" });
+
+        Assert.Equal(expected: "10de-2786-00200000000f19ec-agility-1-621", actual: agility.CacheKey);
+        Assert.Equal(expected: "10de-2786-00200000000f19ec-os-10-0-26100-7019", actual: system.CacheKey);
+        Assert.EndsWith(expectedEndString: " runtime=\"agility 1.621\"", actual: agility.AppendFields(builder: new StringBuilder()).ToString());
     }
     [Fact]
     public void AQuoteInsideAValueIsEscaped() =>

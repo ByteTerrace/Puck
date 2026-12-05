@@ -132,9 +132,10 @@ public sealed class WorldArtifactBuildLawTests {
         }
     }
 
-    private static WorldArtifact Resolve(Checkout checkout, WorldArtifactStore store, CountingBuilder builder, Action? waiting = null) {
+    private static WorldArtifact Resolve(Checkout checkout, WorldArtifactStore store, CountingBuilder builder, Action? waiting = null, bool agility = false) {
         Assert.True(
             condition: WorldArtifactBuild.TryResolve(
+            agility: agility,
             cancellationToken: TestContext.Current.CancellationToken,
             artifact: out var artifact,
             builder: builder.Build,
@@ -152,6 +153,24 @@ public sealed class WorldArtifactBuildLawTests {
         return artifact;
     }
 
+    [Fact]
+    public void ABuildWithTheAgilitySdkIsKeyedApartFromOneWithout() {
+        using var checkout = new Checkout();
+        var builder = new CountingBuilder();
+
+        using var plain = Resolve(checkout: checkout, store: checkout.Store, builder: builder);
+        using var agility = Resolve(agility: true, checkout: checkout, store: checkout.Store, builder: builder);
+
+        Assert.NotEqual(expected: plain.Key, actual: agility.Key);
+        Assert.Equal(expected: 2, actual: builder.Builds);
+        Assert.Contains(expectedSubstring: "-p:PuckDirect3DAgility=true", actual: string.Join(separator: ' ', values: WorldArtifactBuild.Command(agility: true, spirv: false)));
+        Assert.DoesNotContain(expectedSubstring: "PuckDirect3DAgility", actual: string.Join(separator: ' ', values: WorldArtifactBuild.Command(spirv: false)));
+
+        using var again = Resolve(checkout: checkout, store: checkout.Store, builder: builder);
+
+        Assert.Equal(expected: plain.Key, actual: again.Key);
+        Assert.Equal(expected: 2, actual: builder.Builds);
+    }
     [Fact]
     public void CancellingAResolutionWhileAnotherBuilderOwnsItsKeyStopsBeforeBuilding() {
         using var checkout = new Checkout();

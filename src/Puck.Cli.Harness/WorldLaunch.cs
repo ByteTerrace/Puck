@@ -230,9 +230,12 @@ public sealed class WorldLaunch : IDisposable {
     /// <param name="build">The resolved build, which the caller disposes after its last World has exited.</param>
     /// <param name="error">Why no build is available, or empty.</param>
     /// <param name="cancellationToken">Cancels the build and its waits.</param>
+    /// <param name="agility">Whether the checkout's build must carry the Direct3D 12 Agility SDK in its <c>D3D12</c>
+    /// folder (<see cref="WorldArtifactBuild.BuildProperties"/>); a different source state, so the store keeps it apart
+    /// from a build without.</param>
     /// <returns><see langword="true"/> when a build is available.</returns>
-    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, string? named, bool spirv, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldBuild? build, out string error, CancellationToken cancellationToken = default) {
-        if (!WorldArtifactBuild.TryResolveNamed(cancellationToken: cancellationToken, error: out error, lease: out var lease, logDirectory: logDirectory, named: named, path: out var path, repositoryRoot: repositoryRoot, spirv: spirv, timeout: WorldArtifactBuild.BuildTimeout, verb: verb)) {
+    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, string? named, bool spirv, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldBuild? build, out string error, CancellationToken cancellationToken = default, bool agility = false) {
+        if (!WorldArtifactBuild.TryResolveNamed(agility: agility, cancellationToken: cancellationToken, error: out error, lease: out var lease, logDirectory: logDirectory, named: named, path: out var path, repositoryRoot: repositoryRoot, spirv: spirv, timeout: WorldArtifactBuild.BuildTimeout, verb: verb)) {
             build = null;
 
             return false;

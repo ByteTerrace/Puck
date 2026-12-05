@@ -49,9 +49,10 @@ internal sealed unsafe class DirectXRuntime {
     // system's; null when devices come from the operating system's runtime.
     private readonly ID3D12DeviceFactory* m_factory;
 
-    private DirectXRuntime(ID3D12DeviceFactory* factory, string description) {
+    private DirectXRuntime(ID3D12DeviceFactory* factory, string description, string identity) {
         m_factory = factory;
         Description = description;
+        Identity = identity;
     }
 
     /// <summary>Gets the process's runtime, choosing it and writing its line on first use.</summary>
@@ -59,6 +60,12 @@ internal sealed unsafe class DirectXRuntime {
     /// <summary>Gets what the runtime is, as its <c>[d3d12] runtime</c> line spells it: <c>agility 1.621 from
     /// &lt;folder&gt;</c>, or <c>os &lt;version&gt; (&lt;why&gt;)</c>.</summary>
     public string Description { get; }
+    /// <summary>Gets which runtime this is and its version, without the folder or the reason a fallback happened:
+    /// <c>agility 1.621</c>, or <c>os 10.0.26100.7019</c> (the system's <c>D3D12Core.dll</c> file version, <c>absent</c>
+    /// when the system has none). It is the runtime every device of the process is created from, so it names what
+    /// anything a device's runtime serializes (a pipeline library) is valid under
+    /// (<see cref="GpuDeviceIdentity.Runtime"/>).</summary>
+    public string Identity { get; }
 
     /// <summary>Creates a device on an adapter from this runtime.</summary>
     /// <param name="adapter">The DXGI adapter.</param>
@@ -195,13 +202,19 @@ internal sealed unsafe class DirectXRuntime {
 
         return new DirectXRuntime(
             description: $"agility 1.{sdkVersion} from {folder}",
-            factory: ((ID3D12DeviceFactory*)factory)
+            factory: ((ID3D12DeviceFactory*)factory),
+            identity: $"agility 1.{sdkVersion}"
         );
     }
-    private static DirectXRuntime OperatingSystemRuntime(string reason) => new(
-        description: $"os {VersionOf(path: Path.Join(path1: Environment.SystemDirectory, path2: "D3D12Core.dll"))} ({reason})",
-        factory: null
-    );
+    private static DirectXRuntime OperatingSystemRuntime(string reason) {
+        var core = Path.Join(path1: Environment.SystemDirectory, path2: "D3D12Core.dll");
+
+        return new(
+            description: $"os {VersionOf(path: core)} ({reason})",
+            factory: null,
+            identity: $"os {NumericVersionOf(path: core)}"
+        );
+    }
     private static bool GetGlobalConfiguration(Guid* clsid, Guid* iid, void** answer) {
         try {
             return PInvoke.D3D12GetInterface(rclsid: clsid, riid: iid, ppvDebug: answer).Succeeded;
@@ -239,6 +252,16 @@ internal sealed unsafe class DirectXRuntime {
         }
 
         return path;
+    }
+    // The file's four numeric version parts, without the build-label text a FileVersion string may carry after them.
+    private static string NumericVersionOf(string path) {
+        if (!File.Exists(path: path)) {
+            return "absent";
+        }
+
+        var version = FileVersionInfo.GetVersionInfo(fileName: path);
+
+        return $"{version.FileMajorPart}.{version.FileMinorPart}.{version.FileBuildPart}.{version.FilePrivatePart}";
     }
     private static string VersionOf(string path) =>
         (File.Exists(path: path) ? (FileVersionInfo.GetVersionInfo(fileName: path).FileVersion ?? "unversioned") : "absent");

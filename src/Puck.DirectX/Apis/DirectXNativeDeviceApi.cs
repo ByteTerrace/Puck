@@ -258,6 +258,7 @@ public sealed unsafe class DirectXNativeDeviceApi : IDirectXDeviceApi {
                 : GpuDeviceIdentity.FormatDirectXDriverVersion(version: driverVersion)
             ),
             DriverVersionRaw: driverVersion,
+            Runtime: DirectXRuntime.Current.Identity,
             VendorId: description.VendorId
         );
     }
