@@ -161,12 +161,13 @@ public sealed class HostStartTracker {
     // Whether this machine has observed a start of the profile itself (its own class, document and all).
     private bool Measured(HostStartProfile kind) => (m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0));
     // The one expected-peak door: the profile window's estimate once it has observations. For a document this
-    // machine has not measured, what any World of its kind, backend and store reached here (AnyDocument); else its fallbacks
+    // machine has not measured, what any World of its kind, backend and store reached here (AnyDocument, a windowed
+    // World's only: SharesAnyDocument); else its fallbacks
     // (the profile's default commit peak, a fixed share of it as the private working set, and no whole working set, which is
     // reported only and has nothing to stand in for it).
     // The fallbacks are held to the machine's size (installedRamGb, the judging thresholds' InstalledRamGb).
     private HostPeaks Expected(HostStartProfile kind, double? installedRamGb) {
-        if ((m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0)) || ((kind.Class.Document is not null) && m_windows.TryGetValue(kind.AnyDocument, out window) && (window.Count > 0))) {
+        if ((m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0)) || (kind.SharesAnyDocument && m_windows.TryGetValue(kind.AnyDocument, out window) && (window.Count > 0))) {
             return new HostPeaks(PrivateGb: window.PrivateGb, ResidentGb: window.ResidentGb, WorkingSetGb: window.WorkingSetGb);
         }
 
@@ -242,9 +243,10 @@ public sealed class HostStartTracker {
     // A process is an observation of its profile once it has been seen for a full plateau (live: its growth stopped for one;
     // exited: it was watched for one). Before that it counts only to raise a profile that already has observations, since a
     // short focused check says nothing of an ordinary start's peak. A process already in the window keeps its entry current.
-    // A start of a named document is also an observation of any World of its kind, backend and store (AnyDocument).
+    // A windowed World's start of a named document is also an observation of any World of its kind, backend and store
+    // (AnyDocument, SharesAnyDocument); an offline bake's is its document's alone.
     private void Record(HostStartProfile kind, (int Id, long StartTicks) id, HostPeaks peaks, bool settled) {
-        foreach (var profile in ((kind.Class.Document is null) ? [kind.Class] : (HostStartProfile[])[kind.Class, kind.AnyDocument])) {
+        foreach (var profile in (kind.SharesAnyDocument ? (HostStartProfile[])[kind.Class, kind.AnyDocument] : [kind.Class])) {
             var window = Window(profile: profile);
 
             // Only the judged quantities raise a kind early: a reported working set alone never brings a short run in.

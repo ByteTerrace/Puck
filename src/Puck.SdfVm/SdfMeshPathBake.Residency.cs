@@ -131,12 +131,13 @@ public sealed partial class SdfMeshPathBake {
     // seconds, so the bake's long poles can be found, and the stage whose group held most past its slot, so an
     // estimate's error is found at the stage that made it (a group's stages run one at a time, so the most its owner held
     // past its slot since its last stage ended is this stage's).
-    private long Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default) {
+    // A stage that took its group's span itself (the contour, which measures its own peak) passes what it held past its slot.
+    private long Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default, long? overrun = null) {
         var ticks = m_accounts.Add(since: since, stage: stage);
 
         if (group is not null) {
             SdfMeshBakeReport.Slow(detail: detail, dynamic: group.Dynamic, instances: group.Instances, residency: Residency, selector: group.Selector, stage: stage, ticks: ticks);
-            m_accounts.Overran(bytes: group.Memory.TakeOverrunPeak(), selector: group.Selector, stage: stage);
+            m_accounts.Overran(bytes: (overrun ?? group.Memory.TakeSpanPeaks().PastReservation), selector: group.Selector, stage: stage);
         }
         return ticks;
     }

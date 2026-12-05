@@ -159,7 +159,7 @@ public static class MeshCommand {
         // A run that names no group or prototype reads every group, so it is admitted as an offline bake before it loads the
         // document, whose compiled form alone holds over a gigabyte. A filtered run's size is known only from the plan, so it
         // is admitted below.
-        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
+        using var whole = (((request.Group is null) && (request.Prototypes.Count == 0)) ? WorldAdmission.HoldHeavy(document: request.World, kind: HostStartKind.OfflineBake, verb: Verb, waitSeconds: request.Wait) : HeavyLease.Unheld);
 
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: request.World, verb: Verb)) {
             return CliExit.Refused;

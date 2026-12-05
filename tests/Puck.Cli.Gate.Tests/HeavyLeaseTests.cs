@@ -55,7 +55,7 @@ public sealed class HeavyLeaseTests {
         var root = checkout.Root;
         using var cancellation = Bounded();
         using var outer = await OuterLeaseAsync(cancellationToken: cancellation.Token, root: root);
-        using var verb = HeavyLease.Hold(admit: Admit, cancellationToken: cancellation.Token, clock: TimeProvider.System, kind: HostStartKind.HeavySuite, repositoryRoot: root, verb: "mesh audit", wait: TimeSpan.Zero);
+        using var verb = HeavyLease.Hold(admit: Admit, cancellationToken: cancellation.Token, clock: TimeProvider.System, profile: HostStartKind.HeavySuite, repositoryRoot: root, verb: "mesh audit", wait: TimeSpan.Zero);
         var leaseRoot = await CliLease.RootAsync(checkout: root, cancellationToken: cancellation.Token);
 
         Assert.Equal(expected: "mesh audit", actual: CliLease.Inspect(name: "heavy.child", now: DateTimeOffset.UtcNow, root: leaseRoot).Holder);
@@ -70,12 +70,12 @@ public sealed class HeavyLeaseTests {
         int Holders() => CliLease.Inspect(name: "heavy", now: DateTimeOffset.UtcNow, root: leaseRoot).Holders.Count;
 
         using (var suite = HeavyLease.Acquire(admit: Admit, cancellationToken: cancellation.Token, clock: TimeProvider.System, holder: "doctrine-suite", repositoryRoot: root)) {
-            using var verb = HeavyLease.Hold(admit: Admit, cancellationToken: cancellation.Token, clock: TimeProvider.System, kind: HostStartKind.Step, repositoryRoot: root, verb: "mesh preview", wait: TimeSpan.Zero);
+            using var verb = HeavyLease.Hold(admit: Admit, cancellationToken: cancellation.Token, clock: TimeProvider.System, profile: HostStartKind.Step, repositoryRoot: root, verb: "mesh preview", wait: TimeSpan.Zero);
 
             Assert.Equal(expected: 1, actual: Holders());
         }
         Assert.Equal(expected: 0, actual: Holders());
-        using (var alone = HeavyLease.Hold(admit: Admit, cancellationToken: cancellation.Token, clock: TimeProvider.System, kind: HostStartKind.Step, repositoryRoot: root, verb: "mesh preview", wait: TimeSpan.Zero)) {
+        using (var alone = HeavyLease.Hold(admit: Admit, cancellationToken: cancellation.Token, clock: TimeProvider.System, profile: HostStartKind.Step, repositoryRoot: root, verb: "mesh preview", wait: TimeSpan.Zero)) {
             Assert.Equal(expected: 1, actual: Holders());
         }
     }

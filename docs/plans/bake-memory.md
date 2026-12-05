@@ -35,11 +35,25 @@ The bake had no `work failed` lines and 11 `readmitted` lines, and finished in a
 - This run had 2 `work failed` lines (94 in a run under heavier pressure) and 87 `readmitted` lines. Each `work failed` was a `HostMemoryRefusedException` in `FinalLattice.Values` → `OwnedBuffer.Grow` (49 KB or 186 KB) inside `Decode`/`Complete` from `SdfMeshBakeGpuWork.Read`, whose catch calls `Abandon(batch, sampled: true)` and throws the sampled GPU work away.
 - `play-refused` marks: 15, beside 10 `past-limit`; the heavier run had `play-refused:3408` of 5,409 refusals.
 
-**Steam Machine** (Linux, RADV): the official world's whole-world CPU audit was once killed by earlyoom. Freed workspace stayed in glibc's arenas until the CLI installed mimalloc. Its audit peak reached admission only as a fixed fallback (`HostLoadThresholds.DefaultPeakGb`), because a hold never teaches `HostStartTracker` a learned window.
+**Steam Machine** (Linux, RADV), a cold Vulkan bake of the official world at 1920×1080 into an empty store, before the pool. Readings are `host.memory` at three points:
+
+| | 52 s | 127 s | 226 s, settled |
+|---|---|---|---|
+| Account live / reserved | 95 MB / 69 MB | 1.81 / 1.67 GB | 932 MB / 0 |
+| Host pool held / room | 228 MB / 6.98 GB | 643 MB / 1.87 GB | 1.20 / 4.14 GB (peak 4.04 GB) |
+| Refusals / forced jobs | 0 / 0 | 402 / 180 | 1,318 / 627 |
+| Machine limit | 7.27 GB | 5.69 GB | 5.34 GB |
+| Private resident | 1.97 GB | 4.73 GB | 4.31 GB (peak 6.56 GB) |
+| `host.mapped` | 349 MB | 364 MB | 335 MB |
+
+- No `work failed` lines. RADV maps no driver cache: `host.mapped` is the runtime's code and libraries (.NET's double-mapped JIT at 167 MiB, then the libraries).
+- `/tmp` is tmpfs here, and held 5.4 GB of a bake store placed there and about 4.6 GB of logs. `MemAvailable` counts tmpfs as used, which is most of the machine limit's fall from 7.27 to 5.34 GB: memory no owner names and the process cannot refuse.
+
+Earlier, the official world's whole-world CPU audit was once killed by earlyoom. Freed workspace stayed in glibc's arenas until the CLI installed mimalloc. Its audit peak reached admission only as a fixed fallback (`HostLoadThresholds.DefaultPeakGb`), because a hold never teaches `HostStartTracker` a learned window.
 
 ## What the measurements say
 
-1. **What a driver maps differs by machine.** On the RTX 4070 the shader cache is mapped whole when the device opens: 8 GB resident before any bake work, following the cache's accumulated size, not this run's compiles. On the RTX 2060 it is mapped a megabyte at a time and stays under 0.3 GB. It is memory the process does not own and cannot refuse, so it can only be read from the OS's available memory, and every budget has to start from that rather than assume either case.
+1. **What a driver maps differs by machine.** On the RTX 4070 the shader cache is mapped whole when the device opens: 8 GB resident before any bake work, following the cache's accumulated size, not this run's compiles. On the RTX 2060 it is mapped a megabyte at a time and stays under 0.3 GB. RADV maps none, and there tmpfs is the unseen memory instead. It is memory the process does not own and cannot refuse, so it can only be read from the OS's available memory, and every budget has to start from that rather than assume either case.
 2. **The account sees about half of what the bake holds.** At its peak the bake's private resident memory was 9.5 GB against an account peak of 5.06 GB. Three things make up the difference:
    - the native allocator's committed pages beyond what its owners hold (up to 1.5 GB of slack, freed pages not yet returned);
    - a 1.7 GB managed heap with almost nothing named;
@@ -112,7 +126,7 @@ One rule set, after TigerBeetle's ("TigerStyle"): a budget read once, carved int
 
 - **When:** a pool is carved when the first authoring slot is asked for while no slot is held. It stays fixed while any slot is held, so a cold bake runs to one carving. The next bake, once every slot has come back, reads again.
 - **What:** the OS's admissible memory (free physical memory, no more than what is left of the commit limit), read fresh at the carving, plus what the account's owners held at that reading, less the margin (`AuthoringMargin`: an eighth of installed memory, at least the headroom), less what the host pool holds and has promised. The process's own garbage is given back first (`ReclaimForAuthoring`), since a carving that counted it as used would keep the bake small for its whole run: the native allocator returns its freed pages at every carving, and a managed collection runs when enough has been allocated since the last one to free anything.
-- **Memory the process cannot refuse comes out first, by construction.** The driver's mapped shader cache, mapped files, images, code, the runtime's and collector's heaps and the allocator's slack are all resident when the carving reads the OS, so its free memory already leaves them out. The account credits back only its own owners' bytes. On the RTX 4070 the 8 GB cache is gone from the 18.3 GB free at boot before the bake's carving reads anything.
+- **Memory the process cannot refuse comes out first, by construction.** The driver's mapped shader cache, mapped files, images, code, the runtime's and collector's heaps, the allocator's slack and files on a memory-backed file system (Linux's tmpfs, which `MemAvailable` counts as used) are all resident when the carving reads the OS, so its free memory already leaves them out. What fills tmpfs after the carving takes from the margin, as any other program would, so a mesh store or a run's logs never live on tmpfs: a store there is the bake's own output held twice, once in the process and once in the file system's memory. The account credits back only its own owners' bytes. On the RTX 4070 the 8 GB cache is gone from the 18.3 GB free at boot before the bake's carving reads anything.
 - **The walk** (`HostMemory.WalkProcess`) names those bytes in `host.memory`'s `mapped` and `runtime-and-driver` rows. It explains the budget and does not compute it.
 - **The carving prints one line:** `[memory.pool]` with the budget, the margin and the slots of each class.
 
@@ -168,7 +182,10 @@ A refinement waiting at the door holds back every new sampling admission, so the
 
 - **The margin.** `HostLoadThresholds`' pressure floor (`PressureRamGb`) is the account's margin (`MemoryAccount.AuthoringMarginOf`). The CLI's start admission and a process's own pool leave the machine the same free memory.
 - **What a process holds.** `HostProbe` reads each start and each hold by `HostMemory.HeldBytes`, the figure the account samples, not the private working set alone.
-- **What an audit reaches.** A hold teaches `HostStartTracker` its peak as a start does: live holds are recorded as observations of their profile, and a hold that ends records its last peaks. An offline bake's admission then uses a learned window, not `HostLoadThresholds.DefaultPeakGb`.
+- **What an audit reaches.** A hold teaches `HostStartTracker` its peak as a start does: other processes record a live hold's tree and its last peaks when it ends, and the holding process records its own peaks as its hold ends (`WorldAdmission.HoldHeavy`'s hold calls `HostStartTracker.Finish`), since no process reads its own hold. An offline bake's admission then uses a learned window, not `HostLoadThresholds.DefaultPeakGb`.
+- **Which window an audit teaches.** An offline bake's profile keeps its document (`HostStartProfile.Class`): a whole-world run of `official` (about 6.6 GB on the Steam Machine) and a selection of its prototypes (about 3.5 GB) would otherwise share one window. A whole-world run names its world; a selection names none, so selections share the document-less window. Only a windowed World's observations also teach, and its estimate falls back to, the any-document window (`SharesAnyDocument`); an offline bake of a document this machine has not measured starts from the fallback.
+- **The audit's own work is not admitted yet.** Its per-mesh audit tasks (`MeshCommand`'s `AuditAt`) run beside the bake outside the account, about 0.45 GiB above a serial run on the Steam Machine's nine-prototype set. Admitting them means metering what `SdfMeshAudit` allocates (its evaluators and sample arrays are managed and unowned) and estimating it per mesh; until then the pool's budget, read before they start, does not see them. Open work below.
+- **Linux memory pressure** (`/proc/pressure/memory`) is not read: the carving reads the OS's available memory once and no admission waits on a pressure signal, so a faster pressure trigger has nothing to drive. It becomes useful if the carving ever re-reads mid-bake.
 - **The CPU audit** (`MeshCpuBake`) runs the same `SdfMeshPathBake` on `MemoryAccount.Shared`, so its groups take slots from the same pool by the same rules as a World's.
 
 ### Degrading
@@ -221,7 +238,7 @@ A findings-only audit of the same code, by another model family, was read agains
 ## Open work
 
 - **A play copy parked holds its product without a slot.** A landed mesh whose copy into the library play's room refused waits parked (`Park`) holding the mesh, with its slot given back, and nothing bounds how many wait. It is play's room that refuses, so the bound belongs with play's, in the streaming plan.
-- **The CPU audit keeps every landed mesh until it drains** (`MeshCpuBake`), so its output grows with the world before the audit reads it. A whole-world audit on the Steam Machine is the reading that decides whether that, rather than the refusals this change removes, ended its run.
+- **Admit the CPU audit's per-mesh tasks through the pool**, once `SdfMeshAudit`'s storage is metered through an owner and sized per mesh (above).
 - **Slots as regions.** If the overrun count stays at zero across the debug world, the official world and the gallery, a slot can become a mimalloc arena (`mi_reserve_os_memory_ex` with an exclusive arena and a heap in it), and the bake's allocations then come from the slot itself.
 
 ## Mechanical checks per step
@@ -243,5 +260,5 @@ A cold D3D12 bake of `worlds/debug/debug.puck` into an empty `--cache-dir` on th
 - **the output is unchanged:** the mesh store's entries for the debug world have the same bytes as a cold bake of the base build;
 - **the bake is no slower:** a `puck measure` cold-bake wall-time pair, the base build against this one, under the quiet lease, shows no regression past its spread.
 
-The RTX 2060 machine repeats the cold bake and the `puck measure` pair, and passes on the same figures. The Steam Machine repeats `puck mesh audit --cpu worlds/official`, which passes when it completes and prints its summary.
+The RTX 2060 machine repeats the cold bake and the `puck measure` pair, and the Steam Machine the official world's cold Vulkan bake with its store off tmpfs, and each passes on the same figures. The Steam Machine repeats `puck mesh audit --cpu worlds/official`, which passes when it completes and prints its summary.
 

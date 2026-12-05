@@ -3212,7 +3212,7 @@ public sealed partial class SdfMeshPathBake {
         var crossings = lattice.CrossingEdgeCount;
         var estimate = lattice.ContourWorkspaceBytes;
 
-        _ = group.Memory.TakeHeldPeak();
+        _ = group.Memory.TakeSpanPeaks();
         var before = group.Memory.Bytes;
 
         try {
@@ -3221,8 +3221,10 @@ public sealed partial class SdfMeshPathBake {
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);
         }
-        m_accounts.Contoured(crossings: crossings, estimate: estimate, held: (group.Memory.TakeHeldPeak() - before));
-        var ticks = Account(detail: new(Count: contour?.QuadCount, Factor: lattice.Refinement, Measured: lattice.MeasuredCells), group: group, since: started, stage: BakeStage.Contour);
+        var span = group.Memory.TakeSpanPeaks();
+
+        m_accounts.Contoured(crossings: crossings, estimate: estimate, held: (span.Held - before));
+        var ticks = Account(detail: new(Count: contour?.QuadCount, Factor: lattice.Refinement, Measured: lattice.MeasuredCells), group: group, overrun: span.PastReservation, since: started, stage: BakeStage.Contour);
         m_accounts.SurfaceWork(column: 1, total: ticks, counts: ((contour is null) ? default : (group.Surface?.Quads(contour, lattice.ContourCell.Length()) ?? default)));
 
         var empty = ((contour is null) || (contour.QuadCount == 0));

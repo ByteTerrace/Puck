@@ -1742,7 +1742,7 @@ public sealed class MemoryAccount {
         // The bytes an authoring owner holds past its reservation; zero for every other owner.
         private long Excess => ((m_allowance == MemoryAllowance.Authoring) ? Math.Max(val1: 0L, val2: (m_bytes - m_reservationPeak)) : 0L);
         // Under the account's lock: the one place an authoring owner's bytes past its reservation move the account's
-        // standing overrun and its peak, and the owner's own high-water (TakeOverrunPeak).
+        // standing overrun and its peak, and the owner's own high-water (TakeSpanPeaks).
         private void MoveExcess(long before) {
             var excess = Excess;
 
@@ -1823,34 +1823,23 @@ public sealed class MemoryAccount {
         // The class of the authoring pool's slot the owner holds (SlotClasses for the progress slot), or -1 for none.
         // Under the account's lock.
         internal int Slot = -1;
-        // Under the account's lock: the most bytes the owner held past its reservation since TakeOverrunPeak last read it,
-        // and the most it held since TakeHeldPeak last read it.
-        private long m_excessPeak;
+        // Under the account's lock: the most bytes the owner held, and held past its reservation, since TakeSpanPeaks last
+        // read them.
         private long m_spanPeak;
+        private long m_excessPeak;
 
-        /// <summary>Returns the most bytes this owner's storage has held at once since the last call, and starts the next
-        /// span from what it holds now: a caller that takes it before and after a step measures the step's own peak.</summary>
-        /// <returns>The bytes.</returns>
-        public long TakeHeldPeak() {
+        /// <summary>Returns the most bytes this owner's storage has held at once since the last call, and the most it held
+        /// past its reservation at once (an authoring owner's estimate error, which the account grants and counts:
+        /// <see cref="MemoryAdmissionReading.Overrun"/>), and starts the next span from what it holds now. A caller that
+        /// takes them as each step of a job begins and ends measures the step's own peak and names the step an error
+        /// belongs to.</summary>
+        /// <returns>The bytes held, and the bytes held past the reservation (zero for an owner that is not authoring's).</returns>
+        public (long Held, long PastReservation) TakeSpanPeaks() {
             lock (m_account.m_gate) {
-                var peak = m_spanPeak;
+                var peaks = (m_spanPeak, m_excessPeak);
 
-                m_spanPeak = m_bytes;
-                return peak;
-            }
-        }
-
-        /// <summary>Returns the most bytes this authoring owner has held past its reservation at once since the last call,
-        /// and starts the next span from what it holds past it now: the error in its job's estimate, which the account
-        /// grants and counts (<see cref="MemoryAdmissionReading.Overrun"/>). A caller that takes it as each stage ends
-        /// names the stage the error belongs to.</summary>
-        /// <returns>The bytes; zero for an owner that is not authoring's.</returns>
-        public long TakeOverrunPeak() {
-            lock (m_account.m_gate) {
-                var peak = m_excessPeak;
-
-                m_excessPeak = Excess;
-                return peak;
+                (m_spanPeak, m_excessPeak) = (m_bytes, Excess);
+                return peaks;
             }
         }
         // Under the account's lock: sets the owner's reservation to the slot it now holds, or none.
