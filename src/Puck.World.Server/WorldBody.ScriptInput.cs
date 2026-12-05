@@ -33,13 +33,14 @@ public sealed partial class WorldBody {
     private List<Principal>? m_scriptActorScratch;
     private PlayerIntent m_scriptAccepted;
 
-    // The existing tape and lane timers own durations. This pass only admits their current observations and
-    // substitutes accepted values before the motion/action fold; a refused script never drives through its history.
+    // The tape and lane timers own durations. This pass only admits their current observations and substitutes accepted
+    // values before the motion/action fold: scripted input reaches the body through the input runtime's admission or not
+    // at all, so a refused script never drives, and a body outside a population (no runtime) takes none.
     private PlayerIntent AdmitScriptInput(PlayerIntent tape, Principal tapeActor, ulong tick, int body) {
         m_scriptAccepted = default;
         var runtime = m_stateLane?.Input;
 
-        if (runtime is null) { return tape; }
+        if (runtime is null) { return default; }
         var actors = m_scriptActorScratch;
 
         actors?.Clear();
@@ -50,6 +51,7 @@ public sealed partial class WorldBody {
             if (!actors.Contains(item: ScriptActors.Timers[ordinal])) { actors.Add(item: ScriptActors.Timers[ordinal]); }
         }
         var acceptedTape = default(PlayerIntent);
+        var ownerObserved = false;
 
         if (actors is not null) {
             foreach (var actor in actors) {
@@ -62,8 +64,9 @@ public sealed partial class WorldBody {
                             : Action.TimerValues[ordinal]));
                     }
                 }
-                var accepted = runtime.AdmitScriptSnapshot(actor: actor, body: body, image: image, tick: tick);
+                var accepted = runtime.AdmitScriptSnapshot(actor: actor, body: body, image: image, owned: out var owned, tick: tick);
 
+                ownerObserved |= owned;
                 if (actor == tapeActor) { acceptedTape = accepted; }
                 for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
                     if ((Action.TimerTicks[ordinal] > 0) && (ScriptActors.Timers[ordinal] == actor)) {
@@ -72,7 +75,7 @@ public sealed partial class WorldBody {
                 }
             }
         }
-        runtime.CompleteBodyScripts(body: body, tick: tick);
+        runtime.CompleteBodyScripts(body: body, ownerObserved: ownerObserved, tick: tick);
         return acceptedTape;
     }
 }

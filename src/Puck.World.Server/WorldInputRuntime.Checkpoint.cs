@@ -69,8 +69,10 @@ public sealed partial class WorldInputRuntime {
                 ((runtime.m_ordered.Count != 0) && (ComparePrincipal(a: runtime.m_ordered[^1].Principal, b: saved.Principal) >= 0))) {
                 throw new ArgumentException(message: "input checkpoint owner identity or body is invalid");
             }
+            // The registry is the profile followed by the script sources, which the owner appends itself.
             var input = new WorldInputOwner(catalog, catalog.DefaultMapping, (definition.InputHistory ?? new()),
-                saved.Input.Sources.Select(selector: static row => row.Source).ToArray(), saved.Input.Revision, definition.InputPatterns);
+                saved.Input.Sources.Select(selector: static row => row.Source).Where(predicate: static source => !WorldInputCatalog.IsScriptSource(source: source)).ToArray(),
+                saved.Input.Revision, definition.InputPatterns, scripts: saved.Input.Sources.Any(predicate: static row => WorldInputCatalog.IsScriptSource(source: row.Source)));
 
             input.Restore(checkpoint: saved.Input);
             var owner = new Owner {
