@@ -200,7 +200,10 @@ public static partial class DocumentLowering {
             case LazyArgument argument: {
                     var announced = DocumentKeptEvaluations.TakeAnnounced(binding: argument.ByNeed);
 
+                    // A value bound by need starts at depth zero wherever it is first read (DocumentEvaluationBudget.Detach),
+                    // so whether it compiles never depends on where that read sits.
                     if (!argument.Value.Read) {
+                        using (scope.Budget.Detach())
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
                             argument.Value.Node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
                                 context: argument.Context,
@@ -216,6 +219,7 @@ public static partial class DocumentLowering {
                     JsonNode? read;
 
                     if (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)) {
+                        using (scope.Budget.Detach())
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
                             read = ExpandAsBound(atBinding: argument.Expanding, expand: () => EvaluateValue(expr: argument.Source, fieldKey: fieldKey, scope: argument.Scope), scope: argument.Scope);
                         }
@@ -229,6 +233,7 @@ public static partial class DocumentLowering {
                     var announced = DocumentKeptEvaluations.TakeAnnounced(binding: let.ByNeed);
 
                     if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value)) {
+                        using (scope.Budget.Detach())
                         using (DocumentKeptEvaluations.ByNeed(binding: let.ByNeed, budget: scope.Budget)) {
                             value = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
                         }
