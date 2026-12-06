@@ -277,18 +277,30 @@ template floorLabels(name, line, half, runs) {
   textRuns: runs
 }
 
-// A board `width` by `height` metres, its middle `y` above the floor at `x`, `z` and its face toward +Z, the way each
-// overview camera looks, on two posts to the floor. Its text is `em` metres tall, a line to each `\n`.
-function mothBoard(text, x, z, y, width = 2, height = 0.8, em = 0.42) = {
+// The length, in characters, of the longest of a text's lines (a line to each `\n`).
+function longestLine(text) = let chars = scalars(text) in
+let ends = concat([-1], filter(range(0, length(chars)), i => (chars[i] == 10)), [length(chars)]) in
+maximum(map(range(1, length(ends)), k => ((ends[k] - ends[k - 1]) - 1)))
+// How wide a line of `characters` capitals and figures stands at `em` metres tall, with the board's margin either side:
+// the lab's sans averages about 0.64 em a character, spaces included.
+function boardWidthFor(characters, em) = ((characters * em * 0.64) + 0.6)
+
+// A board `height` metres tall, its middle `y` above the floor at `x`, `z` and its face toward +Z, the way each overview
+// camera looks, on two posts to the floor. Its text is `em` metres tall, a line to each `\n`, and it is as wide as its
+// longest line needs (at least 2 m) unless `width` says otherwise, so no line wraps past its edge.
+function mothBoard(text, x, z, y, width = null, height = 0.8, em = 0.42) = {
   text: text
   x: x
   z: z
   y: y
-  width: width
+  width: (width ?? maximum(2, boardWidthFor(longestLine(text), em)))
   height: height
   em: em
   lines: (count(scalars(text), c => (c == 10)) + 1)
 }
+// A group's banner: its title over a line saying what the group shows, at one size for every banner in the lab.
+let mothBannerEm = 0.55
+function mothBanner(text, x, z, y) = mothBoard(text: text, x: x, z: z, y: y, height: 1.6, em: mothBannerEm)
 
 // A creation of boards on posts. The text sits on the face, centred on the board with its first baseline half a line's
 // step above the middle for each further line (1.25 em a line).
@@ -727,31 +739,21 @@ let mothTerrainGroups = [
     id: "steps"
     boards: concat(
       map(mothStepHeights, (h, k) => mothBoard(text: $"{h} m", x: (-16 + (3 * k)), z: -3.6, y: (h + 0.95))),
-      [mothBoard(text: "STEP-UPS\nHER STEP HEIGHT IS 0.3 M", x: -10, z: -4.8, y: 3.9, width: 9, height: 1.6, em: 0.6)]
+      [mothBanner(text: "STEP-UPS\nHER STEP HEIGHT IS 0.3 M", x: -10, z: -4.8, y: 3.9)]
     )
   }
   {
     id: "ramps-low"
     boards: concat(
       map(range(0, 4), k => mothSlopeBoard(k)),
-      [mothBoard(text: "SLOPES\n10 TO 40 DEG", x: 8.5, z: -4.8, y: 5.2, width: 8, height: 1.6, em: 0.6)]
+      [mothBanner(text: "SLOPES\n10 TO 40 DEG", x: 8.5, z: -4.8, y: 5.2)]
     )
   }
   {
     id: "ramps-steep"
     boards: concat(
       map(range(4, 8), k => mothSlopeBoard(k)),
-      [
-        mothBoard(
-          text: "SLOPES\n50 TO 70 DEG: WALKABLE TO 60",
-          x: 20.5,
-          z: -4.8,
-          y: 6.5,
-          width: 11,
-          height: 1.6,
-          em: 0.52
-        )
-      ]
+      [mothBanner(text: "SLOPES\n50 TO 70 DEG: WALKABLE TO 60", x: 20.5, z: -4.8, y: 6.5)]
     )
   }
   {
@@ -766,7 +768,7 @@ let mothTerrainGroups = [
         height: 1.1,
         em: 0.4
       )),
-      [mothBoard(text: "STAIRS\nA STEP OF 0.25 M OR 0.35 M", x: 34, z: -6.8, y: 6.3, width: 7, height: 1.6, em: 0.5)]
+      [mothBanner(text: "STAIRS\nA STEP OF 0.25 M OR 0.35 M", x: 34, z: -6.8, y: 6.3)]
     )
   }
 ]
@@ -873,7 +875,8 @@ prototypes {
             0.65,
             2.8
           )),
-          [floorText("RUN-UP", [0, (mothPlatformHeight + 0.012), (0 - 7.5)], 0.8, 2.8)],
+          // In the run-up's first half, clear of the first gap's lettering a metre short of its far end.
+          [floorText("RUN-UP", [0, (mothPlatformHeight + 0.012), (0 - (mothStairsRun + (mothRunUp / 3)))], 0.8, 2.8)],
           map(mothLedgeHeights, (h, k) => floorText($"{h} m", [(8 + (3.2 * k)), 0.012, 1.8], 0.7, 2.4))
         )
       )

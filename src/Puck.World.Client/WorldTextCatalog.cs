@@ -187,7 +187,8 @@ public sealed class WorldTextCatalog {
         GlyphAtlas = new SdfGlyphAtlas(
             Rgba: catalog.ImageData.RgbaMemory,
             Width: ((uint)catalog.ImageData.Width),
-            Height: ((uint)catalog.ImageData.Height)
+            Height: ((uint)catalog.ImageData.Height),
+            Content: catalog.ImageData.ContentHash.Value
         );
         m_definition = text;
         m_resolvedDirectory = directory;

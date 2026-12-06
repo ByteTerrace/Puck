@@ -106,8 +106,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     private int m_debugMode;
     private DebugViewOptions m_debugOptions = DebugViewOptions.Default;
     private bool m_disposed;
-    private bool m_glyphAtlasInitialized;
+    // The glyph atlas last set on the tables, and those tables: a new frame source's atlas or new tables set it again.
     private SdfGlyphAtlas? m_uploadedGlyphAtlas;
+    private SdfWorldTables? m_glyphAtlasTables;
     // The last captured frame's mesh draw count, which MeshDrawCount reads from another thread: the count, never the list,
     // which its producer may rewrite in place for the next frame; and how many of those draws are glass.
     private int m_meshDrawCount;
@@ -549,6 +550,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         Reset(source: ref m_tablesBuilt);
         m_tables?.Dispose();
         Volatile.Write(location: ref m_tables, value: null);
+        m_glyphAtlasTables = null;
         m_probeTables = null;
         ForgetContent();
         CancelShaderReload(reason: (deviceLost ? "the device was lost" : "the residency was released"));
@@ -557,8 +559,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (deviceLost) {
             m_pipelines.Catalog.RetiredBuilds.Drain();
             m_work.Invalidate();
-            m_glyphAtlasInitialized = false;
-            m_uploadedGlyphAtlas = null;
             m_deviceContext = null;
         } else {
             m_meshDresser.Dispose();
@@ -1910,37 +1910,19 @@ public sealed partial class SdfWorldResidency : IDisposable {
             m_wantedScreens[index] = m_wantedOrder[index].Screen;
         }
     }
-    // A world load may replace (or remove) its immutable atlas without rebuilding the residency. Polling the reference is
-    // cheap; SetGlyphAtlas performs the device drain and upload only when the catalog actually changes.
+    // A world load may replace (or remove) its immutable atlas without rebuilding the residency, and a release builds the
+    // residency new tables, which bind the filler until the atlas is set on them. Polling both references is cheap;
+    // SetGlyphAtlas performs the device drain and upload only when the catalog or the tables changed.
     private void ReconcileGlyphAtlas(SdfWorldTables tables) {
         var glyphAtlas = m_frameSource.GlyphAtlas;
 
-        if (
-            m_glyphAtlasInitialized &&
-            ReferenceEquals(
-                objA: glyphAtlas,
-                objB: m_uploadedGlyphAtlas
-            )
-        ) {
+        if (ReferenceEquals(objA: tables, objB: m_glyphAtlasTables) && ReferenceEquals(objA: glyphAtlas, objB: m_uploadedGlyphAtlas)) {
             return;
         }
 
-        if (glyphAtlas is null) {
-            tables.SetGlyphAtlas(
-                rgbaPixels: ReadOnlyMemory<byte>.Empty,
-                width: 0,
-                height: 0
-            );
-        } else {
-            tables.SetGlyphAtlas(
-                rgbaPixels: glyphAtlas.Rgba,
-                width: glyphAtlas.Width,
-                height: glyphAtlas.Height
-            );
-        }
-
+        tables.SetGlyphAtlas(atlas: glyphAtlas);
         m_uploadedGlyphAtlas = glyphAtlas;
-        m_glyphAtlasInitialized = true;
+        m_glyphAtlasTables = tables;
     }
     private void UploadProgram(SdfWorldTables tables, SdfProgram program, SdfProgramDelta? delta) {
         tables.UploadProgram(delta: delta, program: program);

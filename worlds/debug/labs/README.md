@@ -521,6 +521,16 @@ read by the standard player module).
   ([cli](../../../docs/reference/cli.md#puck-motiontick-pinned-motion-stills-and-contact-sheets)),
   and `debug.go motion` stands her at the grid lane's start.
 
+Her motion is proved two ways. [moth-motion-tests.puck](moth-motion-tests.puck)
+holds the trials, `puck test worlds/debug/labs/moth-motion-tests.puck`: it walks,
+sprints and jumps her over the terrain station's ramps, steps and stairs and
+claims each run's counts and speeds through the standard's motion watch
+([motion-watch.puck](../../standard/motion-watch.puck)), the drawn body's path
+included. Play is judged after the fact: `body.trace 0 <file> <reads>` writes her
+motion each tick while you play, and `puck motion --trace <file>` plots it and
+lists what stands out, pops, blips, refusals and stalls
+([cli](../../../docs/reference/cli.md)).
+
 `moth.frame <station>` stands her at a station's spawn point and shows it from
 a fixed overview camera, the same every time; `debug.go` hands back the chase
 camera. The lab's air is a clear day's (the standard's `clearDayAir`), so a

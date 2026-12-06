@@ -183,27 +183,29 @@ public sealed partial class SdfWorldTables {
     /// tables' lifetime; the next produced frame binds it. The atlas must carry single-channel signed-distance
     /// samples in alpha, as generated and imported MTSDF atlases do. Quantization, outline approximation, and
     /// filtering mean these samples are not an exact-distance guarantee. Supply the same pixels and dimensions
-    /// used to compute each Glyph instruction's sampling correction. Passing an empty
-    /// <paramref name="rgbaPixels"/> clears the atlas back to the neutral 1×1 filler.</summary>
-    /// <param name="rgbaPixels">The tightly packed, row-major, top-down RGBA atlas pixels
-    /// (<paramref name="width"/> × <paramref name="height"/> × 4 bytes), or empty to clear.</param>
-    /// <param name="width">The atlas width in texels.</param>
-    /// <param name="height">The atlas height in texels.</param>
+    /// used to compute each Glyph instruction's sampling correction. Passing <see langword="null"/> or empty pixels
+    /// clears the atlas back to the neutral 1×1 filler. The tables keep the atlas's content identity
+    /// (<see cref="GlyphAtlasContent"/>) beside its view, so a mesh bake samples a glyph only once these are the pixels
+    /// its group's geometry hashed.</summary>
+    /// <param name="atlas">The atlas, or <see langword="null"/> to clear.</param>
     /// <exception cref="ObjectDisposedException">The tables have been disposed.</exception>
-    /// <exception cref="ArgumentException">The dimensions are zero, or the pixel buffer length is not
-    /// <paramref name="width"/> × <paramref name="height"/> × 4.</exception>
-    public void SetGlyphAtlas(ReadOnlyMemory<byte> rgbaPixels, uint width, uint height) {
+    /// <exception cref="ArgumentException">The dimensions are zero, or the pixel buffer length is not width × height ×
+    /// 4.</exception>
+    public void SetGlyphAtlas(SdfGlyphAtlas? atlas) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
         );
 
-        if (rgbaPixels.IsEmpty) {
+        if ((atlas is null) || atlas.Rgba.IsEmpty) {
             m_glyphAtlasView = 0;
+            GlyphAtlasContent = 0UL;
             m_bindingRevision++;
 
             return;
         }
+
+        var (rgbaPixels, width, height) = (atlas.Rgba, atlas.Width, atlas.Height);
 
         if (
             (0 == width) ||
@@ -231,10 +233,16 @@ public sealed partial class SdfWorldTables {
             width: width
         );
 
+        GlyphAtlasContent = atlas.Content;
+
         // A re-upload retires the previous view, and a retired handle value can come straight back as the new one, so the
         // value alone cannot tell a pass that its binding must be rewritten: the binding revision does.
         m_bindingRevision++;
     }
+    /// <summary>Gets the content identity of the glyph atlas the tables bind (<see cref="SdfGlyphAtlas.Content"/>), or
+    /// zero while they bind the filler: what a program's glyphs must name (<see cref="SdfProgram.GlyphAtlas"/>) for a bake
+    /// to sample them here.</summary>
+    public ulong GlyphAtlasContent { get; private set; }
     /// <summary>Binds a glyph decal (the material-level text tier) to screen slot <paramref name="screenIndex"/> for the
     /// next produced frame: the screen's ScreenSlab face then samples this grid of glyph cells + colours at the hit
     /// instead of a bound image (dense reading text, resolution-independent at walk-up distance — see

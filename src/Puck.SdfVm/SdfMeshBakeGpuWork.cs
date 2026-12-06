@@ -27,6 +27,10 @@ namespace Puck.SdfVm;
 /// reads come from one place, the slot's sampled table, written here from the batch's snapshots
 /// (<see cref="SdfMeshBakeBatch.WriteSampledDirectory"/>), which the bake takes from its groups' sealed snapshots
 /// (<see cref="SdfMeshBakeGroup.SampledSnapshots"/>), one snapshot a handle; the tables bind a filler there.</para>
+/// <para>Invariant: a glyph samples exactly the atlas its group's geometry hashed. A group whose geometry samples the
+/// glyph atlas (<see cref="SdfMeshGeometryBuilder.ContainsGlyph"/>) is taken only while the tables bind the atlas the program
+/// names (<see cref="SdfWorldTables.GlyphAtlasContent"/> equal to <see cref="SdfProgram.GlyphAtlas"/>), so no bake meshes
+/// the filler or another atlas and stores that under the key of these pixels.</para>
 /// </summary>
 internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     // The words the work counters' one row and its details take at most.
@@ -167,7 +171,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
             var price = Price;
 
-            if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, price: price, heldWork: out var heldWork, exact: allowance.Exact)) {
+            // The atlas a glyph samples is the one bound where the batch records (Record binds m_tables' World set), which
+            // the residency binds its atlas into; the service's own tables may be another's.
+            if (!m_bake.TryTakeGpu(field, out var batch, mostWork, allowance.Queued, owed, canSplit: pending is null, price: price, heldWork: out var heldWork,
+                    glyphAtlas: m_tables.GlyphAtlasContent, exact: allowance.Exact)) {
                 var waits = ((heldWork == 0L) ? held : heldWork);
 
                 estimatedSeconds = m_rate.SecondsOf(units: ((waits == 0L) ? 0L : Math.Max(val1: waits, val2: m_rate.LeastUnits(most: long.MaxValue))));

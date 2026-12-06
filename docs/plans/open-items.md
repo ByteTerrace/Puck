@@ -2884,6 +2884,15 @@ scheduling · high · Next: the engine gaps behind these misses, ahead of any
 look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
 steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
 caldera water's first proof, then the per-milestone review across every place.
+
+- [medium] Lettering drawn at a tier its strokes cannot resolve reads as a dark
+  slab standing half a metre proud of its board: the stroke rule (`sdfGlyph`)
+  bakes each glyph as its ink box with its relief raised to the cell, so no
+  stroke vanishes between samples. It shows on every board and sign of
+  `worlds/debug/labs/moth.puck` while a cold bake brings their detail, and on
+  any lettering demanded at a coarse tier. Draw a lettering group below its
+  legible tier as nothing, or as an ink stripe flush with its face, and judge it
+  on the moth lab's boards and the gallery's plaques.
 The bar and its judging are in
 [the art README](../game/art/README.md#the-visual-bar).
 
