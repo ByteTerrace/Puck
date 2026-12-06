@@ -318,7 +318,10 @@ uint sdfResolveTileEntry(int2 position) {
 }
 // Whether the render sample at `position` stands where it stood: its tile's survey says every pixel of the tile shows one
 // draw and that draw has not moved since the preceding frame, which is what sdfPreviousPoint would find there by reading
-// the sample's draw (frame/sdf-view-tiles.hlsli). False wherever the survey says nothing.
+// the sample's draw (frame/sdf-view-tiles.hlsli). False wherever the survey says nothing. A survey a standing surface pass
+// left from an earlier frame answers alike: the pass stands only while its scope's poses are those its render read
+// (SdfWorldPasses' cadence bumps the sample revision otherwise), so then no draw has moved and sdfPreviousPoint finds
+// every hit unmoved.
 bool sdfResolveSampleUnmoved(int2 position, uint2 render) {
     int2 tile = clamp((int2(sdfResolveClamp(position, render) / SDF_VISIBILITY_GROUP_EDGE) - int2(sdfResolveSurveyOrigin)), int2(0, 0), int2(2, 2));
     uint survey = sdfResolveTileSurvey[(tile.y * 3) + tile.x];

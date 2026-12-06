@@ -2787,6 +2787,16 @@ Owner: integration rendering follow-up · medium · Next: the still-view burst
 on Vulkan and at 2560 by 1440 ([verification debts](#verification-debts),
 item 1).
 
+- [medium] Unverified: a resolve that re-runs over a standing surface pass may
+  reconstruct with another frame's jitter. The resolve's signature folds in
+  terms the surface pass's does not (`UpscaleSharpness`,
+  `SdfWorldTables.ComposeSignature`), so a change to one of them alone can
+  schedule the resolve while the surface pass and its records stand; whether
+  `SdfTemporalHistory.Frames`, and with it `passGroup.jitter`, advances past
+  the phase those records were rendered at is not read. Check it by changing
+  the upscale sharpness at a converged still view and reading the resolve's
+  jitter against the records' frame; if they part, sign the resolve by what
+  its records were rendered with, or hold the jitter while they stand.
 - [medium] A one-pixel bright vertical line inside a floor reflection in the
   light lab mirror room (`view.override camera look -46 0.75 -10.5 -36 0.75
   -12.5 60`, EV 12.5), gone with reflections off; march, records and surface
