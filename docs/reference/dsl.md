@@ -1008,10 +1008,13 @@ layer refines the one below it: a member it writes replaces or refines the
 inherited one, a keyed row refines the row of the same key, and `null` removes
 what it inherits. The imports within one tier are siblings, so two of them
 writing different values at one place is a refusal unless the importing
-document settles it by writing the disputed value. An ordinary import is a
-module: the importing document and its other imports bind only what it
-`exports`. A `defaults` import is a document this one refines, so it lends the
-importing document, and the imports beside it, every name it declares.
+document settles it by writing the disputed value. An import is a module: the
+importing document and its other imports bind only what it `exports`. The one
+exception is a `defaults` import of a world (a document that writes a
+`documentId`) by a document that is that world, which it shows by writing the
+same `documentId` or none of its own, as a world's tests and saved deltas do.
+Such an import lends the importing document, and the imports beside it, every
+name it declares. A fragment that writes no `documentId` is always a module.
 
 Module parameters typed `Row`, `Pool` or `Gate` can name declarations
 brought in by document imports. A `Module exporting score`

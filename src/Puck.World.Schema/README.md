@@ -886,9 +886,11 @@ underscores), refused by name otherwise. The same fragment composes twice under
 two aliases (`experimental/tests/Puck.World.Fixtures/twin-tictactoe-host.puck`),
 and an entry with no `as` composes its names unchanged.
 
-**Exports: a module's names are private by default.** Every ordinary import is
-a module; a `defaults` import is not, since its importer refines it, and it
-lends the importer and the imports beside it every name it declares. A module
+**Exports: a module's names are private by default.** Every import is a module
+except a `defaults` import of a world by a document that is that world (the
+imported document writes a `documentId`, and the importer writes the same one or
+none), which lends the importer and the imports beside it every name it
+declares. A module
 document may carry an `exports` record (`WorldExports.cs`) with three lists—`reads`,
 `actions`, `bindings`—each naming declarations of the module as the module
 spells them. Everything the module declares and does not list is internal to

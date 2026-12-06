@@ -298,6 +298,7 @@ public sealed class LspAttributionAndAuthoringTests {
 
         _ = directory.WriteText(name: "basis.world.json", text: "{}");
         var document = new JsonObject {
+            ["schema"] = "puck.world.definition.v1",
             ["imports"] = new JsonArray(new JsonObject { ["document"] = "basis", ["defaults"] = true }),
             ["prototypes"] = new JsonArray(new JsonObject { ["id"] = "chair" }),
             ["placements"] = new JsonObject {

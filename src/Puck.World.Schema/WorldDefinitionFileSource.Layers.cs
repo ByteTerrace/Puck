@@ -161,6 +161,8 @@ public static partial class WorldDefinitionFileSource {
     // Whether any layer writes a root member spelled with '$', which the root merge reads as composition vocabulary
     // rather than a member ($replace, $drop, $before): such a composition always merges whole.
     private static bool SpellsVocabulary(ComposedLayer layer) => layer.Members.Any(predicate: static member => member.Name.StartsWith(value: '$'));
+    // A document's identity as its documentId member writes it, or null when it writes none.
+    private static string? DocumentIdOf(JsonNode? node) => (((node is JsonValue value) && value.TryGetValue<string>(value: out var id)) ? id : null);
 
     // The composed document `previous` held (`composedJson`), with each member a layer shaped afresh writes differently
     // merged again from every layer that writes it. `imports` and `own` are this composition's layers; `held` holds, by
@@ -497,13 +499,20 @@ public static partial class WorldDefinitionFileSource {
         };
 
         if (hasImports) {
-            // An ordinary import is a module, binding only what it exports. A defaults import is a document this one
-            // refines, which lends it every name it declares, as it does the ordinary imports beside it.
+            // A defaults import of a world, by a document that is that world (it writes the world's documentId or none of
+            // its own), is the world refined: its tests, its saved deltas, its resume wrapper. It lends this document,
+            // and the imports beside it, every name it declares. Every other import is a module binding only what it
+            // exports, so a world composing another world's pieces, or a fragment carrying no identity, reaches only
+            // their exports.
+            var ownId = DocumentIdOf(node: own.Member(name: "documentId"));
+            var refines = imports.Select((slot, index) => entries[index].Defaults &&
+                (DocumentIdOf(node: slot.Member(name: "documentId")) is { } importId) &&
+                ((ownId is null) || string.Equals(a: ownId, b: importId, comparisonType: StringComparison.Ordinal))).ToArray();
             bool Check(bool live, out string refusal) => WorldModuleExports.TryCheckWalks(
                 hostPath: resolvedPath,
-                imports: [.. imports.Where((slot, index) => !entries[index].Defaults).Select(selector: slot => (slot.Description, slot.WalkOf(catalog: catalog, live: live), slot.Exports!))],
+                imports: [.. imports.Where((slot, index) => !refines[index]).Select(selector: slot => (slot.Description, slot.WalkOf(catalog: catalog, live: live), slot.Exports!))],
                 own: own.WalkOf(catalog: catalog, live: live),
-                refined: [.. imports.Where((slot, index) => entries[index].Defaults).Select(selector: slot => slot.WalkOf(catalog: catalog, live: live))],
+                refined: [.. imports.Where((slot, index) => refines[index]).Select(selector: slot => slot.WalkOf(catalog: catalog, live: live))],
                 reason: out refusal,
                 surfaces: out _
             );

@@ -514,11 +514,19 @@ default. Peers must agree or the importing body must settle the named conflict.
 The mechanism supplies no look or setting. It uses the ordinary overlay rules
 between tiers, including keyed row refinement.
 
-A `defaults` import is the document its importer refines, not a module: it
-lends the importer, and the ordinary imports beside it, every name it declares,
-while an ordinary import binds only what it exports. One import form with two
-tiers carries both relationships, so a document names everything it composes
-in one ordered list.
+An import is a module that binds only what it exports, whichever tier it
+sits in, so a world composing another world's pieces reaches only their exports
+(the authors' worlds compose the gallery that way). The exception is a
+`defaults` import of a world by a document that is that world: the imported
+document writes a `documentId`, and the importer writes the same one or none.
+That is the world refined (its tests, its saved deltas, the resume wrapper),
+which reads the world's own names, so it lends the importer, and the imports
+beside it, every name it declares. Identity marks the relationship rather than
+the tier, because a `defaults` import of another world's pieces only orders
+values and must keep their encapsulation. A fragment such as `gallery/set`
+writes no `documentId`, so no importer, with an identity or without one,
+reaches past its exports. One import form with two tiers carries both relationships,
+so a document names everything it composes in one ordered list.
 
 Enums travel with the document that defines them. Before lowering a world, the
 compiler reads the enum definitions supplied by its imports, so the

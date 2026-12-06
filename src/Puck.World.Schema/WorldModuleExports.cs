@@ -317,9 +317,9 @@ public static class WorldModuleExports {
     /// <param name="hostPath">The composing file, for the refusal.</param>
     /// <param name="imports">Each import's description, walk and exports record, in list order.</param>
     /// <param name="own">The walk of the file's own body.</param>
-    /// <param name="refined">The walks of the file's <c>defaults</c> imports: the documents it refines, which lend it
-    /// every name they declare, so they are checked against the modules like the body but are no modules
-    /// themselves.</param>
+    /// <param name="refined">The walks of the <c>defaults</c> imports of a world the file is (the import writes a
+    /// <c>documentId</c>, and the file writes the same one or none): they lend the file every name they declare, so
+    /// they are checked against the modules like the body but are no modules themselves.</param>
     /// <param name="surfaces">Each distinct module's surface on success.</param>
     /// <param name="reason">The one-line refusal, or empty on success.</param>
     /// <returns><see langword="true"/> when every export names a declaration and every layer binds only what its
