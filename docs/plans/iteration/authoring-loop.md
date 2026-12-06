@@ -77,8 +77,10 @@ same checkout. Shares and counts do not depend on machine load. Times do, so
 the memo gives them only as a scale; the commit that adds this memo carries
 the exact figures and commands. They are the profile the design answers, not
 the code's state today: since step 1 a warm compile of the debug world reads
-about 200 files where it read about 38,000 and allocates about 1 GB, and since
-step 3 a one-colour edit merges 2 compositions where it merged 59. The defects
+about 400 files where it read about 38,000, and since step 3 a one-colour edit
+merges 2 compositions where it merged 59. A warm compile's allocation follows
+what its root expands: the debug root now expands the whole gallery, so read
+it with `--measure` rather than from this page. The defects
 the table shows in `world.reload` (the full install, the reset deals, the
 refusal after a live edit) are fixed.
 
