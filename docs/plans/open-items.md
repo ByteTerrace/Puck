@@ -4898,10 +4898,6 @@ reversal brake, then a sitting.
   walk of 5 (the mech suit's, 4.88). Find the flight a step ahead of contact,
   then hold `pilot-stair-up-line`'s drawn path to the stair's other claims in
   `moth-motion-tests.puck`.
-- [medium] `WorldBody.RideAttachedSupport` (`WorldBody.Contacts.cs`) applies
-  only linear translation from `WorldColliderSet.TryRideDisplacement` and never
-  a rotating support's delta yaw: `moth.turntable` in
-  `worlds/debug/labs/moth.puck` spins the disc under a Moth frozen facing `-Z`.
 - [low] A part read of a body before its first pack answers from the origin
   (`LatchedShapePose`), and an effector's ease keeps its registration awake only
   through its restless slots, a coupling nothing states.
