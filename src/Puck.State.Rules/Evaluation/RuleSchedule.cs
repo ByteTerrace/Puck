@@ -428,7 +428,8 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         }
     }
     // A row read only under the key bound to $each is spelled with it, since a move of one of its cells wakes one
-    // binding; every other row wakes every binding.
+    // binding; every other row wakes every binding. A family's members collapse to one spelling (NameRuns), so a rule
+    // over twelve instances names each family once.
     private static void AppendRows(IStateReader reader, int[] rows, StringBuilder text, bool none = true, RowReach[]? reaches = null) {
         if (rows.Length == 0) {
             if (none) {
@@ -437,17 +438,16 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
 
             return;
         }
+        var names = new string[rows.Length];
+
         for (var index = 0; (index < rows.Length); index++) {
-            if (index > 0) {
-                text.Append(value: ',');
-            }
-            text.Append(value: RowName(reader: reader, rowOrdinal: rows[index]));
-            if ((reaches is not null) && (index < reaches.Length) && ((reaches[index] & ~RowReach.Members) == RowReach.Each)) {
-                text.Append(value: "[$each]");
-            } else if ((reaches is not null) && (index < reaches.Length) && (reaches[index] == RowReach.Member)) {
-                text.Append(value: "(member)");
-            }
+            var name = RowName(reader: reader, rowOrdinal: rows[index]);
+
+            names[index] = (((reaches is not null) && (index < reaches.Length) && ((reaches[index] & ~RowReach.Members) == RowReach.Each))
+                ? (name + "[$each]")
+                : (((reaches is not null) && (index < reaches.Length) && (reaches[index] == RowReach.Member)) ? (name + "(member)") : name));
         }
+        Puck.Abstractions.Text.NameRuns.Append(names: names, text: text);
     }
     private static string RowName(IStateReader reader, int rowOrdinal) {
         var descriptors = reader.Catalog.Descriptors;
