@@ -39,13 +39,31 @@ public sealed class SourceMap {
         foreach (var entry in snapshot) { m_pathToOrigin[entry.Key] = entry.Value; }
     }
     /// <summary>Temporarily records registrations in a fresh pointer map, restoring the enclosing map in constant
-    /// time when the returned scope is disposed.</summary>
-    /// <returns>A token that restores the enclosing pointer map when disposed.</returns>
-    public IDisposable PushIsolatedEntries() {
+    /// time when the returned scope is disposed, which leaves the fresh map's entries to the caller.</summary>
+    /// <returns>The scope, whose <see cref="IsolatedEntries.Entries"/> are the registrations made inside it.</returns>
+    public IsolatedEntries PushIsolatedEntries() {
         var previous = m_pathToOrigin;
+        var own = new Dictionary<string, SourceOrigin>(comparer: StringComparer.Ordinal);
 
-        m_pathToOrigin = new(comparer: StringComparer.Ordinal);
-        return new EntryScope(owner: this, previous: previous);
+        m_pathToOrigin = own;
+        return new IsolatedEntries(entries: own, owner: this, previous: previous);
+    }
+    /// <summary>A fresh pointer map pushed by <see cref="PushIsolatedEntries"/>.</summary>
+    public sealed class IsolatedEntries : IDisposable {
+        private SourceMap? m_owner;
+        private readonly Dictionary<string, SourceOrigin> m_previous;
+
+        internal IsolatedEntries(SourceMap owner, Dictionary<string, SourceOrigin> entries, Dictionary<string, SourceOrigin> previous) =>
+            (m_owner, Entries, m_previous) = (owner, entries, previous);
+
+        /// <summary>Gets the registrations made while the scope stood, by normalized pointer, in the order they were
+        /// first made.</summary>
+        public IReadOnlyDictionary<string, SourceOrigin> Entries { get; }
+
+        /// <summary>Restores the enclosing pointer map.</summary>
+        public void Dispose() {
+            if (Interlocked.Exchange(location1: ref m_owner, value: null) is { } current) { current.m_pathToOrigin = m_previous; }
+        }
     }
     /// <summary>Temporarily supplies source provenance for registrations made inside a lowering scope.</summary>
     /// <param name="sourcePath">A defining source path, or <see langword="null"/> to inherit the current path.</param>
@@ -152,13 +170,6 @@ public sealed class SourceMap {
             if (Interlocked.Exchange(location1: ref m_owner, value: null) is not { } current) { return; }
             current.m_sourcePath = sourcePath;
             current.m_moduleInstancePath = moduleInstancePath;
-        }
-    }
-    private sealed class EntryScope(SourceMap owner, Dictionary<string, SourceOrigin> previous) : IDisposable {
-        private SourceMap? m_owner = owner;
-
-        public void Dispose() {
-            if (Interlocked.Exchange(location1: ref m_owner, value: null) is { } current) { current.m_pathToOrigin = previous; }
         }
     }
 }

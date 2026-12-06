@@ -396,17 +396,18 @@ public sealed class DocumentEvaluationBudget {
         }
     }
 
-    /// <summary>Starts a binding's evaluation at depth zero, restoring the reader's depth when disposed. A binding is
-    /// evaluated once, wherever it is first read, so its value and whether it compiles must not depend on how deep that
-    /// read sits; a binding that reads itself is refused by name, and the stack by <see cref="Step"/>.</summary>
-    /// <returns>The reader's depth, restored on dispose.</returns>
+    /// <summary>Starts a binding's evaluation at depth zero, both its expansions and its evaluation's nesting, restoring
+    /// the reader's depths when disposed. A binding is evaluated once, wherever it is first read, so its value and whether
+    /// it compiles must not depend on how deep that read sits; a binding that reads itself is refused by name, and the
+    /// stack by <see cref="Step"/>. How deep the binding's own evaluation reached is its own: the reader's peaks are
+    /// restored too, so a kept evaluation is charged only the nesting its reader reaches itself.</summary>
+    /// <returns>The reader's depths and peaks, restored on dispose.</returns>
     public Detached Detach() {
-        var outer = m_depth;
-        var outerFrameBase = m_frameBase;
+        var outer = new Detached(budget: this, depth: m_depth, evaluationDepth: m_evaluationDepth, frameBase: m_frameBase, peakDepth: m_peakDepth, peakEvaluationDepth: m_peakEvaluationDepth);
 
-        m_depth = 0;
+        (m_depth, m_evaluationDepth, m_peakDepth, m_peakEvaluationDepth) = (0, 0, 0, 0);
         m_frameBase = m_expansionFrames.Count;
-        return new Detached(budget: this, outer: outer, outerFrameBase: outerFrameBase);
+        return outer;
     }
     /// <summary>Charges bounded work before allocating or expanding it.</summary>
     /// <param name="count">The nonnegative work count.</param>
@@ -429,16 +430,22 @@ public sealed class DocumentEvaluationBudget {
     /// <summary>A binding's evaluation begun by <see cref="Detach"/>.</summary>
     public readonly struct Detached : IDisposable {
         private readonly DocumentEvaluationBudget m_budget;
-        private readonly int m_outer;
-        private readonly int m_outerFrameBase;
+        private readonly int m_depth;
+        private readonly int m_evaluationDepth;
+        private readonly int m_frameBase;
+        private readonly int m_peakDepth;
+        private readonly int m_peakEvaluationDepth;
 
-        internal Detached(DocumentEvaluationBudget budget, int outer, int outerFrameBase) =>
-            (m_budget, m_outer, m_outerFrameBase) = (budget, outer, outerFrameBase);
+        internal Detached(DocumentEvaluationBudget budget, int depth, int evaluationDepth, int frameBase, int peakDepth, int peakEvaluationDepth) =>
+            (m_budget, m_depth, m_evaluationDepth, m_frameBase, m_peakDepth, m_peakEvaluationDepth) = (budget, depth, evaluationDepth, frameBase, peakDepth, peakEvaluationDepth);
 
-        /// <summary>Restores the reader's depth.</summary>
+        /// <summary>Restores the reader's depths and peaks.</summary>
         public void Dispose() {
-            m_budget.m_depth = m_outer;
-            m_budget.m_frameBase = m_outerFrameBase;
+            m_budget.m_depth = m_depth;
+            m_budget.m_evaluationDepth = m_evaluationDepth;
+            m_budget.m_frameBase = m_frameBase;
+            m_budget.m_peakDepth = m_peakDepth;
+            m_budget.m_peakEvaluationDepth = m_peakEvaluationDepth;
         }
     }
 }

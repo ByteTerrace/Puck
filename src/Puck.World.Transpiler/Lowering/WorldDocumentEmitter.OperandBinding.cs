@@ -80,7 +80,7 @@ public static partial class WorldDocumentEmitter {
     // so a rule reading the name means the row; a template parameter or loop variable of the name is nearer and wins.
     private static bool LetShadowsRow(string name, DocumentScope scope) =>
         (!scope.RuleBinders.Contains(item: name) && !scope.Locals.ContainsKey(key: name) && scope.Constants.ContainsKey(key: name) &&
-            (scope.Annotations.GetValueOrDefault(key: "DeclaredRows") is System.Collections.Immutable.ImmutableHashSet<string>.Builder rows) && rows.Contains(item: name));
+            scope.DeclaredRows.ContainsKey(key: name));
     // The compile-time value a bare name read in a rule operand stands for: a binding the compiler holds that no runtime
     // read, derived state or shadowed row takes the name from.
     private static bool TryReadCompileTimeName(string name, DocumentScope scope, out JsonNode? bound) {

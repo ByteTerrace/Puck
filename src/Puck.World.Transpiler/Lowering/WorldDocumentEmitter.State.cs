@@ -172,16 +172,8 @@ public static partial class WorldDocumentEmitter {
         }
     }
     // The row names every writing of `state.world` in this scope has declared, array form and declaration blocks alike.
-    private static HashSet<string> StateWorldNames(DocumentScope scope) {
-        if (scope.Annotations.TryGetValue(key: "StateWorldNames", value: out var declared) && (declared is HashSet<string> names)) {
-            return names;
-        }
-
-        names = new HashSet<string>(comparer: StringComparer.Ordinal);
-        scope.Annotations["StateWorldNames"] = names;
-
-        return names;
-    }
+    private static DocumentCatalogView<bool> StateWorldNames(DocumentScope scope) =>
+        DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: "StateWorldNames", scope: scope);
     private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandStateWorld(BlockNode block, DocumentScope scope) {
         var expanded = ExpandBlockCached(
             block: block,
@@ -2158,7 +2150,7 @@ public static partial class WorldDocumentEmitter {
         string missingDeclContext,
         SourceSpan span,
         JsonObject rowObj,
-        JsonNode? state,
+        WorldDocumentLayers state,
         DocumentScope scope
     ) {
         if (kind != "Vector") {

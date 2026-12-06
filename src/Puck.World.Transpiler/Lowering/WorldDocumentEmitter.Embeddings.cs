@@ -12,18 +12,12 @@ namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
     // Each reads the document's state section as the statements lowered so far wrote it (WorldDocumentView.Member).
-    internal static string? FindDefaultSpace(JsonNode? state) {
-        if ((state?["spaces"] is JsonArray spacesArr) && (spacesArr.Count == 1)) {
-            return spacesArr[0]?["name"]?.ToString();
-        }
-        return null;
-    }
-    internal static string? FindRowSpace(JsonNode? state, string rowName) {
-        if (state?["world"] is JsonArray worldArr) {
-            foreach (var row in worldArr) {
-                if ((row is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: rowName, comparisonType: StringComparison.Ordinal)) {
-                    return obj["space"]?.ToString();
-                }
+    internal static string? FindDefaultSpace(WorldDocumentLayers state) =>
+        ((state.CountRows(name: "spaces") == 1) ? state.Rows(name: "spaces").First()?["name"]?.ToString() : null);
+    internal static string? FindRowSpace(WorldDocumentLayers state, string rowName) {
+        foreach (var row in state.Rows(name: "world")) {
+            if ((row is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: rowName, comparisonType: StringComparison.Ordinal)) {
+                return obj["space"]?.ToString();
             }
         }
         return null;
@@ -55,20 +49,16 @@ public static partial class WorldDocumentEmitter {
         );
     }
 
-    internal static EmbeddingIdentity? FindSpaceIdentity(JsonNode? state, string? spaceName) =>
+    internal static EmbeddingIdentity? FindSpaceIdentity(WorldDocumentLayers state, string? spaceName) =>
         ((FindSpace(spaceName: spaceName, state: state) is { } space) ? ReadSpaceIdentity(space: space) : null);
 
     // The lowered declaration of the named space, or of the only one declared when no name is given.
-    internal static JsonObject? FindSpace(JsonNode? state, string? spaceName) {
-        if (state?["spaces"] is not JsonArray spacesArr) {
-            return null;
-        }
-
+    internal static JsonObject? FindSpace(WorldDocumentLayers state, string? spaceName) {
         if (string.IsNullOrEmpty(value: spaceName)) {
-            return (((spacesArr.Count == 1) && (spacesArr[0] is JsonObject defaultObj)) ? defaultObj : null);
+            return (((state.CountRows(name: "spaces") == 1) && (state.Rows(name: "spaces").First() is JsonObject defaultObj)) ? defaultObj : null);
         }
 
-        foreach (var node in spacesArr) {
+        foreach (var node in state.Rows(name: "spaces")) {
             if ((node is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: spaceName, comparisonType: StringComparison.Ordinal)) {
                 return obj;
             }
@@ -173,8 +163,8 @@ public static partial class WorldDocumentEmitter {
         }
 
         // Check if space is stale against document declaration
-        if (state?["spaces"] is JsonArray spacesArr) {
-            foreach (var spNode in spacesArr) {
+        {
+            foreach (var spNode in state.Rows(name: "spaces")) {
                 if ((spNode is JsonObject spObj) && string.Equals(a: spObj["name"]?.ToString(), b: resolvedSpace, comparisonType: StringComparison.Ordinal)) {
                     if (lockFile.IsSpaceStale(identity: ReadSpaceIdentity(space: spObj), spaceName: resolvedSpace)) {
                         scope.Diagnostics.ReportError(
@@ -599,7 +589,7 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> textCells,
         StateModifierNode embedsMod,
         JsonObject textRowObj,
-        JsonNode? state,
+        WorldDocumentLayers state,
         DocumentScope scope,
         ref long totalVectorBytes
     ) {
@@ -1060,7 +1050,7 @@ public static partial class WorldDocumentEmitter {
                     string? leftRowSpace = null;
                     string? rightRowSpace = null;
 
-                    if (WorldDocumentView.Member(name: "state", scope: scope) is { } state) {
+                    if (WorldDocumentView.Member(name: "state", scope: scope) is { IsEmpty: false } state) {
                         if (left is VectorOperand.Cell lc) {
                             leftRowSpace = FindRowSpace(rowName: lc.Name.Spelling, state: state);
                         }

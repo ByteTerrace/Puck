@@ -28,7 +28,7 @@ public static partial class WorldDocumentEmitter {
     // any source, so a world whose declaration only an expansion reaches, or whose name only an evaluation computes,
     // would be a document no reader could find.
     private static void DeclareWorld(WorldDeclarationNode declaration, DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: CompositionAnnotation, value: out var value) || (value is not Composition composition)) {
+        if (DocumentCatalog.OpaqueOrNull<Composition>(name: CompositionAnnotation, scope: scope) is not { } composition) {
             Refuse(message: DiagnosticText.Compose(fix: "Move the 'world' declaration to the top level of the composing source", problem: "A 'world' declaration is written inside a world module"), node: declaration, scope: scope);
             return;
         }
@@ -81,7 +81,7 @@ public static partial class WorldDocumentEmitter {
         composition.Worlds.Add(key: name, value: new PendingWorld(Declaration: declaration, Json: root, Map: map, Name: name, Scope: child));
     }
     private static void DeclareLink(WorldLinkNode declaration, DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: CompositionAnnotation, value: out var value) || (value is not Composition composition)) {
+        if (DocumentCatalog.OpaqueOrNull<Composition>(name: CompositionAnnotation, scope: scope) is not { } composition) {
             Refuse(message: DiagnosticText.Compose(fix: "Move the 'border' or 'door' to the top level of the composing source, beside the worlds it joins", problem: "A 'border' or 'door' is written away from the composition root"), node: declaration, scope: scope);
             return;
         }
