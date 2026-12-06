@@ -856,14 +856,14 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
     // Phase 3: Cascaded soft shadows (low-VGPR per-pixel block classification, tile-wide skip, reduced-rate blocker search,
     // and direct GatherRed penumbra PCF).
-    if (!worldSoftShadowsDisabled() && (passGroup.meshShadowCount > 0u)) {
+    if (and(!worldSoftShadowsDisabled(), (passGroup.meshShadowCount > 0u))) {
         float demand = (hit ? sdfMaterialShadowDemand(value.visibility.material) : 1.0);
 
         if (hit) {
             value.shadows = float4(-1.0, -1.0, -1.0, -1.0);
         }
 
-        if ((shadowSearchRate > 1u) && (builtCellRate != shadowSearchRate)) {
+        if (and((shadowSearchRate > 1u), (builtCellRate != shadowSearchRate))) {
             GroupMemoryBarrierWithGroupSync();
             sdfSurfaceBuildCells(pixel, local, lane, shadowSearchRate, hit, meshHit.t, surfacePoint, packedNormal, face);
             builtCellRate = shadowSearchRate;
@@ -878,7 +878,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
             [unroll]
             for (uint entry = 0u; (entry < SDF_MESH_SHADOW_ENTRIES); entry++) {
-                if ((first == SDF_MESH_SHADOW_ENTRIES) && (entry < passGroup.meshShadowCount) && (puckComponent(passGroup.meshShadowRoles, entry) == role)) {
+                if (and(and((first == SDF_MESH_SHADOW_ENTRIES), (entry < passGroup.meshShadowCount)), (puckComponent(passGroup.meshShadowRoles, entry) == role))) {
                     first = entry;
                 }
             }

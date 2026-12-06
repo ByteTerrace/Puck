@@ -39,9 +39,10 @@ static const float SdfViewsRateAnchorFacing = 0.9925;
 // It reads only the pass block and the view's mode, so it is uniform across a dispatch, and the surface pass that
 // surveys and the filter pass that decides agree on it.
 bool sdfViewsRateDecides(int viewMode) {
-    return ((passGroup.viewsRate.x == 2u) && all(passGroup.viewsRate.zw != 0u) && (passGroup.temporal != 0u)
-        && (passGroup.historyFrames != 0u) && (passGroup.previousView[0].w != 0.0) && (passGroup.debugMode == 0u)
-        && (passGroup.gridFlags == 0u) && worldFinalShadingMode(viewMode));
+    return and(and(and((passGroup.viewsRate.x == 2u), all(passGroup.viewsRate.zw != 0u)),
+            and((passGroup.temporal != 0u), (passGroup.historyFrames != 0u))),
+        and(and((passGroup.previousView[0].w != 0.0), (passGroup.debugMode == 0u)),
+            and((passGroup.gridFlags == 0u), worldFinalShadingMode(viewMode))));
 }
 
 // The word of a tile's survey in the rate tiles: one word a tile of the render extent, in the row order the shade bins
@@ -205,15 +206,12 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
 // is not the tile's turn at full rate. It reads only the pass block and the tile's position, so it is uniform across
 // the group, and a tile that does not decide reads nothing for the decision.
 bool sdfViewsRateOpens(SdfPixel own) {
-    if (!sdfViewsRateDecides(own.viewMode) || !sdfShadeQuarterRecorded()) {
-        return false;
-    }
-
     uint2 dims = worldViewDims(own.view);
     uint2 index = (own.pixel / SDF_VISIBILITY_GROUP_EDGE);
 
-    return (all(index >= 1u) && all(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) < dims)
-        && ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) != 0u));
+    return and(and(sdfViewsRateDecides(own.viewMode), sdfShadeQuarterRecorded()),
+        and(and(all(index >= 1u), all(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) < dims)),
+            ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) != 0u)));
 }
 
 // Whether the tile's own survey qualified it, and whether it qualifies with its neighbours'. The tile's first lane reads

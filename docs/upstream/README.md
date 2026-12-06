@@ -25,4 +25,5 @@ that drops the workaround deletes the page.
 | [Claude Code's git calls carry an incomplete GIT_CONFIG pair](claude-code-worktree-git-config.md) | Claude Code | Not filed yet |
 | [The .NET 11 JIT reports a GC pointer live in a callee-saved register across an inline P/Invoke](dotnet-jit-inline-pinvoke-gc-info.md) | .NET 11 JIT | Not filed yet |
 | [NVIDIA's Vulkan driver mishandles signed remainder, `[noinline]` calls and indexed local arrays](nvidia-vulkan-spirv-defects.md) | NVIDIA Vulkan driver | Not filed yet |
+| [NVIDIA's Turing compiler miscompiles a tile fill behind a short-circuit branch](nvidia-turing-resolve-fill.md) | NVIDIA Direct3D 12 on Turing | Not filed yet |
 | [The Codex plugin's session hook grows the Bash environment until Bash breaks](codex-plugin-session-env-growth.md) | OpenAI Codex plugin for Claude Code | Filed upstream, open |

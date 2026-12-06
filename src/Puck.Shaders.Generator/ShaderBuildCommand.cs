@@ -12,6 +12,7 @@ namespace Puck.Shaders.Generator;
 /// line), <c>--lock &lt;file&gt;</c> (the publication lock), <c>--cache &lt;directory&gt;</c> (default
 /// <see cref="ShaderCompiler.DefaultCacheDirectory"/>), <c>--dxc &lt;command&gt;</c> (default <c>dxc</c>),
 /// <c>--spirv-optimization &lt;0-3&gt;</c> (default <see cref="ShaderCompiler.ConfiguredSpirvOptimization"/>),
+/// <c>--dxil-optimization &lt;0-3&gt;</c> (default <see cref="ShaderCompiler.ConfiguredDxilOptimization"/>),
 /// <c>--include &lt;directory&gt;</c> (the include directory every stage source resolves through,
 /// <see cref="ShaderIncludeDirectories.CheckoutDirectory"/>) and
 /// <c>--jobs &lt;n&gt;</c>; a compile also takes <c>--inputs &lt;file&gt;</c>, which it writes after success with every file
@@ -28,7 +29,7 @@ internal static class ShaderBuildCommand {
         for (var index = 1; (index < arguments.Length); index += 2) {
             if (
                 ((index + 1) >= arguments.Length) ||
-                (arguments[index] is not ("--project" or "--request" or "--lock" or "--cache" or "--dxc" or "--jobs" or "--inputs" or "--include" or "--spirv-optimization")) ||
+                (arguments[index] is not ("--project" or "--request" or "--lock" or "--cache" or "--dxc" or "--jobs" or "--inputs" or "--include" or "--spirv-optimization" or "--dxil-optimization")) ||
                 !options.TryAdd(key: arguments[index], value: arguments[(index + 1)])
             ) {
                 return Refuse(reason: $"'{arguments[index]}' is not a shader build option, or it repeats or has no value.");
@@ -44,14 +45,11 @@ internal static class ShaderBuildCommand {
             return Refuse(reason: $"--jobs '{jobsText}' is not a positive number.");
         }
 
-        int? spirvOptimization = null;
-
-        if (options.TryGetValue(key: "--spirv-optimization", value: out var levelText) && !string.IsNullOrEmpty(value: levelText)) {
-            if (!int.TryParse(provider: CultureInfo.InvariantCulture, result: out var level, s: levelText, style: NumberStyles.None) || (level > 3)) {
-                return Refuse(reason: $"--spirv-optimization '{levelText}' is not an optimization level from 0 to 3.");
-            }
-
-            spirvOptimization = level;
+        if (!TryLevel(level: out var spirvOptimization, name: "--spirv-optimization", options: options)) {
+            return Refuse(reason: $"--spirv-optimization '{options["--spirv-optimization"]}' is not an optimization level from 0 to 3.");
+        }
+        if (!TryLevel(level: out var dxilOptimization, name: "--dxil-optimization", options: options)) {
+            return Refuse(reason: $"--dxil-optimization '{options["--dxil-optimization"]}' is not an optimization level from 0 to 3.");
         }
 
         try {
@@ -60,6 +58,7 @@ internal static class ShaderBuildCommand {
                 cacheDirectory: ((options.TryGetValue(key: "--cache", value: out var cache) && !string.IsNullOrWhiteSpace(value: cache))
                     ? cache
                     : ShaderCompiler.DefaultCacheDirectory),
+                dxilOptimization: dxilOptimization,
                 spirvOptimization: spirvOptimization,
                 toolchain: ShaderToolchain.OfCommand(command: options.GetValueOrDefault(key: "--dxc"))
             );
@@ -114,5 +113,13 @@ internal static class ShaderBuildCommand {
         Console.Out.WriteLine(value: $"Puck.Shaders.Generator: error PUCKSHADER: {reason.ReplaceLineEndings(replacementText: " ")}");
 
         return 2;
+    }
+    // Reads an optimization level option: absent or empty is null (the configured level), and anything but 0 to 3 fails.
+    private static bool TryLevel(Dictionary<string, string> options, string name, out int? level) {
+        level = null;
+        if (!options.TryGetValue(key: name, value: out var text) || string.IsNullOrEmpty(value: text)) { return true; }
+        if (!int.TryParse(provider: CultureInfo.InvariantCulture, result: out var parsed, s: text, style: NumberStyles.None) || (parsed > 3)) { return false; }
+        level = parsed;
+        return true;
     }
 }

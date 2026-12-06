@@ -270,8 +270,12 @@ the full text):
   tooling branch built on the arrivals branch).
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
-  `pair-integration` checked out and builds its own work on `p2060/*` or
-  `steam/*` branches, which it pushes only when the lead asks.
+  `pair-integration` merged into its own branch (`pair-desktop-2060` on the
+  RTX 2060) or builds on `p2060/*` or `steam/*` branches, which it pushes only
+  when the lead asks.
+- **No orchestration on the RTX 2060 for now (owner):** its session does the
+  work itself, using subagents only for second opinions, reviews and
+  research, and launches no Codex, Antigravity or Claude coding lanes.
 
 **Where each partner stands:**
 - **RTX 2060:** the M1 consumer leg. Its player build takes the official
@@ -2577,6 +2581,13 @@ and the pixel-pass gap at locked clocks.
   under `--debug-layers`. Ask through `CheckFeatureSupport1` with the loaded
   core's SDK version (`DirectXRuntime`) where the device has `ID3D12Device16`;
   its vtable slot is a silent invariant, read from the SDK's `d3d12.h`.
+- [low] **A `puck shaders` check for short-circuit flags ahead of a
+  barrier.** The rendering skill's rule to combine dispatch-wide flags with
+  `and()` and `or()` before a groupshared fill is prose only. A check on the
+  DXIL would flag an `i1` `phi` from a short-circuit branch that dominates a
+  group barrier ([the Turing miscompile](../upstream/nvidia-turing-resolve-fill.md)),
+  reusing the control-flow and dominator reader `puck shaders loop-weight`
+  needs.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.
