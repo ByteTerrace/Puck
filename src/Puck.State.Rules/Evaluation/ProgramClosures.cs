@@ -148,9 +148,9 @@ internal static class ProgramClosures {
         private readonly Dictionary<(CompiledExpressionToken[], CellKind), ProgramNode>? m_bodies = (persistent ? null : []);
 
         // Pushes a node built over its operands (and the body it runs), recording how deep it recurses.
-        private static void Add(List<ProgramNode> stack, ProgramNode node, ReadOnlySpan<ProgramNode> operands = default, ProgramNode? body = null) {
-            var deepest = (body?.Depth ?? 0);
-            var memberOnly = (ComputesFromOperands(node: node) && (body?.ReadsOnlyMember ?? true));
+        private static void Add(List<ProgramNode> stack, ProgramNode node, ReadOnlySpan<ProgramNode> operands = default, ProgramNode? body = null, ProgramNode? alternative = null) {
+            var deepest = Math.Max(body?.Depth ?? 0, alternative?.Depth ?? 0);
+            var memberOnly = (ComputesFromOperands(node: node) && (body?.ReadsOnlyMember ?? true) && (alternative?.ReadsOnlyMember ?? true));
 
             if (node is ChainNode) {
                 stack.Add(node);
@@ -169,7 +169,7 @@ internal static class ProgramClosures {
         // a call's arguments. A read, an argument, a call (whose body reads its own arguments) and a fold (which reads
         // a row) are not among them, nor is any node kind this list does not name.
         private static bool ComputesFromOperands(ProgramNode node) => node is ConstantNode or MemberNode or FaultNode or IsAbsentNode or NotNode
-            or BodyTruthNode or ShortCircuitNode or CoalesceNode or ChainNode or IBinaryNode or UnaryNode or ClampNode or SelectNode or BitFieldNode
+            or BodyTruthNode or ShortCircuitNode or ChainNode or IBinaryNode or UnaryNode or ClampNode or BitFieldNode
             or BitInsertNode or BoardNode or BoardSlideNode or FunctionNode;
 
         public ProgramNode Program(ReadOnlySpan<CompiledExpressionToken> tokens, CellKind kind) {
@@ -239,20 +239,18 @@ internal static class ProgramClosures {
                             continue;
                         }
                     case ExpressionStep.And:
-                    case ExpressionStep.Or: {
-                            var body = Body(body: token.Call!.Body, kind: kind);
+                    case ExpressionStep.Or:
+                    case ExpressionStep.Select:
+                    case ExpressionStep.Coalesce: {
+                            if (token.Call is not { } call || (token.Step == ExpressionStep.Select && call.Alternative is null)) {
+                                Add(node: new FaultNode(children: []), stack: stack);
+                                continue;
+                            }
+                            var body = Body(body: call.Body, kind: kind);
+                            var alternative = ((call.Alternative is { } other) ? Body(body: other, kind: kind) : null);
                             var left = Pop(stack: stack);
 
-                            Add(body: body, node: new ShortCircuitNode(body: body, isAnd: (token.Step == ExpressionStep.And), left: left), operands: [left], stack: stack);
-                        }
-
-                        continue;
-                    case ExpressionStep.Coalesce: {
-                            var fallback = Pop(stack: stack);
-
-                            var value = Pop(stack: stack);
-
-                            Add(node: new CoalesceNode(fallback: fallback, value: value), operands: [value, fallback], stack: stack);
+                            Add(alternative: alternative, body: body, node: new ShortCircuitNode(left: left, body: body, alternative: alternative, step: token.Step), operands: [left], stack: stack);
 
                             continue;
                         }
@@ -410,8 +408,6 @@ internal static class ProgramClosures {
             switch (token.Step) {
                 case ExpressionStep.Clamp:
                     return new ClampNode(operands: Arity(count: 3, operands: operands));
-                case ExpressionStep.Select:
-                    return new SelectNode(operands: Arity(count: 3, operands: operands));
                 case ExpressionStep.BitField:
                     return new BitFieldNode(operands: Arity(count: 3, operands: operands));
                 case ExpressionStep.BitInsert:
@@ -663,66 +659,33 @@ internal sealed class BodyTruthNode(ProgramNode body, bool negated) : ProgramNod
         ? ((truth != negated) ? 1L : 0L)
         : 0L);
 }
-// `and` runs its right body only when the truth on its left holds, `or` only when it fails; an absent right is false.
-internal sealed class ShortCircuitNode(ProgramNode left, ProgramNode body, bool isAnd) : ProgramNode {
+// The selector runs first. Only the chosen body can affect the value or halt of the enclosing program.
+internal sealed class ShortCircuitNode(ProgramNode left, ProgramNode body, ProgramNode? alternative, ExpressionStep step) : ProgramNode {
     internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) {
         var answered = left.Run(frame: ref frame, context: ref context);
-        bool truth;
 
-        switch (context.Halt) {
-            case Halt.None:
-                truth = (answered != 0L);
-
-                break;
-            case Halt.Marked:
+        if (step == ExpressionStep.Coalesce) {
+            if (context.Halt == Halt.Marked) {
                 context.Halt = Halt.None;
-                truth = false;
-
-                break;
-            default:
-                return 0L;
+                return body.Run(frame: ref frame, context: ref context);
+            }
+            return answered;
         }
-        if ((isAnd == truth) && !Truth(body: body, context: ref context, frame: ref frame, truth: out truth)) {
+        if (step == ExpressionStep.Select) {
+            if (context.Halt == Halt.None) {
+                answered = ((answered != 0L) ? body : alternative!).Run(frame: ref frame, context: ref context);
+            }
+            return (context.Halt == Halt.Marked ? Stop(context: ref context, halt: Halt.Absent) : answered);
+        }
+        // The compiler lowers the logical operators' left operand through BodyTruthNode.
+        if (context.Halt != Halt.None) {
             return 0L;
         }
-
+        var truth = (answered != 0L);
+        if (((step == ExpressionStep.And) == truth) && !Truth(body: body, context: ref context, frame: ref frame, truth: out truth)) {
+            return 0L;
+        }
         return (truth ? 1L : 0L);
-    }
-}
-// Both sides run, as the postfix order had them; the fallback, with its own absence, stands in for an absent value.
-internal sealed class CoalesceNode(ProgramNode value, ProgramNode fallback) : ProgramNode {
-    internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) {
-        var answered = value.Run(frame: ref frame, context: ref context);
-        var valueAbsent = false;
-
-        switch (context.Halt) {
-            case Halt.None:
-                break;
-            case Halt.Marked:
-                context.Halt = Halt.None;
-                valueAbsent = true;
-
-                break;
-            default:
-                return 0L;
-        }
-
-        var standIn = fallback.Run(frame: ref frame, context: ref context);
-
-        switch (context.Halt) {
-            case Halt.None:
-            case Halt.Marked:
-                break;
-            default:
-                return 0L;
-        }
-        if (valueAbsent) {
-            return standIn;
-        }
-
-        context.Halt = Halt.None;
-
-        return answered;
     }
 }
 // Every cell the family's member row holds is visited once, in the arena's own member order, so the reduction is
@@ -1098,26 +1061,6 @@ internal sealed class ClampNode(ProgramNode[] operands) : ProgramNode {
         return (ExpressionArithmetic.TryClamp(input, minimum, maximum, out var clamped)
             ? clamped
             : Stop(context: ref context, halt: Halt.Domain));
-    }
-}
-internal sealed class SelectNode(ProgramNode[] operands) : ProgramNode {
-    internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) {
-        var absent = false;
-
-        if (
-            !Operand(absent: ref absent, context: ref context, frame: ref frame, node: operands[0], value: out var condition) ||
-            !Operand(absent: ref absent, context: ref context, frame: ref frame, node: operands[1], value: out var whenTrue) ||
-            !Operand(absent: ref absent, context: ref context, frame: ref frame, node: operands[2], value: out var whenFalse)
-        ) {
-            return 0L;
-        }
-        if (absent) {
-            return Stop(context: ref context, halt: Halt.Absent);
-        }
-
-        return ((condition != 0L)
-            ? whenTrue
-            : whenFalse);
     }
 }
 internal sealed class BitFieldNode(ProgramNode[] operands) : ProgramNode {

@@ -1,12 +1,12 @@
 namespace Puck.State.Rules;
 
 public static partial class RuleCompiler {
-    // Type checking sees both operands. Execution stores the right subtree as a call body so an
-    // unneeded operand does not read state or produce a domain fault. The same walk lowers an operand whose addresses
+    // Type checking sees every operand. Execution stores each conditional operand as a call body, so only the body
+    // selected by the closure can read state or answer a fault or absence. The same walk lowers an operand whose addresses
     // a program computes: the tokens of each such program stand in front of the operand's own token, so the program
     // that reads the operand evaluates its addresses on its own stack, and a skipped operand evaluates none of them.
     private static CompiledExpressionToken[] ShortCircuit(CompiledExpressionToken[] tokens) {
-        if (!tokens.Any(predicate: static token => ((token.Operation is ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Not) || ((token.Operand is { } operand) && (RuleExpressions.FeedCount(operand: operand) > 0))))) { return tokens; }
+        if (!tokens.Any(predicate: static token => (DeferredOperands(operation: token.Operation) || ((token.Operand is { } operand) && (RuleExpressions.FeedCount(operand: operand) > 0))))) { return tokens; }
         var stack = new Stack<List<CompiledExpressionToken>>();
 
         foreach (var token in tokens) {
@@ -16,22 +16,19 @@ public static partial class RuleCompiler {
             for (var index = (arity - 1); (index >= 0); index--) { operands[index] = stack.Pop(); }
             var result = ((arity == 0) ? [] : operands[0]);
 
-            if (token.Operation == ExpressionOp.Not) {
-                var body = result.ToArray();
+            if (DeferredOperands(operation: token.Operation)) {
+                var firstBody = ((token.Operation == ExpressionOp.Not) ? 0 : 1);
+                var call = CallBody(name: token.Operation.ToString(), arity: firstBody, body: new(tokens: operands[firstBody].ToArray()),
+                    alternative: ((arity == 3) ? new CompiledProgram(tokens: operands[2].ToArray()) : null));
 
-                result = [token with { Call = new CompiledSubprogram("not", 0, new CompiledProgram(tokens: body), RuleWorkBudget.Steps(tokens: body)) }];
-            } else if (token.Operation is ExpressionOp.And or ExpressionOp.Or) {
-                var left = result.ToArray();
-
-                result = [new CompiledExpressionToken(ExpressionOp.Not,
-                    Call: new CompiledSubprogram("truth", 0, new CompiledProgram(tokens: left), RuleWorkBudget.Steps(tokens: left))),
-                    new CompiledExpressionToken(ExpressionOp.Not)];
-                var right = operands[1].ToArray();
-
-                result.Add(item: token with {
-                    Call = new CompiledSubprogram(
-                    Name: token.Operation.ToString(), Arity: 1, Body: new CompiledProgram(tokens: right), Steps: RuleWorkBudget.Steps(tokens: right)),
-                });
+                if (firstBody == 0) {
+                    result = [];
+                } else if (token.Operation is ExpressionOp.And or ExpressionOp.Or) {
+                    result = [new CompiledExpressionToken(ExpressionOp.Not,
+                        Call: CallBody(name: "truth", arity: 0, body: new(tokens: result.ToArray()))),
+                        new CompiledExpressionToken(ExpressionOp.Not)];
+                }
+                result.Add(item: token with { Call = call });
             } else {
                 for (var index = 1; (index < arity); index++) { result.AddRange(collection: operands[index]); }
                 if (token.Operand is { } leaf) { RuleExpressions.AppendFeeds(into: result, operand: leaf); }
@@ -40,6 +37,11 @@ public static partial class RuleCompiler {
             stack.Push(item: result);
         }
         return stack.Pop().ToArray();
+
+        static bool DeferredOperands(ExpressionOp operation) => operation is ExpressionOp.Not or ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Select or ExpressionOp.Coalesce;
+
+        static CompiledSubprogram CallBody(string name, int arity, CompiledProgram body, CompiledProgram? alternative = null) => new(
+            Name: name, Arity: arity, Body: body, Steps: Math.Max(RuleWorkBudget.Steps(tokens: body), RuleWorkBudget.Steps(tokens: alternative)), Alternative: alternative);
     }
 
     /// <summary>Compiles a postfix expression program into its evaluated token program, proving it with a typed
@@ -199,8 +201,7 @@ public static partial class RuleCompiler {
         );
     }
     // Validation precedes folding: every authored operand, kind, and token still has to be legal. Only a
-    // successful reader-free subtree becomes a raw constant. A domain refusal stays in the program, including an
-    // unselected ternary branch: expressions are eager, so folding must not hide that refusal.
+    // successful reader-free evaluation becomes a raw constant. Conditional bodies obey the same choice as at runtime.
     private static CompiledExpressionToken[] FoldConstants(CompiledExpressionToken[] tokens, CellKind kind) {
         var constants = new bool[tokens.Length];
         var starts = new int[tokens.Length];
@@ -269,6 +270,7 @@ public static partial class RuleCompiler {
                     count = start;
                     output[count++] = new CompiledExpressionToken(
                         Constant: value,
+                        CarrierKind: ((token.Operation is ExpressionOp.Select or ExpressionOp.Coalesce) ? token.CarrierKind : null),
                         Operation: ExpressionOp.Constant
                     );
                 }
@@ -445,7 +447,7 @@ public static partial class RuleCompiler {
 
             depth--;
 
-            return new CompiledExpressionToken(Operation: ExpressionOp.Coalesce);
+            return new CompiledExpressionToken(Operation: ExpressionOp.Coalesce, CarrierKind: kinds[(depth - 1)]);
         }
         CompiledExpressionToken Comparison(ExpressionOp operation) {
             Require(
@@ -967,7 +969,7 @@ public static partial class RuleCompiler {
             depth -= 2;
             kinds[(depth - 1)] = selected;
 
-            return new CompiledExpressionToken(Operation: ExpressionOp.Select);
+            return new CompiledExpressionToken(Operation: ExpressionOp.Select, CarrierKind: selected);
         }
         // A subprogram body depends only on the subprogram and the kinds it is entered with, so one compiled body
         // per signature serves every call site and every fold that names it.

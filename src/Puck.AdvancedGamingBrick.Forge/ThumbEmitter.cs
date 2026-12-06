@@ -69,6 +69,7 @@ public sealed class ThumbEmitter {
     private readonly LabelTable m_labels = new();
     private readonly List<(int PatchOffset, int Label)> m_shortBranchFixups = [];
     private readonly List<(int PatchOffset, int Label)> m_longBranchFixups = [];
+    private readonly List<(int PatchOffset, int Label)> m_absoluteBranchFixups = [];
     private readonly List<(int PatchOffset, int Label)> m_callFixups = [];
     private readonly List<(int PatchOffset, uint Value)> m_pendingLiterals = [];
 
@@ -238,6 +239,19 @@ public sealed class ThumbEmitter {
     public void Branch(int label) {
         m_longBranchFixups.Add(item: (m_code.Count, label));
         EmitHalfWord(value: 0xE000);
+    }
+    /// <summary>Branches across an arbitrarily long arm using an inline Thumb address and one scratch register.</summary>
+    /// <param name="label">The branch target.</param>
+    /// <param name="scratch">The register used to load its address.</param>
+    public void BranchAbsolute(int label, LowRegister scratch) {
+        if ((m_code.Count & 3) != 0) {
+            EmitHalfWord(value: 0x46C0); // NOP aligns the inline word with the PC-relative load.
+        }
+        EmitHalfWord(value: ((ushort)(0x4800 | ((byte)scratch << 8))));
+        BranchExchange(source: (CoreRegister)scratch);
+        m_absoluteBranchFixups.Add((m_code.Count, label));
+        EmitHalfWord(value: 0);
+        EmitHalfWord(value: 0);
     }
     /// <summary>bx rs — branch to the address in <paramref name="source"/>, switching state by its bit 0
     /// (<c>bx lr</c> is the standard subroutine return).</summary>
@@ -579,6 +593,11 @@ public sealed class ThumbEmitter {
         ResolveShortBranches();
         ResolveLongBranches();
         ResolveCalls();
+        foreach (var (patchOffset, label) in m_absoluteBranchFixups) {
+            var target = ((baseAddress + (uint)m_labels.Resolve(kind: "bx", label: label)) | 1u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
+                destination: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_code).Slice(start: patchOffset, length: sizeof(uint)), value: target);
+        }
 
         return m_code.ToArray();
     }

@@ -1073,10 +1073,3 @@ Fix: use the prefix the message suggests.
 Warning. A vector `mix` term contributes less than 1/64 of the total weight.
 
 Fix: raise its weight, drop the term, or average over a history table instead.
-
-### PUCK_LINT_011
-
-Warning. A division or remainder sits in an arm of a choice (`?:`). A choice evaluates both arms, so a zero divisor
-faults even when the arm is not the one selected.
-
-Fix: guard the operation with an `if`/`else` effect or a short-circuit gate (`and`, `or`).

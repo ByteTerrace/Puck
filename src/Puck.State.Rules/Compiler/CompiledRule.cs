@@ -53,7 +53,7 @@ public enum ExpressionStep : byte {
     And,
     /// <summary>Evaluates the token's body only when the truth below fails.</summary>
     Or,
-    /// <summary>Replaces an absent value with the fallback above it.</summary>
+    /// <summary>Evaluates the fallback body only when the value below is absent.</summary>
     Coalesce,
     /// <summary>Reduces a row's cells through the token's fold body.</summary>
     Fold,
@@ -61,7 +61,7 @@ public enum ExpressionStep : byte {
     Call,
     /// <summary>Clamps a value between two bounds.</summary>
     Clamp,
-    /// <summary>Selects one of two values by a condition.</summary>
+    /// <summary>Evaluates one of two bodies, selected by the condition below.</summary>
     Select,
     /// <summary>Extracts a bit field.</summary>
     BitField,
@@ -178,10 +178,10 @@ public readonly record struct CompiledExpressionToken {
             ExpressionOp.And => ExpressionStep.And,
             ExpressionOp.Or => ExpressionStep.Or,
             ExpressionOp.Coalesce => ExpressionStep.Coalesce,
+            ExpressionOp.Select => ExpressionStep.Select,
             _ when (fold is not null) => ExpressionStep.Fold,
             _ when (call is not null) => ExpressionStep.Call,
             ExpressionOp.Clamp => ExpressionStep.Clamp,
-            ExpressionOp.Select => ExpressionStep.Select,
             ExpressionOp.BitField => ExpressionStep.BitField,
             ExpressionOp.BitInsert => ExpressionStep.BitInsert,
             ExpressionOp.BoardShift => ExpressionStep.BoardShift,
@@ -212,8 +212,9 @@ public sealed record CompiledFold(ExpressionOp Operation, int RowOrdinal, string
 /// <param name="Steps">How many tokens one call evaluates, every call site and fold member inside it expanded
 /// (<see cref="RuleWorkBudget.Steps"/>). A body is shared by its call sites, so a chain that calls the level below
 /// twice at each level is short to write and doubles with its depth; this is what lets a walk know that without
-/// taking it.</param>
-public sealed record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, long Steps);
+/// taking it. A choice carries the larger count of its two bodies.</param>
+/// <param name="Alternative">The false arm of a choice, when the call site can select between two bodies.</param>
+public sealed record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, long Steps, CompiledProgram? Alternative = null);
 /// <summary>One compiled <see cref="RuleLocal"/>: its ordinal is its slot in the evaluation's bound-value scratch,
 /// and its expression may read only locals with a smaller ordinal.</summary>
 /// <param name="Name">The authored name.</param>

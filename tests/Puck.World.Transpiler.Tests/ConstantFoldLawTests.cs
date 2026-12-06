@@ -242,19 +242,6 @@ public class ConstantFoldLawTests {
         Assert.Equal(expected: "compareValue", actual: json["rules"]![0]!["gate"]!["$type"]!.GetValue<string>());
         AssertSame(left: folded, right: state);
     }
-    // Expressions are eager, so a refusal in a choice's unselected arm is kept wherever the choice is spelled.
-    [Fact]
-    public void ARefusalInAnUnselectedArmIsKept() {
-        var (definition, json) = Compile(rules: """
-            rule fold {
-              count = (1 == 1) ? 3 : (1 / 0)
-            }
-            """);
-        var respelled = Respell(effect: SetState(expression: "(1 == 1) ? 3 : (1 / 0)", row: "count"), json: json);
-
-        AssertSame(left: definition, right: respelled);
-        Assert.True(condition: Source(rule: Lower(definition: definition).Rule).IsExpression);
-    }
     // Written in place or read through a let, an expression has one value: the let carries its expression, and the
     // place it lands in gives it a kind, so both spellings fold through the rule compiler's one arithmetic. A row of
     // each kind is written both ways, and both agree on the value, on a fault, and on a refusal. A let whose real

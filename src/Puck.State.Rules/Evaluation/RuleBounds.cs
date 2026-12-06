@@ -273,12 +273,16 @@ public static class RuleBounds {
                 }
                 if (token.Call is { } call) {
                     var body = call.Body.ToArray();
+                    var alternative = call.Alternative?.ToArray();
 
-                    if (!Collect(assignments: assignments, tokens: body)) {
+                    if (!Collect(assignments: assignments, tokens: body) ||
+                        (alternative is not null && !Collect(assignments: assignments, tokens: alternative))) {
                         return false;
                     }
 
-                    tokens[index] = token with { Call = call with { Body = new CompiledProgram(tokens: body) } };
+                    tokens[index] = token with { Call = call with {
+                        Body = new CompiledProgram(tokens: body), Alternative = (CompiledProgram?)alternative,
+                    } };
                 }
                 if (token.Operation != ExpressionOp.Operand) {
                     continue;
@@ -288,7 +292,8 @@ public static class RuleBounds {
 
                 // A Bool read lands through a conversion a constant skips, and a fed address is values the operand
                 // token consumes.
-                if (((token.CarrierKind ?? m_kind) == CellKind.Bool) || (operand.ValueKind == CellKind.Bool) || (RuleExpressions.FeedCount(operand: operand) != 0)) {
+                if (((token.CarrierKind ?? m_kind) == CellKind.Bool) || (operand.ValueKind == CellKind.Bool) ||
+                    (operand is StateCellOperand { UnheldAbsent: true }) || (RuleExpressions.FeedCount(operand: operand) != 0)) {
                     return false;
                 }
                 if (operand is LocalOperand local) {
@@ -324,8 +329,20 @@ public static class RuleBounds {
     // The range form: one walk of the program over closed intervals of the real values its slots hold (a whole number
     // for an Int slot, the Q48.16 value for a Fixed one), so one interval algebra serves both kinds.
     private static ValueBounds Range(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals) {
-        if (program.IsEmpty) {
+        var (answer, answered) = Interval(program: program, kind: kind, context: context, locals: locals);
+
+        if (answer.IsUnbounded) {
             return ValueBounds.Unbounded;
+        }
+        // A whole-number slot's endpoints are whole: every rule below maps whole endpoints to whole endpoints.
+        return ((answered == CellKind.Fixed)
+            ? ValueBounds.Between(lower: answer.Lower.Value, upper: answer.Upper.Value)
+            : ValueBounds.Between(lower: (answer.Lower.Value >> FixedQ4816.FractionBitCount), upper: (answer.Upper.Value >> FixedQ4816.FractionBitCount)));
+    }
+
+    private static (FixedInterval Value, CellKind Kind) Interval(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals) {
+        if (program.IsEmpty) {
+            return (FixedInterval.Entire, kind);
         }
 
         var stack = new (FixedInterval Value, CellKind Kind)[program.Length];
@@ -337,15 +354,16 @@ public static class RuleBounds {
             var arity = (token.Operation switch {
                 ExpressionOp.Constant or ExpressionOp.Operand => 0,
                 ExpressionOp.Not => ((token.Call is null) ? 1 : 0),
-                ExpressionOp.Negate or ExpressionOp.Absolute or ExpressionOp.Sign or ExpressionOp.IsAbsent or ExpressionOp.And or ExpressionOp.Or or ExpressionOp.ToFixed or ExpressionOp.ToInt => 1,
-                ExpressionOp.Clamp or ExpressionOp.Select => 3,
-                ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Minimum or ExpressionOp.Maximum or ExpressionOp.Coalesce or
+                ExpressionOp.Negate or ExpressionOp.Absolute or ExpressionOp.Sign or ExpressionOp.IsAbsent or ExpressionOp.And or ExpressionOp.Or or
+                    ExpressionOp.ToFixed or ExpressionOp.ToInt or ExpressionOp.Select or ExpressionOp.Coalesce => 1,
+                ExpressionOp.Clamp => 3,
+                ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Minimum or ExpressionOp.Maximum or
                     ExpressionOp.Equal or ExpressionOp.NotEqual or ExpressionOp.Less or ExpressionOp.LessOrEqual or ExpressionOp.Greater or ExpressionOp.GreaterOrEqual => 2,
                 _ => -1,
             });
 
-            if ((arity < 0) || (top < arity) || (token.Fold is not null) || ((token.Call is not null) && (token.Operation is not (ExpressionOp.Not or ExpressionOp.And or ExpressionOp.Or)))) {
-                return ValueBounds.Unbounded;
+            if ((arity < 0) || (top < arity) || (token.Consumes != arity) || (token.Fold is not null) || (token.Step == ExpressionStep.Call)) {
+                return (FixedInterval.Entire, kind);
             }
 
             top -= arity;
@@ -366,29 +384,32 @@ public static class RuleBounds {
                 ExpressionOp.ToFixed => (a.Value, CellKind.Fixed),
                 ExpressionOp.ToInt => (new FixedInterval(lower: FixedQ4816.Truncate(a.Value.Lower), upper: FixedQ4816.Truncate(a.Value.Upper)), CellKind.Int),
                 ExpressionOp.Clamp => (FixedInterval.Min(first: FixedInterval.Max(first: a.Value, second: b.Value), second: c.Value), a.Kind),
-                ExpressionOp.Select => (FixedInterval.Union(first: b.Value, second: c.Value), b.Kind),
-                ExpressionOp.Coalesce => (FixedInterval.Union(first: a.Value, second: b.Value), a.Kind),
+                ExpressionOp.Select when token.Call is { Alternative: { } alternative } choice => (Select(a.Value, choice.Body, alternative), carrier),
+                ExpressionOp.Coalesce when token.Call is { } coalesce => (FixedInterval.Union(first: a.Value, second: Body(coalesce.Body)), carrier),
                 ExpressionOp.Sign => (new FixedInterval(lower: -FixedQ4816.One, upper: FixedQ4816.One), CellKind.Int),
                 _ => truth,
             });
 
             if (pushed.Item1.IsUnbounded) {
-                return ValueBounds.Unbounded;
+                return (FixedInterval.Entire, kind);
             }
 
             stack[top++] = pushed;
         }
 
-        if (top != 1) {
-            return ValueBounds.Unbounded;
+        return ((top == 1) ? stack[0] : (FixedInterval.Entire, kind));
+
+        FixedInterval Body(CompiledProgram body) => Interval(program: body, kind: kind, context: context, locals: locals).Value;
+
+        FixedInterval Select(FixedInterval condition, CompiledProgram whenTrue, CompiledProgram whenFalse) {
+            if (!condition.Contains(value: FixedQ4816.Zero)) {
+                return Body(whenTrue);
+            }
+            if (condition == FixedInterval.FromPoint(value: FixedQ4816.Zero)) {
+                return Body(whenFalse);
+            }
+            return FixedInterval.Union(first: Body(whenTrue), second: Body(whenFalse));
         }
-
-        var (answer, answered) = stack[0];
-
-        // A whole-number slot's endpoints are whole: every rule above maps whole endpoints to whole endpoints.
-        return ((answered == CellKind.Fixed)
-            ? ValueBounds.Between(lower: answer.Lower.Value, upper: answer.Upper.Value)
-            : ValueBounds.Between(lower: (answer.Lower.Value >> FixedQ4816.FractionBitCount), upper: (answer.Upper.Value >> FixedQ4816.FractionBitCount)));
 
         static (FixedInterval, CellKind) Read(IRuleOperand operand, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals) {
             if (RuleExpressions.FeedCount(operand: operand) != 0) {

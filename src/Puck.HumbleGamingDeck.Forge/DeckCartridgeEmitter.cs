@@ -1081,40 +1081,17 @@ internal sealed class DeckCartridgeEmitter {
     // Leaves a byte expression's value in A. Values in flight wait on the hardware stack; an operator finds its right
     // operand in A and its others on the stack, deepest first.
     private void Load(ExpressionProgram expression, bool guard = false) {
-        var depth = 0;
-
-        foreach (var token in expression.Instructions) {
-            if (token.Payload is InstructionPayload.Constant or InstructionPayload.State) {
-                if (depth > 0) {
-                    Op(opcode: Pha);
-                }
-                Operand(token: token, guard: guard);
-                ++depth;
-
-                continue;
-            }
-
-            var operation = ExpressionVocabulary.Operation(instruction: token)!.Value;
-            var arity = ExpressionVocabulary.Arity(operation: operation);
-
-            switch (arity) {
-                case 1:
-                    Unary(operation: operation);
-
-                    break;
-                case 2:
-                    Op(opcode: StaZeroPage, operand: T0);
-                    Op(opcode: Pla);
-                    Combine(operation: operation);
-
-                    break;
-                default:
-                    Ternary(operation: operation);
-
-                    break;
-            }
-            depth -= (arity - 1);
-        }
+        CartridgeExpressions.Emit(expression: expression, load: token => Operand(token: token, guard: guard),
+            push: () => Op(opcode: Pha), unary: Unary, binary: Binary, clamp: Clamp, newLabel: NewLabel, branchIfZero: WhenZero, jump: JumpTo, mark: Mark);
+    }
+    private void WhenZero(string label) {
+        Op(opcode: CmpImmediate, operand: 0);
+        Far(branch: Beq, label: label);
+    }
+    private void Binary(ExpressionOp operation) {
+        Op(opcode: StaZeroPage, operand: T0);
+        Op(opcode: Pla);
+        Combine(operation: operation);
     }
     private void Operand(Instruction token, bool guard) {
         if (token.Payload is InstructionPayload.Constant literal) {
@@ -1292,7 +1269,7 @@ internal sealed class DeckCartridgeEmitter {
         }
     }
     // Three operands: the last in A, the first two on the stack.
-    private void Ternary(ExpressionOp operation) {
+    private void Clamp() {
         var otherwise = NewLabel();
         var done = NewLabel();
 
@@ -1300,18 +1277,6 @@ internal sealed class DeckCartridgeEmitter {
         Op(opcode: Pla);
         Op(opcode: StaZeroPage, operand: T1);
         Op(opcode: Pla);
-        if (operation == ExpressionOp.Select) {
-            // PLA set Z from the condition.
-            m_program.Branch(opcode: Beq, label: otherwise);
-            Op(opcode: LdaZeroPage, operand: T1);
-            JumpTo(label: done);
-            Mark(label: otherwise);
-            Op(opcode: LdaZeroPage, operand: T0);
-            Mark(label: done);
-
-            return;
-        }
-
         // Clamp: below the floor takes the floor, above the ceiling the ceiling.
         Op(opcode: CmpZeroPage, operand: T1);
         m_program.Branch(opcode: Bcs, label: otherwise);
