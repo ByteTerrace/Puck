@@ -4,7 +4,8 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
-Nothing waits on the owner's decision.
+- **The name for "the body this is for" in presentation and actions.** HUD visibility, binding colours, cameras and view weights read a per-body value today through `$body` inside a string path (`lit: "state.terminalNear.$body"`, 96 `"state.…"` paths in the corpus) or bare in an expression (`armourDamage[$body]`). Action gates use the old predicate grammar (`compareState(...)`, `` `not`(...) ``). Moving every condition to the one expression language (the authoring consensus) needs a name for the subject. The lead recommends `self`: it reads as the actor in an action, the seat's body in a HUD and the followed body in a camera, authors already reach for it (`local self = bodyIndex(each)` in the gallery's rentals), and a sweep keeps `each`. The alternatives were `body` (collides with the `state.body` section and the `bodies` rows), `viewer` (wrong for actions, and a split-screen view is not a body) and `me`. With it, action effects become ordinary assignments (`space = 0` for `setState(state: space, value: 0)`), lowering to the same effect.
+- **How a seat's bindings and HUD are chosen.** `WorldIdentity` takes the first binding overlay and the first HUD panel (`BindingOverlays.FirstOrDefault()`, `Hud.Panels.FirstOrDefault()`), so import order decides, and lab sources carry comments such as "nothing that adds an overlay row is imported ahead of this". The defaults-tier decision already rejected order-dependent winners. The lead recommends naming them in the section that already holds the seat's look: `playerDefaults { bindings: standardBar  hud: playHud }`. The neutral default: when exactly one overlay or panel is declared it is the one; when several are and none is named, the compile refuses, naming the candidates.
 
 ## Review
 
