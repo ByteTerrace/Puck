@@ -728,9 +728,18 @@ creation units. Points at or below the root stay planted, and the bend rises
 smoothly to full weight at the reference height. Omit the bend or use a zero
 distance for a rigid copy.
 
-For an opted-in copy, the shader samples the selected flow at the root.
-Geometry and each world-space palette flow layer on the copy use that sample.
-The individual palette layers supply their own tint, coverage and normal tilt.
+Each frame, the pose kernel samples the selected flow once at every
+opted-in copy's root, and stores the copy's lean (its sideways reach) in the
+posed vertices. Every raster, shadow and resolve stage then reads that lean
+and bends the copy's vertices by it, so nothing samples the flow per vertex.
+The selected flow material reveals by the same root sample, so a gust lights
+a whole tuft as it leans. Any other world-space flow on the copy runs its own
+pattern. Paints and weathering follow the copy's rest shape, so they stay on
+the surface as it bends.
+
+A flow tick moves the bent copies inside the box that holds them all. Only
+the shadow rectangles and the views whose culls keep that box are redrawn
+for it.
 `lane` multiplies the signed velocity, `coverageLane` scales the bend strength
 and tint coverage, `yawLane` turns the world velocity about +Y in radians,
 and `scaleLane` multiplies the pattern frequency. Bind these world render

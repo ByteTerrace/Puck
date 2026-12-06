@@ -87,8 +87,16 @@ void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 no
         layerNormal = rotatePointByInverseQuaternion(normal, layerRotation);
         layerRay = rotatePointByInverseQuaternion(rayDirection, layerRotation);
     }
-    if (sdfMeshBends(hit.record) && frameSlot != SDF_TRANSFORM_SLOT_NONE) {
-        layerPoint = sdfMeshTriangleRestPoint(hit, barycentric.xyz);
+    // A bent draw's layers ride its rest shape, so paints and weathering stay on the surface as it bends: in the slot's
+    // frame the rest point itself, and for a draw shading in world space the rest point placed as the unbent draw stands.
+    if (sdfMeshBends(hit.record)) {
+        float3 restPoint = sdfMeshTriangleRestPoint(hit, barycentric.xyz);
+        if (frameSlot != SDF_TRANSFORM_SLOT_NONE) {
+            layerPoint = restPoint;
+        } else {
+            float3 restNormal;
+            sdfMeshPlaced(hit.record, sdfMeshPoseOf(hit.record), restPoint, normal, layerPoint, restNormal);
+        }
     }
 }
 // The flow layer (SdfFlow, the material's flow rows): the pattern's lookup point advects along the flow's tangential part
@@ -146,7 +154,9 @@ float3 sdfShadeFlow(float3 surfacePoint, float3 normal, float3 layerPoint, float
     }
     bool worldFlow = ((layer.control & SDF_FLOW_WORLD_FRAME) != 0u);
     bool slotFlow = (!worldFlow && (frameSlot != SDF_TRANSFORM_SLOT_NONE));
-    if (worldFlow && sdfMeshBends(hit.record)) {
+    // The material that drives a bent draw's bend (SDF_MESH_BEND_WORD) reveals by the gust at the copy's root, the one its
+    // shape bends by, so a gust lights a whole tuft as it leans; any other world flow on the copy runs its own pattern.
+    if (worldFlow && sdfMeshBends(hit.record) && ((uint)materialId == sdfMeshRecordWord(hit.record + SDF_MESH_BEND_WORD))) {
         SdfMaterialFlow rootFlow = sdfMeshBendFlow(hit.record);
         float scale = sdfFlowScale(rootFlow, passGroup.worldLanes);
         if (scale <= 0.0) return normal;
@@ -159,6 +169,7 @@ float3 sdfShadeFlow(float3 surfacePoint, float3 normal, float3 layerPoint, float
             revealed = lerp(coverage, sdfFlowReveal(pattern.x, coverage, layer.color.w), fade);
             sdfRevealSurface(layer.color.rgb, layer.response, revealed, material);
         }
+        if ((layer.shape.z <= 0.0) || (dot(velocity, velocity) <= 1.0e-12)) return normal;
         float3 slope = pattern.yzw - normal * dot(pattern.yzw, normal);
         return normalize(normal - slope * (layer.shape.z * fade));
     }

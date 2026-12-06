@@ -247,6 +247,9 @@
 #define SDF_MESH_UNPOSED            0xFFFFFFFFu
 #define SDF_MESH_POSE_JOB_WORDS     4u
 #define SDF_MESH_POSE_GROUP_SIZE    64u
+#define SDF_MESH_POSED_BEND         0x80000000u
+#define SDF_MESH_POSE_BEND_JOB      0xFFFFFFFFu
+#define SDF_MESH_POSE_FLOW_WORDS    8u
 
 // The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.
 #define SDF_FRAME_SAMPLED_NONE                 0xFFFFFFFFu

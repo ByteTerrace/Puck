@@ -325,11 +325,9 @@ public sealed partial class SdfWorldTables {
         ClearMembers(block: scratch, members: LightingValues);
         var geometry = ProbeHash.Create();
         geometry.Add(values: scratch);
-        if (frame.HasMeshBend) {
-            geometry.AddBits(value: SdfFrameBlock.FlowClockOf(frame: frame));
-            geometry.AddBits(value: SdfFrameBlock.WorldLanesOf(frame: frame));
-            geometry.Add(value: m_programRevision);
-        }
+        // A bent draw's shape reads its flow material's rows, so the program signs its geometry; the flow's own ticks reach
+        // only the views whose scopes keep the bent casters (NoteBentFlow).
+        if (frame.HasMeshBend) { geometry.Add(value: m_programRevision); }
         inputs.Geometry = geometry.Value;
         inputs.Values = values;
         inputs.Exposures = exposures;

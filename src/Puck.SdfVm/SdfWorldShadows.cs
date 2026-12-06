@@ -145,7 +145,6 @@ internal sealed class SdfWorldShadows : IDisposable {
     // whether the upload that records it was submitted this frame, after which no reader of the frame may see another.
     private SdfFrame? m_decidedFrame;
     private bool m_decided;
-    private (float Clock, Vector4 Lanes) m_bendFlow;
     private bool m_frozen;
     // The audience the casters are selected for (SdfMeshAudience): the residency's own while every view of the decided
     // frame is its own viewers', and the neutral draws alone while any view draws for another audience, since every view
@@ -402,6 +401,16 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_casterChanges++;
         m_distant.OweCaster(before: in before, after: in after);
     }
+    /// <summary>Notes that the flow the bent casters bend by moved (<see cref="SdfMeshDraw.Bend"/>): their surfaces move
+    /// inside a box that stands, which every entry that follows motion owes, and a redraw under way owes in its own camera.
+    /// The distant map draws only static casters, which never bend, so it owes nothing.</summary>
+    /// <param name="bound">The world box that holds every bent caster.</param>
+    internal void BentFlowed(in SdfMeshBox bound) {
+        m_movedChanges++;
+        foreach (var anchor in m_anchors) {
+            foreach (var entry in anchor.Entries) { entry.OweCaster(before: null, after: bound); }
+        }
+    }
     /// <summary>Notes a change to the static scene's casters no box bounds: the distant map owes its whole layer.</summary>
     internal void CastersChangedEverywhere() {
         m_casterChanges++;
@@ -421,14 +430,6 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_decidedFrame = frame;
         m_usedAt = m_tables.Grant.Selector.Time.GetTimestamp();
         m_unseen = false;
-
-        var flow = frame.HasMeshBend ? (SdfFrameBlock.FlowClockOf(frame: frame), SdfFrameBlock.WorldLanesOf(frame: frame)) : default;
-        if (flow != m_bendFlow) {
-            m_bendFlow = flow;
-            foreach (var anchor in m_anchors) {
-                foreach (var entry in anchor.Entries) { entry.OweAll(); }
-            }
-        }
 
         var views = frame.Views.Count;
         var casters = (byte)0;
@@ -1066,7 +1067,6 @@ internal sealed class SdfWorldShadows : IDisposable {
 
     // What an entry draws for one upload.
     private struct Work {
-        public (float Clock, Vector4 Lanes) BendFlow;
         // The share of a redraw drawn, -1 for none; the shares the redraw takes; whether this share completes it; the
         // pair it draws into (null for the entry's own) and the tag its measurement carries.
         public int Share;
@@ -1087,8 +1087,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     // A redraw of an entry's layers: the camera, cell and texels it draws from, its shares, the share it draws next, the
     // pair lent to it (null while it draws into the entry's own layers, which no reader reads), and its serial, which its
     // shares' measurements carry. Until its first share is submitted it follows the entry's fit.
-    private readonly record struct Redraw(SdfMeshShadowCamera Camera, Vector3 Cell, int Slices, int Next, int Texels, Pair? Target, long Serial,
-        (float Clock, Vector4 Lanes) BendFlow) {
+    private readonly record struct Redraw(SdfMeshShadowCamera Camera, Vector3 Cell, int Slices, int Next, int Texels, Pair? Target, long Serial) {
         public bool Started => (Next > 0);
     }
 
@@ -1382,7 +1381,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             // A redraw not yet under way follows the fit, keeping a pair already lent to it.
             m_redraw = new Redraw(Camera: fresh, Cell: cell, Slices: SlicesOf(frame: frame, rates: rates), Next: 0, Texels: texels,
-                Target: m_redraw?.Target, Serial: (m_redraw?.Serial ?? ++m_owner.m_redrawSerial), BendFlow: m_owner.m_bendFlow);
+                Target: m_redraw?.Target, Serial: (m_redraw?.Serial ?? ++m_owner.m_redrawSerial));
         }
         // Admits this upload's share of the wanted redraw: one of a standing entry not yet under way borrows a spare pair,
         // and waits where none is free. Returns whether the share is admitted.
@@ -1414,7 +1413,6 @@ internal sealed class SdfWorldShadows : IDisposable {
                 m_work.Cell = drawing.Cell;
                 m_work.Target = drawing.Target;
                 m_work.Tag = ((drawing.Serial << SliceBits) | (long)drawing.Slices);
-                m_work.BendFlow = drawing.BendFlow;
             }
 
             var completes = Completes;
@@ -1487,8 +1485,8 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             if (m_redraw is { Started: true }) { m_pending.OweAll(); }
         }
-        // Owes the places a static caster was and is, whatever its box did: a caster's change (SdfMeshDraw.SameCaster) can
-        // change its surface inside a box that stands. A side that held or holds no caster is null.
+        // Owes the places a caster was and is, whatever its box did: a static caster's change (SdfMeshDraw.SameCaster) or a
+        // bent caster's flow can change its surface inside a box that stands. A side that held or holds no caster is null.
         public void OweCaster(in SdfMeshBox? before, in SdfMeshBox? after) {
             if (m_redraw is { Started: true } redraw) { NotePending(redraw: in redraw, before: in before, after: in after, conceals: true); }
             if (!m_stands || m_owed.All || (m_texels <= 0)) { return; }
@@ -1856,10 +1854,6 @@ internal sealed class SdfWorldShadows : IDisposable {
 
             block.Clear();
             SdfFrameBlock.Write(block: block, frame: frame, height: (uint)m_texels, occluderMask: tables.OccluderMaskOf(frame: frame, view: 0), tables: tables.PassValues, view: 0, width: (uint)m_texels);
-            // A cascade composed over several uploads samples its casters' flow at one phase.
-            if (kind == WholeKind && frame.HasMeshBend) {
-                SdfFrameBlock.WriteFlow(block: block, clock: m_work.BendFlow.Clock, lanes: m_work.BendFlow.Lanes);
-            }
             SdfFrameBlock.WriteShadowCamera(block: block, camera: in blockCamera, texels: m_texels, aspect: aspect);
             SdfFrameBlock.WriteWorkCounterRow(block: block, row: GpuKernelCounters.DisabledRow);
             SdfFrameBlock.WriteWorkCounterDetailRow(block: block, row: GpuKernelCounters.DisabledRow);

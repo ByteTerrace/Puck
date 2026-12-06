@@ -360,7 +360,8 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: LocalReflectance, value: ((float.IsFinite(f: frame.Exposure.LocalReflectance) && (frame.Exposure.LocalReflectance > 0f)) ? frame.Exposure.LocalReflectance : SdfExposure.DefaultLocalReflectance));
         WriteSingle(block: block, offset: LocalAdaptationRange, value: ((float.IsFinite(f: frame.Exposure.LocalRange) && (frame.Exposure.LocalRange >= 0f)) ? frame.Exposure.LocalRange : SdfExposure.DefaultLocalRange));
         WriteSingle(block: block, offset: SkyPeakLuminance, value: (tables.Exposures?.SkyPeakLuminance ?? 0f));
-        WriteFlow(block: block, clock: FlowClockOf(frame: frame), lanes: WorldLanesOf(frame: frame));
+        WriteSingle(block: block, offset: FlowClock, value: FlowClockOf(frame: frame));
+        WriteVector4(block: block, offset: WorldLanes, value: WorldLanesOf(frame: frame));
         for (var slot = 0; (slot < SdfShadowSlots.MaxSlots); slot++) {
             WriteUInt32(block: block, offset: (ShadowSlots + (slot * sizeof(int))), value: unchecked((uint)lights.ShadowSlots[slot]));
         }
@@ -437,11 +438,9 @@ public static partial class SdfFrameBlock {
 
         return reads;
     }
-    internal static void WriteFlow(Span<byte> block, float clock, Vector4 lanes) {
-        WriteSingle(block: block, offset: FlowClock, value: clock);
-        WriteVector4(block: block, offset: WorldLanes, value: lanes);
-    }
-    // The phase of shading and deformation at the presented tick. Zero for a program with no flow.
+    // The flow layer's clock at the frame's presented tick (SdfFlow.Clock): the one value the flow layer's phase, and the
+    // lean of a bent draw (SdfMeshDraw.Bend), enter the kernels through. Zero for a program with no flow and no bent draw,
+    // so its views stand while nothing else changes.
     internal static float FlowClockOf(SdfFrame frame) =>
         ((frame.HasMeshBend || ((ShadeReadsOf(frame: frame) & SdfShadeReads.Clock) != 0)) ? SdfFlow.Clock(seconds: frame.Clock.Integrate(modulus: SdfFlow.ClockPeriodSeconds, ratePerSecond: 1d)) : 0f);
     // The world's render lanes (SdfFrame.WorldLanes): the one value a world lane enters the kernels through. Zero for a

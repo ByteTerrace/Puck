@@ -244,16 +244,23 @@ struct SdfMeshBendPose {
     float2 reach;
     float height;
 };
+// The share of its authored distance a bent draw's flow can reach under `worldLanes`: the flow's lane times its strength
+// (coverage) lane, zero for a calm flow, a flow of no scale or a bend of no height, all of which leave the draw at rest.
+float sdfMeshBendStrength(uint record, SdfMaterialFlow flow, float4 worldLanes) {
+    uint lane = flow.control & SDF_FLOW_LANE_MASK;
+    uint strengthLane = (flow.control >> SDF_FLOW_COVERAGE_LANE_SHIFT) & SDF_FLOW_LANE_MASK;
+    float strength = saturate(abs(sdfFlowWorldLane(worldLanes, lane))) * saturate(sdfFlowWorldLane(worldLanes, strengthLane));
+    bool shaped = (asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u)) > 0.0) && (sdfFlowScale(flow, worldLanes) > 0.0);
+    return shaped ? strength : 0.0;
+}
 SdfMeshBendPose sdfMeshBendOf(uint record, SdfMeshPose pose, float clock, float4 worldLanes) {
     SdfMeshBendPose bend;
     bend.reach = 0.0;
     bend.height = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u));
     SdfMaterialFlow flow = sdfMeshBendFlow(record);
-    uint lane = flow.control & SDF_FLOW_LANE_MASK;
-    uint strengthLane = (flow.control >> SDF_FLOW_COVERAGE_LANE_SHIFT) & SDF_FLOW_LANE_MASK;
-    float strength = saturate(abs(sdfFlowWorldLane(worldLanes, lane))) * saturate(sdfFlowWorldLane(worldLanes, strengthLane));
+    float strength = sdfMeshBendStrength(record, flow, worldLanes);
+    if (strength <= 0.0) return bend;
     float scale = sdfFlowScale(flow, worldLanes);
-    if (strength <= 0.0 || scale <= 0.0) return bend;
     float3 velocity;
     float gust = saturate(0.5 + 0.5 * sdfRootFlowPattern(flow, pose.origin, scale, clock, worldLanes, velocity).x);
     float3 direction = velocity * rsqrt(max(dot(velocity, velocity), 1.0e-12));
@@ -262,10 +269,17 @@ SdfMeshBendPose sdfMeshBendOf(uint record, SdfMeshPose pose, float clock, float4
     bend.reach = projected * (distance * (gust * strength));
     return bend;
 }
+// A bend at rest (no reach) leaves the vertex as it is, which also keeps a bend of no height from dividing by it. The
+// sheared normal is the shear's inverse transpose of the rest normal, made unit again so corners interpolate evenly; at
+// and below the root and at full height the shear has no slope, so the normal stays bit for bit the rest normal there.
 void sdfMeshBendVertex(SdfMeshBendPose bend, inout float3 local, inout float3 normal) {
+    if (all(bend.reach == 0.0)) return;
     float weight = saturate(local.y / bend.height);
     local.xz += bend.reach * (weight * weight * (3.0 - 2.0 * weight));
-    normal.y -= dot(normal.xz, bend.reach) * (6.0 * weight * (1.0 - weight) / bend.height);
+    if ((weight > 0.0) && (weight < 1.0)) {
+        normal.y -= dot(normal.xz, bend.reach) * (6.0 * weight * (1.0 - weight) / bend.height);
+        normal *= rsqrt(max(dot(normal, normal), 1.0e-20));
+    }
 }
 float3 sdfMeshTriangleRestPoint(SdfMeshHit hit, float3 weights) {
     uint first = 3u * hit.triangleIndex;
@@ -459,10 +473,23 @@ void sdfMeshDeformedVertexOf(uint record, uint vertex, out float3 position, out 
     object = sdfMeshSkinCurrent(record, vertex, object, normal, sdfMeshPoseScale(pose));
     sdfMeshPlaced(record, pose, object, normal, position, normal);
 }
-// The first of a draw's vertices in a pose set of the posed vertices, or SDF_MESH_UNPOSED for a rigid draw
-// (SdfMeshPosed's pose table, one word a staged draw).
+// The first of a draw's vertices in a pose set of the posed vertices, a bent draw's lean's place with
+// SDF_MESH_POSED_BEND set, or SDF_MESH_UNPOSED for a rigid draw (SdfMeshPosed's pose table, one word a staged draw).
 uint sdfMeshPosedFirst(uint record) {
     return sdfMeshPoseTable[record / SDF_MESH_DRAW_WORDS];
+}
+// Whether a pose table word names a bent draw's lean. A bent draw whose lean is not posed (its mesh not yet landed, so it
+// draws nothing) reads SDF_MESH_UNPOSED and stands rigid.
+bool sdfMeshPosedBends(uint word) {
+    return ((word & SDF_MESH_POSED_BEND) != 0u) && (word != SDF_MESH_UNPOSED);
+}
+// A bent draw's lean this frame, which the pose kernel sampled once at its root into this view's pose set, and the
+// height its bend reaches full weight at.
+SdfMeshBendPose sdfMeshPosedBend(uint record, uint word) {
+    SdfMeshBendPose bend;
+    bend.reach = asfloat(sdfMeshPosed[2u * (SDF_POSE_OVERLAY.w + (word & ~SDF_MESH_POSED_BEND))]);
+    bend.height = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u));
+    return bend;
 }
 // The world position and normal of a draw's vertex `vertex` (sdfMeshWorldVertex takes an index `k` and reads the vertex
 // it names), as sdfMeshDeformedVertexOf answers: a posed draw's (a skin or a displacement) is fetched from the posed
@@ -471,7 +498,7 @@ uint sdfMeshPosedFirst(uint record) {
 void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out float3 normal) {
     uint first = sdfMeshPosedFirst(record);
 
-    if (first != SDF_MESH_UNPOSED) {
+    if ((first & SDF_MESH_POSED_BEND) == 0u) {
         uint element = (2u * ((SDF_POSE_OVERLAY.w + first) + vertex));
         uint2 low = sdfMeshPosed[element];
         uint2 high = sdfMeshPosed[element + 1u];
@@ -486,8 +513,8 @@ void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out flo
     float3 local = sdfMeshVertexPosition(section, vertex);
     float3 restNormal = sdfMeshVertexNormal(section, vertex);
     [branch]
-    if (sdfMeshBends(record) && local.y > 0.0) {
-        sdfMeshBendVertex(sdfMeshBendOf(record, pose, passGroup.flowClock, passGroup.worldLanes), local, restNormal);
+    if (sdfMeshPosedBends(first) && (local.y > 0.0)) {
+        sdfMeshBendVertex(sdfMeshPosedBend(record, first), local, restNormal);
     }
     sdfMeshPlaced(record, pose, local, restNormal, position, normal);
 }
@@ -516,19 +543,25 @@ void sdfMeshBentCorner(uint record, uint index, SdfMeshPose pose, SdfMeshBendPos
     sdfMeshBendVertex(bend, local, restNormal);
     sdfMeshPlaced(record, pose, local, restNormal, position, normal);
 }
-void sdfMeshBentTriangle(uint record, uint first, SdfMeshPose pose, float clock, float4 lanes,
+void sdfMeshBentTriangleBy(uint record, uint first, SdfMeshPose pose, SdfMeshBendPose bend,
     out float3 a, out float3 b, out float3 c, out float3 na, out float3 nb, out float3 nc) {
-    SdfMeshBendPose bend = sdfMeshBendOf(record, pose, clock, lanes);
     sdfMeshBentCorner(record, first, pose, bend, a, na);
     sdfMeshBentCorner(record, first + 1u, pose, bend, b, nb);
     sdfMeshBentCorner(record, first + 2u, pose, bend, c, nc);
 }
-// Surface reconstruction and reprojection sample the shared root field once for the whole triangle.
+// A bent draw's triangle under the flow at `clock` and `lanes`, sampled here: the preceding frame's, which reprojection
+// reads at its own view's flow (the current frame's lean is posed, sdfMeshPosedBend).
+void sdfMeshBentTriangle(uint record, uint first, SdfMeshPose pose, float clock, float4 lanes,
+    out float3 a, out float3 b, out float3 c, out float3 na, out float3 nb, out float3 nc) {
+    sdfMeshBentTriangleBy(record, first, pose, sdfMeshBendOf(record, pose, clock, lanes), a, b, c, na, nb, nc);
+}
+// Surface reconstruction and reprojection read a bent draw's posed lean once for the whole triangle.
 void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, out float3 c,
     out float3 na, out float3 nb, out float3 nc) {
+    uint word = sdfMeshPosedFirst(record);
     [branch]
-    if (sdfMeshBends(record)) {
-        sdfMeshBentTriangle(record, first, sdfMeshPoseOf(record), passGroup.flowClock, passGroup.worldLanes, a, b, c, na, nb, nc);
+    if (sdfMeshPosedBends(word)) {
+        sdfMeshBentTriangleBy(record, first, sdfMeshPoseOf(record), sdfMeshPosedBend(record, word), a, b, c, na, nb, nc);
     } else {
         sdfMeshWorldVertex(record, first, a, na);
         sdfMeshWorldVertex(record, first + 1u, b, nb);

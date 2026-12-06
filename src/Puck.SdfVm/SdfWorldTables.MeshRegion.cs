@@ -514,6 +514,7 @@ public sealed partial class SdfWorldTables {
     private void Unname(int row) {
         RowChanged(row: row);
         if (m_stagedDraws[row].IsStatic) { StaticCasterChanged(was: in m_stagedDraws[row], now: default); }
+        NoteBentRow(was: in m_stagedDraws[row], now: default);
         if (m_stagedDraws[row].Mesh is { } mesh) { m_meshStore.Unname(client: this, mesh: mesh); m_meshClaims!.Release(mesh: mesh); m_clusterCommands -= ClusterCommandsOf(mesh: mesh); }
         m_rowsByMesh.Remove(row: row); m_absentRows.Remove(item: row); m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
         m_stagedDraws[row] = default; m_stagedOccupancies[row] = 0; m_stagedCasterState[row] = CasterNeverStood;
@@ -602,6 +603,7 @@ public sealed partial class SdfWorldTables {
                     var mask = StageMeshDraw(draw: in draw, index: index, posed: posed, record: record, tally: ref tally);
 
                     NoteStagedRow(row: index, wasLive: wasLive, before: in before, wasGlass: wasGlass, wasCaster: wasCaster, draw: in draw, record: record);
+                    NoteBentRow(was: in previous, now: in draw);
                     NotePosedRow(row: index, record: record, draw: in draw, recordChanged: (mask != 0UL));
                     // A grown region's new bytes are unknown to its host copy, so its zeros are not evidence of device
                     // zeros: initialize every word of a newly exposed record, including zero placement words.
@@ -617,6 +619,7 @@ public sealed partial class SdfWorldTables {
                     if ((draw.IsStatic || m_stagedDraws[index].IsStatic) && !draw.SameCaster(other: in m_stagedDraws[index])) {
                         StaticCasterChanged(was: in m_stagedDraws[index], now: in draw);
                     }
+                    NoteBentRow(was: in m_stagedDraws[index], now: in draw);
                     m_stagedDraws[index] = draw;
                 }
             }

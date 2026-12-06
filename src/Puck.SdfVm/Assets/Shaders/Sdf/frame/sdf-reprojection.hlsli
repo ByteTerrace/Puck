@@ -48,11 +48,22 @@ SdfMeshPose sdfMeshPreviousPoseOf(uint record) {
     }
     return sdfMeshPoseOfRows(sdfMeshPreviousPoseRow(word), sdfMeshPreviousPoseRow(word + 3u), sdfMeshPreviousPoseRow(word + 6u), sdfMeshPreviousPoseRow(word + 9u));
 }
+// Whether a bent draw (SDF_MESH_BEND_FLAG) holds the bend the preceding frame drew: the same flow clock and world lanes,
+// which give the same reach bit for bit, or a flow calm in both frames (sdfMeshBendStrength), which leaves it at rest.
+bool sdfMeshBendStill(uint record) {
+    float4 previousLanes = passGroup.previousFlowLanes;
+    if ((asuint(passGroup.previousView[3].w) == asuint(passGroup.flowClock)) && all(asuint(previousLanes) == asuint(passGroup.worldLanes))) {
+        return true;
+    }
+    SdfMaterialFlow flow = sdfMeshBendFlow(record);
+    return (sdfMeshBendStrength(record, flow, passGroup.worldLanes) <= 0.0) && (sdfMeshBendStrength(record, flow, previousLanes) <= 0.0);
+}
 // A rigid draw uses the same geometry and carry in both reconstructions: its pose words and, for a draw riding its slot,
-// the slot's row stand. A pose overlay, skin or displacement can move it independently of them.
+// the slot's row stand. A pose overlay, skin, displacement or a moving bend can move it independently of them.
 bool sdfMeshDrawUnmoved(uint record) {
-    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & (SDF_MESH_SKIN_FLAG | SDF_MESH_BEND_FLAG)) != 0u ||
-        sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE) return false;
+    uint flags = sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD);
+    if ((flags & SDF_MESH_SKIN_FLAG) != 0u || sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE) return false;
+    if (((flags & SDF_MESH_BEND_FLAG) != 0u) && !sdfMeshBendStill(record)) return false;
     uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
     if (sdfViewPoseSlot(slot) != slot) return false;
     uint word = sdfMeshPreviousPoseWord(record);

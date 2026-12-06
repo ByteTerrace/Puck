@@ -523,6 +523,9 @@ public static class SdfIsaHlsl {
         declarations.Bits(name: "SDF_MESH_UNPOSED", value: SdfMeshPosed.Unposed);
         declarations.Count(name: "SDF_MESH_POSE_JOB_WORDS", value: SdfMeshPosed.JobWords);
         declarations.Count(name: "SDF_MESH_POSE_GROUP_SIZE", value: SdfMeshPosed.GroupSize);
+        declarations.Bits(name: "SDF_MESH_POSED_BEND", value: SdfMeshPosed.BendFlag);
+        declarations.Bits(name: "SDF_MESH_POSE_BEND_JOB", value: SdfMeshPosed.BendJob);
+        declarations.Count(name: "SDF_MESH_POSE_FLOW_WORDS", value: SdfMeshPosed.FlowWords);
         declarations.Section(title: "The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.");
         declarations.Bits(name: "SDF_FRAME_SAMPLED_NONE", value: SdfFrameSampled.None);
         declarations.Count(name: "SDF_FRAME_SAMPLED_HEADER_WORDS", value: SdfFrameSampled.HeaderWords);
