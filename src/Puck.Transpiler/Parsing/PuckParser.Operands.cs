@@ -12,101 +12,37 @@ namespace Puck.Transpiler.Parsing;
 // (AGENTS.md rule 7): the scanner assigns no meaning to the characters it passes over, only tracking bracket/backquote depth
 // and the handful of stop conditions §1.2 names.
 public static partial class PuckParser {
-    /// <summary>Scans one contiguous span of opaque operand text: brackets and parentheses are tracked as one
-    /// combined depth counter, a backquoted span and a string literal are passed through uninterpreted, and scanning always stops
-    /// (without consuming) at a top-level ')', ',', ';', '{', '}', a comment opener ('//' or '/*'), or
-    /// end of input. A newline ends the span unless the preceding token is an operator. When <paramref
-    /// name="stopKeywords"/> names a bare word found at a word boundary, scanning also stops there.</summary>
     private static string ScanOperandSpan(ParseContext context, IReadOnlySet<string>? stopKeywords) {
         var cursor = context.Scanner.Cursor;
-        var buffer = context.Scanner.Buffer;
-
-        SkipWhiteSpace(context: context);
+        var tokens = Tokens(context);
+        var source = tokens.Source;
+        SkipWhiteSpace(context);
         var start = cursor.Offset;
-        var depth = 0;
+        var end = start;
 
         while (!cursor.Eof) {
-            var c = cursor.Current;
-
-            if (c == '`') {
+            var offset = cursor.Offset;
+            var next = tokens.SkipTrivia(offset);
+            if (next != offset) {
+                if (tokens.HasLineBreak(offset, next) && !EndsWithOperator(source.AsSpan(start, end - start))) { break; }
+                cursor.Advance(next - offset);
+                continue;
+            }
+            if (cursor.Current is ')' or ']' or ',' or ';' or '{' or '}') { break; }
+            if (stopKeywords is not null && MatchingWordAt(source, offset, stopKeywords) is not null) { break; }
+            var token = tokens.At(offset);
+            if (token.Kind != SourceLexemes.Kind.None) {
+                cursor.Advance(token.End - offset);
+            } else if (cursor.Current is '(' or '[' && tokens.Close(offset) is var close && close >= 0) {
+                cursor.Advance(close + 1 - offset);
+            } else {
                 cursor.Advance();
-                while (
-                    !cursor.Eof &&
-                    (cursor.Current != '`')
-                ) {
-                    cursor.Advance();
-                }
-                if (!cursor.Eof) {
-                    cursor.Advance();
-                }
-                continue;
             }
-
-            // An interpolated string is an atom of the operand, and its holes hold brackets and braces of their own.
-            if ((c is '"' or '$') && (StringLiteralEnd(buffer: buffer, offset: cursor.Offset) is var closed and > 0)) {
-                cursor.Advance(count: (closed - cursor.Offset));
-                continue;
-            }
-
-            if (c is '(' or '[') {
-                depth++;
-                cursor.Advance();
-                continue;
-            }
-            if (c is ')' or ']') {
-                if (
-                    (c == ')') &&
-                    (depth == 0)
-                ) {
-                    break;
-                }
-                if (depth > 0) {
-                    depth--;
-                }
-                cursor.Advance();
-                continue;
-            }
-
-            if (depth > 0) {
-                cursor.Advance();
-                continue;
-            }
-
-            // '{' stops for the same reason '}' does: no operand grammar contains one, and an `if`/`repeat` gate
-            // is followed immediately by its block body.
-            if ((c is '\n' or '\r') && EndsWithOperator(text: buffer.AsSpan(start, (cursor.Offset - start)))) {
-                cursor.Advance();
-                continue;
-            }
-            if (c is ',' or ';' or '{' or '}' or '\n' or '\r') {
-                break;
-            }
-
-            // The same comment terminators AtEndOfLogicalStatement recognizes: an operand span ends where a
-            // trailing comment begins, so a `when`/`local` line accepts one the way an effect line already does.
-            if (
-                (c == '/') &&
-                ((cursor.Offset + 1) < buffer.Length) &&
-                (buffer[(cursor.Offset + 1)] is '/' or '*')
-            ) {
-                break;
-            }
-
-            if (
-                (stopKeywords is not null) &&
-                (MatchingWordAt(
-                buffer,
-                cursor.Offset,
-                stopKeywords
-            ) is not null)
-            ) {
-                break;
-            }
-
-            cursor.Advance();
+            end = cursor.Offset;
         }
 
-        return buffer[start..cursor.Offset].Trim();
+        cursor.ResetPosition(new Parlot.TextPosition(end, 0, 0));
+        return source[start..end];
     }
     private static bool EndsWithOperator(ReadOnlySpan<char> text) {
         text = text.TrimEnd();
@@ -124,8 +60,8 @@ public static partial class PuckParser {
                 !(IdentifierSpelling.IsNameCharacter(character: candidate[before]) || (candidate[before] is '.' or ':')));
         }
     }
-    private static OperandExpressionNode ValidatedOperand(string text, SourceSpan span, DiagnosticBag? diagnostics) =>
-        ValidateOperand(diagnostics: diagnostics, operand: CreateOperand(span: span, text: text));
+    private static OperandExpressionNode ValidatedOperand(ParseContext context, string text, SourceSpan span, DiagnosticBag? diagnostics) =>
+        ValidateOperand(diagnostics: diagnostics, operand: CreateOperand(context, text, span));
     // Reports an operand's refusal once, here, and returns the operand marked as reported when it was.
     private static OperandExpressionNode ValidateOperand(OperandExpressionNode operand, DiagnosticBag? diagnostics) {
         var respelled = ExpressionSpelling.ToSourceDialect(text: operand.Text);
@@ -133,7 +69,7 @@ public static partial class PuckParser {
         if (!string.Equals(a: respelled, b: operand.Text, comparisonType: StringComparison.Ordinal)) {
             diagnostics?.ReportError(code: PuckDiagnosticCodes.OperandColonChannel,
                 message: DiagnosticText.Compose(fix: $"Write it as '{respelled}'", problem: $"'{operand.Text}' spells a reserved channel with colons"), span: operand.Span);
-        } else if ((operand.Syntax is null) && (diagnostics is not null)) {
+        } else if ((operand.Syntax is null) && !operand.SyntaxErrorReported && (diagnostics is not null)) {
             diagnostics.ReportError(code: PuckDiagnosticCodes.OperandParse,
                 message: $"'{operand.Text}' {operand.SyntaxError}", span: operand.Span);
 
@@ -454,92 +390,21 @@ public static partial class PuckParser {
         }
         return null;
     }
-    // Whether nothing else follows `identifier` on its own logical line (only spaces/tabs, then a newline, a line
-    // comment, '}', ';', ',', or end of input) — used to recognize a bare keyword statement (e.g. `solid`, §4.2)
-    // without the general whitespace skip first erasing the line boundary a newline-terminated grammar depends on.
-    private static bool AtEndOfLogicalStatement(string buffer, int offset) {
-        var i = offset;
-
-        while (
-            (i < buffer.Length) &&
-            ((buffer[i] == ' ') || (buffer[i] == '\t'))
-        ) {
-            i++;
-        }
-        if (i >= buffer.Length) {
-            return true;
-        }
-        if (buffer[i] is '\r' or '\n' or '}' or ';' or ',') {
-            return true;
-        }
-        return (
-            ((i + 1) < buffer.Length) &&
-            (buffer[i] == '/') &&
-            (buffer[(i + 1)] == '/')
-        );
+    // A bare statement ends at punctuation or the next physical line after its trailing trivia.
+    private static bool AtEndOfLogicalStatement(ParseContext context, int offset) {
+        var tokens = Tokens(context);
+        var next = tokens.SkipTrivia(offset);
+        return next >= tokens.Source.Length || tokens.HasLineBreak(offset, next) || tokens.Source[next] is '}' or ';' or ',';
     }
-    // Whether the next identifier-or-string token after `offset` sits on a later line indented deeper than
-    // `keywordColumn` (1-based) — the continuation test a newline-terminated statement list needs to tell its own
-    // wrapped operands apart from the next statement at the same nesting level.
-    private static bool ContinuesOnDeeperIndentedLine(string buffer, int offset, int keywordColumn) {
-        var i = offset;
 
-        while (i < buffer.Length) {
-            var c = buffer[i];
-
-            if (char.IsWhiteSpace(c: c)) {
-                i++;
-                continue;
-            }
-            if (
-                (c == '/') &&
-                ((i + 1) < buffer.Length) &&
-                (buffer[(i + 1)] == '/')
-            ) {
-                while (
-                    (i < buffer.Length) &&
-                    (buffer[i] is not ('\r' or '\n'))
-                ) {
-                    i++;
-                }
-                continue;
-            }
-            if (
-                (c == '/') &&
-                ((i + 1) < buffer.Length) &&
-                (buffer[(i + 1)] == '*')
-            ) {
-                var close = buffer.IndexOf(
-                    comparisonType: StringComparison.Ordinal,
-                    startIndex: (i + 2),
-                    value: "*/"
-                );
-
-                i = ((close < 0)
-                    ? buffer.Length
-                    : (close + 2)
-                );
-                continue;
-            }
-            break;
-        }
-
-        if (
-            (i >= buffer.Length) ||
-            !(IdentifierSpelling.IsStart(character: buffer[i]) || (buffer[i] is IdentifierSpelling.Sigil or '"'))
-        ) {
+    private static bool ContinuesOnDeeperIndentedLine(ParseContext context, int offset, int keywordColumn) {
+        var tokens = Tokens(context);
+        var next = tokens.SkipTrivia(offset);
+        if (next >= tokens.Source.Length ||
+            !(IdentifierSpelling.IsNameCharacter(tokens.Source[next]) || tokens.At(next).Kind == SourceLexemes.Kind.String)) {
             return false;
         }
-
-        var lineStart = i;
-
-        while (
-            (lineStart > 0) &&
-            (buffer[(lineStart - 1)] is not ('\r' or '\n'))
-        ) {
-            lineStart--;
-        }
-
-        return (((i - lineStart) + 1) > keywordColumn);
+        var (_, column) = GetLineAndColumn(tokens.Source, next);
+        return column > keywordColumn;
     }
 }

@@ -3,175 +3,249 @@ using Puck.Transpiler.Lowering;
 
 namespace Puck.Transpiler.Parsing;
 
-/// <summary>Shared lexical boundaries for preflight, formatting, and editor services.</summary>
+/// <summary>Lexical ranges shared by the parser, formatter and editor.</summary>
 public static class SourceLexemes {
-    /// <summary>Trims trailing whitespace and comments from a recorded syntax span, preserving strings and interior comments.</summary>
-    /// <param name="source">The source that owns the span.</param>
-    /// <param name="span">The recorded span, which may include trivia consumed by lookahead.</param>
-    /// <returns>The span ending at its last syntax token.</returns>
-    public static SourceSpan ContentSpan(string source, SourceSpan span) {
-        ArgumentNullException.ThrowIfNull(argument: source);
-        var start = Math.Clamp(value: span.Offset, min: 0, max: source.Length);
-        var end = Math.Clamp(value: (span.Offset + span.Length), min: start, max: source.Length);
-        var last = start;
-        var index = start;
+    internal enum Kind { None, LineComment, BlockComment, Backquoted, String }
+    internal readonly record struct Segment(int Start, int End, bool Hole);
+    internal readonly record struct ListItem(int Start, int End, int SeparatorStart, int SeparatorEnd) {
+        public bool HasSeparator => SeparatorEnd > SeparatorStart;
+    }
+    internal sealed record DelimitedList(int Open, IReadOnlyList<ListItem> Items, int Close);
+    internal readonly record struct Token(Kind Kind, int Start, int End, bool Closed, int Fence = 0, Segment[]? Segments = null) {
+        public bool IsComment => Kind is Kind.LineComment or Kind.BlockComment;
+        public bool Interpolated => Segments is not null;
+    }
 
-        while (index < end) {
-            var lexeme = End(offset: index, source: source);
+    internal sealed class Index {
+        private readonly Dictionary<int, Token> m_tokens = [];
+        private readonly Dictionary<int, int> m_closes = [];
+        private readonly Dictionary<int, int> m_triviaStarts = [];
 
-            if (lexeme > index) {
-                if (source[index] is '"' or '`' or '$') { last = Math.Min(val1: lexeme, val2: end); }
-                index = lexeme;
-                continue;
+        public Index(string source) {
+            Source = source;
+            if (source.Length > DocumentEvaluationBudget.TextLimit) {
+                throw Fault(0, "The source exceeds four million characters. Split it into imported files.", PuckDiagnosticCodes.EvaluationLimit);
             }
-            if (!char.IsWhiteSpace(c: source[index])) { last = (index + 1); }
+            ScanRegion(source, 0, this, depth: 0, hole: false, singleLine: false);
+        }
+
+        public string Source { get; }
+        public Dictionary<int, DelimitedList> Lists { get; } = [];
+        public IEnumerable<Token> Comments => m_tokens.Values.Where(static token => token.IsComment).OrderBy(static token => token.Start);
+        public Token At(int offset) => m_tokens.TryGetValue(offset, out var token) ? token : default;
+        public int Close(int open) => m_closes.TryGetValue(open, out var close) ? close : -1;
+        public int TriviaStart(int end) => m_triviaStarts.TryGetValue(end, out var start) ? start : end;
+        public void Trivia(int start, int end) => m_triviaStarts[end] = start;
+
+        public IEnumerable<Token> QuotedAndComments(int from, int to) {
+            for (var index = from; index < to;) {
+                var token = At(index);
+                if (token.Kind == Kind.None) {
+                    index++;
+                } else {
+                    yield return token;
+                    index = token.End;
+                }
+            }
+        }
+
+        public int SkipTrivia(int offset, bool sameLine = false) {
+            while (offset < Source.Length) {
+                if (char.IsWhiteSpace(Source[offset])) {
+                    if (sameLine && Source[offset] is '\r' or '\n') { break; }
+                    offset++;
+                } else if (At(offset) is { IsComment: true } comment) {
+                    if (sameLine && (comment.Kind == Kind.LineComment || HasLineBreak(offset, comment.End))) { break; }
+                    offset = comment.End;
+                } else {
+                    break;
+                }
+            }
+            return offset;
+        }
+
+        public bool HasLineBreak(int start, int end) => Source.AsSpan(start, end - start).IndexOfAny('\r', '\n') >= 0;
+
+        public int Find(int from, int to, char target, bool skipGroups = false) {
+            for (var index = Math.Max(0, from); index < Math.Min(to, Source.Length);) {
+                var token = At(index);
+                if (token.Kind != Kind.None) {
+                    index = token.End;
+                } else if (Source[index] == target) {
+                    return index;
+                } else if (skipGroups && Close(index) is var close && close >= 0) {
+                    index = close + 1;
+                } else {
+                    index++;
+                }
+            }
+            return -1;
+        }
+
+        public SourceSpan Span(int start, int end) {
+            var (line, column) = PuckParser.GetLineAndColumn(Source, start);
+            return new SourceSpan(start, end - start, line, column);
+        }
+
+        public PuckParseException Fault(int start, string message, string code = PuckDiagnosticCodes.Syntax, int length = 1) {
+            var span = Span(start, start + length);
+            return new PuckParseException(message, start, span.Line, span.Column) { Code = code, Length = length };
+        }
+
+        public void Record(Token token) {
+            m_tokens[token.Start] = token;
+            if (token is { Kind: Kind.BlockComment, Closed: false }) {
+                throw Fault(token.Start, "A block comment opened with '/*' needs a closing '*/'.", PuckDiagnosticCodes.UnclosedComment, 2);
+            }
+        }
+
+        public void Pair(int open, int close) => m_closes[open] = close;
+    }
+
+    /// <summary>Trims trailing whitespace and comments from a syntax span.</summary>
+    public static SourceSpan ContentSpan(string source, SourceSpan span) => ContentSpan(source, span, null);
+
+    internal static SourceSpan ContentSpan(string source, SourceSpan span, Index? tokens) {
+        var start = Math.Clamp(span.Offset, 0, source.Length);
+        var end = Math.Clamp(span.Offset + span.Length, start, source.Length);
+        var last = start;
+        for (var index = start; index < end;) {
+            var token = tokens is null ? Read(source, index, null, 0) : tokens.At(index);
+            if (token.Kind != Kind.None) {
+                if (!token.IsComment) { last = Math.Min(token.End, end); }
+                index = token.End;
+            } else {
+                if (!char.IsWhiteSpace(source[index])) { last = index + 1; }
+                index++;
+            }
+        }
+        return span with { Offset = start, Length = last - start };
+    }
+
+    /// <summary>Finds the exclusive end of a string, backquoted name or comment at an offset.</summary>
+    public static int End(string source, int offset) {
+        var token = Read(source, offset, null, 0);
+        return token.Kind == Kind.None ? offset : token.End;
+    }
+
+    internal static Token ReadComment(string source, int offset) {
+        if (offset + 1 >= source.Length || source[offset] != '/') { return default; }
+        if (source[offset + 1] == '/') {
+            var end = offset + 2;
+            while (end < source.Length && source[end] is not ('\r' or '\n')) { end++; }
+            return new Token(Kind.LineComment, offset, end, true);
+        }
+        if (source[offset + 1] != '*') { return default; }
+        var close = source.IndexOf("*/", offset + 2, StringComparison.Ordinal);
+        return new Token(Kind.BlockComment, offset, close < 0 ? source.Length : close + 2, close >= 0);
+    }
+
+    private static Token Read(string source, int offset, Index? tokens, int depth) {
+        if (offset >= source.Length) { return default; }
+        if (source[offset] == '/') { return ReadComment(source, offset); }
+        if (source[offset] == '\u0060') {
+            var close = source.IndexOf('\u0060', offset + 1);
+            return new Token(Kind.Backquoted, offset, close < 0 ? source.Length : close + 1, close >= 0);
+        }
+        var interpolated = source[offset] == '$' && offset + 1 < source.Length && source[offset + 1] == '"';
+        var quote = interpolated ? offset + 1 : offset;
+        if (source[quote] != '"') { return default; }
+        var fence = source.AsSpan(quote).StartsWith("\"\"\"") ? 3 : 1;
+        List<Segment>? segments = interpolated && tokens is not null ? [] : null;
+        var start = quote + fence;
+        var literal = start;
+        var index = start;
+        while (index < source.Length) {
+            var character = source[index];
+            if (character == '"' && (fence == 1 || source.AsSpan(index).StartsWith("\"\"\""))) {
+                AddLiteral(index);
+                return new Token(Kind.String, offset, index + fence, true, fence, interpolated ? segments?.ToArray() ?? [] : null);
+            }
+            if (fence == 1 && character is '\r' or '\n') { break; }
+            if (fence == 1 && character == '\\') {
+                if (index + 1 < source.Length && source[index + 1] is not ('\n' or '\r')) { index++; }
+            } else if (interpolated && character == '{') {
+                if (index + 1 < source.Length && source[index + 1] == '{') {
+                    index++;
+                } else {
+                    AddLiteral(index);
+                    var close = depth >= DocumentEvaluationBudget.DepthLimit
+                        ? -1
+                        : ScanRegion(source, index + 1, tokens, depth + 1, hole: true, singleLine: fence == 1);
+                    if (close < 0) {
+                        if (fence != 1) { index = source.Length; }
+                        else {
+                            while (index < source.Length && source[index] is not ('\n' or '\r')) { index++; }
+                        }
+                        break;
+                    }
+                    tokens?.Pair(index, close);
+                    segments?.Add(new Segment(index, close + 1, true));
+                    index = close;
+                    literal = close + 1;
+                }
+            }
             index++;
         }
-        return span with { Offset = start, Length = (last - start) };
+        return new Token(Kind.String, offset, index, false, fence, interpolated ? segments?.ToArray() ?? [] : null);
+
+        void AddLiteral(int end) {
+            if (literal < end) { segments?.Add(new Segment(literal, end, false)); }
+        }
     }
 
-    internal static void Validate(string source) {
-        if (source.Length > DocumentEvaluationBudget.TextLimit) {
-            throw Refuse(
-                message: Puck.Assets.Documents.DiagnosticText.Compose(
-                    fix: "Split the source into several files and join them with 'import'",
-                    problem: "The source is longer than four million characters, the most one source may hold"
-                ),
-                offset: 0
-            );
-        }
-        var depth = 0;
-
-        for (var index = 0; (index < source.Length); ++index) {
-            var end = End(
-                offset: index,
-                source: source
-            );
-
-            if (end > index) { index = (end - 1); continue; }
-            if (source[index] is '(' or '[' or '{') {
-                if (++depth > DocumentEvaluationBudget.DepthLimit) {
-                    throw Refuse(
-                        message: Puck.Assets.Documents.DiagnosticText.Compose(
-                            fix: "Flatten the nesting by moving inner blocks into templates or separate rows",
-                            problem: "Blocks, lists or objects nest more than 64 levels deep, the most one source may hold"
-                        ),
-                        offset: index
-                    );
+    private static int ScanRegion(string source, int start, Index? tokens, int depth, bool hole, bool singleLine) {
+        Span<int> open = stackalloc int[DocumentEvaluationBudget.DepthLimit];
+        var count = 0;
+        for (var index = start; index < source.Length;) {
+            var character = source[index];
+            if (singleLine && character is '\r' or '\n') { break; }
+            if (char.IsWhiteSpace(character) || ReadComment(source, index) is { IsComment: true }) {
+                var beginning = index;
+                while (index < source.Length) {
+                    if (char.IsWhiteSpace(source[index])) {
+                        if (singleLine && source[index] is '\r' or '\n') { break; }
+                        index++;
+                    } else if (ReadComment(source, index) is { IsComment: true } comment) {
+                        tokens?.Record(comment);
+                        index = comment.End;
+                    } else {
+                        break;
+                    }
                 }
-            } else if (source[index] is ')' or ']' or '}') {
-                depth = Math.Max(
-                val1: 0,
-                val2: (depth - 1)
-            );
+                tokens?.Trivia(beginning, index);
+                if (singleLine && source.AsSpan(beginning, index - beginning).IndexOfAny('\r', '\n') >= 0) { break; }
+                continue;
             }
-        }
-        PuckParseException Refuse(string message, int offset) {
-            var line = 1;
-            var column = 1;
-
-            for (var index = 0; (index < offset); ++index) {
-                if (source[index] == '\n') { ++line; column = 1; } else { ++column; }
+            var token = Read(source, index, tokens, depth + count);
+            if (token.Kind != Kind.None) {
+                tokens?.Record(token);
+                if (singleLine && source.AsSpan(index, token.End - index).IndexOfAny('\r', '\n') >= 0) { break; }
+                index = token.End;
+                continue;
             }
-            return new PuckParseException(
-                message,
-                offset,
-                line,
-                column
-            ) { Code = PuckDiagnosticCodes.EvaluationLimit };
-        }
-    }
-
-    /// <summary>Finds the exclusive end of a string, backquoted identifier, or comment at an offset.</summary>
-    /// <param name="source">The source text.</param>
-    /// <param name="offset">An index within the source text.</param>
-    /// <returns>The exclusive end, or the original offset when no quoted token or comment starts there. A plain
-    /// string that never closes ends with its line, which is as far as the grammar lets one run
-    /// (<see cref="PuckStrings.TryRead"/>); any other unterminated token extends to the end of the source.</returns>
-    public static int End(string source, int offset) => End(source, offset, 0);
-
-    private static int End(string source, int offset, int nesting) {
-        var start = offset;
-
-        if (
-            (source[offset] == '$') &&
-            ((offset + 1) < source.Length) &&
-            (source[(offset + 1)] == '"')
-        ) { ++offset; }
-        if (source[offset] == '"') {
-            var interpolated = offset != start;
-            var fence = source.AsSpan(offset).StartsWith("\"\"\"") ? 3 : 1;
-            for (offset += fence; offset < source.Length; offset++) {
-                if (interpolated && source[offset] == '{') {
-                    if (offset + 1 < source.Length && source[offset + 1] == '{') { offset++; continue; }
-                    var close = HoleEnd(source, offset + 1, nesting + 1);
-                    if (close < 0) { return source.Length; }
-                    offset = close;
-                } else if (fence == 1 && source[offset] == '\\') { offset++; }
-                else if (source[offset] == '"' && (fence == 1 || source.AsSpan(offset).StartsWith("\"\"\""))) { return offset + fence; }
-                else if (fence == 1 && !interpolated && source[offset] is '\n' or '\r') { return offset; }
+            if (Closer(character) != '\0') {
+                if (depth + count >= DocumentEvaluationBudget.DepthLimit) {
+                    if (tokens is not null) {
+                        throw tokens.Fault(index, "Blocks, lists and objects nest at most 64 levels. Move inner blocks into templates or separate rows.", PuckDiagnosticCodes.EvaluationLimit);
+                    }
+                    return -1;
+                }
+                open[count++] = index;
+            } else if (character is ')' or ']' or '}') {
+                var matched = count - 1;
+                while (matched >= 0 && character != Closer(source[open[matched]])) { matched--; }
+                if (matched >= 0) {
+                    tokens?.Pair(open[matched], index);
+                    count = matched;
+                } else if (character == '}' && hole) {
+                    return index;
+                }
             }
-            return source.Length;
-        }
-        if (source[offset] == '`') {
-            var close = source.IndexOf(
-                startIndex: (offset + 1),
-                value: '`'
-            );
-
-            return ((close < 0)
-                ? source.Length
-                : (close + 1)
-            );
-        }
-        if (source.AsSpan(start: offset).StartsWith(value: "//")) {
-            var close = source.IndexOf(
-                startIndex: (offset + 2),
-                value: '\n'
-            );
-
-            return ((close < 0)
-                ? source.Length
-                : close
-            );
-        }
-        if (source.AsSpan(start: offset).StartsWith(value: "/*")) {
-            var close = source.IndexOf(
-                comparisonType: StringComparison.Ordinal,
-                startIndex: (offset + 2),
-                value: "*/"
-            );
-
-            return ((close < 0)
-                ? source.Length
-                : (close + 2)
-            );
-        }
-        return start;
-    }
-
-    /// <summary>Finds a hole's closing brace, skipping nested strings, comments and balanced braces.</summary>
-    /// <param name="source">The text containing the hole.</param>
-    /// <param name="start">The index just after its opening brace.</param>
-    /// <returns>The closing brace's index, or -1 when it is missing.</returns>
-    public static int HoleEnd(string source, int start) => HoleEnd(source, start, 0);
-
-    private static int HoleEnd(string source, int start, int nesting) {
-        if (nesting >= DocumentEvaluationBudget.DepthLimit) {
-            throw new PuckParseException("Source nesting exceeds 64 levels.", start, 1 + source.AsSpan(0, start).Count('\n'), start - source.LastIndexOf('\n', start - 1)) {
-                Code = PuckDiagnosticCodes.EvaluationLimit,
-            };
-        }
-        var depth = 0;
-        for (var index = start; index < source.Length; index++) {
-            var end = End(source, index, nesting);
-            if (end > index) { index = end - 1; continue; }
-            if (source[index] == '{') { depth++; }
-            else if (source[index] == '}') {
-                if (depth == 0) { return index; }
-                depth--;
-            }
+            index++;
         }
         return -1;
     }
+
+    private static char Closer(char opener) => opener switch { '(' => ')', '[' => ']', '{' => '}', _ => '\0' };
 }

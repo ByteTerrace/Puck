@@ -22,7 +22,8 @@ public static partial class DocumentLowering {
     // (DocumentScope.BindRefused), or a let whose arithmetic has none, was reported where it was read, and the
     // placeholder stands in its place. Evaluate marks the source of every such value (DiagnosticBag.MarkRefused), so
     // what judges it downstream is dropped rather than reporting the same mistake again as a value of the wrong kind.
-    private static bool IsRefusedRead(JsonNode? value) => (
+    /// <summary>Whether evaluation returned the placeholder for an already reported failure.</summary>
+    public static bool IsRefusedRead(JsonNode? value) => (
         (value is not null) &&
         RefusedReads.TryGetValue(
             key: value,
@@ -321,6 +322,7 @@ public static partial class DocumentLowering {
                     // Any other object or array read at compile time, such as `legend[glyph].noun` or `rows[0].y`, reads
                     // through the one index path.
                     var read = EvaluateValue(expr: memberAccess.Target, scope: scope);
+                    if (IsRefusedRead(read)) { return read; }
 
                     if ((read is JsonObject) || ((read is JsonArray) && TryComponentIndex(member: memberAccess.Member, index: out _))) {
                         owned = false;
@@ -336,7 +338,7 @@ public static partial class DocumentLowering {
                         span: memberAccess.Span
                     );
 
-                    return null;
+                    return RefusedRead();
                 }
 
             case ArrayExpressionNode arr: {
@@ -1474,6 +1476,9 @@ public static partial class DocumentLowering {
         return ReadIndex(index: index, scope: scope, span: indexed.Span, target: target);
     }
     private static JsonNode? ReadIndex(JsonNode? target, JsonNode? index, SourceSpan span, DocumentScope scope) {
+        if (IsRefusedRead(target)) { return target; }
+        if (IsRefusedRead(index)) { return index; }
+
         if (
             (target is JsonObject obj) &&
             (index is JsonValue key) &&
@@ -1500,7 +1505,7 @@ public static partial class DocumentLowering {
                 span: span
             );
 
-            return null;
+            return RefusedRead();
         }
 
         long ordinal;
@@ -1520,7 +1525,7 @@ public static partial class DocumentLowering {
                 span: span
             );
 
-            return null;
+            return RefusedRead();
         }
 
         var count = ((target is JsonArray items) ? items.Count : text!.Length);
@@ -1540,7 +1545,7 @@ public static partial class DocumentLowering {
                 span: span
             );
 
-            return null;
+            return RefusedRead();
         }
 
         return ((target is JsonArray arr)
@@ -2710,7 +2715,7 @@ public static partial class DocumentLowering {
             scope: scope
         );
 
-        return scope.Budget.Take(value: value, owned: owned, span: expr.Span);
+        return IsRefusedRead(value) ? RefusedRead() : scope.Budget.Take(value: value, owned: owned, span: expr.Span);
     }
     /// <summary>Narrows an integral result back to a long, so arithmetic and a written literal reach the document as
     /// the same JSON kind.</summary>

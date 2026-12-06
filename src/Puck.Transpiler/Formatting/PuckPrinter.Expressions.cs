@@ -1,4 +1,3 @@
-using System.Text;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Parsing;
 
@@ -10,19 +9,24 @@ public static partial class PuckPrinter {
 
         // A call's parenthesized argument list: as its author broke it, or one argument a line, each but the last
         // keeping its comma, when it does not fit on one.
-        private void ArgumentList(IReadOnlyList<ArgumentNode> arguments, int level, bool multiLine = false) {
+        private void ArgumentList(IReadOnlyList<ArgumentNode> arguments, int level, bool multiLine = false, SyntaxTrivia? trivia = null) {
+            trivia ??= SyntaxTrivia.None;
             multiLine = (multiLine && (m_measuringChain
                 ? HasArgumentComments(arguments: arguments)
                 : KeepsAuthoredLayout(arguments: arguments, level: level)));
 
-            var everyLine = (!multiLine && (arguments.Count > 0) && !FitsOnOneLine(print: () => ArgumentList(arguments: arguments, level: level)));
+            var hasBoundaryComment = HasListComments(trivia, arguments);
+            var everyLine = hasBoundaryComment || (!multiLine && (arguments.Count > 0) && !FitsOnOneLine(print: () => ArgumentList(arguments: arguments, level: level)));
 
+            InlineGap(trivia.BeforeToken, level);
             m_builder.Append(value: '(');
+            if (trivia.Opening is { } opening) { m_builder.Append(' ').Append(opening); }
             Arguments(arguments: arguments, everyLine: everyLine, level: level, multiLine: (multiLine || everyLine));
             // A call that spans lines only inside its last argument (`map(xs, x => {` … `})`) closes on that
             // argument's last line; one with an argument on a line of its own closes on its own line.
             if (everyLine || (multiLine && ((arguments is not [.., { Trivia.Trailing: null }]) || arguments.Any(predicate: static argument => (argument.Trivia.OnNewLine || (argument.Trivia.Leading.Count > 0)))))) {
                 EndLine();
+                if (hasBoundaryComment) { Inner(trivia: trivia, level: level + 1); }
                 Indent(level: level);
             }
             m_builder.Append(value: ')');
@@ -134,7 +138,13 @@ public static partial class PuckPrinter {
                     );
                     Indent(level: (level + 1));
                 }
-                if (argument.Name is { } name) { m_builder.Append(value: name).Append(value: ": "); }
+                if (argument.Name is { } name) {
+                    m_builder.Append(name);
+                    InlineGap(argument.Trivia.BeforeToken, level);
+                    m_builder.Append(':');
+                    InlineGap(argument.Trivia.AfterToken, level);
+                    m_builder.Append(' ');
+                }
                 Expression(
                     expression: argument.Value,
                     level: ((level + (breaks
@@ -142,8 +152,8 @@ public static partial class PuckPrinter {
                         : 0)))
                 );
                 if (
-                    argument.Trivia.Separated &&
-                    (((index + 1) >= arguments.Count) || BreaksBefore(argument: arguments[(index + 1)], everyLine: everyLine, multiLine: multiLine))
+                    ((index + 1 < arguments.Count && BreaksBefore(arguments[index + 1], everyLine, multiLine)) ||
+                    (index + 1 == arguments.Count && argument.Trivia.Separated))
                 ) {
                     m_builder.Append(value: ',');
                 }
@@ -182,7 +192,7 @@ public static partial class PuckPrinter {
 
                 return;
             }
-            if (!array.Trivia.MultiLine && !everyLine) {
+            if (!array.Trivia.MultiLine && !everyLine && !HasListComments(array.Trivia, array.Elements)) {
                 m_builder.Append(value: '[');
                 for (var index = 0; (index < array.Elements.Count); index++) {
                     if (index > 0) { m_builder.Append(value: ", "); }
@@ -227,13 +237,7 @@ public static partial class PuckPrinter {
                     expression: element,
                     level: (level + 1)
                 );
-                // A line break does not end an expression: a following element opening with a sign or a parenthesis
-                // would read as this one's continuation, so one takes a separator whether its author wrote it or not.
-                if (!joins && (
-                    (element.Trivia.Separated && !everyLine) ||
-                    (((index + 1) < array.Elements.Count) &&
-                    ContinuesPreviousElement(element: array.Elements[(index + 1)], level: (level + 1)))
-                )) {
+                if (!joins && element.Trivia.Separated && !everyLine) {
                     m_builder.Append(value: ',');
                 }
                 if (element.Trivia.Trailing is not null) {
@@ -257,13 +261,15 @@ public static partial class PuckPrinter {
             m_construct = enclosing;
         }
         private void ObjectCore(ObjectExpressionNode @object, int level) {
-            if (@object.Properties.Count == 0) {
+            var commented = HasListComments(@object.Trivia, @object.Properties);
+            if (@object.Properties.Count == 0 && !commented) {
                 m_builder.Append(value: "{}");
 
                 return;
             }
             // One the printer breaks is written as a block: a property a line, no commas.
-            var everyLine = (!@object.Trivia.MultiLine && !FitsOnOneLine(print: () => Object(level: level, @object: @object)));
+            var everyLine = (commented && !@object.Trivia.MultiLine) ||
+                (!@object.Trivia.MultiLine && !FitsOnOneLine(print: () => Object(level: level, @object: @object)));
 
             if (!@object.Trivia.MultiLine && !everyLine) {
                 m_builder.Append(value: "{ ");
@@ -271,7 +277,8 @@ public static partial class PuckPrinter {
                     if (index > 0) { m_builder.Append(value: ", "); }
                     Property(
                         level: level,
-                        property: @object.Properties[index]
+                        property: @object.Properties[index],
+                        objectMember: true
                     );
                 }
                 m_builder.Append(value: " }");
@@ -305,7 +312,8 @@ public static partial class PuckPrinter {
                 }
                 Property(
                     level: (level + 1),
-                    property: property
+                    property: property,
+                    objectMember: true
                 );
                 if (!joins && property.Trivia.Separated && !everyLine) { m_builder.Append(value: ','); }
                 if (property.Trivia.Trailing is not null) {
@@ -319,6 +327,20 @@ public static partial class PuckPrinter {
             );
             Indent(level: level);
             m_builder.Append(value: '}');
+        }
+
+        private static bool HasListComments<T>(SyntaxTrivia trivia, IReadOnlyList<T> items) where T : SyntaxNode =>
+            trivia.Opening is not null || trivia.Inner.Any(static piece => piece.Kind == TriviaKind.Comment) ||
+            items.Any(static item => item.Trivia.Trailing is not null || item.Trivia.Leading.Any(static piece => piece.Kind == TriviaKind.Comment));
+
+        private void InlineGap(IReadOnlyList<TriviaPiece> pieces, int level) {
+            foreach (var piece in pieces) {
+                m_builder.Append(' ').Append(piece.Text);
+                if (IsLineComment(piece)) {
+                    EndLine();
+                    Indent(level);
+                }
+            }
         }
 
         public void Value(ExpressionNode expression) => this.Expression(expression: expression, level: 0);
@@ -360,7 +382,11 @@ public static partial class PuckPrinter {
                             expression: member.Target,
                             level: level
                         );
-                        m_builder.Append(value: '.').Append(value: member.Member);
+                        InlineGap(member.Trivia.BeforeToken, level);
+                        m_builder.Append('.');
+                        InlineGap(member.Trivia.AfterToken, level);
+                        if (member.Trivia.AfterToken.Count > 0) { m_builder.Append(' '); }
+                        m_builder.Append(member.Member);
 
                         break;
                     }
@@ -369,12 +395,14 @@ public static partial class PuckPrinter {
                         ArgumentList(
                             arguments: call.Arguments,
                             level: level,
-                            multiLine: call.Trivia.MultiLine
+                            multiLine: call.Trivia.MultiLine,
+                            trivia: call.Trivia
                         );
 
                         break;
                     }
-                case BinaryExpressionNode binary when (WrapsPastWidth(binary: binary, level: level) || !Fits(node: binary, print: () => Unparenthesized(expression: binary, level: level))): {
+                case BinaryExpressionNode binary when !HasOperatorComments(binary) &&
+                    (WrapsPastWidth(binary: binary, level: level) || !Fits(node: binary, print: () => Unparenthesized(expression: binary, level: level))): {
                         BrokenChain(binary: binary, level: level);
 
                         break;
@@ -390,7 +418,10 @@ public static partial class PuckPrinter {
                             operand: binary.Left,
                             parenthesize: (Precedence(@operator: binary.Left) < Precedence(@operator: binary))
                         );
-                        m_builder.Append(value: ' ').Append(value: binary.Operator).Append(value: ' ');
+                        InlineGap(binary.Trivia.BeforeToken, level);
+                        m_builder.Append(' ').Append(binary.Operator);
+                        InlineGap(binary.Trivia.AfterToken, level);
+                        m_builder.Append(' ');
                         Operand(
                             level: level,
                             operand: binary.Right,
@@ -437,7 +468,7 @@ public static partial class PuckPrinter {
                         Operand(
                             level: level,
                             operand: unary.Operand,
-                            parenthesize: (Precedence(@operator: unary.Operand) < PuckParser.PrimaryLevel)
+                            parenthesize: Precedence(unary.Operand) < Precedence(unary)
                         );
 
                         break;
@@ -596,9 +627,6 @@ public static partial class PuckPrinter {
                             Leading(level: (level + 1), trivia: element.Trivia);
                             Indent(level: (level + 1));
                             Expression(expression: element, level: (level + 1));
-                            if (((index + 1) < loop.Body.Count) && ContinuesPreviousElement(element: loop.Body[(index + 1)], level: (level + 1))) {
-                                m_builder.Append(value: ',');
-                            }
                             if (element.Trivia.Trailing is not null) { m_builder.Append(value: ' ').Append(value: element.Trivia.Trailing); }
                             EndLine();
                         }
@@ -664,63 +692,43 @@ public static partial class PuckPrinter {
             );
             if (parenthesize) { m_builder.Append(value: ')'); }
         }
-        // Literal runs follow the outer string's escape grammar; holes retain their own expression grammar.
+        private static bool HasOperatorComments(BinaryExpressionNode binary) {
+            var precedence = Precedence(binary);
+            for (var current = binary;;) {
+                if (current.Trivia.BeforeToken.Count > 0 || current.Trivia.AfterToken.Count > 0) { return true; }
+                if (current.Left is not BinaryExpressionNode left || left.Parenthesized || Precedence(left) != precedence) { return false; }
+                current = left;
+            }
+        }
+
+        // The hole is entered only after the opening brace has been written as its own token. A raw fence can
+        // carry a line break needed by a line comment inside the expression.
         private void Interpolated(InterpolatedStringNode interpolated, int level) {
-            var body = new StringBuilder();
-
-            foreach (var segment in interpolated.Segments) {
-                switch (segment) {
-                    case InterpolationSegment.Literal literal: {
-                            foreach (var character in literal.Text) {
-                                switch (character) {
-                                    case '{': { body.Append(value: "{{"); break; }
-                                    case '}': { body.Append(value: "}}"); break; }
-                                    default: { body.Append(value: character); break; }
-                                }
-                            }
-
-                            break;
-                        }
-                    case InterpolationSegment.Hole hole: {
-                            body.Append(value: '{').Append(value: Capture(expression: hole.Expression, level: level)).Append(value: '}');
-
-                            break;
-                        }
-                    default: {
-                            break;
-                        }
-                }
-            }
-
-            var text = body.ToString();
-
-            // A fence carries no escapes, so it is the spelling only when it reads back exactly.
-            if (
-                interpolated.RawFenced &&
-                PuckStrings.CanFence(text: text)
-            ) {
-                m_builder.Append(value: "$\"\"\"").Append(value: text).Append(value: "\"\"\"");
-
-                return;
-            }
-            m_builder.Append(value: "$\"");
+            var parts = new List<(string Text, bool Hole)>();
             foreach (var segment in interpolated.Segments) {
                 if (segment is InterpolationSegment.Literal literal) {
-                    PuckStrings.Escape(into: m_builder, text: literal.Text.Replace(comparisonType: StringComparison.Ordinal, newValue: "{{", oldValue: "{").Replace(comparisonType: StringComparison.Ordinal, newValue: "}}", oldValue: "}"));
+                    parts.Add((literal.Text.Replace("{", "{{").Replace("}", "}}"), false));
                 } else if (segment is InterpolationSegment.Hole hole) {
-                    m_builder.Append(value: '{').Append(value: Capture(expression: hole.Expression, level: level)).Append(value: '}');
+                    var text = Capture(() => {
+                        InlineGap(hole.Expression.Trivia.Leading, level);
+                        if (hole.Expression.Trivia.Leading.Count > 0) { m_builder.Append(' '); }
+                        Expression(hole.Expression, level);
+                        InlineGap(hole.Expression.Trivia.Alternate, level);
+                    });
+                    parts.Add((text.StartsWith('{') ? "{ " + text + "}" : "{" + text + "}", true));
                 }
             }
-            m_builder.Append(value: '"');
+            var raw = parts.Any(static part => part.Hole && part.Text.AsSpan().IndexOfAny('\r', '\n') >= 0) ||
+                (interpolated.RawFenced && PuckStrings.CanFence(string.Concat(parts.Select(static part => part.Text))));
+            var fence = raw ? "\"\"\"" : "\"";
+            m_builder.Append('$').Append(fence);
+            foreach (var part in parts) {
+                if (part.Hole || raw) { m_builder.Append(part.Text); }
+                else { PuckStrings.Escape(m_builder, part.Text); }
+            }
+            m_builder.Append(fence);
         }
-        private bool ContinuesPreviousElement(ExpressionNode element, int level) {
-            var text = Capture(
-                expression: element,
-                level: level
-            );
 
-            return ((text.Length > 0) && (text[0] is '-' or '('));
-        }
         private string Capture(Action print) {
             var start = m_builder.Length;
 

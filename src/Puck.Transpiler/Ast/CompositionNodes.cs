@@ -25,7 +25,7 @@ public sealed partial record WorldLinkNode(
     string Kind,
     ExpressionNode Left,
     ExpressionNode Right,
-    IReadOnlyList<StatementNode> Properties,
+    [property: SyntaxBody(nameof(WorldLinkNode.Right))] IReadOnlyList<StatementNode> Properties,
     int Offset = 0,
     int Length = 0,
     int Line = 1,

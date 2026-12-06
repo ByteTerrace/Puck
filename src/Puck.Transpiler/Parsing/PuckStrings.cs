@@ -14,131 +14,67 @@ namespace Puck.Transpiler.Parsing;
 /// <item><term><c>\uXXXX</c></term><description>the UTF-16 code unit those four hexadecimal digits spell</description></item>
 /// </list>
 /// <para>A backslash in front of anything else is refused rather than guessed at. A raw <c>"""…"""</c> string has
-/// no escapes at all and does not come through here.</para>
+/// no escapes at all.</para>
 /// </remarks>
 public static class PuckStrings {
     // U+007F has no short escape and is invisible in a source file, so it prints as a code unit like every other
     // control character.
     private const char Delete = '\u007F';
 
-    /// <summary>Reads the plain string literal that starts at <paramref name="offset"/>.</summary>
-    /// <param name="source">The source text.</param>
-    /// <param name="offset">The index of the opening quote.</param>
-    /// <param name="value">The decoded value.</param>
-    /// <param name="end">The index just past the closing quote.</param>
-    /// <param name="error">Why the literal could not be read, or <see langword="null"/>.</param>
-    /// <param name="interpolated">Whether holes retain their expression source without outer escape processing.</param>
-    /// <returns><see langword="true"/> when a complete literal was read.</returns>
-    public static bool TryRead(string source, int offset, out string value, out int end, out string? error, bool interpolated = false) {
-        ArgumentNullException.ThrowIfNull(argument: source);
-
-        value = string.Empty;
-        end = offset;
-        error = null;
-
-        if (
-            (offset < 0) ||
-            (offset >= source.Length) ||
-            (source[offset] != '"')
-        ) {
-            error = "expected a '\"' opening a string";
-
-            return false;
-        }
-
-        var builder = new StringBuilder();
-        var index = (offset + 1);
-
-        while (index < source.Length) {
+    internal static string Decode(SourceLexemes.Index tokens, int from, int to, bool interpolated, bool raw) {
+        var source = tokens.Source;
+        var builder = new StringBuilder(to - from);
+        for (var index = from; index < to; index++) {
             var character = source[index];
-
-            if (interpolated && character == '{') {
-                if (index + 1 < source.Length && source[index + 1] == '{') {
-                    builder.Append("{{");
-                    index += 2;
+            if (interpolated && (character is '{' or '}') && index + 1 < to && source[index + 1] == character) {
+                builder.Append(character);
+                index++;
+                continue;
+            }
+            if (raw || character != '\\') {
+                builder.Append(character);
+                continue;
+            }
+            var start = index++;
+            var escape = source[index];
+            if (escape == 'u') {
+                var unit = ReadUnit(start);
+                index = start + 5;
+                if (char.IsHighSurrogate(unit)) {
+                    var next = start + 6;
+                    if (next + 6 <= to && source.AsSpan(next).StartsWith("\\u") && char.IsLowSurrogate(ReadUnit(next))) {
+                        builder.Append(unit).Append(ReadUnit(next));
+                        index += 6;
+                        continue;
+                    }
+                } else if (!char.IsLowSurrogate(unit)) {
+                    builder.Append(unit);
                     continue;
                 }
-                // A one-line string's hole closes on its line: a '}' found past a line break belongs to whatever
-                // follows the string (the block it stands in), and reading it as the hole's would report that brace again.
-                var close = SourceLexemes.HoleEnd(source, index + 1);
-                if ((close < 0) || (source.AsSpan(start: index, length: (close - index)).IndexOfAny(value0: '\n', value1: '\r') >= 0)) {
-                    error = Puck.Assets.Documents.DiagnosticText.Compose(
-                        fix: "Close it with '}' on the same line, or write '{{' for a literal brace",
-                        problem: "an interpolated string opens an expression with '{' that no '}' closes"
-                    );
-                    return false;
-                }
-                builder.Append(source, index, close - index + 1);
-                index = close + 1;
-                continue;
+                throw tokens.Fault(start, "A Unicode escape names a lone surrogate. Write the complete character or both Unicode escapes.", length: 6);
             }
-
-            if (character == '"') {
-                value = builder.ToString();
-                end = (index + 1);
-
-                return true;
-            }
-            if (character != '\\') {
-                if (character is '\n' or '\r') {
-                    error = "a string runs past the end of its line; write '\\n' or use a \"\"\" fence";
-
-                    return false;
-                }
-                builder.Append(value: character);
-                index++;
-
-                continue;
-            }
-            if ((index + 1) >= source.Length) {
-                break;
-            }
-
-            var escape = source[(index + 1)];
-
-            switch (escape) {
-                case '\\': { builder.Append(value: '\\'); index += 2; continue; }
-                case '"': { builder.Append(value: '"'); index += 2; continue; }
-                case 'n': { builder.Append(value: '\n'); index += 2; continue; }
-                case 'r': { builder.Append(value: '\r'); index += 2; continue; }
-                case 't': { builder.Append(value: '\t'); index += 2; continue; }
-                case '0': { builder.Append(value: '\0'); index += 2; continue; }
-                case 'u': {
-                        if (
-                            ((index + 6) <= source.Length) &&
-                            ushort.TryParse(
-                            source.AsSpan(
-                                length: 4,
-                                start: (index + 2)
-                            ),
-                            NumberStyles.AllowHexSpecifier,
-                            CultureInfo.InvariantCulture,
-                            out var unit
-                        )
-                        ) {
-                            builder.Append(value: ((char)unit));
-                            index += 6;
-
-                            continue;
-                        }
-                        error = "'\\u' takes exactly four hexadecimal digits";
-
-                        return false;
-                    }
-                default: {
-                        error = $"'\\{escape}' is not an escape; write '\\\\' for a backslash";
-
-                        return false;
-                    }
-            }
+            builder.Append(escape switch {
+                '\\' => '\\',
+                '"' => '"',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '0' => '\0',
+                _ => throw tokens.Fault(start, $"'\\{escape}' is not an escape. Write '\\\\' for a backslash.", length: 2),
+            });
         }
-        error = "a string runs to the end of the source with no closing '\"'";
+        return builder.ToString();
 
-        return false;
+        char ReadUnit(int start) {
+            if (start + 6 <= to && ushort.TryParse(source.AsSpan(start + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var unit)) {
+                return (char)unit;
+            }
+            throw tokens.Fault(start, "'\\u' takes exactly four hexadecimal digits.", length: Math.Min(to - start, 6));
+        }
     }
     /// <summary>Returns <paramref name="value"/> as a plain string literal, quotes included.</summary>
     /// <param name="value">The value to spell.</param>
-    /// <returns>The literal, which <see cref="TryRead"/> reads back as <paramref name="value"/>.</returns>
+    /// <returns>The literal, which the parser reads back as <paramref name="value"/>.</returns>
     public static string Write(string value) {
         ArgumentNullException.ThrowIfNull(argument: value);
 

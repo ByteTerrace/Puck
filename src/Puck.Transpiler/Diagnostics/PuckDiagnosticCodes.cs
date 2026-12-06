@@ -357,6 +357,14 @@ public static class PuckDiagnosticCodes {
     /// <summary>PUCK141: the formatter's printed text, parsed again, is not the document the source holds, so the
     /// format is refused and the source left as written.</summary>
     public const string FormatRoundTrip = "PUCK141";
+    /// <summary>PUCK142: a block comment reaches the end of the source before its closing delimiter.</summary>
+    public const string UnclosedComment = "PUCK142";
+    /// <summary>PUCK143: a separator is missing between two items in a delimited list.</summary>
+    public const string MissingSeparator = "PUCK143";
+    /// <summary>PUCK144: two binders with the same name appear in one list.</summary>
+    public const string DuplicateBinder = "PUCK144";
+    /// <summary>PUCK145: formatting would change the source's comments.</summary>
+    public const string FormatCommentLoss = "PUCK145";
 
     private static readonly FrozenSet<string> DeclaredCodes = typeof(PuckDiagnosticCodes)
         .GetFields(bindingAttr: System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

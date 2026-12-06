@@ -172,7 +172,7 @@ public static partial class PuckParser {
         var rawExpr = ScanOperandSpan(context: context, stopKeywords: null);
 
         var (exprLine, exprColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: exprStart);
-        var expr = ValidatedOperand(rawExpr, new SourceSpan(exprStart, (cursor.Offset - exprStart), exprLine, exprColumn), diagnostics);
+        var expr = ValidatedOperand(context, rawExpr, new SourceSpan(exprStart, (cursor.Offset - exprStart), exprLine, exprColumn), diagnostics);
         var len = (cursor.Offset - startOffset);
 
         return new DerivedStateNode(

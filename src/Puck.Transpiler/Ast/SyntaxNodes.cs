@@ -292,7 +292,7 @@ public sealed partial record BlockNode(
     string Identifier,
     string? Name,
     string? Target,
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -686,7 +686,7 @@ public sealed partial record ForStatementNode(
     string Item,
     string? Index,
     ExpressionNode Sequence,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody(nameof(ForStatementNode.Sequence))] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -710,8 +710,8 @@ public sealed partial record ForStatementNode(
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record ConditionalStatementNode(
     ExpressionNode Condition,
-    IReadOnlyList<StatementNode> Then,
-    IReadOnlyList<StatementNode>? Else,
+    [property: SyntaxBody(nameof(ConditionalStatementNode.Condition))] IReadOnlyList<StatementNode> Then,
+    [property: SyntaxBody(alternate: true)] IReadOnlyList<StatementNode>? Else,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -721,11 +721,7 @@ public sealed partial record ConditionalStatementNode(
     Length,
     Line,
     Column
-) {
-    /// <summary>Gets the source offset of the <c>{</c> that opened <see cref="Then"/>, or <c>-1</c> when constructed
-    /// synthetically without source text.</summary>
-    public int BodyOpenOffset { get; init; } = -1;
-}
+);
 /// <summary>An index read: <c>target[index]</c>. An array takes a whole-number index, an object takes a string
 /// key.</summary>
 /// <param name="Target">The indexed expression.</param>

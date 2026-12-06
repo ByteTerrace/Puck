@@ -16,26 +16,64 @@ public static class PuckSyntaxTrivia {
         ArgumentNullException.ThrowIfNull(argument: document);
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        return new Walk(source: source).Document(document: document);
+        return Attach(document, new SourceLexemes.Index(source));
     }
+
+    internal static DocumentNode Attach(DocumentNode document, SourceLexemes.Index tokens) => new Walk(tokens).Document(document);
 
     // A construct with a delimited body has an arm that reads the trivia around its items; every other node is
     // rebuilt from its children (SyntaxNode.MapChildren), so each child a node declares is reached.
     private sealed class Walk : ISyntaxMap {
+        private readonly SourceLexemes.Index m_tokens;
         private readonly string m_source;
 
         // What the most recent `List` found on its container's opening-delimiter line, read right after that call.
         private string? m_opening;
         private int m_expressionDepth;
+        private BodyTrivia? m_body;
 
-        public Walk(string source) {
-            m_source = source;
+        private sealed class BodyTrivia(SyntaxTrivia trivia) {
+            public SyntaxTrivia Trivia = trivia;
+            public int Close = -1;
+        }
+
+        public Walk(SourceLexemes.Index tokens) {
+            m_tokens = tokens;
+            m_source = tokens.Source;
         }
 
         TNode ISyntaxMap.One<TNode>(SyntaxNode parent, TNode child) => ((TNode)Visit(node: child));
         TNode? ISyntaxMap.Optional<TNode>(SyntaxNode parent, TNode? child) where TNode : class => ((child is null) ? null : ((TNode)Visit(node: child)));
         IReadOnlyList<TNode> ISyntaxMap.Many<TNode>(SyntaxNode parent, IReadOnlyList<TNode> children) =>
             ((children.Count == 0) ? children : [.. children.Select(selector: child => ((TNode)Visit(node: child)))]);
+
+        IReadOnlyList<TNode> ISyntaxMap.Body<TNode>(SyntaxNode parent, IReadOnlyList<TNode> children, SyntaxNode? after, bool alternate) {
+            var frame = m_body!;
+            var start = after is null ? parent.Offset : Math.Max(parent.Offset, ContentEnd(after));
+            var limit = ContentEnd(parent);
+            int open;
+            if (alternate && frame.Close >= 0) {
+                var keyword = m_tokens.SkipTrivia(frame.Close + 1);
+                open = m_tokens.SkipTrivia(NameEnd(keyword));
+                if (open >= limit || m_source[open] != '{') { return MapItems(children); }
+            } else {
+                open = m_tokens.Find(start, limit, '{', skipGroups: true);
+            }
+            var close = MatchDelimiter(open);
+            if (close < 0 || close >= limit) { return MapItems(children); }
+
+            var (items, inner) = List(children, open + 1, close, item => (TNode)Visit(item));
+            if (alternate) {
+                frame.Trivia = frame.Trivia with { Alternate = [.. Header(frame.Close + 1, open), .. inner] };
+            } else {
+                frame.Trivia = frame.Trivia with { Header = Header(start, open), Inner = inner, Opening = m_opening };
+                frame.Close = close;
+            }
+            return items;
+        }
+
+        private IReadOnlyList<TNode> MapItems<TNode>(IReadOnlyList<TNode> children) where TNode : SyntaxNode =>
+            children.Count == 0 ? children : [.. children.Select(child => (TNode)Visit(child))];
 
         private SyntaxNode Visit(SyntaxNode node) => (node switch {
             StatementNode statement => VisitStatement(statement: statement),
@@ -44,97 +82,38 @@ public static class PuckSyntaxTrivia {
             _ => node.MapChildren(map: this),
         });
         private int ContentEnd(SyntaxNode node) {
-            var start = Math.Clamp(
-                max: m_source.Length,
-                min: 0,
-                value: node.Offset
-            );
-            var end = Math.Clamp(
-                max: m_source.Length,
-                min: start,
-                value: (node.Offset + node.Length)
-            );
-            var last = start;
-            var index = start;
-
-            while (index < end) {
-                var lexeme = SourceLexemes.End(
-                    offset: index,
-                    source: m_source
-                );
-
-                if (lexeme > index) {
-                    if (m_source[index] is '"' or '`' or '$') {
-                        last = Math.Min(
-                            val1: lexeme,
-                            val2: end
-                        );
-                    }
-                    index = lexeme;
-
-                    continue;
-                }
-                if (!char.IsWhiteSpace(c: m_source[index])) { last = (index + 1); }
-                index++;
-            }
-
-            return last;
+            var span = SourceLexemes.ContentSpan(m_source, node.Span, m_tokens);
+            return span.Offset + span.Length;
         }
-        private int FindNext(int from, char target, int limit = -1) {
-            var index = Math.Max(
-                val1: 0,
-                val2: from
-            );
-            var end = ((limit < 0)
-                ? m_source.Length
-                : Math.Min(
-                    val1: limit,
-                    val2: m_source.Length
-                )
-            );
 
-            while (index < end) {
-                var lexeme = SourceLexemes.End(
-                    offset: index,
-                    source: m_source
-                );
+        private int FindNext(int from, char target, int limit = -1) =>
+            m_tokens.Find(from, limit < 0 ? m_source.Length : limit, target);
 
-                if (lexeme > index) { index = lexeme; continue; }
-                if (m_source[index] == target) { return index; }
-                index++;
+        private int MatchDelimiter(int open) => m_tokens.Close(open);
+
+        private IReadOnlyList<TriviaPiece> Comments(int start, int end) =>
+            [.. m_tokens.QuotedAndComments(Math.Max(0, start), Math.Min(end, m_source.Length))
+                .Where(static token => token.IsComment)
+                .Select(token => new TriviaPiece(TriviaKind.Comment, m_source[token.Start..token.End].TrimEnd()))];
+
+        private SyntaxTrivia TokenGaps(SyntaxTrivia trivia, int left, int right, string? symbol = null) {
+            var token = m_tokens.SkipTrivia(left);
+            if (token >= right || (symbol is not null && !m_source.AsSpan(token).StartsWith(symbol))) {
+                return trivia with { BeforeToken = Comments(left, right) };
             }
-
-            return -1;
+            return trivia with {
+                BeforeToken = Comments(left, token),
+                AfterToken = Comments(token + (symbol?.Length ?? 1), right),
+            };
         }
-        private int MatchDelimiter(int open) {
-            if ((open < 0) || (open >= m_source.Length)) {
-                return -1;
-            }
 
-            var opener = m_source[open];
-            var closer = ((opener == '[')
-                ? ']'
-                : '}'
-            );
-            var depth = 0;
-            var index = open;
-
-            while (index < m_source.Length) {
-                var lexeme = SourceLexemes.End(
-                    offset: index,
-                    source: m_source
-                );
-
-                if (lexeme > index) { index = lexeme; continue; }
-                if (m_source[index] == opener) { depth++; } else if (m_source[index] == closer) {
-                    depth--;
-                    if (depth == 0) { return index; }
-                }
-                index++;
-            }
-
-            return -1;
+        private int NameEnd(int start) {
+            var token = m_tokens.At(start);
+            return token.Kind == SourceLexemes.Kind.None
+                ? start + Puck.State.IdentifierSpelling.ScanName(m_source, start)
+                : token.End;
         }
+
         private static void AddBlankLines(List<TriviaPiece> pieces, int count) {
             for (var index = 0; (index < count); index++) {
                 pieces.Add(item: new TriviaPiece(Kind: TriviaKind.BlankLine, Text: string.Empty));
@@ -164,10 +143,8 @@ public static class PuckSyntaxTrivia {
                 if (character == '\n') { broke = true; newlines++; index++; continue; }
                 if (char.IsWhiteSpace(c: character)) { index++; continue; }
 
-                var lexeme = SourceLexemes.End(
-                    offset: index,
-                    source: m_source
-                );
+                var token = m_tokens.At(index);
+                var lexeme = token.End;
 
                 if (lexeme <= index) {
                     separated = (separated || (character is ',' or ';'));
@@ -177,7 +154,7 @@ public static class PuckSyntaxTrivia {
 
                     continue;
                 }
-                if (character != '/') { content = true; newlines = 0; index = lexeme; continue; }
+                if (!token.IsComment) { content = true; newlines = 0; index = lexeme; continue; }
 
                 var text = m_source[index..Math.Min(
                     val1: lexeme,
@@ -216,6 +193,9 @@ public static class PuckSyntaxTrivia {
             m_opening = null;
 
             string? opening = null;
+            var parsed = m_tokens.Lists.GetValueOrDefault(bodyStart - 1);
+            var ranges = parsed?.Items.Count == items.Count ? parsed.Items : null;
+            bodyEnd = parsed?.Close ?? bodyEnd;
 
             foreach (var item in items) {
                 var gap = ScanGap(
@@ -223,7 +203,7 @@ public static class PuckSyntaxTrivia {
                     from: cursor,
                     to: Math.Max(
                         val1: cursor,
-                        val2: item.Offset
+                        val2: ranges?[result.Count].Start ?? item.Offset
                     )
                 );
 
@@ -233,7 +213,7 @@ public static class PuckSyntaxTrivia {
                     } else { opening = gap.SameLine; }
                 }
                 if (result.Count > 0) {
-                    result[^1] = ((T)result[^1].WithTrivia(trivia: (result[^1].Trivia with { Separated = gap.Separated })));
+                    result[^1] = ((T)result[^1].WithTrivia(trivia: (result[^1].Trivia with { Separated = ranges?[result.Count - 1].HasSeparator ?? gap.Separated })));
                 }
 
                 var visited = visit(arg: item);
@@ -241,7 +221,7 @@ public static class PuckSyntaxTrivia {
                 result.Add(item: ((T)visited.WithTrivia(trivia: (visited.Trivia with { Leading = gap.Pieces, OnNewLine = gap.Broke }))));
                 cursor = Math.Max(
                     val1: cursor,
-                    val2: ContentEnd(node: item)
+                    val2: ranges?[result.Count - 1].End ?? ContentEnd(node: item)
                 );
             }
 
@@ -260,7 +240,7 @@ public static class PuckSyntaxTrivia {
                 } else { opening = tail.SameLine; }
             }
             if (result.Count > 0) {
-                result[^1] = ((T)result[^1].WithTrivia(trivia: (result[^1].Trivia with { Separated = tail.Separated })));
+                result[^1] = ((T)result[^1].WithTrivia(trivia: (result[^1].Trivia with { Separated = ranges?[^1].HasSeparator ?? tail.Separated })));
             }
             m_opening = opening;
 
@@ -391,37 +371,7 @@ public static class PuckSyntaxTrivia {
                 to: open
             ).Pieces
         );
-        // The body of a braced construct, located by the opener that follows `openFrom`.
-        private (IReadOnlyList<StatementNode> Items, IReadOnlyList<TriviaPiece> Inner, IReadOnlyList<TriviaPiece> Header) Braced(IReadOnlyList<StatementNode> statements, int openFrom, char opener, int headerFrom = -1, int limit = -1) {
-            var open = FindNext(
-                from: openFrom,
-                limit: limit,
-                target: opener
-            );
-            var close = MatchDelimiter(open: open);
 
-            if ((open < 0) || (close < 0)) {
-                return (
-                    [.. statements.Select(selector: VisitStatement)],
-                    [],
-                    []
-                );
-            }
-
-            var (items, inner) = List(
-                bodyEnd: close,
-                bodyStart: (open + 1),
-                items: statements,
-                visit: VisitStatement
-            );
-
-            return (items, inner, Header(
-                from: ((headerFrom < 0)
-                ? open
-                : headerFrom),
-                open: open
-            ));
-        }
 
         public DocumentNode Document(DocumentNode document) {
             var headerEnd = 0;
@@ -488,323 +438,32 @@ public static class PuckSyntaxTrivia {
         }
         public StatementNode VisitStatement(StatementNode statement) {
             switch (statement) {
-                case WorldLinkNode link when (link.Kind == "border"): {
-                        var (properties, inner, header) = Braced(
-                            headerFrom: link.Offset,
-                            limit: ContentEnd(node: link),
-                            openFrom: ContentEnd(node: link.Right),
-                            opener: '{',
-                            statements: link.Properties
-                        );
-
-                        return (link with {
-                            Left = VisitExpression(expression: link.Left),
-                            Properties = properties,
-                            Right = VisitExpression(expression: link.Right),
-                            Trivia = (link.Trivia with { Header = header, Inner = inner, Opening = m_opening }),
-                        });
-                    }
-                case BlockNode block: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: block.Offset,
-                            limit: ContentEnd(node: block),
-                            openFrom: block.Offset,
-                            opener: '{',
-                            statements: block.Statements
-                        );
-
-                        return (block with { Statements = statements, Trivia = (block.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case ForStatementNode loop: {
-                        var (statements, inner, header) = Braced(
-                            openFrom: ContentEnd(node: loop.Sequence),
-                            opener: '{',
-                            statements: loop.Body
-                        );
-
-                        return (loop with {
-                            Body = statements,
-                            Sequence = VisitExpression(expression: loop.Sequence),
-                            Trivia = (loop.Trivia with { Header = header, Inner = inner, Opening = m_opening }),
-                        });
-                    }
-                case RuleScopeNode scope: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: scope.Offset,
-                            limit: ContentEnd(node: scope),
-                            openFrom: scope.Offset,
-                            opener: '{',
-                            statements: scope.Statements
-                        );
-
-                        return (scope with { Statements = statements, Trivia = (scope.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case StabilizeGroupNode group: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: group.Offset,
-                            limit: ContentEnd(node: group),
-                            openFrom: Math.Max(val1: group.Offset, val2: ((group.Undo is { } undo) ? (undo.Offset + undo.Length) : group.Offset)),
-                            opener: '{',
-                            statements: group.Statements
-                        );
-
-                        return (group with { Statements = statements, Trivia = (group.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case WorkflowNode workflow: {
-                        var open = FindNext(
-                            from: ((workflow.Undo is { } undo) ? (undo.Offset + undo.Length) : workflow.Offset),
-                            limit: ContentEnd(node: workflow),
-                            target: '{'
-                        );
-                        var close = MatchDelimiter(open: open);
-
-                        var (steps, inner) = List(
-                            bodyEnd: ((close < 0)
-                            ? workflow.Offset
-                            : close),
-                            bodyStart: ((open < 0)
-                            ? workflow.Offset
-                            : (open + 1)),
-                            items: workflow.Steps,
-                            visit: static step => step
-                        );
-
-                        return (workflow with {
-                            Steps = [.. steps.Select(selector: step => ((WorkflowStepNode)VisitStatement(statement: step)))],
-                            Trivia = (workflow.Trivia with {
-                                Header = Header(
-                                    from: workflow.Offset,
-                                    open: open
-                                ),
+                case PropertyNode property:
+                    return property with {
+                        Value = VisitExpression(property.Value),
+                        Trivia = TokenGaps(property.Trivia, NameEnd(property.Offset), property.Value.Offset),
+                    };
+                case TemplateNode template: {
+                        var open = FindNext(template.Offset, '(');
+                        var close = MatchDelimiter(open);
+                        if (close < 0) { return (StatementNode)template.MapChildren(this); }
+                        var first = m_tokens.SkipTrivia(NameEnd(template.Offset));
+                        var name = template.IsShade || template.IsRuleBody ? m_tokens.SkipTrivia(NameEnd(first)) : first;
+                        var body = (BlockNode)VisitStatement(template.Body);
+                        var (parameters, inner) = List(template.Parameters, open + 1, close, VisitParameter);
+                        return template with {
+                            Parameters = parameters,
+                            Body = body,
+                            Trivia = template.Trivia with {
+                                Header = Comments(template.Offset, name),
+                                BeforeToken = Comments(NameEnd(name), open),
+                                AfterToken = Comments(close + 1, body.Offset),
                                 Inner = inner,
-                            }),
-                        });
+                                Opening = m_opening,
+                            },
+                        };
                     }
-                case WorkflowStepNode step: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: step.Offset,
-                            limit: ContentEnd(node: step),
-                            openFrom: step.Offset,
-                            opener: '{',
-                            statements: step.Statements
-                        );
 
-                        return (step with {
-                            ForEachCollection = VisitOptional(expression: step.ForEachCollection),
-                            Statements = statements,
-                            Trivia = (step.Trivia with { Header = header, Inner = inner, Opening = m_opening }),
-                        });
-                    }
-                case RuleBlockNode rule: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: rule.Offset,
-                            limit: ContentEnd(node: rule),
-                            openFrom: rule.Offset,
-                            opener: '{',
-                            statements: rule.Statements
-                        );
-
-                        return (rule with { Statements = statements, Trivia = (rule.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case DecisionBlockNode decision: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: decision.Offset,
-                            limit: ContentEnd(node: decision),
-                            openFrom: decision.Offset,
-                            opener: '{',
-                            statements: decision.Statements
-                        );
-
-                        return (decision with { Statements = statements, Trivia = (decision.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case OptionBlockNode option: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: option.Offset,
-                            limit: ContentEnd(node: option),
-                            openFrom: option.Offset,
-                            opener: '{',
-                            statements: option.Statements
-                        );
-
-                        return (option with { Statements = statements, Trivia = (option.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case OnNoChoiceBlockNode fallback: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: fallback.Offset,
-                            limit: ContentEnd(node: fallback),
-                            openFrom: fallback.Offset,
-                            opener: '{',
-                            statements: fallback.Effects
-                        );
-
-                        return (fallback with { Effects = statements, Trivia = (fallback.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case TransactionStatementNode transaction: {
-                        var open = FindNext(
-                            from: transaction.Offset,
-                            limit: ContentEnd(node: transaction),
-                            target: '{'
-                        );
-                        var close = MatchDelimiter(open: open);
-
-                        var (main, inner) = (((open < 0) || (close < 0))
-                            ? (((IReadOnlyList<StatementNode>)[.. transaction.MainEffects.Select(selector: VisitStatement)]), ((IReadOnlyList<TriviaPiece>)[]))
-                            : List(
-                                bodyEnd: close,
-                                bodyStart: (open + 1),
-                                items: transaction.MainEffects,
-                                visit: VisitStatement
-                            ));
-
-                        var opening = m_opening;
-
-                        if (transaction.OnFailureEffects is null) {
-                            return (transaction with { MainEffects = main, Trivia = (transaction.Trivia with { Header = Header(from: transaction.Offset, open: open), Inner = inner, Opening = opening }) });
-                        }
-
-                        var (failure, failureInner, _) = Braced(
-                            limit: ContentEnd(node: transaction),
-                            openFrom: (close + 1),
-                            opener: '{',
-                            statements: transaction.OnFailureEffects
-                        );
-
-                        return (transaction with {
-                            MainEffects = main,
-                            OnFailureEffects = failure,
-                            Trivia = (transaction.Trivia with {
-                                Alternate = failureInner,
-                                Header = Header(from: transaction.Offset, open: open),
-                                Inner = inner,
-                                Opening = opening,
-                            }),
-                        });
-                    }
-                case IfStatementNode branch: {
-                        var open = FindNext(
-                            from: branch.Offset,
-                            limit: ContentEnd(node: branch),
-                            target: '{'
-                        );
-                        var close = MatchDelimiter(open: open);
-
-                        var (then, inner) = (((open < 0) || (close < 0))
-                            ? (((IReadOnlyList<StatementNode>)[.. branch.Then.Select(selector: VisitStatement)]), ((IReadOnlyList<TriviaPiece>)[]))
-                            : List(
-                                bodyEnd: close,
-                                bodyStart: (open + 1),
-                                items: branch.Then,
-                                visit: VisitStatement
-                            ));
-
-                        var opening = m_opening;
-
-                        if (branch.Else is null) {
-                            return (branch with { Then = then, Trivia = (branch.Trivia with { Header = Header(from: branch.Offset, open: open), Inner = inner, Opening = opening }) });
-                        }
-
-                        // `else if` chains as one nested branch and opens no body of its own.
-                        if (
-                            (branch.Else.Count == 1) &&
-                            (branch.Else[0] is IfStatementNode nested)
-                        ) {
-                            return (branch with {
-                                Else = [VisitStatement(statement: nested)],
-                                Then = then,
-                                Trivia = (branch.Trivia with { Header = Header(from: branch.Offset, open: open), Inner = inner, Opening = opening }),
-                            });
-                        }
-
-                        var (otherwise, otherwiseInner, _) = Braced(
-                            limit: ContentEnd(node: branch),
-                            openFrom: (close + 1),
-                            opener: '{',
-                            statements: branch.Else
-                        );
-
-                        return (branch with {
-                            Else = otherwise,
-                            Then = then,
-                            Trivia = (branch.Trivia with {
-                                Alternate = otherwiseInner,
-                                Header = Header(from: branch.Offset, open: open),
-                                Inner = inner,
-                                Opening = opening,
-                            }),
-                        });
-                    }
-                case ConditionalStatementNode branch: {
-                        var open = (((branch.BodyOpenOffset >= branch.Offset) && (branch.BodyOpenOffset < m_source.Length) && (m_source[branch.BodyOpenOffset] == '{'))
-                            ? branch.BodyOpenOffset
-                            : FindNext(from: Math.Max(val1: branch.Offset, val2: ContentEnd(node: branch.Condition)), limit: ContentEnd(node: branch), target: '{'));
-                        var close = MatchDelimiter(open: open);
-
-                        var (then, inner) = (((open < 0) || (close < 0))
-                            ? (((IReadOnlyList<StatementNode>)[.. branch.Then.Select(selector: VisitStatement)]), ((IReadOnlyList<TriviaPiece>)[]))
-                            : List(bodyEnd: close, bodyStart: (open + 1), items: branch.Then, visit: VisitStatement));
-                        var opening = m_opening;
-                        var trivia = (branch.Trivia with { Header = Header(from: branch.Offset, open: open), Inner = inner, Opening = opening });
-
-                        branch = (branch with { Condition = VisitExpression(expression: branch.Condition) });
-                        if (branch.Else is null) {
-                            return (branch with { Then = then, Trivia = trivia });
-                        }
-                        if ((branch.Else.Count == 1) && (branch.Else[0] is ConditionalStatementNode nested)) {
-                            return (branch with { Else = [VisitStatement(statement: nested)], Then = then, Trivia = trivia });
-                        }
-
-                        var (otherwise, otherwiseInner, _) = Braced(limit: ContentEnd(node: branch), openFrom: (close + 1), opener: '{', statements: branch.Else);
-
-                        return (branch with { Else = otherwise, Then = then, Trivia = (trivia with { Alternate = otherwiseInner }) });
-                    }
-                case RepeatStatementNode loop: {
-                        var (statements, inner, header) = Braced(
-                            headerFrom: loop.Offset,
-                            limit: ContentEnd(node: loop),
-                            openFrom: loop.Offset,
-                            opener: '{',
-                            statements: loop.Body
-                        );
-
-                        return (loop with {
-                            Body = statements,
-                            Count = VisitExpression(expression: loop.Count),
-                            Trivia = (loop.Trivia with { Header = header, Inner = inner, Opening = m_opening }),
-                        });
-                    }
-                case ClaimStatementNode claim: {
-                        var (statements, inner, header) = Braced(headerFrom: claim.Offset, limit: ContentEnd(node: claim), openFrom: claim.Offset, opener: '{', statements: claim.Body);
-                        return (claim with { Body = statements, Trivia = (claim.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case ClaimPairStatementNode claim: {
-                        var (statements, inner, header) = Braced(headerFrom: claim.Offset, limit: ContentEnd(node: claim), openFrom: claim.Offset, opener: '{', statements: claim.Body);
-                        return (claim with { Body = statements, Trivia = (claim.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case PoolForEachStatementNode each: {
-                        var (statements, inner, header) = Braced(headerFrom: each.Offset, limit: ContentEnd(node: each), openFrom: each.Offset, opener: '{', statements: each.Body);
-                        return (each with { Body = statements, Trivia = (each.Trivia with { Header = header, Inner = inner, Opening = m_opening }) });
-                    }
-                case EnumDeclarationNode declaration: {
-                        var open = FindNext(
-                            from: declaration.Offset,
-                            limit: ContentEnd(node: declaration),
-                            target: '{'
-                        );
-                        var close = MatchDelimiter(open: open);
-
-                        if ((open < 0) || (close < 0)) {
-                            return declaration;
-                        }
-
-                        var (members, inner) = List(
-                            bodyEnd: close,
-                            bodyStart: (open + 1),
-                            items: declaration.Members,
-                            visit: static member => member
-                        );
-
-                        return (declaration with { Members = members, Trivia = (declaration.Trivia with { Inner = inner, Opening = m_opening }) });
-                    }
                 case TestDeclarationNode declaration: {
                         var open = FindNext(
                             from: declaration.Offset,
@@ -866,89 +525,42 @@ public static class PuckSyntaxTrivia {
                             When = when,
                         });
                     }
-                case RecordDeclarationNode declaration: {
-                        var open = FindNext(
-                            from: declaration.Offset,
-                            limit: ContentEnd(node: declaration),
-                            target: '{'
-                        );
-                        var close = MatchDelimiter(open: open);
 
-                        if ((open < 0) || (close < 0)) {
-                            return declaration;
-                        }
-
-                        var (fields, inner) = List(
-                            bodyEnd: close,
-                            bodyStart: (open + 1),
-                            items: declaration.Fields,
-                            visit: field => (field with {
-                                Default = VisitOptional(expression: field.Default),
-                                Modifiers = VisitModifiers(modifiers: field.Modifiers),
-                            })
-                        );
-
-                        return (declaration with { Fields = fields, Trivia = (declaration.Trivia with { Inner = inner, Opening = m_opening }) });
-                    }
-                case StateCellEntryNode cell:
-                    return (cell with {
-                        KeyExpression = VisitOptional(expression: cell.KeyExpression),
-                        Modifiers = VisitModifiers(modifiers: cell.Modifiers),
-                        Value = VisitExpression(expression: cell.Value),
-                    });
-                case StateTableDeclarationNode table: {
-                        var (cells, inner, header) = Braced(
-                            headerFrom: table.Offset,
-                            limit: ContentEnd(node: table),
-                            openFrom: table.Offset,
-                            opener: '{',
-                            statements: table.Cells
-                        );
-
-                        return (table with {
-                            Cells = cells,
-                            FamilySize = VisitOptional(expression: table.FamilySize),
-                            Initializer = VisitOptional(expression: table.Initializer),
-                            Modifiers = VisitModifiers(modifiers: table.Modifiers),
-                            NameExpression = VisitOptional(expression: table.NameExpression),
-                            Trivia = (table.Trivia with { Header = header, Inner = inner, Opening = m_opening }),
-                        });
-                    }
-                case StateGridDeclarationNode grid: {
-                        var (cells, inner, header) = (grid.HasBody
-                            ? Braced(
-                                headerFrom: grid.Offset,
-                                limit: ContentEnd(node: grid),
-                                openFrom: grid.Offset,
-                                opener: '{',
-                                statements: grid.Cells
-                            )
-                            : (grid.Cells, ((IReadOnlyList<TriviaPiece>)[]), ((IReadOnlyList<TriviaPiece>)[])));
-
-                        return (grid with {
-                            Cells = cells,
-                            FamilySize = VisitOptional(expression: grid.FamilySize),
-                            Modifiers = VisitModifiers(modifiers: grid.Modifiers),
-                            NameExpression = VisitOptional(expression: grid.NameExpression),
-                            Trivia = (grid.Trivia with { Header = header, Inner = inner, Opening = m_opening }),
-                        });
-                    }
                 default: {
-                        return ((StatementNode)statement.MapChildren(map: this));
+                        var previous = m_body;
+                        var frame = new BodyTrivia(statement.Trivia);
+                        m_body = frame;
+                        try {
+                            var mapped = (StatementNode)statement.MapChildren(this);
+                            return (StatementNode)mapped.WithTrivia(frame.Trivia);
+                        } finally {
+                            m_body = previous;
+                        }
                     }
             }
         }
 
         private StateModifierNode VisitModifier(StateModifierNode modifier) =>
             (modifier with { Arguments = VisitArguments(arguments: modifier.Arguments, limit: ContentEnd(node: modifier), openFrom: modifier.Offset) });
-        private IReadOnlyList<StateModifierNode> VisitModifiers(IReadOnlyList<StateModifierNode> modifiers) => [.. modifiers.Select(selector: VisitModifier)];
+        private ArgumentNode VisitArgument(ArgumentNode argument) => argument with {
+            Value = VisitExpression(argument.Value),
+            Trivia = argument.Name is null ? argument.Trivia : TokenGaps(argument.Trivia, NameEnd(argument.Offset), argument.Value.Offset, ":"),
+        };
+
+        private TemplateParameterNode VisitParameter(TemplateParameterNode parameter) => parameter with {
+            DefaultValue = VisitOptional(parameter.DefaultValue),
+            Trivia = parameter.Trivia with {
+                Header = Comments(parameter.Offset, parameter.DefaultValue?.Offset ?? ContentEnd(parameter)),
+            },
+        };
+
         private IReadOnlyList<ArgumentNode> VisitArguments(IReadOnlyList<ArgumentNode> arguments, int openFrom, int limit) {
             var open = FindNext(
                 from: openFrom,
                 limit: limit,
                 target: '('
             );
-            var close = MatchParenthesis(open: open);
+            var close = MatchDelimiter(open: open);
 
             if (
                 (arguments.Count == 0) ||
@@ -962,34 +574,10 @@ public static class PuckSyntaxTrivia {
                 bodyEnd: close,
                 bodyStart: (open + 1),
                 items: arguments,
-                visit: argument => (argument with { Value = VisitExpression(expression: argument.Value) })
+                visit: VisitArgument
             );
 
             return visited;
-        }
-        private int MatchParenthesis(int open) {
-            if ((open < 0) || (open >= m_source.Length)) {
-                return -1;
-            }
-
-            var depth = 0;
-            var index = open;
-
-            while (index < m_source.Length) {
-                var lexeme = SourceLexemes.End(
-                    offset: index,
-                    source: m_source
-                );
-
-                if (lexeme > index) { index = lexeme; continue; }
-                if (m_source[index] == '(') { depth++; } else if (m_source[index] == ')') {
-                    depth--;
-                    if (depth == 0) { return index; }
-                }
-                index++;
-            }
-
-            return -1;
         }
         private ExpressionNode? VisitOptional(ExpressionNode? expression) => ((expression is null)
             ? null
@@ -1047,14 +635,34 @@ public static class PuckSyntaxTrivia {
                         });
                     }
                 case CallExpressionNode call: {
+                        var open = FindNext(call.Offset, '(', ContentEnd(call));
+                        var close = MatchDelimiter(open);
+                        if (close < 0) { return (ExpressionNode)call.MapChildren(this); }
+                        var (arguments, inner) = List(call.Arguments, open + 1, close, VisitArgument);
                         return (call with {
-                            Arguments = VisitArguments(
-                            arguments: call.Arguments,
-                            limit: ContentEnd(node: call),
-                            openFrom: call.Offset
-                        ),
-                            Trivia = (call.Trivia with { MultiLine = SpansLines(node: call) }),
+                            Arguments = arguments,
+                            Trivia = call.Trivia with { Inner = inner, Opening = m_opening, MultiLine = SpansLines(call), BeforeToken = Comments(call.Offset, open) },
                         });
+                    }
+                case BinaryExpressionNode binary:
+                    return binary with {
+                        Left = VisitExpression(binary.Left),
+                        Right = VisitExpression(binary.Right),
+                        Trivia = TokenGaps(binary.Trivia, ContentEnd(binary.Left), binary.Right.Offset, binary.Operator),
+                    };
+                case MemberAccessExpressionNode access:
+                    return access with {
+                        Target = VisitExpression(access.Target),
+                        Trivia = TokenGaps(access.Trivia, ContentEnd(access.Target), ContentEnd(access), "."),
+                    };
+                case InterpolatedStringNode interpolated: {
+                        var ranges = m_tokens.At(interpolated.Offset).Segments;
+                        if (ranges is null) { return interpolated; }
+                        return interpolated with {
+                            Segments = [.. interpolated.Segments.Zip(ranges, (part, range) => part is InterpolationSegment.Hole hole
+                                ? hole with { Expression = VisitHole(hole.Expression, range) }
+                                : part)],
+                        };
                     }
                 case ForExpressionNode loop: {
                         var sequence = VisitExpression(expression: loop.Sequence);
@@ -1093,15 +701,21 @@ public static class PuckSyntaxTrivia {
                             Trivia = (loop.Trivia with { Inner = inner, MultiLine = SpansLines(node: loop), Opening = m_opening }),
                         });
                     }
-                // An operand and an interpolated string are read from their own text, so nothing inside one is placed
-                // in this source.
-                case OperandExpressionNode or InterpolatedStringNode: {
+                // Operand text carries its comments verbatim.
+                case OperandExpressionNode: {
                         return expression;
                     }
                 default: {
                         return ((ExpressionNode)expression.MapChildren(map: this));
                     }
             }
+        }
+        private ExpressionNode VisitHole(ExpressionNode expression, SourceLexemes.Segment range) {
+            var visited = VisitExpression(expression);
+            return (ExpressionNode)visited.WithTrivia(visited.Trivia with {
+                Leading = Comments(range.Start + 1, expression.Offset),
+                Alternate = Comments(ContentEnd(expression), range.End - 1),
+            });
         }
         private bool SpansLines(SyntaxNode node) {
             var start = Math.Clamp(

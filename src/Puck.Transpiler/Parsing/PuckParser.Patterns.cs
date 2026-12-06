@@ -3,6 +3,7 @@ using Parlot.Fluent;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
+using Puck.Transpiler.Lowering;
 
 namespace Puck.Transpiler.Parsing;
 
@@ -143,7 +144,7 @@ public static partial class PuckParser {
                             );
                         }
                         var (valueLine, valueColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: valueStart);
-                        value = CreateOperand(valueText, new SourceSpan(valueStart, (cursor.Offset - valueStart), valueLine, valueColumn));
+                        value = CreateOperand(valueText, DocumentValueForm.Expression, valueStart, cursor.Offset - valueStart, valueLine, valueColumn);
 
                         break;
                     }
