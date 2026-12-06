@@ -1790,7 +1790,11 @@ The frame thread's CPU work, largest first:
     creating ahead of need on a worker (the device is free-threaded), so a
     growth only places and maps;
   - opening a residency's upload waits 15 to 24 ms for the upload two frames
-    back (`SdfWorldTables.OpenUpload`), the device behind.
+    back (`SdfWorldTables.OpenUpload`), the device behind, and in two of
+    five warm boots once for about 190 ms. Which GPU work ran that long is
+    not found: `world.gpu-timing`'s held spike, on in the run where it did
+    not recur, read a CPU-held queue instead (82 ms, an 80.6 ms start gap
+    before a 10.5 ms frame).
 
   A world crossing lands the same way, so this is the crossing's hitch too.
   The repack wants a record a mesh rather than a chunk (the chunks a table
