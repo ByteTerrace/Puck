@@ -1148,6 +1148,13 @@ millisecond a probe; a minimap waits minutes for its first image beside a
 running World. A derived product's cache (keyed by the field's inputs and the
 request) and starting each probe near its neighbour's height close it.
 
+**An authored smooth radius past half a metre is clamped without a word.**
+`ShapeDocument.SmoothRadius` clamps to `CreationDocument.MaxSmooth` (0.5 m),
+and the canonicalizer writes the clamped value, so `smooth: 16` validates and
+draws a half-metre fillet. Failing case: the highland's terrace, authored as a
+smooth union of 16 into the floor. The compile names an authored literal past
+the clamp (and the onion and dilate clamps alike).
+
 **A creation the program builder refuses stops the whole World.** A jitter
 domain whose prototype's reach plus half its jitter passes half its spacing
 validates (`puck compile --validate`, whose `CreationCanonicalizer` checks only
