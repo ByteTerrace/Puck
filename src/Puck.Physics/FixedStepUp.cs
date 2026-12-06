@@ -33,17 +33,13 @@ public interface IFixedContactStep {
     /// <returns><see langword="true"/> when a surface is met within the reach.</returns>
     bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent);
     /// <summary>Finds the walkable ground under the body's axis below <paramref name="start"/>, as
-    /// <see cref="FixedStepUp.TryAxisGround"/> does over the step's own field and up axis. An implementer that cannot ask
-    /// answers none, and a body stepping through it rolls over an edge on its collider as it did before the flat foot
-    /// (<see cref="FixedStepUp.TryFoot{TStep}"/>).</summary>
+    /// <see cref="FixedStepUp.TryAxisGround"/> does over the step's own field and up axis; the flat foot
+    /// (<see cref="FixedStepUp.TryFoot{TStep}"/>) stands on what it answers.</summary>
     /// <param name="start">The foot point the search starts from.</param>
     /// <param name="reach">The greatest descent searched, in metres, positive.</param>
     /// <param name="ground">The ground found.</param>
     /// <returns><see langword="true"/> when walkable ground, or an edge, lies under the axis within the reach.</returns>
-    bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) {
-        ground = default;
-        return false;
-    }
+    bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground);
 }
 /// <summary>The walkable ground under a body's axis (<see cref="FixedStepUp.TryAxisGround"/>).</summary>
 /// <param name="Depth">How far below the search's start, along up, the probe met the ground, in metres.</param>

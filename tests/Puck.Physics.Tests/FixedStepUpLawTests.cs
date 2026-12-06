@@ -25,7 +25,11 @@ public sealed class FixedStepUpLawTests {
 
     private readonly ref struct StaticStep(FixedStaticCollider[] colliders) : IFixedContactStep {
         private readonly FixedStaticCollider[] m_colliders = colliders;
+        private readonly FixedStaticContactField m_field = new(colliders: colliders, solver: Solver);
         private static FixedStaticContactSolver Solver => new(ContactSkin: FixedQ4816.Zero, GroundedThreshold: GroundedThreshold, MaxIterations: 4);
+
+        public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
+            FixedStepUp.TryAxisGround(field: m_field, ground: out ground, reach: reach, start: in start, up: FixedVector3.UnitY);
 
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) =>
             Solver.TrySupportDistance(colliders: new(colliders: m_colliders), descent: out descent, dynamicColliders: FixedStaticColliderSet.Empty,
@@ -88,11 +92,9 @@ public sealed class FixedStepUpLawTests {
         Assert.True(condition: result.Resolution.Grounded);
         // A shallow edge landing depenetrates along its normal by at most one bisection interval.
         Assert.InRange(actual: ((double)result.Position.X), low: 0.799d, high: 0.8001d);
-        // The foot is still outside the riser: its capsule lands on the edge, not on an inflated box top.
-        var delta = ((result.Position + Vector(x: 0d, y: 0.35d, z: 0d)) - Vector(x: 1d, y: 0.1d, z: 0d));
-
-        Assert.InRange(actual: ((double)delta.Length), low: 0.3498d, high: 0.3502d);
-        Assert.InRange(actual: ((double)result.Position.Y), low: 0.02d, high: 0.04d);
+        // The axis is still over the floor, so the body perches level on the riser's edge (FixedStepUp.TryFoot): its
+        // foot at the riser's top, not rolled part way up the edge on its capsule.
+        Assert.InRange(actual: ((double)result.Position.Y), low: 0.099d, high: 0.102d);
         Assert.True(condition: (result.Velocity.X > FixedQ4816.Zero));
     }
     [Fact]
@@ -131,7 +133,8 @@ public sealed class FixedStepUpLawTests {
         if (actual) {
             Assert.True(condition: result.Resolution.Grounded);
             Assert.InRange(((double)result.Position.X), 0.798, 0.801);
-            Assert.InRange(((double)result.Position.Y), 0.01, 0.1);
+            // Perched level on the chamfered edge, at the riser's top.
+            Assert.InRange(((double)result.Position.Y), 0.099, 0.102);
         }
     }
     [InlineData(15)]
