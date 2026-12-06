@@ -29,6 +29,7 @@ import "../standard/stars"
 import "../standard/visitors"
 import "frame"
 import "surface"
+import "formations"
 
 metadata {
   title: "The Moon"
@@ -194,8 +195,48 @@ placements {
   placement "moon-ground" {
     prototype: "moon-ground"
     position [0, 0, 0]
-    yawDegrees: 180
     solid
+  }
+
+  // The rock formations, each a creation stood on the sphere about the moon's centre (formations.puck).
+  for site in moonFormationSites {
+    placement $"moon-{site.name}" {
+      prototype: $"moon-{site.name}"
+      position [0, 0, 0]
+      solid
+    }
+  }
+
+  // The boulders: a radial scatter over the whole sphere, laid onto the ground beneath each sample, streamed round
+  // whoever is near.
+  placement "moon-boulders" {
+    prototype: "moon-boulder"
+    position [0, 0, 0]
+    solid
+    // Each sample is cast down onto the ground from just over the plain's relief, far enough to reach the deepest floor.
+    surface {
+      targets ["moon-ground"]
+      fromOffset [0, 4, 0]
+      direction [0, -1, 0]
+      reach: 48
+      minFacing: 0.3
+    }
+    radialScatter(
+      radius: moonRadius,
+      minSpacing: 3.4,
+      altitudeMin: -1.2,
+      altitudeMax: 1.2,
+      cellSize: 32,
+      streamRadius: 110,
+      alignToSurface: 0.7,
+      maxTiltDegrees: 18,
+      variants: [
+        scatterVariant("moon-boulder", weight: 2, scaleRange: [0.7, 1.4]),
+        scatterVariant("moon-stone", weight: 4, scaleRange: [0.6, 1.2]),
+        scatterVariant("moon-slab", weight: 1, scaleRange: [0.8, 1.5])
+      ],
+      program: moonBoulderProgram()
+    )
   }
 
   // The pad at the north pole, level with the frame's foot.
@@ -229,6 +270,30 @@ prototypes {
   prototype "moon-pad" {
     document {
       moonPad()
+    }
+  }
+
+  for site in moonFormationSites {
+    prototype $"moon-{site.name}" {
+      document {
+        moonFormation(site)
+      }
+    }
+  }
+
+  prototype "moon-boulder" {
+    document {
+      moonBoulder("moon-boulder", [0.9, 0.65, 0.75], 2.6, 101)
+    }
+  }
+  prototype "moon-stone" {
+    document {
+      moonBoulder("moon-stone", [0.4, 0.3, 0.35], 2.3, 102)
+    }
+  }
+  prototype "moon-slab" {
+    document {
+      moonBoulder("moon-slab", [1.1, 0.35, 0.8], 3.2, 103)
     }
   }
 
@@ -294,9 +359,17 @@ rule "beacon-dark" {
   beaconPower = 0
 }
 
-// Vacuum: a hard sun over a black sky of stars, and no air between the eye and the far crater walls. The sun is the
-// planet's, turning with the shared day at full strength all the way round, since no horizon of the planet's hides it
-// here: the ground under it has a day and a night, and the side the planet sees shows a phase.
+// The moon's sky: deep midnight violet, lightest at the horizon, under the stars. Space has no colour of its own; this
+// is the look the moon's reference paints (README.md), and the planet's sky keeps the near-black void past its air. Its
+// luminance stands beside the full sun the exposure keeps to, so the violet reads by day (about two thirds of its
+// colour at EV 16) and lights the shade a little.
+let moonSkyZenith = "#120A2C"
+let moonSkyHorizon = "#2C1D58"
+let moonSkyLuminance = 50000
+
+// Vacuum: a hard sun, and no air between the eye and the far crater walls. The sun is the planet's, turning with the
+// shared day at full strength all the way round, since no horizon of the planet's hides it here: the ground under it has
+// a day and a night, and the side the planet sees shows a phase.
 render {
   farDistance: 6500
   // What the planet's sky draws of this world: its settled ground, in four-metre cells, without the pad's frame and
@@ -318,9 +391,11 @@ render {
   }
   sky {
     layers [
-      gradient(name: "void", luminance: spaceLuminance, stops: [
-        { elevation: -1, color: spaceColor }
-        { elevation: 1, color: spaceColor }
+      gradient(name: "void", luminance: moonSkyLuminance, stops: [
+        { elevation: -1, color: moonSkyZenith }
+        { elevation: 0, color: moonSkyHorizon }
+        { elevation: 0.4, color: moonSkyZenith }
+        { elevation: 1, color: moonSkyZenith }
       ])
       stars(
         name: "stars",
@@ -357,12 +432,12 @@ render {
       density: 0
     }
   }
-  // A camera in vacuum meters its sunlit ground, not the black sky round it: the darkest seven tenths of the image
-  // stay out of the meter, and the exposure keeps to daylight's range, so the lit ground holds its tone against the
-  // void and the night side goes dark under the stars.
+  // A camera in vacuum meters its sunlit ground, not the sky round it: the darkest seven tenths of the image stay out of
+  // the meter, and the exposure keeps near full sun, so the lit ground holds its tone against the sky, the night side
+  // goes dark under the stars, and the violet never opens up past a dusk glow.
   exposure {
     mode: Auto
-    minimum: 11
+    minimum: 14.5
     maximum: 16
     adaptation: 0.75
     local: 0.5

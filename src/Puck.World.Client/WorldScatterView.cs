@@ -130,9 +130,12 @@ public sealed class WorldScatterView {
         Func<string, ScatterTemplate?> resolveTemplate, long templateVersion) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: resolveTemplate);
-        var cellsMoved = JoinGeneration();
+        // A frame takes the last generation only once the workers have finished it, never waiting on or running its
+        // cells: until then the cells already shown stand, and no new generation opens over the one in flight.
+        var definitionMoved = !ReferenceEquals(objA: definition, objB: m_definition);
+        var cellsMoved = JoinGeneration(wait: definitionMoved);
 
-        if (!ReferenceEquals(objA: definition, objB: m_definition)) {
+        if (definitionMoved) {
             Reset(definition: definition);
             cellsMoved = true;
         }
@@ -146,8 +149,10 @@ public sealed class WorldScatterView {
         // Restored values move the stamps of the cells whose footprints read them, which only a stream pass compares.
         m_streamStale |= SyncFields(mirror: mirror);
         if (m_viewers.Count == 0) { m_viewers.Add(item: fallbackViewer); }
-        cellsMoved |= Stream(generator: generator, store: store);
-        cellsMoved |= OpenGeneration(jobs: jobs, store: store);
+        if (!m_forkOpen) {
+            cellsMoved |= Stream(generator: generator, store: store);
+            cellsMoved |= OpenGeneration(jobs: jobs, store: store);
+        }
 
         var overrideTime = (mirror is null ? default : (mirror.Tick, mirror.EngineTick));
         var overridesMoved = (!ReferenceEquals(objA: mirror, objB: m_mirror) || (m_hasTimedOverrides && (overrideTime != m_overrideTime)));
@@ -343,11 +348,18 @@ public sealed class WorldScatterView {
         }
         return JoinGeneration();
     }
-    // Settles the open generation and swaps its cells in over the ones they regenerate; true when any landed.
-    private bool JoinGeneration() {
+    // Settles the open generation and swaps its cells in over the ones they regenerate; true when any landed. Without
+    // `wait` it settles only a generation the workers have finished, and leaves one still running open.
+    private bool JoinGeneration(bool wait = true) {
         if (!m_forkOpen) { return false; }
         try {
-            m_forkPool?.Join(fork: ref m_fork);
+            if (m_forkPool is { } pool) {
+                if (wait) {
+                    pool.Join(fork: ref m_fork);
+                } else if (!pool.TryJoinFinished(fork: ref m_fork)) {
+                    return false;
+                }
+            }
         } catch when (m_fork.Equals(default(JobPool.ForkOperation))) {
             ReleaseGeneration();
             throw;

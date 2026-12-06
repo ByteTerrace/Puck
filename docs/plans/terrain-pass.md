@@ -134,7 +134,14 @@ lift it:
    closing face takes the palette slot of the first shape that adds solid to
    it. The tile's edge follows the relief's spacing
    (`WorldPlacementStamper.TileReliefCells`); a placement does not yet declare
-   it. What remains: the overlap is a share of the tile
+   it. A tile bakes at the one tier its nearest point asks, so a coarse
+   relief's wide tile draws the eye's tier over all its ground: the moon's
+   relief makes tiles about 220 m across, and the tile under the pad bakes at
+   the finest tier throughout, most of the moon's tens of millions of
+   triangles. One fixed smaller edge is no answer: at 64 m the moon asks
+   thousands of groups and their per-group cost swamps a cold bake. Tiles need
+   to split by demand (fine tiles near the eye, merged ones far off), each
+   level its own group. What else remains: the overlap is a share of the tile
    (`WorldPlacementStamper.TileOverlapShare`) rather than the coarsest tier's
    measured error, and the seam is unread in motion. Before building terrain
    tiles at scale, a dedicated terrain research round settles the

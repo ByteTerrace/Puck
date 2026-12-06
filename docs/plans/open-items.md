@@ -2766,8 +2766,17 @@ left worse, then the valley sectors' buried colliders.
 - [low] The query field excludes `desk-chair`, whose evaluator refuses a
   `RepeatPolar` fold: give the fixed-point twin the fold, or bound it.
 - [low] Carving blends collide as their composed field
-  (`WorldColliderSet.CollidesAsField`): check places relying on whole-box
+  (`CreationStampEmitter.CollidesAsField`): check places relying on whole-box
   contact.
+- [high] A relieved creation's contact and query field walk every shape at
+  every sample: `WorldColliderSet.ReliefCollider` partitions only unrelieved
+  creations, and the presentation's `WorldQueryField` takes the creation
+  whole. On the moon (about two hundred craters, about four hundred shapes)
+  the chase camera's clearance cast costs about 6 ms of each frame while
+  walking, and the body's motion about 1.6 ms a tick. The bake already
+  answers which shapes reach a region (`WorldPlacementStamper.SourceTilesOf`'s
+  hidden shapes); contact and queries should read that answer, each tile
+  intersected with its box so the union keeps the zero set exact.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking

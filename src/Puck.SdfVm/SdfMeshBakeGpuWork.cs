@@ -328,9 +328,14 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
         Readers.Enqueue(item: () => {
             // The job's price and its timestamps as the service holds them (SdfGpuWorkReadback), off the recording thread,
-            // since the line walks the job's fields for their operations.
-            if (taken is { } note) {
-                SdfMeshBakeReport.Job(batch: DispatchOf(job), estimate: readback.EstimatedSeconds, gpu: (readback.Measured ? readback.GpuSeconds : null), pricedFromPrior: note.PricedFromPrior, program: note.Field, residencyId: m_bake.ResidencyId);
+            // since the line walks the job's fields for their operations. The take names its program without a claim, and
+            // a program a reload replaced may be freed by now, so the line takes one, and is not written once it is gone.
+            if ((taken is { } note) && note.Field.TryAcquire()) {
+                try {
+                    SdfMeshBakeReport.Job(batch: DispatchOf(job), estimate: readback.EstimatedSeconds, gpu: (readback.Measured ? readback.GpuSeconds : null), pricedFromPrior: note.PricedFromPrior, program: note.Field, residencyId: m_bake.ResidencyId);
+                } finally {
+                    note.Field.Release();
+                }
             }
             Read(job, readback);
         });
