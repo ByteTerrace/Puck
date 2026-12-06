@@ -858,14 +858,23 @@ public sealed partial class DocumentScope {
     /// <param name="secondValue">The second local's already-lowered value.</param>
     /// <returns>The nested scope.</returns>
     public DocumentScope WithLocals(string first, JsonNode? firstValue, string second, JsonNode? secondValue) => WithLocals(lambdaLocals: Locals.With(first: first, firstValue: firstValue, second: second, secondValue: secondValue));
-    private DocumentScope Derive(DocumentBindings<JsonNode?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false) => new(
+    /// <summary>Creates a scope identical to this one that reports diagnostics into <paramref name="diagnostics"/>.</summary>
+    /// <param name="diagnostics">The bag refusals are reported into.</param>
+    /// <returns>The derived scope.</returns>
+    public DocumentScope WithDiagnostics(DiagnosticBag diagnostics) => Derive(
+        activeTemplateParameters: ActiveTemplateParameters,
+        diagnostics: diagnostics,
+        locals: Locals,
+        ruleBinders: RuleBinders
+    );
+    private DocumentScope Derive(DocumentBindings<JsonNode?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false, DiagnosticBag? diagnostics = null) => new(
         annotations: Annotations,
         arguments: m_arguments,
         basePath: BasePath,
         budget: Budget,
         constants: Constants,
         currentPointer: CurrentPointer,
-        diagnostics: Diagnostics,
+        diagnostics: (diagnostics ?? Diagnostics),
         evaluating: m_evaluating,
         locals: locals,
         schema: Schema,

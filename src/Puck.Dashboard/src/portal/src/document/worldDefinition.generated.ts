@@ -5459,7 +5459,7 @@ export type StateEnum = {
 
 export type StateFamily = {
   /**
-   * The family's stable name; never a row name of its own.
+   * The family's stable name; never a row name of its own. It is a state name the document declares, so a module imported under an alias qualifies it with the member rows it names by convention (moved$bank and moved$bank0 together), and every read of the family follows.
    */
   name: CellName;
   /**

@@ -83,64 +83,24 @@ state {
     }
     // The open mask derived from the flags, and the mask the standing answer was solved for or last refused.
     slot formationOpen = everyPosition
-    row {
-      name: "formationSolvedOpen"
-      kind: Int
-      value: -1
-      ruleOwned: true
-    }
-    row {
-      name: "formationRefusedOpen"
-      kind: Int
-      value: -1
-      ruleOwned: true
-    }
+    slot formationSolvedOpen = -1 ruleOwned
+    slot formationRefusedOpen = -1 ruleOwned
     // What the solver last said: 0 answered, 1 no legal assignment, 2 work budget exhausted (a manual check says 0 legal
     // or 1 illegal). The solves record it themselves.
-    row {
-      name: "formationVerdict"
-      kind: Int
-      value: 0
-      ruleOwned: true
-    }
+    slot formationVerdict = 0 ruleOwned
     // The least total cost of the standing answer and of the cold comparison, which a solve records when it answers.
-    row {
-      name: "formationCost"
-      kind: Int
-      value: 0
-      ruleOwned: true
-    }
-    row {
-      name: "formationColdCost"
-      kind: Int
-      value: 0
-      ruleOwned: true
-    }
+    slot formationCost = 0 ruleOwned
+    slot formationColdCost = 0 ruleOwned
     // The answer: the position each squad holds, -1 before the first solve.
     for i in range(0, squadCount) {
-      row {
-        name: $"formationSquad{i}"
-        kind: Int
-        value: -1
-        ruleOwned: true
-      }
+      slot $"formationSquad{i}" = -1 ruleOwned
     }
     // The cold comparison solves into its own rows so the repaired answer is not overwritten.
     for i in range(0, squadCount) {
-      row {
-        name: $"formationCold{i}"
-        kind: Int
-        value: -1
-        ruleOwned: true
-      }
+      slot $"formationCold{i}" = -1 ruleOwned
     }
     // The solver's matching and labels. The rule owns them; a console edit is refused.
-    row {
-      name: "formationCertificate"
-      kind: Text
-      value: ""
-      ruleOwned: true
-    }
+    slot formationCertificate: Text = "" ruleOwned
     // Counted solver work of the last repair or solve and of the last cold comparison.
     slot formationWork = 0
     slot formationColdWork = 0
@@ -148,27 +108,12 @@ state {
     for i in range(0, squadCount) {
       slot $"formationManual{i}" = i
     }
-    row {
-      name: "formationManualText"
-      kind: Text
-      value: "NO CHECK YET"
-      ruleOwned: true
-    }
-    row {
-      name: "formationStatusText"
-      kind: Text
-      value: "NOT SOLVED"
-      ruleOwned: true
-    }
+    slot formationManualText: Text = "NO CHECK YET" ruleOwned
+    slot formationStatusText: Text = "NOT SOLVED" ruleOwned
     // The report is rebuilt when the epoch moves past what it shows.
     slot formationEpoch = 0
     slot formationShown = -1
-    row {
-      name: "formationReport"
-      kind: Text
-      value: ""
-      ruleOwned: true
-    }
+    slot formationReport: Text = "" ruleOwned
 
     // The tie demonstration: its own flags, mask, answers, certificate and readouts.
     slot formationTwinRequest = 1
@@ -176,62 +121,22 @@ state {
       slot $"formationTwinTile{j}" = 1
     }
     slot formationTwinOpen = everyTwinPosition
-    row {
-      name: "formationTwinSolvedOpen"
-      kind: Int
-      value: -1
-      ruleOwned: true
-    }
-    row {
-      name: "formationTwinRefusedOpen"
-      kind: Int
-      value: -1
-      ruleOwned: true
-    }
-    row {
-      name: "formationTwinVerdict"
-      kind: Int
-      value: 0
-      ruleOwned: true
-    }
+    slot formationTwinSolvedOpen = -1 ruleOwned
+    slot formationTwinRefusedOpen = -1 ruleOwned
+    slot formationTwinVerdict = 0 ruleOwned
     for i in range(0, twinCount) {
-      row {
-        name: $"formationTwin{i}"
-        kind: Int
-        value: -1
-        ruleOwned: true
-      }
-      row {
-        name: $"formationTwinCold{i}"
-        kind: Int
-        value: -1
-        ruleOwned: true
-      }
+      slot $"formationTwin{i}" = -1 ruleOwned
+      slot $"formationTwinCold{i}" = -1 ruleOwned
     }
-    row {
-      name: "formationTwinCertificate"
-      kind: Text
-      value: ""
-      ruleOwned: true
-    }
+    slot formationTwinCertificate: Text = "" ruleOwned
     slot formationTwinWork = 0
     // Which equally good placement to show (turns from the solver's own), and whether any other exists.
     slot formationTwinVariant = 0
     slot formationTwinAlternatives = 0
     slot formationTwinEpoch = 0
     slot formationTwinShown = -1
-    row {
-      name: "formationTwinStatusText"
-      kind: Text
-      value: "NOT SOLVED"
-      ruleOwned: true
-    }
-    row {
-      name: "formationTwinReport"
-      kind: Text
-      value: ""
-      ruleOwned: true
-    }
+    slot formationTwinStatusText: Text = "NOT SOLVED" ruleOwned
+    slot formationTwinReport: Text = "" ruleOwned
   }
 }
 

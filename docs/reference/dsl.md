@@ -189,11 +189,20 @@ Family folds retain their runtime subprograms. Embedded vector literals resolve 
 including its subprograms. A vocabulary that classifies nothing leaves values to the compile-time grammar.
 The world vocabulary's [README](../../src/Puck.World.Transpiler/README.md) describes its member positions.
 
-For world state, `table speeds: Fixed { walk = 2 }` and `table speeds { walk = toFixed(2) }` declare the same row.
+For world state, `: Kind` (`Int`, `Fixed`, `Bool`, `Text`, `Vector`) or `: Enum` is always allowed in a declaration
+header (`table speeds: Fixed { walk = 2 }`, `slot status: Text = ""`, `table name: kind` when `kind` is a template
+parameter); `table speeds: Fixed { walk = 2 }` and `table speeds { walk = toFixed(2) }` declare the same row.
 Format and decompile use the header annotation for this spelling. Whole numbers widen exactly to `Fixed`.
 An `Int` annotation with a `Fixed` value requires an explicit `toInt(...)` on the value.
 Without an annotation or conversion, the row kind comes from its values and bindings, `space(...)`, and fractional
 bounds or advances. A Fixed cell written inside a loop keeps the kind when the loop produces no cells.
+Every authored `StateRow` and `StateCell` member has a declaration modifier in `WorldConstructs` — flags (`evicts`,
+`ruleOwned`, `gatesDrive`, `cellVisibility`, written bare or with a boolean expression), references (`space`,
+`embeds`, `phaseOf`, `valuesFrom`, `witness`), ranges (`bounds`), rates (`advance(perSecond: …)` or exact
+`advance(perSecondNumerator: …, perSecondDenominator: …)`), and structured traits (`domain`, `dynamics`, `cycle`,
+`draw`, `field`, `visibility`, `knowledge`, `phase`, `inverse`, `verdict`, `follows`; and `dynamics`, `cycle`,
+`visibility`, `observation`, `behavior` on cells) — so authored sources write declarations rather than `row { }`,
+and `WorldDecompiler` prints every representable row back as sugar.
 The word after `:` can also name an enum. `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document reads the enums carried by its
 composed document imports before it lowers its own declarations and rules. Put shared enums in a
@@ -327,8 +336,31 @@ shape Prism $"{half}-{row[0]}" {
 `state.world`, `spaces`, `placements`, `prototypes`, `rules`, `stabilize`, `decision`, `option`, `rule`) runs for
 `let`, `if`, `for`, and direct or indirect template invocations; any statement a construct's dispatcher does not handle
 is refused (`PUCK036` or `PUCK136`), never silently dropped. Construct headers (`enum`, `record`, `pool`, `pairPool`,
-`rules`, `stabilize`, `workflow`, `step`, `option`) also admit interpolated names (`$"..."`). A rule body's `if` is a
-different construct: the rule evaluates it when it runs.
+`rules`, `stabilize`, `workflow`, `step`, `option`) also admit interpolated names (`$"..."`).
+
+Inside a rule body, `if` is decided by what its condition reads, with no extra keyword. Its branches accept every
+rule-body statement: `local`, `when`, effects, `for`, nested `if`, and spliced rule templates. When the condition
+depends only on compile-time names and values (`let` bindings, template parameters, loop variables, `null` or string
+comparisons, compile-time calls such as `length`), `DocumentLowering.ExpandBody` folds the condition and splices only
+the chosen branch in place: `local` declarations enter the rule's locals in source order, `when` clauses conjoin into
+the rule's gate, and effects enter the rule's effects. When the condition reads state (a row, a rule `local`, a pool
+binding, or a runtime fact call), the `if` stays a runtime conditional holding effect statements only; a `local`,
+`when`, `decision`, or rule property inside a runtime `if` is refused (`PUCK147`), naming what the condition reads.
+
+```puck
+rule "size-field" {
+  if liveScale == null {
+    local px = bodyPosition(each, x)
+  } else {
+    local ratio = $"{liveScale.row}"[liveScale.key] / frame.scale
+    local px = frame.position[0] + (bodyPosition(each, x) - frame.position[0]) / ratio
+  }
+  when px > 0
+  if cue != null {
+    emitCue(name: cue)
+  }
+}
+```
 
 A `for` also stands inside a rule body, a workflow step's body, and any effect list (an `if` branch, a
 `transaction` or its `onFailure`, a pool `claim` or `for each`), in both document vocabularies. There it repeats

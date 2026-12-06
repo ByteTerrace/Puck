@@ -194,31 +194,24 @@ template chessStationDisplayState(stations, look = gameStationLook) {
     light = look.light
     dark = look.dark
   }
-  row {
-    name: "chessStationInks"
-    kind: Text
-    capacity: 7
-    cells [
-      { key: "light", value: look.light }
-      { key: "dark", value: look.dark }
-      { key: "2", value: look.last }
-      { key: "3", value: look.picked }
-      { key: "4", value: look.cursor }
-      { key: "5", value: look.off }
-      { key: "6", value: look.rival }
-    ]
+  table chessStationInks: Text capacity(7) {
+    light = look.light
+    dark = look.dark
+    "2" = look.last
+    "3" = look.picked
+    "4" = look.cursor
+    "5" = look.off
+    "6" = look.rival
   }
-  row {
-    name: "chessStationLines"
-    kind: Text
-    capacity: length(chessStationLineTexts)
-    cells: map(range(0, length(chessStationLineTexts)), code => { key: $"{code}", value: chessStationLineTexts[code] })
+  table chessStationLines: Text capacity(length(chessStationLineTexts)) {
+    for code in range(0, length(chessStationLineTexts)) {
+      $"{code}" = chessStationLineTexts[code]
+    }
   }
-  row {
-    name: "chessStationCodeLooks"
-    kind: Text
-    capacity: 13
-    cells: map(range(-6, 7), code => { key: $"{code}", value: chessStationPrototypeOf(code) })
+  table chessStationCodeLooks: Text capacity(13) {
+    for code in range(-6, 7) {
+      $"{code}" = chessStationPrototypeOf(code)
+    }
   }
   holodeckLookState(looks: chessStationPawnLooks(stations))
 }

@@ -165,18 +165,14 @@ template typingPlay(
           $"first{lane}" = 0
         }
       }
-      row {
-        name: "typingDraw"
-        kind: Int
-        draw {
-          timing: Event
-          generator {
-            source: UniformRange
-            rangeMin: 0
-            rangeMax: perTier - 1
-          }
+      slot typingDraw: Int draw(
+        timing: Event,
+        generator: {
+          source: UniformRange
+          rangeMin: 0
+          rangeMax: perTier - 1
         }
-      }
+      )
     }
   }
 

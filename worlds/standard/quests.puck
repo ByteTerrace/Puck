@@ -90,11 +90,10 @@ template questWaypoints(questId, points, arrive = 3) {
         }
       }
       for (axis, a) in ["X", "Y", "Z"] {
-        row {
-          name: $"{questId}Way{axis}"
-          kind: "Fixed"
-          capacity: count
-          cells: map(range(0, count), k => { key: $"{k}", value: points[k][a] })
+        table $"{questId}Way{axis}": Fixed capacity(count) {
+          for k in range(0, count) {
+            $"{k}" = points[k][a]
+          }
         }
       }
     }

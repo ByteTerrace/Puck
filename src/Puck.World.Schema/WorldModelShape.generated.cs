@@ -1349,7 +1349,7 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.State.StateFamily), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("name", typeof(global::Puck.State.CellName), typeof(global::Puck.State.StateFamily), "Name", Read | Write | Required, static value => ((global::Puck.State.StateFamily)value).Name, text: "a family name declares a row range local to the document"),
+                M("name", typeof(global::Puck.State.CellName), typeof(global::Puck.State.StateFamily), "Name", Read | Write | Required, static value => ((global::Puck.State.StateFamily)value).Name, kind: WorldNameKind.State, role: WorldNameRole.Declares, facet: WorldExportFacet.Read),
                 M("size", typeof(global::System.Int32), typeof(global::Puck.State.StateFamily), "Size", Read | Write | Required, static value => ((global::Puck.State.StateFamily)value).Size),
                 M("indices", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Int32>), typeof(global::Puck.State.StateFamily), "Indices", Read | Write, static value => ((global::Puck.State.StateFamily)value).Indices),
                 M("members", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.State.CellName>), typeof(global::Puck.State.StateFamily), "Members", Read | Write, static value => ((global::Puck.State.StateFamily)value).Members, kind: WorldNameKind.State, role: WorldNameRole.Names, facet: WorldExportFacet.Read),

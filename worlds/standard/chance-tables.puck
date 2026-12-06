@@ -70,17 +70,9 @@ function valueDeckGenerator(name) = {
   }
 }
 
-// A one-cell Int row a rule fills by drawing from the generator `source` (`generate(row: …)`): written out, since a
-// declaration carries no `draw`.
+// A one-cell Int row a rule fills by drawing from the generator `source` (`generate(row: …)`).
 template drawnRow(name, source) {
-  row {
-    name: name
-    kind: "Int"
-    draw {
-      source: source
-      timing: "Event"
-    }
-  }
+  slot name: Int draw(source: source, timing: Event)
 }
 
 // State rows for a 3-die sum odds table comparing exact NTT generating-function odds (`odds(...)`) against a seeded
@@ -300,26 +292,10 @@ function shuffleStreamGenerator(name, mode = "Stratified") = {
 
 // State rows for a rolling-best, hot-streak and summary window table plus a tick-bounded burst window.
 template rollingWindowTableState(prefix, scores, capacity = 5, burstTicks = 10) {
-  row {
-    name: $"{prefix}Best"
-    kind: "Int"
-    domain: window(capacity: capacity, monoid: Max, empty: 0)
-  }
-  row {
-    name: $"{prefix}Streak"
-    kind: "Int"
-    domain: window(capacity: capacity, monoid: Sum)
-  }
-  row {
-    name: $"{prefix}Stats"
-    kind: "Int"
-    domain: window(capacity: capacity, monoid: Summary)
-  }
-  row {
-    name: $"{prefix}Burst"
-    kind: "Int"
-    domain: window(capacity: 8, monoid: Sum, ticks: burstTicks)
-  }
+  table $"{prefix}Best": Int domain(window(capacity: capacity, monoid: Max, empty: 0))
+  table $"{prefix}Streak": Int domain(window(capacity: capacity, monoid: Sum))
+  table $"{prefix}Stats": Int domain(window(capacity: capacity, monoid: Summary))
+  table $"{prefix}Burst": Int domain(window(capacity: 8, monoid: Sum, ticks: burstTicks))
   slot $"{prefix}Round" = 0
   table $"{prefix}Scores" capacity(length(scores)) {
     for (score, i) in scores {

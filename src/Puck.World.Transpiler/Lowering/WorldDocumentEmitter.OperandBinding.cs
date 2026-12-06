@@ -61,8 +61,32 @@ public static partial class WorldDocumentEmitter {
     // binding (`$each`, `$member`, `$tick`), itself or through a parameter whose argument does.
     private static bool ReadsLocal(Syntax.SyntaxNode node, DocumentScope scope) =>
         (((node is Syntax.SourceName { Quoted: false } name) &&
-            (name.Name.StartsWith(value: '$') || ((RuleLocalsOf(scope)?.Contains(item: name.Name) == true) && !scope.RuleBinders.Contains(item: name.Name)) || IsLocalParameter(name: name.Name, scope: scope))) ||
+            (name.Name.StartsWith(value: '$') || IsRuleLocal(name: name.Name, scope: scope) || IsLocalParameter(name: name.Name, scope: scope))) ||
         Syntax.SourceChildren(node: node).Any(predicate: child => ReadsLocal(node: child, scope: scope)));
+    // The one answer to which names a rule operand reads as it runs and which the compiler knows, which the binder and
+    // the compile-time `if` fold both read. A rule's local is read at run time unless a spliced template's parameter or
+    // a compile-time loop's variable of the same name (DocumentScope.RuleBinders) is inner to it.
+    private static bool IsRuleLocal(string name, DocumentScope scope) => ((RuleLocalsOf(scope)?.Contains(item: name) == true) && !scope.RuleBinders.Contains(item: name));
+    // Whether `name` is something the rule knows only as it runs: the lambda binder in flight (`binder`), a pool binding,
+    // or one of the rule's locals.
+    private static bool IsRuntimeRead(string name, DocumentScope scope, string? binder = null) =>
+        ((name == binder) || GetPoolBindings(scope: scope).Contains(item: name) || IsRuleLocal(name: name, scope: scope));
+    // Whether `name` can never be a compile-time constant in a rule operand: a reserved `$` binding, a runtime read,
+    // derived state, or a template parameter whose argument reads a local.
+    private static bool IsUnbindableName(string name, DocumentScope scope, string? binder = null) =>
+        (name.StartsWith(value: '$') || IsRuntimeRead(binder: binder, name: name, scope: scope) ||
+            GetOrCreateDerivedState(scope: scope).ContainsKey(key: name) || IsLocalParameter(name: name, scope: scope));
+    // Whether a document `let` (the document's or an unaliased import's) is spelled like a state row the world declares,
+    // so a rule reading the name means the row; a template parameter or loop variable of the name is nearer and wins.
+    private static bool LetShadowsRow(string name, DocumentScope scope) =>
+        (!scope.RuleBinders.Contains(item: name) && !scope.Locals.ContainsKey(key: name) && scope.Constants.ContainsKey(key: name) &&
+            (scope.Annotations.GetValueOrDefault(key: "DeclaredRows") is System.Collections.Immutable.ImmutableHashSet<string>.Builder rows) && rows.Contains(item: name));
+    // The compile-time value a bare name read in a rule operand stands for: a binding the compiler holds that no runtime
+    // read, derived state or shadowed row takes the name from.
+    private static bool TryReadCompileTimeName(string name, DocumentScope scope, out JsonNode? bound) {
+        bound = null;
+        return (!IsUnbindableName(name: name, scope: scope) && !LetShadowsRow(name: name, scope: scope) && scope.TryReadBinding(name, out bound));
+    }
     // An argument is written in the scope that calls the template, so the walk climbs one call per step and ends at
     // the rule, so it climbs no further than the template expansions that bound it (DocumentEvaluationBudget.Expand).
     private static bool IsLocalParameter(string name, DocumentScope scope) {
@@ -377,8 +401,7 @@ public static partial class WorldDocumentEmitter {
         // would make every rule read of the row read the let instead, so the two are refused together and the rule
         // reads the row. A template parameter or loop variable of the name is the author's own nearer binding.
         private bool ShadowsRow(string name, SourceSpan span) {
-            if (scope.RuleBinders.Contains(item: name) || scope.Locals.ContainsKey(key: name) || !scope.Constants.ContainsKey(key: name) ||
-                (scope.Annotations.GetValueOrDefault(key: "DeclaredRows") is not System.Collections.Immutable.ImmutableHashSet<string>.Builder rows) || !rows.Contains(item: name)) {
+            if (!LetShadowsRow(name: name, scope: scope)) {
                 return false;
             }
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.DuplicateName, message: DiagnosticText.Compose(
@@ -402,8 +425,7 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
         // A runtime binder, a pool binding or derived state is never a compile-time constant.
-        private bool IsUnbindable(Syntax.SourceName name) => (name.Quoted || name.Name.StartsWith(value: '$') || IsRuntimeName(name: name.Name) ||
-            GetOrCreateDerivedState(scope: scope).ContainsKey(key: name.Name) || IsLocalParameter(name: name.Name, scope: scope));
+        private bool IsUnbindable(Syntax.SourceName name) => (name.Quoted || IsUnbindableName(binder: m_binder, name: name.Name, scope: scope));
         // A let of arithmetic stands in a rule as the program its expression is (DocumentLowering.CarriedLet), so the
         // rule compiler reads it in the destination's kind exactly as it reads the same expression written in place:
         // `let half = 7 / 2` is 3 in an Int cell and 3.5 in a Fixed one, and `let bad = 1 / 0` faults as `1 / 0` does.
@@ -527,7 +549,7 @@ public static partial class WorldDocumentEmitter {
             return form == DocumentValueForm.Expression ? LocalRead(name) : name;
         }
         private Syntax.SyntaxNode LocalRead(Syntax.SourceName name) =>
-            name.Name != m_binder && RuleLocalsOf(scope)?.Contains(name.Name) == true && !scope.RuleBinders.Contains(name.Name)
+            name.Name != m_binder && IsRuleLocal(name: name.Name, scope: scope)
                 ? new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{name.Name}")
                 : name;
         private Syntax.SyntaxNode WriteAccess(Syntax.SourceAccess access, DocumentValueForm form, OperandExpressionNode operand) {
@@ -677,8 +699,7 @@ public static partial class WorldDocumentEmitter {
         // answers for hover, go-to-definition and the import rewriter. Inside a rule body, a spliced rule template's
         // parameters and a compile-time loop's variables (DocumentScope.RuleBinders) are inner to the rule's
         // locals, so they win over a local of the same name.
-        private bool IsRuntimeName(string name) => ((name == m_binder) || GetPoolBindings(scope: scope).Contains(item: name) ||
-            ((RuleLocalsOf(scope)?.Contains(item: name) == true) && !scope.RuleBinders.Contains(item: name)));
+        private bool IsRuntimeName(string name) => IsRuntimeRead(binder: m_binder, name: name, scope: scope);
         private bool HasRuntimeRoot(Syntax.SyntaxNode node) => ((Root(node: node) is Syntax.SourceName { Quoted: false } name) && IsRuntimeName(name: name.Name));
         private bool HasBoundRoot(Syntax.SyntaxNode node) {
             if (HasRuntimeRoot(node: node)) { return false; }

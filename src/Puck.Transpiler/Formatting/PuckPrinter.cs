@@ -1716,8 +1716,7 @@ public static partial class PuckPrinter {
             foreach (var modifier in modifiers) {
                 m_builder.Append(value: ' ').Append(value: modifier.Name);
                 if (modifier.Arguments.Count == 0) {
-                    // `evicts` is the one modifier spelled without a call's parentheses.
-                    if (!string.Equals(a: modifier.Name, b: "evicts", comparisonType: StringComparison.Ordinal)) { m_builder.Append(value: "()"); }
+                    if (!modifier.Bare) { m_builder.Append(value: "()"); }
 
                     continue;
                 }

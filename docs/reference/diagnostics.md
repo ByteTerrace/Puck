@@ -545,6 +545,18 @@ nothing to read yet.
 
 Fix: declare the local that is read above the local that reads it.
 
+### PUCK147
+
+A `local`, `when`, `decision`, or rule property appears inside a rule-body `if` whose condition reads state.
+
+Cause: an `if` in a rule body expands at compile time only when its condition depends on compile-time names and values.
+When the condition reads a state row, a rule `local`, a pool binding, or a runtime fact call, the branch runs at
+runtime and can hold effect statements only. The diagnostic names what the condition reads.
+
+Fix: for a `local`, declare it outside the `if` and compute its value with a conditional expression (`condition ? a : b`);
+for a `when`, conjoin the condition into the rule's own `when` or split into a separate rule; or change the `if`
+condition to read compile-time names alone.
+
 ## Values and units
 
 ### PUCK024
