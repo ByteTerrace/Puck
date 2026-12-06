@@ -45,19 +45,18 @@ public static class DocumentDimensions {
     /// radians.</summary>
     public const string AngleArgument = "$angle";
     /// <summary>The field key an author's <c>function</c> argument is lowered under: no field, so a value of any
-    /// dimension is admitted there in its canonical unit (an angle in radians), and the dimension travels with the
-    /// argument into the body (<see cref="Carry"/>), which is judged where the body fills a field.</summary>
+    /// dimension is admitted there in its canonical unit (an angle in radians); the body's fields judge the dimension
+    /// the argument's expression infers, read through the parameter's binding.</summary>
     public const string ArgumentPosition = "$argument";
     /// <summary>The field key a rotation builtin's angle is lowered under: an angle, written in degrees, so a bare
     /// number is degrees and <c>rad</c> converts.</summary>
     public const string DegreesArgument = "$degrees";
     private const int MaximumDepth = 64;
 
-    // A function argument's lowered value, which its body reads as a local, keyed to the dimension the argument carried.
-    // The same node is the same value wherever it is read, so it carries one dimension.
-    [SideTable(reason: "records the dimension a function argument carried into the body that reads it")]
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, object> Carried = new();
     private static readonly PhysicalDimension Angle = new(Angle: 1);
+    // Each binding's inferred dimension, by the scope that wrote it and its expression; a scope's constants never change.
+    [SideTable(reason: "memoizes the dimension inferred for each binding of a lowering scope, which lives as long as the scope")]
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentScope, Dictionary<ExpressionNode, InferredDimension>> BoundDimensions = new();
 
     [ThreadStatic]
     private static HashSet<ExpressionNode>? DimensionsInProgress;
@@ -138,23 +137,22 @@ public static class DocumentDimensions {
             );
         }
     }
-    /// <summary>Records the dimension a function argument carries on the value its body reads as a local, so the body's
-    /// fields judge the dimension the argument was written with.</summary>
-    /// <param name="argument">The argument as written.</param>
-    /// <param name="scope">The caller's scope.</param>
-    /// <param name="value">The argument's lowered value, or <see langword="null"/>.</param>
-    public static void Carry(ExpressionNode argument, DocumentScope scope, JsonNode? value) {
-        ArgumentNullException.ThrowIfNull(argument);
+    /// <summary>Returns whether a value held in its canonical unit (a function argument, read at
+    /// <see cref="ArgumentPosition"/>) reads differently in the field it fills: an angle, held in radians, read by a field
+    /// written in degrees. Degrees are the one field unit that is not canonical, so no other value does.</summary>
+    /// <param name="written">The value's expression as written.</param>
+    /// <param name="lexical">The scope it was written in.</param>
+    /// <param name="scope">The scope reading it.</param>
+    /// <param name="fieldKey">The field it fills, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the value is to be read in the field's own unit.</returns>
+    public static bool ReadsInFieldUnit(ExpressionNode written, DocumentScope lexical, DocumentScope scope, string? fieldKey) {
+        ArgumentNullException.ThrowIfNull(written);
+        ArgumentNullException.ThrowIfNull(lexical);
         ArgumentNullException.ThrowIfNull(scope);
 
-        if ((value is not null) && (Infer(expression: argument, scope: scope) is { Knowledge: DimensionKnowledge.Known } inferred)) {
-            Carried.AddOrUpdate(key: value, value: inferred.Dimension);
-        }
+        return ((fieldKey is not (null or ArgumentPosition or AngleArgument)) && (Classify(fieldKey: fieldKey, scope: scope) == UnitDimension.Degrees) &&
+            (Bound(expression: written, lexical: lexical) is { Knowledge: DimensionKnowledge.Known } inferred) && (inferred.Dimension == Angle));
     }
-    // The dimension a value carried into a body (Carry), or null: one of the records a kept evaluation's value keeps.
-    internal static object? CarriedBy(JsonNode? value) => (((value is not null) && Carried.TryGetValue(key: value, value: out var dimension)) ? dimension : null);
-    // Records a dimension on a kept evaluation's value as it is served, as Carry recorded it on the value evaluated.
-    internal static void SetCarried(JsonNode value, object dimension) => Carried.AddOrUpdate(key: value, value: dimension);
     /// <summary>Returns whether a <c>let</c>'s annotated value is read in its unit: a free value is (<c>let reach: cm
     /// = 50</c> is half a metre), and a value of the unit's dimension stands as it is. A value of another dimension, or
     /// a unit no suffix spells, is reported.</summary>
@@ -250,10 +248,12 @@ public static class DocumentDimensions {
                     right: Infer(expression: conditional.WhenFalse, scope: scope),
                     scope: scope,
                     span: conditional.Span,
-                    what: "a choice's two arms"
+                    what: "A choice"
                 );
             case CallExpressionNode call:
                 return Call(call: call, scope: scope);
+            case DocumentBoundExpression bound:
+                return Bound(expression: bound.Source, lexical: bound.Scope);
             default:
                 return InferredDimension.Unknown;
         }
@@ -262,18 +262,25 @@ public static class DocumentDimensions {
     // and a let or a template's argument is inferred from its expression where it was written.
     private static InferredDimension Identifier(string name, DocumentScope scope) {
         if (scope.Locals.TryGetValue(key: name, value: out var local)) {
-            if ((local is not null) && Carried.TryGetValue(key: local, value: out var carried)) {
-                return InferredDimension.Of(dimension: ((PhysicalDimension)carried));
-            }
-
             return ((local is JsonValue value) && DocumentLowering.TryReadNumber(node: value, number: out _))
                 ? InferredDimension.Free
                 : InferredDimension.Unknown;
         }
 
         return ((scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: name) && (bound is not null) && (bound is not FunctionExpressionNode))
-            ? Infer(expression: bound, scope: lexical)
+            ? Bound(expression: bound, lexical: lexical)
             : InferredDimension.Unknown);
+    }
+    // A binding's dimension, inferred once in the scope that wrote it: a let read many times, or one let built from
+    // another read twice, costs one inference, as its value costs one evaluation.
+    private static InferredDimension Bound(ExpressionNode expression, DocumentScope lexical) {
+        var known = BoundDimensions.GetValue(key: lexical, createValueCallback: static _ => new Dictionary<ExpressionNode, InferredDimension>(comparer: ReferenceEqualityComparer.Instance));
+
+        if (!known.TryGetValue(key: expression, value: out var inferred)) {
+            inferred = Infer(expression: expression, scope: lexical);
+            known[expression] = inferred;
+        }
+        return inferred;
     }
     private static InferredDimension Binary(BinaryExpressionNode binary, DocumentScope scope) {
         switch (binary.Operator) {
@@ -348,7 +355,7 @@ public static class DocumentDimensions {
                             right: Infer(expression: arguments[index].Value, scope: scope),
                             scope: scope,
                             span: call.Span,
-                            what: $"'{call.Name}''s arguments"
+                            what: $"'{call.Name}'"
                         );
                     }
 

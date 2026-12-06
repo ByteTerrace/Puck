@@ -37,12 +37,13 @@ public static class DocumentScalars {
         var arguments = new long[function.Arity];
 
         for (var index = 0; (index < arguments.Length); ++index) {
-            var argument = DocumentLowering.EvaluateValue(
+            var argument = DocumentLowering.TruthAsNumber(value: DocumentLowering.EvaluateValue(
                 call.Arguments[index].Value,
                 scope,
                 fieldKey
-            );
+            ));
 
+            if (DocumentLowering.IsRefusedRead(value: argument)) { return argument; }
             if (!DocumentNumbers.TryInteger(
                 node: argument,
                 number: out arguments[index]
@@ -165,12 +166,13 @@ public static class DocumentScalars {
 
         // An argument that is not a number refuses the call before a later argument is evaluated.
         for (var index = 0; (index < arguments.Length); ++index) {
-            arguments[index] = DocumentLowering.EvaluateValue(
+            arguments[index] = DocumentLowering.TruthAsNumber(value: DocumentLowering.EvaluateValue(
                 expr: call.Arguments[index].Value,
                 scope: scope,
                 fieldKey: argumentKey
-            );
+            ));
 
+            if (DocumentLowering.IsRefusedRead(value: arguments[index])) { return arguments[index]; }
             if (!DocumentLowering.TryReadNumber(node: arguments[index], number: out _)) {
                 return Refuse(
                     scope: scope,
@@ -197,6 +199,10 @@ public static class DocumentScalars {
         var integers = new long[arguments.Count];
         var allIntegers = true;
 
+        foreach (var argument in arguments) {
+            if (DocumentLowering.IsRefusedRead(value: argument)) { return argument; }
+        }
+        arguments = [.. arguments.Select(selector: static argument => DocumentLowering.TruthAsNumber(value: argument))];
         for (var index = 0; (index < arguments.Count); ++index) {
             allIntegers &= DocumentNumbers.TryInteger(
                 node: arguments[index],

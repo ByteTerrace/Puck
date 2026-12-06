@@ -383,9 +383,10 @@ shade template envelopeNormal(radii, soft) {
     normal: normalize(mix(surface.normal, normalize(drawDirection(surface.objectPosition / (radii * radii))), soft))
   }
 }
-// A row shaded as a soft volume: envelopeNormal first, then the row's own program, which colours and lights by it.
+// A row shaded as a soft volume: envelopeNormal first, then the row's own program, if it has one, which colours and
+// lights by it.
 function softVolume(base, radii, soft) = base with {
-  shade [envelopeNormal(radii, soft), base.shade]
+  shade [envelopeNormal(radii, soft), base.shade ?? null]
 }
 
 // Painterly variation over a large surface: the colour's value drifts by `amount` (a share of it, either way) over soft

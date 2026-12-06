@@ -125,7 +125,7 @@ template holodeckPool(bodies, kit, pool, parent = null, rows = holodeckRows) {
         parent: parent
       }
       position: body.at
-      if body.yaw != null {
+      if (body.yaw ?? null) != null {
         yawDegrees: body.yaw
       }
     }

@@ -803,11 +803,11 @@ and truth operators yield Int even when they read Fixed operands. An unconstrain
 integral expression infers Int; a decimal spelling such as `1.0` selects Fixed
 for an unconstrained expression. A gate converts its result to truth without
 a kind annotation.
-Rule locals run in declaration order before the rule's gate and effects.
-Declarations after a gate or effect are refused: move the declaration before
-the gate to request that pre-effect read. A local may read earlier locals,
-never a later declaration. This keeps the runtime's existing evaluation
-model visible in the source.
+Rule locals run in declaration order before the rule's gate and effects, so a
+local may stand anywhere in the body and the gate and every effect read every
+local. A local may read earlier locals, never a later declaration or itself
+(PUCK142, which names both locals as written), which keeps the runtime's
+evaluation order visible where it matters: between locals.
 
 ### Numeric kinds
 

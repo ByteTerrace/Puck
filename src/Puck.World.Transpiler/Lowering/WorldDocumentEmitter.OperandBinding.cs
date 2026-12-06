@@ -94,7 +94,7 @@ public static partial class WorldDocumentEmitter {
                 return Syntax.MapSourceChildren(map: child => Inline(node: child, operand: operand), node: node);
             }
             var expression = PuckParser.OperandSource(node: node, operand: operand);
-            var inlined = DocumentLowering.InlineFunctions(expression: expression, scope: scope);
+            var inlined = DocumentLowering.InlineFunctions(bindsOnce: true, expression: expression, scope: scope);
 
             if (ReferenceEquals(objA: inlined, objB: expression)) { return node; }
             var converted = PuckParser.CreateOperand(expression: inlined, form: DocumentValueForm.Expression);
@@ -189,7 +189,7 @@ public static partial class WorldDocumentEmitter {
         internal JsonNode? CompileTimeRead(OperandExpressionNode operand) {
             var node = ((operand.Syntax is { } syntax) ? Syntax.Ungrouped(node: syntax) : null);
 
-            return (((node is Syntax.SourceAccess or Syntax.SourceIndex) && HasBoundRoot(node: node))
+            return (((node is Syntax.SourceAccess or Syntax.SourceIndex) && HasBoundRoot(node: node) && (RuntimeIndex(node: node, operand: operand) is null))
                 ? DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope)
                 : null);
         }
@@ -215,6 +215,13 @@ public static partial class WorldDocumentEmitter {
                     return new Syntax.Literal(Value: constant);
                 case Syntax.SourceAccess access when (!HasRuntimeRoot(node: access) && (QualifiedName.From(syntax: access)?.ToString() is { } qualified) && (Deferred(name: qualified, operand: operand) is { } program)):
                     return program;
+                // A list the compiler knows indexed by a key the rule reads is the choice chain it stands for, as
+                // `first(range(0, n), k => key == k, k => list[k], …)` written out is; under `??` an index outside the
+                // list reads the fallback, and otherwise the last element ends the chain.
+                case Syntax.Binary { Operator: "??", Left: Syntax.SourceAccess or Syntax.SourceIndex } coalesce when (RuntimeIndex(node: coalesce.Left, operand: operand) is var (runtime, list)):
+                    return SelectChain(count: list.Count, index: runtime, operand: operand, otherwise: coalesce.Right, read: coalesce.Left);
+                case Syntax.SourceAccess or Syntax.SourceIndex when (RuntimeIndex(node: node, operand: operand) is var (runtime, list)):
+                    return SelectChain(count: list.Count, index: runtime, operand: operand, otherwise: null, read: node);
                 // A read through a compile-time object or array (a loop's record, a let's table) is the element it
                 // reads: the program its expression is, as a let's is, or the number it holds.
                 case Syntax.SourceAccess or Syntax.SourceIndex when (HasBoundRoot(node: node) && (DocumentLowering.ClosedArithmetic(expr: ToCompileTime(node: node, operand: operand), scope: scope) is { } read)):
@@ -243,49 +250,106 @@ public static partial class WorldDocumentEmitter {
                         }
                         var folded = (ReferenceEquals(objA: value, objB: unary.Operand) ? unary : unary with { Operand = value });
 
-                        return ((DocumentLowering.IsClosedArithmetic(node: value) && (FoldContextFree(node: folded) is { } constant)) ? constant : folded);
+                        return ((DocumentLowering.IsClosedArithmetic(node: value) && (ResidualFold.FoldContextFree(node: folded) is { } constant)) ? constant : folded);
                     }
+                // A coalescence whose left side the compiler knows is decided at compile time: an optional read that finds
+                // its member or element is that read, and one that finds nothing is the right side.
+                case Syntax.Binary { Operator: "??" } coalesce when IsCompileTime(node: coalesce.Left):
+                    return Fold(node: ((DocumentLowering.EvaluateOptional(expression: ToCompileTime(node: coalesce.Left, operand: operand), scope: scope) is null) ? coalesce.Right : coalesce.Left), operand: operand);
                 case Syntax.Binary binary: {
                         var left = Fold(node: binary.Left, operand: operand);
                         var right = Fold(node: binary.Right, operand: operand);
 
-                        if (FoldBinary(left: left, operation: binary.Operator, right: right) is { } result) { return result; }
+                        if (ResidualFold.FoldBinary(left: left, operation: binary.Operator, right: right) is { } result) { return result; }
                         return ((ReferenceEquals(objA: left, objB: binary.Left) && ReferenceEquals(objA: right, objB: binary.Right)) ? binary : binary with { Left = left, Right = right });
                     }
+                // A condition constants decide is decided at compile time, and only the arm it takes is folded, so a read
+                // in the arm it rules out is never made, as in a document value.
                 case Syntax.Ternary ternary: {
                         var condition = Fold(node: ternary.Condition, operand: operand);
+
+                        if (ResidualFold.Decides(node: condition, truth: out var holds)) {
+                            return Fold(node: (holds ? ternary.WhenTrue : ternary.WhenFalse), operand: operand);
+                        }
                         var whenTrue = Fold(node: ternary.WhenTrue, operand: operand);
                         var whenFalse = Fold(node: ternary.WhenFalse, operand: operand);
 
-                        return FoldChoice(condition: condition, whenFalse: whenFalse, whenTrue: whenTrue, written: ternary);
+                        return ResidualFold.FoldChoice(condition: condition, whenFalse: whenFalse, whenTrue: whenTrue, written: ternary);
                     }
                 // A builtin only the document language has is a compile-time value: `length(seats)` is the number it
                 // evaluates to, as it is in a document value.
                 case Syntax.SourceCall call when IsCompileTimeCall(call: call):
                     return ElementSyntax(operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: call, operand: operand), scope));
                 case Syntax.SourceCall call when DocumentLowering.IsClosedArithmetic(node: call):
-                    return (FoldContextFree(node: call) ?? call);
+                    return (ResidualFold.FoldContextFree(node: call) ?? call);
+                // The expression language's own functions take a value in every argument, each folded as any value is,
+                // so `clamp(a, lo + 1, hi - 2)` costs what `clamp(a, 4, 10)` does.
+                case Syntax.SourceCall call when (Puck.State.ExpressionVocabulary.Functions.TryGetValue(key: (Puck.State.ExpressionVocabulary.Aliases.GetValueOrDefault(key: call.Name) ?? call.Name), value: out var function) &&
+                    (function.Domain != Puck.State.ExpressionDomain.Absence)): {
+                        Syntax.SourceArgument[]? folded = null;
+
+                        for (var at = 0; (at < call.Arguments.Count); at++) {
+                            var argument = call.Arguments[at];
+                            var value = Fold(node: argument.Value, operand: operand);
+
+                            if (!ReferenceEquals(objA: value, objB: argument.Value)) { (folded ??= [.. call.Arguments])[at] = argument with { Value = value }; }
+                        }
+                        var rebuilt = ((folded is null) ? call : call with { Arguments = folded });
+
+                        return ((DocumentLowering.IsClosedArithmetic(node: rebuilt) && (ResidualFold.FoldContextFree(node: rebuilt) is { } constant)) ? constant : rebuilt);
+                    }
                 default:
                     return node;
             }
         }
-        // A choice over parts already folded, reusing the written node when no part changed. A choice evaluates both
-        // arms, so a whole constant condition chooses its arm only when the other arm is a number every kind holds,
-        // which can neither fault nor be absent, and the chosen arm is not a literal, whose kind a literal beside it
-        // would decide; otherwise it folds only when all three parts do.
-        internal static Syntax.SyntaxNode FoldChoice(Syntax.SyntaxNode condition, Syntax.SyntaxNode whenTrue, Syntax.SyntaxNode whenFalse, Syntax.Ternary? written = null) {
-            var folded = (((written is not null) && ReferenceEquals(objA: condition, objB: written.Condition) && ReferenceEquals(objA: whenTrue, objB: written.WhenTrue) && ReferenceEquals(objA: whenFalse, objB: written.WhenFalse))
-                ? written
-                : new Syntax.Ternary(Condition: condition, WhenFalse: whenFalse, WhenTrue: whenTrue));
-
-            if ((condition is Syntax.Literal { Value: { Scale: 0 } test }) &&
-                (((test != 0m) ? whenTrue : whenFalse) is not (Syntax.Literal or Syntax.SourceString) and var arm) &&
-                (((test != 0m) ? whenFalse : whenTrue) is Syntax.Literal { Value: var other }) && Puck.State.NumericLiteral.TryToFixed(result: out _, value: other)) {
-                return arm;
+        // The index along a read's chain whose list the compiler knows and whose key the rule reads as it runs, with that
+        // list; null when the read has none.
+        private (Syntax.SourceIndex Index, JsonArray List)? RuntimeIndex(Syntax.SyntaxNode node, OperandExpressionNode operand) {
+            for (var at = node; ; ) {
+                switch (at) {
+                    case Syntax.SourceIndex index when (HasBoundRoot(node: index.Target) && !IsCompileTime(node: index.Index) && (CompileTimeList(node: index.Target, operand: operand) is { Count: > 0 } list)):
+                        return (index, list);
+                    case Syntax.SourceIndex index: at = index.Target; break;
+                    case Syntax.SourceAccess access: at = access.Target; break;
+                    default: return null;
+                }
             }
-            return ((((condition, whenTrue, whenFalse) is (Syntax.Literal, Syntax.Literal, Syntax.Literal)) && (FoldContextFree(node: folded) is { } chosen)) ? chosen : folded);
         }
+        // The choice chain of a read through a runtime index into a list of `count` elements: one condition `key == k`
+        // per element, each choosing the read with that element in place, through the one fold mechanism a written-out
+        // `first` takes (ListFolds), so it is priced and refused as the fold is.
+        private Syntax.SyntaxNode SelectChain(Syntax.SyntaxNode read, Syntax.SourceIndex index, int count, Syntax.SyntaxNode? otherwise, OperandExpressionNode operand) {
+            var key = Fold(node: Syntax.Ungrouped(node: index.Index), operand: operand);
+            var chain = ListFolds.Fold(
+                count: ((otherwise is null) ? (count - 1) : count),
+                name: "first",
+                otherwise: () => new ResidualTerm(instructions: 1, node: ((otherwise is null) ? Element(at: (count - 1)) : Fold(node: otherwise, operand: operand))),
+                refusal: out _,
+                spelling: ResidualFoldSpelling.Instance,
+                term: at => {
+                    var test = new Syntax.Binary(Left: key, Operator: "==", Right: new Syntax.Literal(Value: at));
 
+                    return new ResidualTerm(instructions: 1, node: (ResidualFold.FoldBinary(left: key, operation: "==", right: test.Right) ?? test), written: test);
+                },
+                value: at => new ResidualTerm(instructions: 1, node: Element(at: at))
+            );
+
+            if (chain?.Node is { } node) { return node; }
+            Refuse(message: DiagnosticText.Compose(
+                fix: "Index a shorter list, or keep the values in a row and index the row",
+                problem: $"Indexing a list of {count.ToString(provider: CultureInfo.InvariantCulture)} elements by a value the rule reads writes out a choice chain deeper than one program may hold"
+            ), span: operand.Span);
+            return new Syntax.Literal(Value: 0m);
+
+            Syntax.SyntaxNode Element(int at) => Fold(node: Replace(at: at, node: read), operand: operand);
+            Syntax.SyntaxNode Replace(Syntax.SyntaxNode node, int at) => (ReferenceEquals(objA: node, objB: index)
+                ? (index with { Index = new Syntax.Literal(Value: at) })
+                : node switch {
+                    Syntax.SourceAccess access => access with { Target = Replace(at: at, node: access.Target) },
+                    Syntax.SourceIndex inner => inner with { Target = Replace(at: at, node: inner.Target) },
+                    _ => node,
+                });
+        }
         // The number a bare name stands for at compile time, resolved in WriteName's order: a runtime binder, a
         // pool binding or derived state is never a constant, and a let or loop binding is one when it holds a number.
         private decimal? Constant(Syntax.SourceName name, OperandExpressionNode operand) {
@@ -293,10 +357,24 @@ public static partial class WorldDocumentEmitter {
                 return null;
             }
             if (name.Name is "true" or "false") { return ((name.Name == "true") ? 1m : 0m); }
-            if (!scope.TryLowerBinding(name.Name, out var bound) || scope.TryRefuseRead(name: name.Name, span: operand.Span)) {
+            if (ShadowsRow(name: name.Name, span: operand.Span) || !scope.TryLowerBinding(name.Name, out var bound) || scope.TryRefuseRead(name: name.Name, span: operand.Span)) {
                 return null;
             }
             return DocumentLowering.OperandNumber(value: bound);
+        }
+        // A document `let` (one of the document's or an unaliased import's) spelled like a state row the world declares
+        // would make every rule read of the row read the let instead, so the two are refused together and the rule
+        // reads the row. A template parameter or loop variable of the name is the author's own nearer binding.
+        private bool ShadowsRow(string name, SourceSpan span) {
+            if (scope.RuleBinders.Contains(item: name) || scope.Locals.ContainsKey(key: name) || !scope.Constants.ContainsKey(key: name) ||
+                (scope.Annotations.GetValueOrDefault(key: "DeclaredRows") is not System.Collections.Immutable.ImmutableHashSet<string>.Builder rows) || !rows.Contains(item: name)) {
+                return false;
+            }
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.DuplicateName, message: DiagnosticText.Compose(
+                fix: $"Rename the let or the row, or import the library that declares the let under an alias ('import \"…\" as name') and read it as 'name.{name}'",
+                problem: $"'{name}' names both a state row and a 'let', so a rule cannot tell which one it reads"
+            ), span: span);
+            return true;
         }
         // The number a dotted read stands for, resolved in Write's order: a qualified binding, then an enum member.
         private decimal? Constant(Syntax.SourceAccess access) {
@@ -320,7 +398,7 @@ public static partial class WorldDocumentEmitter {
         // `let half = 7 / 2` is 3 in an Int cell and 3.5 in a Fixed one, and `let bad = 1 / 0` faults as `1 / 0` does.
         // Null for any other name, which Constant reads as the number it holds.
         private Syntax.SyntaxNode? Deferred(string name, OperandExpressionNode operand) =>
-            ((DocumentLowering.CarriedLet(name: name, scope: scope) is { } closed) ? Carried(closed: closed, operand: operand) : null);
+            ((!ShadowsRow(name: name, span: operand.Span) && (DocumentLowering.CarriedLet(name: name, scope: scope) is { } closed)) ? Carried(closed: closed, operand: operand) : null);
         // A carried program with what every kind agrees on folded, grouped so it keeps its own precedence.
         private Syntax.SyntaxNode Carried(Syntax.SyntaxNode closed, OperandExpressionNode operand) {
             var folded = Fold(node: closed, operand: operand);
@@ -328,31 +406,6 @@ public static partial class WorldDocumentEmitter {
             return ((folded is Syntax.Literal or Syntax.SourceGroup) ? folded : new Syntax.SourceGroup(Value: folded));
         }
 
-        internal static Syntax.SyntaxNode? FoldBinary(Syntax.SyntaxNode left, string operation, Syntax.SyntaxNode right) {
-            // A whole constant decides a short-circuit whatever the other side reads, since the right side of a
-            // decided `and` or `or` never runs; a fractional one's truth depends on the kind that rounds it.
-            if ((left is Syntax.Literal { Value: { Scale: 0 } decides }) && (((operation == "and") && (decides == 0m)) || ((operation == "or") && (decides != 0m)))) {
-                return new Syntax.Literal(Value: ((operation == "or") ? 1m : 0m));
-            }
-            return ((DocumentLowering.IsClosedArithmetic(node: left) && DocumentLowering.IsClosedArithmetic(node: right))
-                ? FoldContextFree(node: new Syntax.Binary(Left: left, Operator: operation, Right: right))
-                : null);
-        }
-
-        // The constant arithmetic that reads nothing is wherever a rule reads it (RuleCompiler.TryFoldContextFree),
-        // spelled so the rule compiler reads the same bits in every context: a whole number every kind agrees on as
-        // that literal, a Fixed value with a fraction as the shortest literal of those bits, and a whole Fixed value
-        // as `toFixed(n)`, since a bare whole literal would take the kind of whatever it meets. Null where the kind of
-        // the place decides the value.
-        private static Syntax.SyntaxNode? FoldContextFree(Syntax.SyntaxNode node) {
-            if (!Syntax.TryParse(error: out _, program: out var program, text: Syntax.PrintSyntax(atom: static _ => "0", syntax: node)) ||
-                !Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: program, kind: out var kind, raw: out var raw)) {
-                return null;
-            }
-            if (kind == Puck.State.CellKind.Int) { return new Syntax.Literal(Value: raw); }
-            if ((raw & 0xFFFFL) != 0L) { return new Syntax.Literal(Value: Puck.State.NumericLiteral.Shortest(value: Puck.Maths.FixedQ4816.FromRawBits(value: raw))); }
-            return new Syntax.SourceCall(Arguments: [new Syntax.SourceArgument(Name: null, Value: new Syntax.Literal(Value: (raw >> 16)))], Name: "toFixed");
-        }
         private void Refuse(string message, SourceSpan span) => scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.OperandParse, message: message, span: span);
         private void WriteOperand(OperandExpressionNode operand) {
@@ -608,7 +661,7 @@ public static partial class WorldDocumentEmitter {
                 return;
             }
             if (call.Name == "maximum" && call.Arguments.Count >= 2 &&
-                BooleanSyntax(node: call.Arguments[0].Value) && BooleanSyntax(node: call.Arguments[1].Value)) {
+                ResidualFold.IsTruthSyntax(node: call.Arguments[0].Value) && ResidualFold.IsTruthSyntax(node: call.Arguments[1].Value)) {
                 Refuse(message: "maximum() over Boolean expressions is retired; write 'left or right'.", span: operand.Span);
                 m_text.Append(value: '0');
                 return;
@@ -646,12 +699,6 @@ public static partial class WorldDocumentEmitter {
             }
             m_text.Append(value: ')');
         }
-        private static bool BooleanSyntax(Syntax.SyntaxNode node) => node switch {
-            Syntax.SourceGroup group => BooleanSyntax(node: group.Value),
-            Syntax.Binary { Operator: "==" or "!=" or "<" or "<=" or ">" or ">=" or "and" or "or" } => true,
-            Syntax.Unary { Operator: "not" } => true,
-            _ => false,
-        };
         private void WriteValue(JsonNode? value, DocumentValueForm form, SourceSpan span) {
             if (value is JsonValue scalar) {
                 if (scalar.TryGetValue<string>(value: out var text)) {

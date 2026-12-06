@@ -122,9 +122,9 @@ shade template inkHatched(weight, thin, bold, tint, hatch, hatchPitch, hatchWidt
   }
 }
 
-// Lays an ink over a row's program: the row shades as it did and the ink is drawn over it.
+// Lays an ink over a row's program: the row shades as it did, if it has a program, and the ink is drawn over it.
 function inked(base, pen) = base with {
-  shade [base.shade, ink(
+  shade [base.shade ?? null, ink(
       pen.weight,
       pen.thin,
       pen.bold,
@@ -141,9 +141,9 @@ function inked(base, pen) = base with {
     )
   ]
 }
-// Lays a hatched ink over a row's program.
+// Lays a hatched ink over a row's program, if it has one.
 function hatched(base, pen) = base with {
-  shade [base.shade, inkHatched(
+  shade [base.shade ?? null, inkHatched(
       pen.weight,
       pen.thin,
       pen.bold,

@@ -55,8 +55,8 @@ internal static class DocumentBindingSerials {
 /// The invariant: a kept evaluation is served only when everything its recorded evaluation read is the same now. Its
 /// key holds what it was handed: the declaration's printed form (<see cref="PuckPrinter"/>, whose fixed point compiles
 /// as the declaration does) with the file it was declared in, the argument values exactly (structure, member order,
-/// each scalar's kind and value, and the records a value carries: the directory a string was written beside and the
-/// dimension an argument carried), the field and the position it lowers at, the base path and the vocabulary. Its
+/// each scalar's kind and value, and the record a value carries: the directory a string was written beside), the field
+/// and the position it lowers at, the base path and the vocabulary. Its
 /// record holds, in the order they were made, every read of a name that resolved outside the bindings the evaluation
 /// made itself (<see cref="DocumentBindings{TValue}"/> reports each), with the declaration it found or that it found
 /// none, and the value of every binding it took; and the declarations it expanded. Serving replays the record's reads
@@ -131,7 +131,7 @@ public sealed class DocumentKeptEvaluations {
         public long Weight { get; } = weight;
     }
     // A record a node of a kept value carries, at the node's place in a preorder walk of the value.
-    private readonly record struct Mark(int Index, string? WrittenBeside, object? Carried);
+    private readonly record struct Mark(int Index, string? WrittenBeside);
 
     // What one evaluation in flight records: a frame per kept evaluation, nested as they nest, and a barrier frame for a
     // binding's own evaluation, which reads for itself and is read as a value.
@@ -410,7 +410,6 @@ public sealed class DocumentKeptEvaluations {
                     var mark = kept.Marks[marks++];
 
                     if ((mark.WrittenBeside is { } directory) && (node is JsonValue text)) { budget.NoteWrittenBeside(directory: directory, value: text); }
-                    if ((mark.Carried is { } carried) && (node is not null)) { DocumentDimensions.SetCarried(dimension: carried, value: node); }
                 }
                 index++;
                 switch (node) {
@@ -512,10 +511,9 @@ public sealed class DocumentKeptEvaluations {
 
         void Collect(JsonNode? node) {
             var written = (((node is JsonValue text) && budget.TryGetWrittenBeside(directory: out var directory, value: text)) ? directory : null);
-            var carried = ((node is not null) ? DocumentDimensions.CarriedBy(value: node) : null);
 
-            if ((written is not null) || (carried is not null)) {
-                marks.Add(item: new Mark(Carried: carried, Index: nodes, WrittenBeside: written));
+            if (written is not null) {
+                marks.Add(item: new Mark(Index: nodes, WrittenBeside: written));
             }
             nodes++;
             switch (node) {
@@ -544,7 +542,7 @@ public sealed class DocumentKeptEvaluations {
         return digest;
     }
     // A value exactly: its structure, each object's members in order, each scalar's kind and value as it is held, and
-    // the records its nodes carry (the directory a string was written beside, the dimension an argument carried).
+    // the record its nodes carry (the directory a string was written beside).
     private static void AppendValue(XxHash128 hash, JsonNode? node, DocumentEvaluationBudget budget) {
         Span<byte> tag = stackalloc byte[1];
 
@@ -576,9 +574,6 @@ public sealed class DocumentKeptEvaluations {
                     AppendText(hash: hash, text: directory);
                 }
                 break;
-        }
-        if (DocumentDimensions.CarriedBy(value: node) is { } carried) {
-            AppendText(hash: hash, text: carried.ToString());
         }
     }
     private static void AppendScalar(XxHash128 hash, JsonValue scalar) {

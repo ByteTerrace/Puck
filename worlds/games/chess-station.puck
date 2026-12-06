@@ -221,7 +221,7 @@ template chessStationBoard(station, index) {
       occupancy: $"chessBoard{index}"
       topology: $"chessBoard{index}"
     }
-    if station.parent != null {
+    if (station.parent ?? null) != null {
       parent: station.parent
     }
     position: station.at

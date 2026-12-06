@@ -466,7 +466,7 @@ public static partial class DocumentBuiltins {
             count: source.Count,
             span: call.Span
         );
-        var seen = new HashSet<JsonNode?>(comparer: DocumentValueEqualityComparer.Instance);
+        var seen = new HashSet<JsonNode?>(comparer: DocumentValueEqualityComparer.Values);
 
         for (var index = 0; (index < source.Count); ++index) {
             if (!seen.Add(item: source[index])) {
@@ -798,18 +798,15 @@ public static partial class DocumentBuiltins {
         return accumulated;
     }
 
-    internal static JsonNode? Refuse(DocumentScope scope, CallExpressionNode call, string message) {
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.BuiltinRefused,
-            message: DiagnosticText.Compose(
-                fix: "Correct the call so each argument matches the form above",
-                problem: $"{message}, and this call to '{call.Name}' passes {call.Arguments.Count.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)} {((call.Arguments.Count == 1) ? "argument" : "arguments")}"
-            ),
-            span: call.Span
-        );
-
-        return null;
-    }
+    internal static JsonNode? Refuse(DocumentScope scope, CallExpressionNode call, string message) => DocumentLowering.Refuse(
+        code: PuckDiagnosticCodes.BuiltinRefused,
+        message: DiagnosticText.Compose(
+            fix: "Correct the call so each argument matches the form above",
+            problem: $"{message}, and this call to '{call.Name}' passes {call.Arguments.Count.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)} {((call.Arguments.Count == 1) ? "argument" : "arguments")}"
+        ),
+        scope: scope,
+        span: call.Span
+    );
 
     // `sort(array)` and `sort(array, lambda)` — the lambda projects each item to the key it sorts by. The order is
     // STABLE and total: numbers before strings before everything else, so a mixed array has one answer rather than
@@ -884,14 +881,17 @@ public static partial class DocumentBuiltins {
 
         return arr;
     }
-    // A fold over a list evaluates each element's term once and folds the values through the chain ListFolds
-    // describes, one step at a time (DocumentFoldSteps), so the fold's arithmetic is the document's own `+`, `or`,
-    // `and`, `minimum`, `maximum` and choice, and no evaluation nests deeper as the list grows. A fold over truth values
-    // folds each term's truth, as the rule language reads it.
+    // A fold over a list evaluates an element's term only when the chain ListFolds describes reaches it, and folds the
+    // values one step at a time (DocumentFoldSteps), so the fold's arithmetic is the document's own `+`, `or`, `and`,
+    // `minimum`, `maximum` and choice, it evaluates what the chain written out evaluates and nothing more, and no
+    // evaluation nests deeper as the list grows. A fold over truth values folds each term's truth, as the rule language
+    // reads it.
     private static JsonNode? ListFold(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
         var args = call.Arguments;
+        var list = DocumentLowering.EvaluateValue(expr: args[0].Value, scope: scope, fieldKey: fieldKey);
 
-        if (DocumentLowering.EvaluateValue(expr: args[0].Value, scope: scope, fieldKey: fieldKey) is not JsonArray source) {
+        if (DocumentLowering.IsRefusedRead(value: list)) { return list; }
+        if (list is not JsonArray source) {
             return Refuse(call: call, message: $"{call.Name}'s first argument is a list", scope: scope);
         }
         var first = (call.Name == "first");
@@ -902,26 +902,27 @@ public static partial class DocumentBuiltins {
             return Refuse(call: call, message: $"{call.Name}'s lambdas take the item, or the item and its index", scope: scope);
         }
         scope.Budget.Collection(count: source.Count, span: call.Span);
-        var terms = new List<FoldValue>(capacity: source.Count);
-        var values = (first ? new List<FoldValue>(capacity: source.Count) : null);
         var truth = (first || ListFolds.ReadsTruth(name: call.Name));
-
         var needsIndex = ((term.Parameters.Count > 1) || (value?.Parameters.Count > 1));
 
-        for (var index = 0; (index < source.Count); index++) {
-            var item = source[index];
-            var position = (needsIndex ? JsonValue.Create(value: ((long)index)) : null);
-            var read = Apply(fieldKey: fieldKey, first: item, lambda: term, scope: scope, second: position);
+        if (ListFolds.Fold(
+            count: source.Count,
+            name: call.Name,
+            otherwise: (first ? () => new FoldValue(Node: DocumentLowering.EvaluateValue(expr: args[^1].Value, scope: scope, fieldKey: fieldKey)) : null),
+            refusal: out var refusal,
+            spelling: new DocumentFoldSteps(call: call, fieldKey: fieldKey, scope: scope),
+            term: index => {
+                var read = Apply(fieldKey: fieldKey, first: source[index], lambda: term, scope: scope, second: Position(index: index));
 
-            terms.Add(item: new(Node: (truth ? JsonValue.Create(value: (DocumentLowering.IsTruthy(node: read) ? 1L : 0L)) : read)));
-            values?.Add(item: new(Node: ((value is null) ? item : Apply(fieldKey: fieldKey, first: item, lambda: value, scope: scope, second: position))));
-        }
-        var otherwise = (first ? new FoldValue(Node: DocumentLowering.EvaluateValue(expr: args[^1].Value, scope: scope, fieldKey: fieldKey)) : null);
-
-        if (ListFolds.Fold(name: call.Name, otherwise: otherwise, refusal: out var refusal, spelling: new DocumentFoldSteps(call: call, fieldKey: fieldKey, scope: scope), terms: terms, values: values) is not { } folded) {
+                return new(Node: ((truth && !DocumentLowering.IsRefusedRead(value: read)) ? JsonValue.Create(value: (DocumentLowering.IsTruthy(node: read) ? 1L : 0L)) : read));
+            },
+            value: (first ? index => new FoldValue(Node: ((value is null) ? source[index] : Apply(fieldKey: fieldKey, first: source[index], lambda: value, scope: scope, second: Position(index: index)))) : null)
+        ) is not { } folded) {
             return Refuse(call: call, message: refusal!, scope: scope);
         }
         return folded.Node;
+
+        JsonValue? Position(int index) => (needsIndex ? JsonValue.Create(value: ((long)index)) : null);
     }
 
     // One value of a fold: a term's or a lambda's value as it was produced (borrowed), or a step's result. A null node
@@ -941,6 +942,8 @@ public static partial class DocumentBuiltins {
         public override FoldValue Binary(FoldValue left, string symbol, FoldValue right) {
             scope.Budget.Spend(count: 1, span: call.Span);
             if (symbol is "and" or "or") {
+                if (DocumentLowering.IsRefusedRead(value: left.Node)) { return left; }
+                if (DocumentLowering.IsRefusedRead(value: right.Node)) { return right; }
                 var truth = DocumentLowering.IsTruthy(node: left.Node);
 
                 return new(Node: JsonValue.Create(value: ((DocumentLowering.ShortCircuits(left: truth, symbol: symbol) ? truth : DocumentLowering.IsTruthy(node: right.Node)) ? 1L : 0L)));
@@ -964,6 +967,11 @@ public static partial class DocumentBuiltins {
         }
         // The terms of a fold over truth values are already reduced to 1 or 0.
         public override bool IsTruth(FoldValue term) => true;
+        // Every evaluated value's truth is known.
+        public override bool Decides(FoldValue term, out bool truth) {
+            truth = DocumentLowering.IsTruthy(node: term.Node);
+            return true;
+        }
     }
 
     private static bool TryReadOperand(

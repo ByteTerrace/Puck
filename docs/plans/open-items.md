@@ -3590,16 +3590,28 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
-- [medium] A ternary whose condition is constant at expansion still expands
-  its untaken arm: in a `first(range(0, n), …)` arm, where `k` is a literal,
-  `(k == 0) ? before : windows[k - 1].value` draws PUCK043 for index -1 at
-  `k == 0`. The untaken arm should fold away before it is evaluated;
-  `introduction.puck`'s `windowedValue` works around it with
-  `maximum(0, k - 1)`.
 - [medium] Cost pairs two documents cannot share (static placements against
   one creation, `wall - opening` against its box tiling, a mirrored pair
-  against a `symmetry` fold, union shape order, `x += 3` against `x = x + 3`)
-  need a cost corpus over bake groups and the work sheet.
+  against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
+  for any `e` but a whole-number literal) need a cost corpus over bake groups
+  and the work sheet.
+- [medium] Dimensions are still a second walk of the syntax
+  (`DocumentDimensions.InferCore`, its builtins named by string), memoized per
+  binding: carry each evaluated value's dimension on the value, let every
+  builtin declare its arguments' and result's dimensions, refuse a length in a
+  count position (`range(0, 3m)`), and let `puck eval` print a value with a
+  unit. Check: `p12_26`-style shared lets stay linear, and every world compiles
+  to the same document.
+- [low] A flat chain of more than 256 operands (`1 + 1 + … + 1`) is refused as
+  nesting: the parser's trivia walk recurses per operand before evaluation
+  sees the chain, so the fix is an iterative chain in the parser or AST.
+- [low] A name or key position (`parent:`, a placement's `parent`) refuses a
+  user function's call as a rule operand (PUCK002) where the same value read
+  through a `let` or a member is accepted: `DocumentLowering.Operand` treats
+  only collection builtins as compile-time calls.
+- [low] A rule's `x + 0` and `x * 1` stay in the program after folding
+  (`maximum(list, k => a + k * 0)` keeps four `a + 0` terms); identities that
+  keep the kind could fold.
 - [medium] The authoring-time creation store `WorldPrototype`'s remarks name
   has no implementation: build it when a creation-library step needs it, or
   delete the remark.
@@ -3644,14 +3656,10 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
     jobs' output rows); asynchronous solving binds each proposal to its inputs'
     versions and rechecks them;
   - `BooleanSatisfiability` and `BottomKSketch` wait for a live consumer.
-- [medium] **A misspelled member read is silent**: `DocumentLowering.ReadIndex`
-  returns an absent member as null, and a dotted name whose head resolves to
-  nothing lowers to its own text, so `look.fil` fails late or not at all. Make
-  the read refuse with the nearest names (`DocumentNearestNames`), mark
-  intended optional reads with `??`, sweep `worlds/` for reads relying on
-  absence (`puck migrate`), then a compile-time declared shape. Check: a
-  misspelled read of a `let` object refuses with the right suggestion, and
-  every world compiles to the same document after the sweep.
+- [low] A record a document builds (a station, a display, a zone) has no
+  declared shape: its optional members are read with `??` where they are read,
+  so a misspelled optional member falls back silently. A compile-time declared
+  shape would name its members, their defaults and which may be absent.
 - [low] `puck registry --check` reported two unclassified members,
   `navigation.areaTypes` and `navigation.profiles[].exclude`.
 - [medium] Walkers outside the generated syntax-tree walks: the reference lint

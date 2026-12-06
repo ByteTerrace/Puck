@@ -189,6 +189,8 @@ function sizeFieldSpanned(zone, span, spanSquared) = zone with {
   spanSquared: ((spanSquared > 0) ? spanSquared : 1)
   plain: ((zone.ease == 0) and (zone.part[0] == 0) and (zone.part[1] == 1))
   curved: (zone.arc != null)
+  // A zone that names no `end` ends at its `start` (sizeFieldZone), so it holds one size throughout.
+  constantSize: (zone.start == zone.end)
 }
 
 // Box zones on parallel flights can share exactly the same progress and size curve. Only moving axes enter the projection.
@@ -217,7 +219,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     }
   }
 
-  let prepared = map(zones, zone => (sizeFieldZone(frame, zone) with { constantSize: (zone.start == zone.end) }))
+  let prepared = map(zones, zone => sizeFieldZone(frame, zone))
   let curves = map(prepared, z => sizeFieldCurve(z))
   let zoneCurves = map(prepared, (zone, i) => (zone with { first: indexOf(curves, curves[i]) }))
   let count = length(zoneCurves)

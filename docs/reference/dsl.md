@@ -399,8 +399,21 @@ rows[1]
 named["beta"]
 ```
 
-An array takes a whole-number index; an object takes a string key. Either must resolve at compile time—a
-non-array/object target, a fractional or unknown ordinal, or an ordinal outside the array is PUCK043.
+An array takes a whole-number index; an object takes a string key. In a document value either must resolve at compile
+time: a non-array/object target, a fractional or unknown ordinal, or an ordinal outside the array is PUCK043.
+
+Every read of a member or an element (`look.fill`, `look["fill"]`, `rows[1].at`) is one read with one set of rules,
+whether it is written dotted, indexed, in a cell or in a rule operand. A member the object does not hold is refused
+(PUCK043), naming the nearest members it does hold, and so is a member read of a number or a string, and a dotted name
+whose first part names nothing in scope (`look.fill` with no `look`); none of them is ever read as `null` or as its own
+text. A read that may find nothing says so with `??`: `look.title ?? "untitled"` is the member when the object holds it
+and the right side when it does not, and an absent member anywhere along the read (`zone.arc.radius ?? 0`) reads the
+right side. A presence test is the same read: `(look.parent ?? null) != null`.
+
+In a rule, a list the compiler knows indexed by a value the rule reads as it runs (`windows[stage]`) is the choice
+chain it stands for, `stage == 0 ? windows[0] : stage == 1 ? windows[1] : …`, written out and priced as the same
+`first` fold would be. Under `??` an index outside the list reads the right side; without it the last element ends
+the chain. A list too long for one program's chain is refused (PUCK002).
 
 The `[` must be ADJACENT to what it indexes, with no line break between them: an array literal's own elements are
 newline-separated with no comma, so a `[` opening the next line is always the next element, never an index on the
@@ -597,6 +610,14 @@ expression. A function can also fill a collection callback, as in
 `map([-2, 3], abs)`. A call that reaches its own declaration during
 expansion draws PUCK048. Storing, comparing or printing a function draws PUCK042.
 
+A function's arguments and a template's are bound the same way, by need: each argument is evaluated where the call
+wrote it, at most once, when the body first reads it, so an argument the body never reads is never evaluated (a bad
+one is not refused), and a function costs the same whether its body reads a parameter once or many times. A default
+is written in the declaration and reads the parameters before it: `function f(a, b = a * 2) = a + b` makes `f(1)` 3
+whatever any document `let a` holds. In a rule, a parameter its body reads more than once, given an argument that
+reads state, is evaluated once, as a `let … in` is (below). A function's argument held in its canonical unit (an angle
+in radians) reads in the unit of the field the body fills, so `yawDegrees: yawOf(30deg)` is 30.
+
 ### Folds over a list
 
 `sum`, `count`, `any`, `all`, `minimum`, `maximum` and `first` fold a list the compiler knows, written
@@ -604,7 +625,9 @@ expansion draws PUCK048. Storing, comparing or printing a function draws PUCK042
 `first(list, item => condition, item => value, otherwise)`). `ListFolds` (`Lowering/ListFolds.cs`) is the one
 description of the expression each fold stands for: `sum` is `t0 + t1 + …`, `any` is `t0 or t1 or …`, `first` the
 choice chain ending in `otherwise`, and so on. A document value evaluates that expression over the elements' values
-one step at a time, so a fold over a list of any length gives what the expression written out gives;
+one step at a time, and evaluates only what the chain reaches: `any` stops at the first true term, `all` at the
+first false one, and `first` evaluates a value only for the condition it takes and its `otherwise` only when no
+condition holds, so a fold over a list of any length gives what the expression written out gives;
 in a rule, where the body may read state, the operand binder writes it out with each element in place of the binder,
 so the lowered rule is the one an author would paste by hand and is priced the same
 ([the rule language's side](state/expressions.md#fold-over-a-compile-time-list)):
@@ -634,10 +657,16 @@ let t = at - from in
 loopItem(keys, from) * (1 - t) + loopItem(keys, from + 1) * t
 ```
 
-A document value evaluates the value once and binds it as a lambda parameter is bound. A rule operand holds the
-body with the value in place: a compile-time value binds as a fold's element does, and a value that reads state is
-written in place only where the body reads it once or the value is a plain read, so no program evaluates the value
-more often than its author wrote it. Anything else is refused with the fix, a rule `local`.
+A document value evaluates the value once, when the body first reads it, and never if the body does not; a `let`
+in a block (a `for` body, an `if` branch, a template or a placement) is bound the same way, so an unused one costs
+nothing and one holding a lambda is a function the block calls. A rule operand holds the body with the value in place:
+a compile-time value binds as a fold's element does, and a value that reads state is written in place where the body
+reads it once or the value is a plain read. A value that reads state and that the body reads more than once becomes a
+rule local the compiler declares for it, evaluated once before the gate and effects, so `a = let t = x + 1 in t + t`
+costs what `local t = x + 1` and `a = t + t` cost. A value is not moved ahead where evaluating it early could fault
+where the author's spelling would not (a division, a remainder, a key the rule computes), inside a lambda the rule
+evaluates as it runs, or outside a rule body; there a `let … in` is refused, with the fix of a rule `local`, and a
+function's parameter is written in at each read.
 
 ### Rotations, points and element-wise arithmetic
 
@@ -694,6 +723,17 @@ parsers read, so `1 << 2 + 3` groups the same way in a `let` as in a rule. From 
 Binary operators associate to the left. Bitwise operators bind tighter than comparisons:
 `x & 1 == 0` means `(x & 1) == 0`. They read signed 64-bit integers; a shift counts 0 to 63.
 `a ?? b` yields `a` when it is present, otherwise `b`.
+
+A document value, a cell and a rule operand evaluate an expression by one set of rules. A condition the compiler
+knows evaluates only the arm it takes (`(k == 0) ? 0 : xs[k - 1]` never reads `xs[-1]`), and in a rule the untaken
+arm is not in the program at all. `and` and `or` with a known left side decide without the right, and `??` reads its
+right side only when its left finds nothing. `true` and a true comparison are one value: `flag == true`,
+`[true] == [1]` and `contains([true], 1)` all hold, and a JSON boolean or an Int is chosen only by the field the value
+fills. A mistake is reported once: a refused read or call carries a refused value, which every expression around it
+passes on without a second diagnostic, and `null` means only absent.
+
+An object literal holds each key once. A key written twice (`{ a: 1, a: 2 }`) is refused (PUCK125), naming both
+places, as a `let` declared twice is; to change a member, compose with `with`.
 
 A world gate (`when`, `if`, `expect`) is an ordinary expression. Zero and absence are false;
 nonzero Int and Fixed values are true. `and`, `or`, and `not` yield Int 0 or 1. `and` skips
@@ -1071,8 +1111,8 @@ copy its containing array; a copy is made when a value enters output. `distinct`
 retains the first occurrence. Objects compare independently of property order, and integer comparison, sorting,
 group keys and integer functions preserve values above 2^53.
 
-Constants and templates have lexical definition scopes. Template arguments capture the caller's loop or lambda
-bindings; defaults can refer to earlier parameters. Each constant's unit conversion is checked separately for
+Constants and templates have lexical definition scopes. Function and template arguments capture the caller's loop or
+lambda bindings; defaults can refer to earlier parameters. Each constant's unit conversion is checked separately for
 each destination field. Duplicate declarations, missing or duplicate arguments, unknown templates, cyclic
 bindings, integer overflow and non-finite numeric results produce diagnostics. Convenience compilation methods
 throw when lowering reports errors, so callers cannot accidentally publish partial output.

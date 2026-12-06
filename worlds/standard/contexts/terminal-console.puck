@@ -155,7 +155,7 @@ template terminalConsole(console, count, seats = 4, keysPerStep = 16) {
   let commands = map(shown.commands, command => ({ action: 0, value: 0, reply [], terminals: null } with command))
   let unknownNumber = length(commands) + 1
   let stride = length(commands) + 2
-  let restricted = flatMap(commands, command => ((command.terminals == null) ? [] : command.terminals))
+  let restricted = flatMap(commands, command => (command.terminals ?? []))
   let replies = concat([shown.greeting], map(commands, command => command.reply), [shown.unknown])
   let numbers = range(1, count + 1)
 
@@ -224,13 +224,13 @@ template terminalConsole(console, count, seats = 4, keysPerStep = 16) {
       }
       table terminalCommandAll capacity(auto) {
         for (command, c) in commands {
-          [c + 1] = (command.terminals == null) ? 1 : 0
+          [c + 1] = ((command.terminals ?? null) == null) ? 1 : 0
         }
       }
       // The terminals a restricted command is offered at, keyed `terminal * stride + command`.
       table terminalOffers capacity(maximum(1, length(restricted))) {
         for (command, c) in commands {
-          if command.terminals != null {
+          if (command.terminals ?? null) != null {
             for t in command.terminals {
               [t * stride + c + 1] = 1
             }

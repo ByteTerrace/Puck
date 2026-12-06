@@ -51,7 +51,7 @@ template cinematicShot(name, command, keys, hold = 1, move = 2, settle = 2, stif
   let along = scan(chords)
   let total = sum(chords)
   let middle = range(1, last)
-  let looked = filter(middle, i => keys[i].target != null)
+  let looked = filter(middle, i => ((keys[i].target ?? null) != null))
   let eyeCurve = cubicFit(eyes[0], eyes[last], map(middle, i => eyes[i]), map(middle, i => along[i] / total), stiffness)
   let lookCurve = cubicFit(
     keys[0].target,

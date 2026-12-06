@@ -213,8 +213,7 @@ function displayDefault(display) = exhibitEntry(display.default).index
 
 // A display's floor height, and `front`, the sign of z its console faces along (1 at yaw 180, -1 at yaw 0).
 function displayFloor(display) = display.floor
-function displayFront(display) = ((display.yaw == 0) ? -1 : 1)
-// A point given in the display plinth's own author frame (architecture.puck's: +X to the right of a viewer facing the
+function displayFront(display) = ((display.yaw == 0) ? -1 : 1)// A point given in the display plinth's own author frame (architecture.puck's: +X to the right of a viewer facing the
 // console, +Y up, +Z toward that viewer), placed in the display's frame: the plinth stands at `displayScale`, a yaw-180
 // display's author axes are the frame's, and a yaw-0 display's turn x and z about.
 function displayPoint(display, p) = [
@@ -282,7 +281,7 @@ function displaySpawn(id, display) = ({
   id: id
   position: displayPoint(display, displayStand)
   yawDegrees: (((display.yaw + 180) % 360) + gallerySpawnTurn)
-} with ((display.parent == null) ? {} : { parent: display.parent }))
+} with (((display.parent ?? null) == null) ? {} : { parent: display.parent }))
 function stationSpawns(displays) = concat(
   map(displays, display => displaySpawn($"display-{display.id}", display)),
   map(galleryCatalog, entry => displaySpawn(entry.name, stationHome(displays, entry)))
@@ -1477,7 +1476,7 @@ template displayPlacements(displays = galleryDisplays) {
   for (display, index) in displays {
     placement $"display-{display.id}-plinth" {
       prototype: "gallery-display"
-      if display.parent != null {
+      if (display.parent ?? null) != null {
         parent: display.parent
       }
       position [display.x, displayFloor(display), display.z]
@@ -1487,7 +1486,7 @@ template displayPlacements(displays = galleryDisplays) {
     }
     placement $"display-{display.id}-screen" {
       prototype: $"gallery-screen-{display.id}"
-      if display.parent != null {
+      if (display.parent ?? null) != null {
         parent: display.parent
       }
       position [display.x, displayFloor(display), display.z]
@@ -1511,7 +1510,7 @@ template displayPlacements(displays = galleryDisplays) {
   for display in displays {
     placement $"display-{display.id}" {
       prototype: galleryCatalog[displayDefault(display)].name
-      if display.parent != null {
+      if (display.parent ?? null) != null {
         parent: display.parent
       }
       position [display.x, (displayFloor(display) + displayExhibitDrop), display.z]
@@ -1668,7 +1667,7 @@ function galleryIndexOf(name) = indexOf(map(galleryCatalog, entry => entry.name)
 function learnSizeBy(name) = $"state.learnSize.{galleryIndexOf(name)}"
 // A blend exhibit whose scrub sets the softness binds its shape's `smooth` to the scrubbed amount (learnAmount); the others
 // keep their authored radius.
-function learnSoftness(entry) = ((learnSubjectOf(learnExhibitOf(entry.id)).scrub == null) ? entry.smooth :
+function learnSoftness(entry) = (((learnSubjectOf(learnExhibitOf(entry.id)).scrub ?? null) == null) ? entry.smooth :
   $"state.learnAmount.{galleryIndexOf(entry.id)}")
 let learnCentre = [0, 1.2, 0]
 

@@ -101,10 +101,10 @@ function avatarExport(avatar) = {
 }
 
 // What a form's kit holds, rests under and moves at, read from its actions.
-function formRestore(form) = first(form.actions, a => (a.restore != null), a => a.restore, null)
+function formRestore(form) = first(form.actions, a => ((a.restore ?? null) != null), a => a.restore, null)
 function formSpeed(form) = first(
   form.actions,
-  a => (a.speedHeld != null),
+  a => ((a.speedHeld ?? null) != null),
   a => { value: form.speed, held: a.speedHeld },
   { value: form.speed }
 )
@@ -112,7 +112,7 @@ function restoring(hold, restore) = ((restore == null) ? hold : (hold with { res
 // The walk's facing, with the turn-around a form's actions grant.
 function formFacing(form) = first(
   form.actions,
-  a => (a.turnAround != null),
+  a => ((a.turnAround ?? null) != null),
   a => walkerMotion.facing with { turnAround: a.turnAround },
   walkerMotion.facing
 )

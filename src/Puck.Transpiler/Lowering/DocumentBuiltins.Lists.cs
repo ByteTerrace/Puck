@@ -140,7 +140,7 @@ public static partial class DocumentBuiltins {
     }
     private static int IndexOfValue(Lent list, JsonNode? value) {
         for (var index = 0; (index < list.Count); ++index) {
-            if (DocumentValueEqualityComparer.Instance.Equals(x: list[index], y: value)) {
+            if (DocumentValueEqualityComparer.Values.Equals(x: list[index], y: value)) {
                 return index;
             }
         }

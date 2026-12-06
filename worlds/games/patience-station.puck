@@ -158,7 +158,7 @@ function patienceHome(station) = gameStationPoint(station, [0, (gameStationSurfa
 template patienceStationCards(station, index = 0, holodeck = true) {
   if holodeck {
     placements {
-      holodeckPool(bodies: patienceStationPool(station), kit: "cardSlab", pool: $"{index}", parent: station.parent)
+      holodeckPool(bodies: patienceStationPool(station), kit: "cardSlab", pool: $"{index}", parent: (station.parent ?? null))
     }
   }
   placements {
@@ -182,7 +182,7 @@ template patienceStationCards(station, index = 0, holodeck = true) {
           look: body.look
           source: "Idle"
         }
-        if station.parent != null {
+        if (station.parent ?? null) != null {
           parent: station.parent
         }
         position: patienceHome(station)
@@ -242,7 +242,7 @@ template patienceStationSpots(station, index) {
   for z in [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13] {
     placement $"{station.id}-spot-k{z}" {
       prototype: "patienceSpot"
-      if station.parent != null {
+      if (station.parent ?? null) != null {
         parent: station.parent
       }
       position: gameStationWorld(station, kSlotX[z], (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ))
@@ -258,7 +258,7 @@ template patienceStationSpots(station, index) {
   for z in range(0, 16) {
     placement $"{station.id}-spot-f{z}" {
       prototype: "patienceSpotHidden"
-      if station.parent != null {
+      if (station.parent ?? null) != null {
         parent: station.parent
       }
       position: gameStationWorld(station, fSlotX[z], (z < 8 ? patienceTopRowZ : patienceTableauZ))

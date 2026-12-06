@@ -18,7 +18,6 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         RuleScopeContext? parentContext = null
     ) {
-        RefuseLateLocals(statements: scopeNode.Statements, scope: scope, afterGate: scopeNode.HeaderWhen is not null);
         RefuseReservedScopedName(
             name: scopeNode.Name,
             prefix: parentContext?.Prefix,
@@ -75,6 +74,7 @@ public static partial class WorldDocumentEmitter {
             }
         }
 
+        RefuseEarlyLocals(locals: localsList, scope: scope);
         var currentContext = new RuleScopeContext(
             Locals: ((localsList.Count > 0) ? localsList : null),
             Gate: combinedGate,

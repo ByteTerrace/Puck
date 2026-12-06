@@ -500,7 +500,7 @@ function terrainColumns(bands) = {
 // Structural arguments are plain numbers here: a structural argument reaches the program as its expression, which reads
 // a function's scalar parameters but not a member of its record parameters.
 function terrainProgram(base, c, breakup, count, use0, use1, use2, use3, world, radial, radius) = base with {
-  shade [base.shade, terrain(
+  shade [base.shade ?? null, terrain(
       c.color0,
       c.color1,
       c.color2,

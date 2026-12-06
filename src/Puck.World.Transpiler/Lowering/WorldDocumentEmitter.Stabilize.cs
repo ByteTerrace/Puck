@@ -175,7 +175,6 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         RuleScopeContext? parentContext
     ) {
-        RefuseLateLocals(afterGate: (headerWhen is not null), scope: scope, statements: statements);
         var locals = new List<JsonObject>();
         var gate = (parentContext?.Gate?.DeepClone() as JsonObject);
         var properties = new Dictionary<string, JsonNode?>(comparer: StringComparer.Ordinal);
@@ -227,6 +226,7 @@ public static partial class WorldDocumentEmitter {
                     break;
             }
         }
+        RefuseEarlyLocals(locals: locals, scope: scope);
 
         return new RuleScopeContext(
             Locals: ((locals.Count > 0)

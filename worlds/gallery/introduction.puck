@@ -44,9 +44,9 @@ function tourKey(at, look = null, lead = 3, ramp = 4, pace = null, paceRamp = 6,
 function windowedValue(path, s, windows, before, at) = first(
   range(0, length(windows)),
   k => (at == (k + 1)),
-  k => (((k == 0) ? before : windows[maximum(0, (k - 1))].value) +
+  k => (((k == 0) ? before : windows[k - 1].value) +
     (easedShare((((s - curveStation(path, windows[k].key)) / windows[k].ramp) + 0.5)) *
-      (windows[k].value - ((k == 0) ? before : windows[maximum(0, (k - 1))].value)))),
+      (windows[k].value - ((k == 0) ? before : windows[k - 1].value)))),
   before
 )
 function windowsBegun(path, s, windows) = count(windows, w => (s >= (curveStation(path, w.key) - (w.ramp / 2))))
@@ -139,7 +139,7 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
   // walks by distance: `curvePoint`, `curveDirection` and `curveLength` read it, and `curveStation` the distance at which
   // it passes each key, which places every gaze and pace window by the key that authors it.
   let path = $"intro{owner}Path"
-  let windows = map(filter(range(0, length(keys)), i => (keys[i].look != null)), i => {
+  let windows = map(filter(range(0, length(keys)), i => ((keys[i].look ?? null) != null)), i => {
     key: i
     lead: keys[i].lead
     ramp: keys[i].ramp
@@ -149,12 +149,12 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
   let nw = length(windows)
   // The subject each window eases from: the window before it, or the path ahead before the first.
   let froms = concat([{ ahead: true, at [0, 0, 0] }], windows)
-  let paces = map(filter(range(0, length(keys)), i => (keys[i].pace != null)), i => {
+  let paces = map(filter(range(0, length(keys)), i => ((keys[i].pace ?? null) != null)), i => {
     key: i
     ramp: keys[i].paceRamp
     value: keys[i].pace
   })
-  let lifts = map(filter(range(0, length(keys)), i => (keys[i].lift != null)), i => {
+  let lifts = map(filter(range(0, length(keys)), i => ((keys[i].lift ?? null) != null)), i => {
     key: i
     ramp: keys[i].paceRamp
     value: keys[i].lift

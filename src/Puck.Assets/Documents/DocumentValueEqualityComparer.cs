@@ -8,8 +8,24 @@ namespace Puck.Assets.Documents;
 /// (<see cref="DocumentNumbers"/>), so <c>1</c>, <c>1.0</c> and a computed <c>1.0</c> are one value however each is
 /// backed. Every other node compares by <see cref="JsonNode.DeepEquals"/>.</summary>
 public sealed class DocumentValueEqualityComparer : IEqualityComparer<JsonNode?> {
-    /// <summary>Gets the shared comparer.</summary>
-    public static DocumentValueEqualityComparer Instance { get; } = new();
+    private static readonly JsonValue One = JsonValue.Create(value: 1L);
+    private static readonly JsonValue Zero = JsonValue.Create(value: 0L);
+    private readonly bool m_truthsAreNumbers;
+
+    private DocumentValueEqualityComparer(bool truthsAreNumbers) {
+        m_truthsAreNumbers = truthsAreNumbers;
+    }
+
+    /// <summary>Gets the shared comparer, under which a JSON truth is a value of its own: the identity of a keyed row
+    /// during composition.</summary>
+    public static DocumentValueEqualityComparer Instance { get; } = new(truthsAreNumbers: false);
+    /// <summary>Gets the comparer of the expression language's values, under which <c>true</c> is the number 1 and
+    /// <c>false</c> the number 0, as a comparison's result is: what <c>==</c>, <c>contains</c> and <c>distinct</c>
+    /// compare by.</summary>
+    public static DocumentValueEqualityComparer Values { get; } = new(truthsAreNumbers: true);
+
+    // A truth as the number it is, under Values.
+    private JsonNode? Read(JsonNode? node) => ((m_truthsAreNumbers && (node is JsonValue scalar) && scalar.TryGetValue<bool>(value: out var truth)) ? (truth ? One : Zero) : node);
 
     /// <inheritdoc />
     public bool Equals(JsonNode? x, JsonNode? y) {
@@ -19,6 +35,8 @@ public sealed class DocumentValueEqualityComparer : IEqualityComparer<JsonNode?>
         )) {
             return true;
         }
+        x = Read(node: x);
+        y = Read(node: y);
         if (
             (x is JsonArray first) &&
             (y is JsonArray second)
@@ -83,6 +101,7 @@ public sealed class DocumentValueEqualityComparer : IEqualityComparer<JsonNode?>
     }
     /// <inheritdoc />
     public int GetHashCode(JsonNode? obj) {
+        obj = Read(node: obj);
         if (obj is null) {
             return 0;
         }

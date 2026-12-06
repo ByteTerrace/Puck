@@ -357,6 +357,9 @@ public static class PuckDiagnosticCodes {
     /// <summary>PUCK141: the formatter's printed text, parsed again, is not the document the source holds, so the
     /// format is refused and the source left as written.</summary>
     public const string FormatRoundTrip = "PUCK141";
+    /// <summary>PUCK142: a rule's <c>local</c> reads a local declared after it, or itself. Locals are evaluated in
+    /// declared order, all before the gate and the effects, so only a local can read one that has no value yet.</summary>
+    public const string LocalReadEarly = "PUCK142";
 
     private static readonly FrozenSet<string> DeclaredCodes = typeof(PuckDiagnosticCodes)
         .GetFields(bindingAttr: System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

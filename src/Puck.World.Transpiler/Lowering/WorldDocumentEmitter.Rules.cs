@@ -1,4 +1,5 @@
 using Puck.Assets.Documents;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Puck.State;
 using Puck.Transpiler.Ast;
@@ -78,7 +79,6 @@ public static partial class WorldDocumentEmitter {
             statements: rule.Statements
         ).ToList();
 
-        RefuseLateLocals(statements: body.Select(selector: static item => item.Statement), scope: scope);
 
         foreach (var (statement, statementScope) in body) {
             if (statement is LocalStatementNode declared) {
@@ -112,8 +112,10 @@ public static partial class WorldDocumentEmitter {
         }
 
         using var ruleLocals = ExpressionSpelling.WithLocals(locals: localNames);
+        using var hoisting = RuleLocalHoists.Begin(scope: scope);
+        var hoists = RuleLocalHoists.Of(scope: scope)!;
 
-        var prevRule = (scope.Annotations.TryGetValue(key: "CurrentRule", value: out var pr) ? pr : null);
+        var prevRule =(scope.Annotations.TryGetValue(key: "CurrentRule", value: out var pr) ? pr : null);
 
         scope.Annotations["CurrentRule"] = obj;
 
@@ -157,11 +159,14 @@ public static partial class WorldDocumentEmitter {
                     break;
                 case LocalStatementNode local:
                     locals ??= [];
+                    var loweredLocal = LowerLocal(local: local, scope: stmtScope);
+
+                    hoists.DrainInto(locals: locals);
                     scope.SourceMap?.Register(
                         jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
                         span: local.Span
                     );
-                    locals.AppendNode(item: LowerLocal(local: local, scope: stmtScope));
+                    locals.AppendNode(item: loweredLocal);
                     break;
                 case DecisionBlockNode decision:
                     scope.SourceMap?.Register(
@@ -233,7 +238,12 @@ public static partial class WorldDocumentEmitter {
         ) {
             obj["effects"] = effects;
         }
+        if (hoists.HasPending) {
+            locals ??= [];
+            hoists.DrainInto(locals: locals);
+        }
         if (locals is not null) {
+            RefuseEarlyLocals(locals: [.. locals], scope: scope);
             obj["locals"] = locals;
         }
 
@@ -305,25 +315,112 @@ public static partial class WorldDocumentEmitter {
     );
     private static JsonObject LowerLocal(LocalStatementNode local, DocumentScope scope) {
         var text = BindOperand(operand: local.Expression, scope: scope);
-
-        return new JsonObject {
+        var lowered = new JsonObject {
             ["name"] = DocumentLowering.ResolveLocalName(local: local, scope: scope),
             ["expression"] = DocumentExpression(text: text),
         };
+
+        WrittenLocals.AddOrUpdate(key: lowered, value: new WrittenLocal(Local: local, SourcePath: scope.SourcePath));
+        return lowered;
     }
-    private static void RefuseLateLocals(IEnumerable<StatementNode> statements, DocumentScope scope, bool afterGate = false) {
-        foreach (var statement in statements) {
-            if ((statement is LocalStatementNode local) && afterGate) {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.InvalidValue,
-                    message: $"local '{local.Name}' after a gate or effect would read before that statement. Move the local declaration before the first gate or effect.",
-                    span: local.Span
-                );
-            }
-            afterGate |= ((statement is WhenStatementNode or EffectStatementNode or ExpressionStatementNode or
-                DecisionBlockNode or RuleBlockNode or RuleScopeNode or StabilizeGroupNode or WorkflowNode) ||
-                (statement is PropertyNode { Name: "gate" or "effects" or "decision" }));
+    // `cell = cell + n` with a whole number `n` is `cell += n`: the same read, kind and checked addition, so the two
+    // spellings lower to one write. Only an unkeyed cell whose name the operand reads as that cell (no local, binding or
+    // loop variable of the name) qualifies; the right side is `n` alone.
+    private static RhsOperandNode? SelfAdd(SetCellStatementNode statement, DocumentScope scope) {
+        if ((statement.Target.Key is not null) || (statement.Rhs is not RhsOperandNode { Expression: { Syntax: { } syntax } operand } rhs) ||
+            (ExpressionSpelling.Ungrouped(node: syntax) is not ExpressionSpelling.Binary { Operator: "+", Left: ExpressionSpelling.SourceName { Quoted: false } read, Right: ExpressionSpelling.Literal { Value: { Scale: 0 } } step }) ||
+            (read.Name != statement.Target.Name) || (ExpressionSpelling.CurrentLocals?.Contains(item: read.Name) == true) ||
+            scope.RuleBinders.Contains(item: read.Name) || scope.Locals.ContainsKey(key: read.Name) || scope.Constants.ContainsKey(key: read.Name)) {
+            return null;
         }
+        return rhs with { Expression = PuckParser.RebuildOperand(atoms: [.. operand.Atoms.Select(selector: static atom => atom.Value)], original: operand, syntax: step) };
+    }
+    // The locals a rule's operands declare for values they read more than once (a `let … in` or a function parameter
+    // whose value reads state), so each is evaluated once. A local's operand declares its values ahead of that local;
+    // the gate's and the effects' are declared after every authored local, since all locals precede both.
+    internal sealed class RuleLocalHoists {
+        private const string Key = "RuleLocalHoists";
+        private readonly List<JsonObject> m_pending = [];
+        private readonly HashSet<string> m_names = new(comparer: StringComparer.Ordinal);
+
+        // The hoists of the rule `scope` is lowering, or null outside a rule body.
+        public static RuleLocalHoists? Of(DocumentScope scope) => (scope.Annotations.GetValueOrDefault(key: Key) as RuleLocalHoists);
+        // Installs a rule's hoists for the body being lowered, until disposed.
+        public static IDisposable Begin(DocumentScope scope) {
+            var outer = scope.Annotations.GetValueOrDefault(key: Key);
+
+            scope.Annotations[Key] = new RuleLocalHoists();
+            return new Restore(Outer: outer, Scope: scope);
+        }
+        // Declares a local holding `expression`, named after `name` and unlike every local the rule has, and returns
+        // its name.
+        public string Declare(string name, string expression) {
+            var declared = name;
+
+            for (var at = 2; ((ExpressionSpelling.CurrentLocals?.Contains(item: declared) == true) || !m_names.Add(item: declared)); at++) {
+                declared = $"{name}_{at.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}";
+            }
+            m_pending.Add(item: new JsonObject { ["name"] = declared, ["expression"] = expression });
+            return declared;
+        }
+        // Whether locals were declared since the last DrainInto.
+        public bool HasPending => (m_pending.Count > 0);
+        // Moves the locals declared since the last call into `locals`, in the order they were declared.
+        public void DrainInto(JsonArray locals) {
+            foreach (var local in m_pending) { locals.AppendNode(item: local); }
+            m_pending.Clear();
+        }
+        private sealed record Restore(object? Outer, DocumentScope Scope) : IDisposable {
+            public void Dispose() {
+                if (Outer is null) { Scope.Annotations.Remove(key: Key); } else { Scope.Annotations[Key] = Outer; }
+            }
+        }
+    }
+    // The statement each lowered local was written as, for a refusal that names it (RefuseEarlyLocals).
+    [SideTable(reason: "attaches the authored statement to each lowered local, which no code derives from the lowered node")]
+    private static readonly ConditionalWeakTable<JsonObject, WrittenLocal> WrittenLocals = [];
+    private sealed record WrittenLocal(LocalStatementNode Local, string? SourcePath);
+    // A rule's locals are evaluated in declared order, all of them before its gate and effects, so only a local can
+    // read one declared after it, which has nothing to read yet; that read is refused at the local that makes it, naming
+    // both locals as the author wrote them. Which names a local reads is what its lowered program reads as a local.
+    private static void RefuseEarlyLocals(IReadOnlyList<JsonNode?> locals, DocumentScope scope) {
+        var names = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var declared = new Dictionary<string, JsonObject>(comparer: StringComparer.Ordinal);
+
+        foreach (var node in locals) {
+            if ((node is JsonObject local) && (local["name"]?.GetValue<string>() is { } name)) { names.Add(item: name); declared.TryAdd(key: name, value: local); }
+        }
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        foreach (var node in locals) {
+            if ((node is not JsonObject local) || (local["name"]?.GetValue<string>() is not { } name)) { continue; }
+            if (WrittenLocals.TryGetValue(key: local, value: out var written) && (local["expression"]?.GetValue<string>() is { } text) &&
+                ExpressionSpelling.TryParse(error: out _, program: out var program, text: text)) {
+                foreach (var read in LocalNames(program: program).Distinct(comparer: StringComparer.Ordinal)) {
+                    if (!names.Contains(item: read) || seen.Contains(item: read)) { continue; }
+                    var problem = ((read == name)
+                        ? $"'local {name}' reads '{name}', itself, which has no value until it is declared"
+                        : $"'local {name}' reads '{read}' before 'local {read}' declares it, so there is nothing to read yet");
+
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
+                        code: PuckDiagnosticCodes.LocalReadEarly,
+                        message: DiagnosticText.Compose(fix: $"Declare 'local {read}' above 'local {name}'", problem: problem),
+                        span: written.Local.Expression.Span
+                    ) with {
+                        Related = ((read != name) && declared.TryGetValue(key: read, value: out var later) && WrittenLocals.TryGetValue(key: later, value: out var laterWritten))
+                            ? new DiagnosticRelated(Message: $"'local {read}' is declared here.", SourcePath: laterWritten.SourcePath, Span: laterWritten.Local.Span)
+                            : null,
+                    });
+                }
+            }
+            seen.Add(item: name);
+        }
+
+        static IEnumerable<string> LocalNames(ExpressionProgram program) => program.Instructions.Concat(second: program.Subprograms.SelectMany(selector: static subprogram => subprogram.Instructions))
+            .SelectMany(selector: static instruction => (instruction.Payload is InstructionPayload.State state) ? (IEnumerable<StateChannelRef?>)[state.Name, state.Key] : [])
+            .Select(selector: static channel => channel?.Spelling)
+            .Where(predicate: static spelled => (spelled?.StartsWith(value: RuleFacts.LocalPrefix, comparisonType: StringComparison.Ordinal) == true))
+            .Select(selector: static spelled => spelled![RuleFacts.LocalPrefix.Length..]);
     }
 
     // The text a document holds names a reserved channel and a rule local in full. An expression that reads one is
@@ -557,7 +654,7 @@ public static partial class WorldDocumentEmitter {
                     var left = FoldOperand(operand: cmp.Left, scope: scope);
                     var right = FoldOperand(operand: cmp.Right, scope: scope);
 
-                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (OperandBinder.FoldBinary(left: x, operation: cmp.Comparator, right: y) is ExpressionSpelling.Literal decided)) {
+                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (ResidualFold.FoldBinary(left: x, operation: cmp.Comparator, right: y) is ExpressionSpelling.Literal decided)) {
                         return (null, (decided.Value != 0m));
                     }
                     // A truth test of a gate is the gate: comparisons, and, or and not already yield 0 or 1.
@@ -964,6 +1061,14 @@ public static partial class WorldDocumentEmitter {
         return effects;
     }
     private static JsonNode? LowerEffectStatement(StatementNode stmt, DocumentScope scope, string pointer, JsonObject? ruleObj = null) => stmt switch {
+        SetCellStatementNode s when (SelfAdd(statement: s, scope: scope) is { } added) => LowerCellEffect(
+            discriminator: "addState",
+            target: s.Target,
+            rhs: added,
+            allowText: false,
+            ruleObj: ruleObj,
+            scope: scope
+        ),
         SetCellStatementNode s => LowerCellEffect(
             discriminator: "setState",
             target: s.Target,
