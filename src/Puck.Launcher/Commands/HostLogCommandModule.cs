@@ -12,7 +12,7 @@ namespace Puck.Launcher.Commands;
 /// otherwise sees. Registered in every terminal shape.
 /// </summary>
 internal sealed class HostLogCommandModule(HostLog log) : ICommandModule {
-    private const string Form = "[last <n>] [since <seq>] [ticks <from>..<to>] [category <prefix>] [stream out|err] [text <word>|\"<words>\"]";
+    private const string Form = "[last <n>] [since <seq>] [ticks <from>..<to>] [category <prefix>] [stream out|err] [match <term>[|<term>…]|\"<words>\"]";
     private const int DefaultLast = 100;
     private static readonly CommandForms HostLogForms = CommandForms.Of(verb: "host.log", Form);
 
@@ -21,7 +21,7 @@ internal sealed class HostLogCommandModule(HostLog log) : ICommandModule {
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Host,
             bindability: CommandBindability.Unbindable,
-            description: $"Reads the recent lines this World wrote to stdout and stderr (bake lines, refusals, narration, pacing), each as #<seq> t<tick> +<seconds>s out|err <line>, where tick is the one the World had completed when the line was written (t- before the first) and seconds are counted from the process's start, so a wait shows as the gap between two lines. {HostLogForms.Spelling}: last answers the newest n matching lines (default {DefaultLast}); since only lines after a sequence (the header's next since reads on from this read); ticks only lines written at those ticks, either end optional; category only lines whose leading tag ([sdf.mesh-bake] …, [world.wait: …]) starts with the prefix; stream only one stream; text only lines containing the word, or the quoted words, ignoring case. Clauses combine in any order. The World holds its newest {HostLog.Capacity} lines and {HostLog.CharacterBudget} characters, evicting the oldest; command answers reach the session that asked and are not held, refusals are.",
+            description: $"Reads the recent lines this World wrote to stdout and stderr (bake lines, refusals, narration, pacing), each as #<seq> t<tick> +<seconds>s out|err <line>, where tick is the one the World had completed when the line was written (t- before the first) and seconds are counted from the process's start, so a wait shows as the gap between two lines. {HostLogForms.Spelling}: last answers the newest n matching lines (default {DefaultLast}); since only lines after a sequence (the header's next since reads on from this read); ticks only lines written at those ticks, either end optional; category only lines whose leading tag ([sdf.mesh-bake] …, [world.wait: …]) starts with the prefix; stream only one stream; match only lines containing any of the |-separated terms (quoted, a term keeps its spaces), ignoring case, the spelling puck_exec's match filter reads. Clauses combine in any order. The World holds its newest {HostLog.Capacity} lines and {HostLog.CharacterBudget} characters, evicting the oldest; command answers reach the session that asked and are not held, refusals are.",
             forms: HostLogForms,
             handler: (_, args) => {
                 var query = new HostLogQuery { Last = DefaultLast };
@@ -39,8 +39,8 @@ internal sealed class HostLogCommandModule(HostLog log) : ICommandModule {
                         query = query with { Since = since };
                     } else if (args.Is(index: index, value: "ticks") && TryTicks(text: value, from: out var from, to: out var to)) {
                         query = query with { FromTick = from, ToTick = to };
-                    } else if (args.Is(index: index, value: "text")) {
-                        query = query with { Text = value.ToString() };
+                    } else if (args.Is(index: index, value: "match")) {
+                        query = query with { Match = value.ToString() };
                     } else if (args.Is(index: index, value: "category")) {
                         query = query with { Category = value.TrimStart(trimChar: '[').ToString() };
                     } else if (args.Is(index: index, value: "stream") && (value.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, other: "out") || value.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, other: "err"))) {

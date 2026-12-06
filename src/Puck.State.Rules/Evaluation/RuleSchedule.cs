@@ -403,13 +403,14 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         FactRead.Whole => "*",
         _ => fact.Body.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
     }})";
-    // A fact's read-back name: its own spelling when it gives one, otherwise its compiled type without the operand or
-    // fact suffix.
+    // A fact's read-back name: its own spelling as an author writes it (a channel's reserved colon form respelled, so
+    // `bodyPosition(each, y)` rather than its wire spelling) when it gives one, otherwise its compiled type without the
+    // operand or fact suffix.
     private static string Kind(ICompiledFact fact) {
         var spelled = fact.ToString();
 
         if (!string.IsNullOrEmpty(value: spelled) && !string.Equals(a: spelled, b: fact.GetType().ToString(), comparisonType: StringComparison.Ordinal)) {
-            return spelled;
+            return ExpressionSpelling.ToSourceDialect(text: spelled);
         }
 
         var name = fact.GetType().Name;

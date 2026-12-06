@@ -180,6 +180,36 @@ public static class McpCommand {
             }
         }
     }
+    // One puck_compile check: the source resolved against the adapter's checkout, compiled and validated as
+    // `puck compile --validate` does, its findings located for the caller.
+    private static OperatorCompileAnswer CheckSource(string checkout, string source, bool validate) {
+        var path = Path.GetFullPath(path: (Path.IsPathFullyQualified(path: source) ? source : Path.Combine(path1: checkout, path2: source)));
+
+        if (!File.Exists(path: path)) {
+            return new OperatorCompileAnswer(Diagnostics: [], Documents: [], EvaluationWork: 0, Refusal: $"no source at {Puck.Abstractions.PuckPaths.Slashed(path: path)}", Success: false);
+        }
+
+        var check = Puck.Cli.Transpiler.CompileCommand.CheckWorldSource(sourcePath: path, validate: validate);
+
+        return new OperatorCompileAnswer(
+            Diagnostics: [.. check.Diagnostics.Select(selector: finding => new OperatorDiagnostic(
+                Code: finding.Code,
+                Column: finding.Span.Column,
+                Line: finding.Span.Line,
+                Message: finding.Message,
+                Path: Puck.Abstractions.PuckPaths.Slashed(path: (finding.SourcePath ?? path)),
+                Severity: finding.Severity switch {
+                    Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error => "error",
+                    Puck.Transpiler.Diagnostics.DiagnosticSeverity.Warning => "warning",
+                    _ => "info",
+                }
+            ))],
+            Documents: check.Documents,
+            EvaluationWork: check.EvaluationWork,
+            Refusal: check.Refusal,
+            Success: check.Success
+        );
+    }
     private static async Task<int> RunAsync(string? attachmentPath, string? configurationPath, string? siloPath, string? installRoot, string? buildSource, string? checkoutPath, bool worker, bool prepareInstall, CancellationToken cancellationToken) {
         // The root already turns Ctrl+C and SIGTERM into this token with no deadline; this handler adds Ctrl+Break,
         // so every console interrupt is a graceful drain rather than a tear-down mid-session.
@@ -237,11 +267,18 @@ public static class McpCommand {
             // waits for the host admission `puck lease` and the gate wait on.
             var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
             var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
+            // puck_compile runs this process's compiler, whose one compile session stays warm across calls.
+            var compile = ((checkout is null) ? null : new OperatorCompile(Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate)));
+
+            // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
+            // lands on standard error instead of corrupting a reply.
+            Console.SetOut(newOut: Console.Error);
 
             // Worlds publish their capability files in the user's temporary directory, so following the newest World
             // is following that directory.
             await OperatorMcpServer
                 .RunAsync(
+                compile: compile,
                 target: (((attachmentPath is null) || string.Equals(a: attachmentPath, b: "latest", comparisonType: StringComparison.OrdinalIgnoreCase))
                     ? Path.GetTempPath()
                     : attachmentPath),

@@ -14,7 +14,7 @@ internal sealed class RemoteMcpTools(RemoteAttachmentPool attachments, string ow
     private static readonly McpParameter AttachmentId = McpParameter.Text(name: "attachmentId", description: AttachmentIdDescription, required: true);
     private static readonly JsonElement DetachInput = new McpInput(AttachmentId).Schema;
     private static readonly JsonElement AttachInput = new McpInput().Schema;
-    private static readonly JsonElement AttachmentOutput = JsonElement.Parse("""{"type":"object","properties":{"attachmentId":{"type":"string"},"idleTimeoutSeconds":{"type":"integer"},"output":{"type":"string"},"isError":{"type":"boolean","default":false}},"required":["idleTimeoutSeconds","output"],"additionalProperties":false}""");
+    private static readonly JsonElement AttachmentOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"attachmentId":{"type":"string"},"idleTimeoutSeconds":{"type":"integer"},"output":{"type":"string"},"isError":{"type":"boolean","default":false}},"required":["idleTimeoutSeconds","output"],"additionalProperties":false}""");
     private static readonly JsonElement ExecInput = OperatorMcpServer.ExecArguments.With(parameter: AttachmentId).Schema;
     private static readonly JsonElement CaptureInput = OperatorMcpServer.CaptureArguments.With(parameter: AttachmentId).Schema;
 
