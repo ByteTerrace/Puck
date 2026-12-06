@@ -63,9 +63,23 @@ public sealed class WorldCurveCommandModule(IWorldConsoleAuthority authority) : 
                 value: row.Closed
             )
                 .Field(
-                key: "knots",
-                value: row.Knots.Count
-            )
+                key: ((row.Points is null) ? "knots" : "points"),
+                value: row.AuthoredCount
+            );
+
+            if (row.Points is { } points) {
+                echo = echo
+                    .Field(
+                    key: "alpha",
+                    value: (row.Alpha ?? WorldCurves.DefaultAlpha).ToString(provider: System.Globalization.CultureInfo.InvariantCulture)
+                )
+                    .Field(
+                    key: "at",
+                    value: string.Join(separator: ";", values: points.Select(selector: static point => FormattableString.Invariant(formattable: $"{point.Value.X},{point.Value.Y},{point.Value.Z}")))
+                );
+            }
+
+            echo = echo
                 .Field(
                 key: "segments",
                 value: compiled.SegmentCount
@@ -86,7 +100,7 @@ public sealed class WorldCurveCommandModule(IWorldConsoleAuthority authority) : 
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
         yield return authority.CreateServerQueryCommand(
-            description: "Reports the curves census (Immediate; the stdin barrier makes it read the settled state after any pending mutation): one segment per row — the authored closed flag and knot count, the compiled segment count and total arc length (the SAME derivation the camera path op and the sim curve-follow target read), and how many document members reference it.",
+            description: "Reports the curves census (Immediate; the stdin barrier makes it read the settled state after any pending mutation): one segment per row — the authored closed flag and knot or point count (a points row also reports its alpha and its points as at=x,y,z;…), the compiled segment count and total arc length (the SAME derivation the camera path op and the sim curve-follow target read), and how many document members reference it.",
             describe: (server, view) => DescribeCurves(definition: view.Definition),
             name: "world.curves"
         );

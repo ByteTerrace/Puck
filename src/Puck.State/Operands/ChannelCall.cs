@@ -86,9 +86,12 @@ public abstract record ChannelArgument {
 /// therefore carry colons of its own, is listed in <see cref="ExpressionTail"/> with how many arguments precede
 /// it.</remarks>
 public static class ChannelSpelling {
-    // The channels whose final argument is an infix expression, by how many plain arguments come before it.
+    // The channels whose final argument is an infix expression, by how many plain arguments come before it. A world's
+    // channels are listed beside the library's, since this is the one reader of every colon spelling.
     private static readonly Dictionary<string, int> ExpressionTail = new(comparer: StringComparer.Ordinal) {
         ["bagOdds"] = 3,
+        ["curveDirection"] = 2,
+        ["curvePoint"] = 2,
         ["expr"] = 0,
         ["history"] = 1,
         ["odds"] = 3,

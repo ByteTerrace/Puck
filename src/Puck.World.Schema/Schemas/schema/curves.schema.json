@@ -5,7 +5,7 @@
     "null"
   ],
   "items": {
-    "description": "One named curves row: an ordered list of curvature-declaring knots that Compiled derives into a cubic-B\u00E9zier spline (Steven Wittens\u0027 construction \u2014 see CurvatureSpline). The author declares intent (positions, tangent directions, endpoint curvatures); the engine derives the machinery (tangent lengths) at compile time, exactly \u2014 no control-point document shape ever ships. The section is OPTIONAL and every reference to a row is nullable, so an unauthored world is unchanged.",
+    "description": "One named curves row: the engine\u0027s one authored path, which a camera rail, a producer\u0027s route, an animation wave and a rule all read through Compiled. A row is authored in exactly one of two forms, both compiled to the same three-dimensional cubic-B\u00E9zier spline (see CurvatureSpline): knots, the curvature-first form for roads, whose tangent lengths the engine derives exactly (Steven Wittens\u0027 construction), or points, positions the curve passes through as a centripetal Catmull-Rom spline. The section is optional and every reference to a row is nullable, so an unauthored world is unchanged.",
     "type": [
       "object",
       "null"
@@ -16,8 +16,11 @@
         "type": "string"
       },
       "knots": {
-        "description": "The authored knots, in curve order. An open curve needs at least two; a closed curve at least three; at most MaxKnots.",
-        "type": "array",
+        "description": "The curvature-first knots, in curve order, or null for a points row. An open curve needs at least two; a closed curve at least three; at most MaxKnots.",
+        "type": [
+          "array",
+          "null"
+        ],
         "items": {
           "description": "One authored knot of a named curves row: a planar position with elevation, a tangent direction, and the signed curvature the compiled spline reaches there \u2014 see CurvatureSplineKnot for the compiled fixed-point form and the exact cross2 convention.",
           "type": [
@@ -27,7 +30,7 @@
           "properties": {
             "position": {
               "$ref": "./common.schema.json#/$defs/DocumentVector3",
-              "description": "The knot\u0027s world position \u2014 X/Z are the planar curvature-solve inputs, Y is the elevation lift (outside the planar curvature and arc-length solve; carried through as a linear grade over each segment\u0027s arc length \u2014 see CurvatureSpline\u0027s remarks). A DocumentVector3, the SAME spelling every other authored position in this document uses \u2014 no bespoke 2-vector shape."
+              "description": "The knot\u0027s world position \u2014 X/Z are the planar curvature-solve inputs, Y the elevation the curve passes through at a grade continuous across the knot (see Compile). A DocumentVector3, the same spelling every other authored position in this document uses."
             },
             "tangentYaw": {
               "description": "The tangent direction, in radians, reduced to the canonical interval [-\u03C0, \u03C0] (a small validator slack absorbs float round-trip of a double \u03C0 literal); the unit tangent is (cos, sin) in the XZ plane \u2014 the SAME facing convention SinCos and the engine\u0027s own facing path use, pinned once here: every consumer (the camera path op, the sim curve-follow target) reads this convention rather than re-deriving one. An angle outside the canonical interval is refused rather than normalized: FromDouble saturates a finite value outside its representable range instead of wrapping it, so silently accepting one would compile a direction unrelated to the authored angle.",
@@ -53,17 +56,36 @@
           ],
           "additionalProperties": false,
           "title": "WorldCurveKnot"
-        }
+        },
+        "default": null
       },
       "closed": {
-        "description": "Whether the last knot connects back to the first. Defaults to false (open).",
+        "description": "Whether the last knot or point connects back to the first. Defaults to false (open).",
         "type": "boolean",
         "default": false
+      },
+      "points": {
+        "description": "The positions the curve passes through, in curve order, or null for a knots row. The same counts as Knots apply, and consecutive points stand at least MinChordLength apart.",
+        "type": [
+          "array",
+          "null"
+        ],
+        "default": null,
+        "items": {
+          "$ref": "./common.schema.json#/$defs/DocumentVector3"
+        }
+      },
+      "alpha": {
+        "description": "The points form\u0027s parameterization exponent in [0, 1]: 0 uniform, 0.5 centripetal, 1 chordal. Omitted, DefaultAlpha; a knots row authors none.",
+        "type": [
+          "number",
+          "null"
+        ],
+        "default": null
       }
     },
     "required": [
-      "name",
-      "knots"
+      "name"
     ],
     "additionalProperties": false,
     "title": "WorldCurveRow"

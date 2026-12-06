@@ -8079,7 +8079,7 @@ export type WorldControllerStateSlots = {
 
 export type WorldCurveKnot = {
   /**
-   * The knot's world position — X/Z are the planar curvature-solve inputs, Y is the elevation lift (outside the planar curvature and arc-length solve; carried through as a linear grade over each segment's arc length — see CurvatureSpline's remarks). A DocumentVector3, the SAME spelling every other authored position in this document uses — no bespoke 2-vector shape.
+   * The knot's world position — X/Z are the planar curvature-solve inputs, Y the elevation the curve passes through at a grade continuous across the knot (see Compile). A DocumentVector3, the same spelling every other authored position in this document uses.
    */
   position: DocumentVector3;
   /**
@@ -8102,13 +8102,21 @@ export type WorldCurveRow = {
    */
   name: string;
   /**
-   * The authored knots, in curve order. An open curve needs at least two; a closed curve at least three; at most MaxKnots.
+   * The curvature-first knots, in curve order, or null for a points row. An open curve needs at least two; a closed curve at least three; at most MaxKnots.
    */
-  knots: (WorldCurveKnot | null)[];
+  knots?: (WorldCurveKnot | null)[] | null;
   /**
-   * Whether the last knot connects back to the first. Defaults to false (open).
+   * Whether the last knot or point connects back to the first. Defaults to false (open).
    */
   closed?: boolean;
+  /**
+   * The positions the curve passes through, in curve order, or null for a knots row. The same counts as Knots apply, and consecutive points stand at least MinChordLength apart.
+   */
+  points?: DocumentVector3[] | null;
+  /**
+   * The points form's parameterization exponent in [0, 1]: 0 uniform, 0.5 centripetal, 1 chordal. Omitted, DefaultAlpha; a knots row authors none.
+   */
+  alpha?: number | null;
 };
 
 export type WorldDecision = {

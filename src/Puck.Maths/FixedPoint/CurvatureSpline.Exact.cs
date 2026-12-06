@@ -93,10 +93,128 @@ internal static class CurvatureSplineExactMath {
         BigInteger.One
     );
 
+    /// <summary>Returns the elevation grade (rise per unit of planar distance) the knots form's curve carries through
+    /// each knot, so its elevation is C1: every segment leaves and arrives at its knots' grades, which with the planar
+    /// tangent the curvature solve already shares makes the three-dimensional tangent continuous. An interior knot
+    /// takes the Catmull-Rom grade over its two planar chords, <c>(y[k+1] − y[k−1]) / (c[k−1] + c[k])</c>, limited
+    /// the way Fritsch and Carlson keep a cubic monotone: zero where the chords on either side rise and fall (or one
+    /// is level), so a level stretch stays level and a crest or trough does not overshoot, and at most three times the
+    /// shallower chord's grade. An open curve's end knots take their one chord's grade; a closed curve wraps.</summary>
+    /// <param name="knots">The authored knots, in curve order.</param>
+    /// <param name="closed">Whether the last knot connects back to the first.</param>
+    /// <returns>One grade per knot.</returns>
+    internal static Rational[] KnotGrades(ReadOnlySpan<CurvatureSplineKnot> knots, bool closed) {
+        var count = knots.Length;
+        var chordCount = (closed ? count : (count - 1));
+        var chordGrades = new Rational[chordCount];
+        var chords = new Rational[chordCount];
+
+        for (var index = 0; (index < chordCount); index++) {
+            var start = knots[index];
+            var end = knots[((index + 1) % count)];
+            var dx = (ExactQ16(value: end.X) - ExactQ16(value: start.X));
+            var dz = (ExactQ16(value: end.Z) - ExactQ16(value: start.Z));
+            var chord = ExactSqrt(value: ((dx * dx) + (dz * dz)));
+
+            chords[index] = chord;
+            // A chord too short to compile is refused by its segment; its grade is never read past that refusal.
+            chordGrades[index] = (RationalIsZero(value: chord)
+                ? RationalZero
+                : ((ExactQ16(value: end.Elevation) - ExactQ16(value: start.Elevation)) / chord));
+        }
+
+        var grades = new Rational[count];
+
+        for (var knot = 0; (knot < count); knot++) {
+            var hasBefore = (closed || (knot > 0));
+            var hasAfter = (closed || (knot < (count - 1)));
+
+            if (!hasBefore || !hasAfter) {
+                grades[knot] = chordGrades[(hasAfter ? knot : (knot - 1))];
+
+                continue;
+            }
+
+            var before = (((knot - 1) + chordCount) % chordCount);
+            var after = (knot % chordCount);
+            var left = chordGrades[before];
+            var right = chordGrades[after];
+            var leftSign = SignOf(value: left);
+
+            if ((leftSign == 0) || (leftSign != SignOf(value: right))) {
+                grades[knot] = RationalZero;
+
+                continue;
+            }
+
+            var span = (chords[before] + chords[after]);
+            var grade = (((left * chords[before]) + (right * chords[after])) / span);
+            var limit = (RationalThree * ((SignOf(value: (Abs(value: left) - Abs(value: right))) < 0) ? Abs(value: left) : Abs(value: right)));
+
+            grades[knot] = ((SignOf(value: (Abs(value: grade) - limit)) > 0)
+                ? ((leftSign < 0) ? -limit : limit)
+                : grade);
+        }
+
+        return grades;
+    }
+    /// <summary>Compiles one segment of the points form: the centripetal Catmull-Rom cubic from <paramref name="p1"/>
+    /// to <paramref name="p2"/> (Yuksel, Schaefer and Keyser, "Parameterization and applications of Catmull-Rom
+    /// curves", Computer-Aided Design 43(7), 2011), written as a cubic Bézier, with the shared three-dimensional arc
+    /// table and rounding of <see cref="CompileSegment"/>.</summary>
+    /// <param name="p0">The point before the segment (a phantom reflected through an open curve's first point).</param>
+    /// <param name="p1">The segment's start point.</param>
+    /// <param name="p2">The segment's end point.</param>
+    /// <param name="p3">The point after the segment (a phantom reflected through an open curve's last point).</param>
+    /// <param name="t01">The knot gap from <paramref name="p0"/> to <paramref name="p1"/>, <c>|p1 − p0|^α</c>.</param>
+    /// <param name="t12">The knot gap across the segment.</param>
+    /// <param name="t23">The knot gap from <paramref name="p2"/> to <paramref name="p3"/>.</param>
+    /// <param name="segmentIndex">The segment's index, which a refusal names.</param>
+    internal static CurvatureSplineSegment CompileCatmullRomSegment(FixedVector3 p0, FixedVector3 p1, FixedVector3 p2, FixedVector3 p3, FixedQ4816 t01, FixedQ4816 t12, FixedQ4816 t23, int segmentIndex) {
+        var gap01 = ExactQ16(value: t01);
+        var gap12 = ExactQ16(value: t12);
+        var gap23 = ExactQ16(value: t23);
+        // m1 = (p2 − p1) + t12·((p1 − p0)/t01 − (p2 − p0)/(t01 + t12)), and m2 symmetrically; the Bézier handles are
+        // a third of each, every term exact.
+        Rational Start(FixedQ4816 a0, FixedQ4816 a1, FixedQ4816 a2) {
+            var q0 = ExactQ16(value: a0);
+            var q1 = ExactQ16(value: a1);
+            var q2 = ExactQ16(value: a2);
+
+            return ((q2 - q1) + (gap12 * (((q1 - q0) / gap01) - ((q2 - q0) / (gap01 + gap12)))));
+        }
+        Rational End(FixedQ4816 a1, FixedQ4816 a2, FixedQ4816 a3) {
+            var q1 = ExactQ16(value: a1);
+            var q2 = ExactQ16(value: a2);
+            var q3 = ExactQ16(value: a3);
+
+            return ((q2 - q1) + (gap12 * (((q3 - q2) / gap23) - ((q3 - q1) / (gap12 + gap23)))));
+        }
+
+        var m1X = Start(a0: p0.X, a1: p1.X, a2: p2.X);
+        var m1Y = Start(a0: p0.Y, a1: p1.Y, a2: p2.Y);
+        var m1Z = Start(a0: p0.Z, a1: p1.Z, a2: p2.Z);
+        var m2X = End(a1: p1.X, a2: p2.X, a3: p3.X);
+        var m2Y = End(a1: p1.Y, a2: p2.Y, a3: p3.Y);
+        var m2Z = End(a1: p1.Z, a2: p2.Z, a3: p3.Z);
+        var start = new Rational3(X: ExactQ16(value: p1.X), Y: ExactQ16(value: p1.Y), Z: ExactQ16(value: p1.Z));
+        var end = new Rational3(X: ExactQ16(value: p2.X), Y: ExactQ16(value: p2.Y), Z: ExactQ16(value: p2.Z));
+
+        return FinishSegment(
+            p0: start,
+            p1: new Rational3(X: (start.X + (m1X * OneThird)), Y: (start.Y + (m1Y * OneThird)), Z: (start.Z + (m1Z * OneThird))),
+            p2: new Rational3(X: (end.X - (m2X * OneThird)), Y: (end.Y - (m2Y * OneThird)), Z: (end.Z - (m2Z * OneThird))),
+            p3: end,
+            segmentIndex: segmentIndex,
+            tangent0: (ExactSqrt(value: ((m1X * m1X) + (m1Z * m1Z))) * OneThird),
+            tangent1: (ExactSqrt(value: ((m2X * m2X) + (m2Z * m2Z))) * OneThird)
+        );
+    }
     /// <summary>Compiles one cubic-Bézier segment between two authored knots: solves the curvature-first system for
-    /// the tangent lengths, rounds every control point and derivative point once from the exact geometry, builds the
-    /// Simpson arc-length table, and derives the linear elevation grade.</summary>
-    internal static CurvatureSplineSegment CompileSegment(CurvatureSplineKnot start, CurvatureSplineKnot end, int segmentIndex) {
+    /// the planar tangent lengths, lifts the elevation onto the knots' grades (<see cref="KnotGrades"/>) over those
+    /// same handles, rounds every control point and derivative point once from the exact geometry, and builds the
+    /// Simpson arc-length table along the three-dimensional curve.</summary>
+    internal static CurvatureSplineSegment CompileSegment(CurvatureSplineKnot start, CurvatureSplineKnot end, Rational startGrade, Rational endGrade, int segmentIndex) {
         var p0X = ExactQ16(value: start.X);
         var p0Z = ExactQ16(value: start.Z);
         var p3X = ExactQ16(value: end.X);
@@ -200,163 +318,88 @@ internal static class CurvatureSplineExactMath {
             p2Z = (p3Z - (tangent1 * t1Z));
         }
 
-        // Derivative control points, from the EXACT (pre-rounding) geometry — one rounding each below, never two.
-        var d0X = (RationalThree * (p1X - p0X));
-        var d0Z = (RationalThree * (p1Z - p0Z));
-        var d1X = (RationalThree * (p2X - p1X));
-        var d1Z = (RationalThree * (p2Z - p1Z));
-        var d2X = (RationalThree * (p3X - p2X));
-        var d2Z = (RationalThree * (p3Z - p2Z));
-        var e0X = (RationalTwo * (d1X - d0X));
-        var e0Z = (RationalTwo * (d1Z - d0Z));
-        var e1X = (RationalTwo * (d2X - d1X));
-        var e1Z = (RationalTwo * (d2Z - d1Z));
+        var y0 = ExactQ16(value: start.Elevation);
+        var y3 = ExactQ16(value: end.Elevation);
+
+        return FinishSegment(
+            p0: new Rational3(X: p0X, Y: y0, Z: p0Z),
+            p1: new Rational3(X: p1X, Y: (y0 + (startGrade * tangent0)), Z: p1Z),
+            p2: new Rational3(X: p2X, Y: (y3 - (endGrade * tangent1)), Z: p2Z),
+            p3: new Rational3(X: p3X, Y: y3, Z: p3Z),
+            segmentIndex: segmentIndex,
+            tangent0: tangent0,
+            tangent1: tangent1
+        );
+    }
+    // The tail both forms share: derivative control points from the exact (pre-rounding) geometry, the speed floor,
+    // the three-dimensional arc table, and one rounding of every raw to Q32.
+    private static CurvatureSplineSegment FinishSegment(Rational3 p0, Rational3 p1, Rational3 p2, Rational3 p3, Rational tangent0, Rational tangent1, int segmentIndex) {
+        var d0 = ((p1 - p0) * RationalThree);
+        var d1 = ((p2 - p1) * RationalThree);
+        var d2 = ((p3 - p2) * RationalThree);
+        var e0 = ((d1 - d0) * RationalTwo);
+        var e1 = ((d2 - d1) * RationalTwo);
 
         CheckInteriorCusp(
-            a0X: d0X,
-            a0Z: d0Z,
-            a1X: d1X,
-            a1Z: d1Z,
-            a2X: d2X,
-            a2Z: d2Z,
+            a0: d0,
+            a1: d1,
+            a2: d2,
             segmentIndex: segmentIndex
         );
 
         var table = BuildArcTable(
-            d0X: d0X,
-            d0Z: d0Z,
-            d1X: d1X,
-            d1Z: d1Z,
-            d2X: d2X,
-            d2Z: d2Z,
+            d0: d0,
+            d1: d1,
+            d2: d2,
             segmentIndex: segmentIndex
         );
-        var lengthRaw = table[^1];
-
-        var y0Raw = (start.Elevation.Value << (CurvatureSpline.CoefficientFractionBitCount - FixedQ4816.FractionBitCount));
-        var y1Raw = (end.Elevation.Value << (CurvatureSpline.CoefficientFractionBitCount - FixedQ4816.FractionBitCount));
-
-        if (!FixedPointRounding.TryRoundRational(
-            denominator: lengthRaw,
-            fractionBitCount: CurvatureSpline.CoefficientFractionBitCount,
-            numerator: (y1Raw - y0Raw),
-            result: out var gradeRaw
-        )) {
-            throw new CurvatureSplineException(
-                detail: "the elevation grade does not fit the Q32 coefficient carrier.",
-                refusal: CurvatureSplineRefusal.CarrierOverflow,
-                segmentIndex: segmentIndex
-            );
-        }
+        long Round(Rational value, string name) => RoundQ32(
+            detail: $"the control point {name}",
+            segmentIndex: segmentIndex,
+            value: value
+        );
 
         return new() {
-            D0X = RoundQ32(
-            detail: "the derivative control point D0.x",
-            segmentIndex: segmentIndex,
-            value: d0X
-        ),
-            D0Z = RoundQ32(
-            detail: "the derivative control point D0.z",
-            segmentIndex: segmentIndex,
-            value: d0Z
-        ),
-            D1X = RoundQ32(
-            detail: "the derivative control point D1.x",
-            segmentIndex: segmentIndex,
-            value: d1X
-        ),
-            D1Z = RoundQ32(
-            detail: "the derivative control point D1.z",
-            segmentIndex: segmentIndex,
-            value: d1Z
-        ),
-            D2X = RoundQ32(
-            detail: "the derivative control point D2.x",
-            segmentIndex: segmentIndex,
-            value: d2X
-        ),
-            D2Z = RoundQ32(
-            detail: "the derivative control point D2.z",
-            segmentIndex: segmentIndex,
-            value: d2Z
-        ),
-            E0X = RoundQ32(
-            detail: "the second-derivative control point E0.x",
-            segmentIndex: segmentIndex,
-            value: e0X
-        ),
-            E0Z = RoundQ32(
-            detail: "the second-derivative control point E0.z",
-            segmentIndex: segmentIndex,
-            value: e0Z
-        ),
-            E1X = RoundQ32(
-            detail: "the second-derivative control point E1.x",
-            segmentIndex: segmentIndex,
-            value: e1X
-        ),
-            E1Z = RoundQ32(
-            detail: "the second-derivative control point E1.z",
-            segmentIndex: segmentIndex,
-            value: e1Z
-        ),
             ArcTable = table,
-            GradeRaw = gradeRaw,
-            LengthRaw = lengthRaw,
-            P0X = RoundQ32(
-            detail: "the shared knot P0.x",
-            segmentIndex: segmentIndex,
-            value: p0X
-        ),
-            P0Z = RoundQ32(
-            detail: "the shared knot P0.z",
-            segmentIndex: segmentIndex,
-            value: p0Z
-        ),
-            P1X = RoundQ32(
-            detail: "the derived control point P1.x",
-            segmentIndex: segmentIndex,
-            value: p1X
-        ),
-            P1Z = RoundQ32(
-            detail: "the derived control point P1.z",
-            segmentIndex: segmentIndex,
-            value: p1Z
-        ),
-            P2X = RoundQ32(
-            detail: "the derived control point P2.x",
-            segmentIndex: segmentIndex,
-            value: p2X
-        ),
-            P2Z = RoundQ32(
-            detail: "the derived control point P2.z",
-            segmentIndex: segmentIndex,
-            value: p2Z
-        ),
-            P3X = RoundQ32(
-            detail: "the shared knot P3.x",
-            segmentIndex: segmentIndex,
-            value: p3X
-        ),
-            P3Z = RoundQ32(
-            detail: "the shared knot P3.z",
-            segmentIndex: segmentIndex,
-            value: p3Z
-        ),
+            D0X = Round(value: d0.X, name: "D0.x"),
+            D0Y = Round(value: d0.Y, name: "D0.y"),
+            D0Z = Round(value: d0.Z, name: "D0.z"),
+            D1X = Round(value: d1.X, name: "D1.x"),
+            D1Y = Round(value: d1.Y, name: "D1.y"),
+            D1Z = Round(value: d1.Z, name: "D1.z"),
+            D2X = Round(value: d2.X, name: "D2.x"),
+            D2Y = Round(value: d2.Y, name: "D2.y"),
+            D2Z = Round(value: d2.Z, name: "D2.z"),
+            E0X = Round(value: e0.X, name: "E0.x"),
+            E0Y = Round(value: e0.Y, name: "E0.y"),
+            E0Z = Round(value: e0.Z, name: "E0.z"),
+            E1X = Round(value: e1.X, name: "E1.x"),
+            E1Y = Round(value: e1.Y, name: "E1.y"),
+            E1Z = Round(value: e1.Z, name: "E1.z"),
+            LengthRaw = table[^1],
+            P0X = Round(value: p0.X, name: "P0.x"),
+            P0Y = Round(value: p0.Y, name: "P0.y"),
+            P0Z = Round(value: p0.Z, name: "P0.z"),
+            P1X = Round(value: p1.X, name: "P1.x"),
+            P1Y = Round(value: p1.Y, name: "P1.y"),
+            P1Z = Round(value: p1.Z, name: "P1.z"),
+            P2X = Round(value: p2.X, name: "P2.x"),
+            P2Y = Round(value: p2.Y, name: "P2.y"),
+            P2Z = Round(value: p2.Z, name: "P2.z"),
+            P3X = Round(value: p3.X, name: "P3.x"),
+            P3Y = Round(value: p3.Y, name: "P3.y"),
+            P3Z = Round(value: p3.Z, name: "P3.z"),
             StationRaw = 0L, // filled in by the caller once every segment's LengthRaw is known.
-            Tangent0LengthRaw = RoundQ32(
-            detail: "the derived tangent length l0",
-            segmentIndex: segmentIndex,
-            value: tangent0
-        ),
-            Tangent1LengthRaw = RoundQ32(
-            detail: "the derived tangent length l1",
-            segmentIndex: segmentIndex,
-            value: tangent1
-        ),
-            Y0Raw = y0Raw,
-            Y1Raw = y1Raw,
+            Tangent0LengthRaw = Round(value: tangent0, name: "handle length l0"),
+            Tangent1LengthRaw = Round(value: tangent1, name: "handle length l1"),
         };
+    }
+    // An exact three-dimensional point or vector of the compile chain.
+    private readonly record struct Rational3(Rational X, Rational Y, Rational Z) {
+        public static Rational3 operator +(Rational3 left, Rational3 right) => new(X: (left.X + right.X), Y: (left.Y + right.Y), Z: (left.Z + right.Z));
+        public static Rational3 operator -(Rational3 left, Rational3 right) => new(X: (left.X - right.X), Y: (left.Y - right.Y), Z: (left.Z - right.Z));
+        public static Rational3 operator *(Rational3 vector, Rational scalar) => new(X: (vector.X * scalar), Y: (vector.Y * scalar), Z: (vector.Z * scalar));
+        public Rational Dot(Rational3 other) => (((X * other.X) + (Y * other.Y)) + (Z * other.Z));
     }
 
     private static Rational Abs(Rational value) =>
@@ -379,17 +422,14 @@ internal static class CurvatureSplineExactMath {
 
         return (l0, l1);
     }
-    private static long[] BuildArcTable(Rational d0X, Rational d0Z, Rational d1X, Rational d1Z, Rational d2X, Rational d2Z, int segmentIndex) {
+    private static long[] BuildArcTable(Rational3 d0, Rational3 d1, Rational3 d2, int segmentIndex) {
         var subintervalCount = MinSubintervalCount;
 
         var (table, speeds) = BuildArcTableAt(
             coarseSpeeds: null,
-            d0X: d0X,
-            d0Z: d0Z,
-            d1X: d1X,
-            d1Z: d1Z,
-            d2X: d2X,
-            d2Z: d2Z,
+            d0: d0,
+            d1: d1,
+            d2: d2,
             segmentIndex: segmentIndex,
             subintervalCount: subintervalCount
         );
@@ -407,12 +447,9 @@ internal static class CurvatureSplineExactMath {
 
             var (refinedTable, refinedSpeeds) = BuildArcTableAt(
                 coarseSpeeds: speeds,
-                d0X: d0X,
-                d0Z: d0Z,
-                d1X: d1X,
-                d1Z: d1Z,
-                d2X: d2X,
-                d2Z: d2Z,
+                d0: d0,
+                d1: d1,
+                d2: d2,
                 segmentIndex: segmentIndex,
                 subintervalCount: refinedCount
             );
@@ -446,7 +483,7 @@ internal static class CurvatureSplineExactMath {
     // the pre-rounding derivative control points, cumulative sums formed exactly and rounded ONCE each to Q32.
     // Returns the speed samples alongside the table — BuildArcTable's own Richardson/linearization checks read them
     // without re-evaluating |B'(t)|.
-    private static (long[] Table, Rational[] Speeds) BuildArcTableAt(int subintervalCount, Rational[]? coarseSpeeds, Rational d0X, Rational d0Z, Rational d1X, Rational d1Z, Rational d2X, Rational d2Z, int segmentIndex) {
+    private static (long[] Table, Rational[] Speeds) BuildArcTableAt(int subintervalCount, Rational[]? coarseSpeeds, Rational3 d0, Rational3 d1, Rational3 d2, int segmentIndex) {
         var speeds = new Rational[((2 * subintervalCount) + 1)];
 
         for (var j = 0; (j <= (2 * subintervalCount)); ++j) {
@@ -466,10 +503,9 @@ internal static class CurvatureSplineExactMath {
                 (BigInteger.One * (2 * subintervalCount))
             );
             var oneMinusT = (Rational.One - t);
-            var bx = ((((oneMinusT * oneMinusT) * d0X) + (((RationalTwo * oneMinusT) * t) * d1X)) + ((t * t) * d2X));
-            var bz = ((((oneMinusT * oneMinusT) * d0Z) + (((RationalTwo * oneMinusT) * t) * d1Z)) + ((t * t) * d2Z));
+            var velocity = (((d0 * (oneMinusT * oneMinusT)) + (d1 * ((RationalTwo * oneMinusT) * t))) + (d2 * (t * t)));
 
-            speeds[j] = ExactSqrt(value: ((bx * bx) + (bz * bz)));
+            speeds[j] = ExactSqrt(value: velocity.Dot(other: velocity));
         }
 
         var table = new long[(subintervalCount + 1)];
@@ -569,19 +605,17 @@ internal static class CurvatureSplineExactMath {
     // nothing observable while remaining conservative: taking the SMALLEST of the three can only lower the reported
     // minimum, never raise it, so this can only refuse a curve the single-sample check would have admitted, never
     // the reverse.
-    private static void CheckInteriorCusp(Rational a0X, Rational a0Z, Rational a1X, Rational a1Z, Rational a2X, Rational a2Z, int segmentIndex) {
-        // B'x(t) = a0X + t·(2a1X − 2a0X) + t²·(a0X − 2a1X + a2X), and symmetrically for Z.
-        var bx1 = (RationalTwo * (a1X - a0X));
-        var bx2 = ((a0X - (RationalTwo * a1X)) + a2X);
-        var bz1 = (RationalTwo * (a1Z - a0Z));
-        var bz2 = ((a0Z - (RationalTwo * a1Z)) + a2Z);
+    private static void CheckInteriorCusp(Rational3 a0, Rational3 a1, Rational3 a2, int segmentIndex) {
+        // B'(t) = a0 + t·b1 + t²·b2, with b1 = 2(a1 − a0) and b2 = a0 − 2a1 + a2, in every axis.
+        var b1 = ((a1 - a0) * RationalTwo);
+        var b2 = ((a0 - (a1 * RationalTwo)) + a2);
 
-        // |B'|²(t) = (a0X + bx1·t + bx2·t²)² + (a0Z + bz1·t + bz2·t²)², expanded to a degree-4 polynomial in t.
-        var c0 = ((a0X * a0X) + (a0Z * a0Z));
-        var c1 = (RationalTwo * ((a0X * bx1) + (a0Z * bz1)));
-        var c2 = ((((bx1 * bx1) + ((RationalTwo * a0X) * bx2)) + (bz1 * bz1)) + ((RationalTwo * a0Z) * bz2));
-        var c3 = (RationalTwo * ((bx1 * bx2) + (bz1 * bz2)));
-        var c4 = ((bx2 * bx2) + (bz2 * bz2));
+        // |B'|²(t) expanded to a degree-4 polynomial in t.
+        var c0 = a0.Dot(other: a0);
+        var c1 = (RationalTwo * a0.Dot(other: b1));
+        var c2 = (b1.Dot(other: b1) + (RationalTwo * a0.Dot(other: b2)));
+        var c3 = (RationalTwo * b1.Dot(other: b2));
+        var c4 = b2.Dot(other: b2);
         var speedSquared = new[] { c0, c1, c2, c3, c4 };
 
         var minimum = RationalPolynomial.Evaluate(

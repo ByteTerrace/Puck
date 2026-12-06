@@ -6544,6 +6544,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `probes[].inputs{*}[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
 | `probes[].bindings[][parameter].range` | State | Binding | Binding | `WorldProbeBinding.Parameter.Range` |
 | `curves[].knots[].position` | State | Binding | Binding | `WorldCurveKnot.Position` |
+| `curves[].points` | State | Binding | Binding | `WorldCurveRow.Points` |
 | `navigation.domains[].region` | Placement | Names | Read | `WorldNavigationDomain.Region` |
 | `navigation.domains[].medium` | Field | Names | Read | `WorldNavigationDomain.Medium` |
 | `navigation.domains[].parent` | Placement | Names | Read | `WorldNavigationDomain.Parent` |
