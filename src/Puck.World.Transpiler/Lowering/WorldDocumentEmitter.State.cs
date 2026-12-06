@@ -363,7 +363,7 @@ public static partial class WorldDocumentEmitter {
             rowObj["enum"] = tableEnum;
         }
 
-        var rootObj = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rObj) && (rObj is JsonObject ro)) ? ro : new JsonObject());
+        var state = WorldDocumentView.Member(name: "state", scope: scope);
 
         var (spaceName, spaceInfo) = ResolveVectorSpace(
             declarationKind: "row",
@@ -371,7 +371,7 @@ public static partial class WorldDocumentEmitter {
             missingDeclContext: "table",
             modifiers: table.Modifiers,
             name: table.Name,
-            rootObj: rootObj,
+            state: state,
             rowObj: rowObj,
             scope: scope,
             span: table.Span
@@ -561,7 +561,7 @@ public static partial class WorldDocumentEmitter {
             var embedsMod = table.Modifiers.FirstOrDefault(predicate: m => string.Equals(a: m.Name, b: "embeds", comparisonType: StringComparison.OrdinalIgnoreCase));
 
             if (embedsMod is not null) {
-                companionRow = CreateEmbedsCompanionRow(embedsMod: embedsMod, rootObj: rootObj, scope: scope, textRowObj: rowObj, textCells: written, totalVectorBytes: ref totalVectorBytes);
+                companionRow = CreateEmbedsCompanionRow(embedsMod: embedsMod, scope: scope, state: state, textRowObj: rowObj, textCells: written, totalVectorBytes: ref totalVectorBytes);
             }
         }
 
@@ -646,7 +646,7 @@ public static partial class WorldDocumentEmitter {
             rowObj["enum"] = slotEnum;
         }
 
-        var rootObj = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rObj) && (rObj is JsonObject ro)) ? ro : new JsonObject());
+        var state = WorldDocumentView.Member(name: "state", scope: scope);
 
         var (spaceName, spaceInfo) = ResolveVectorSpace(
             declarationKind: "slot",
@@ -654,7 +654,7 @@ public static partial class WorldDocumentEmitter {
             missingDeclContext: "slot",
             modifiers: slot.Modifiers,
             name: slot.Name,
-            rootObj: rootObj,
+            state: state,
             rowObj: rowObj,
             scope: scope,
             span: slot.Span
@@ -1975,7 +1975,7 @@ public static partial class WorldDocumentEmitter {
         string missingDeclContext,
         SourceSpan span,
         JsonObject rowObj,
-        JsonObject rootObj,
+        JsonNode? state,
         DocumentScope scope
     ) {
         if (kind != "Vector") {
@@ -1990,7 +1990,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         if (string.IsNullOrEmpty(value: spaceName)) {
-            spaceName = FindDefaultSpace(parent: rootObj);
+            spaceName = FindDefaultSpace(state: state);
         }
 
         EmbeddingIdentity? spaceInfo = null;
@@ -2003,7 +2003,7 @@ public static partial class WorldDocumentEmitter {
             );
         } else {
             rowObj["space"] = spaceName;
-            spaceInfo = FindSpaceIdentity(parent: rootObj, spaceName: spaceName);
+            spaceInfo = FindSpaceIdentity(spaceName: spaceName, state: state);
             if (!spaceInfo.HasValue) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,

@@ -159,7 +159,7 @@ public static partial class WorldDocumentEmitter {
             scope.Annotations["EmbeddingLock"] = embeddings;
         }
 
-        scope.Annotations["WorldDocumentRoot"] = root;
+        WorldDocumentView.Install(annotations: scope.Annotations, root: root);
         scope.Annotations["IncludeTests"] = includeTests;
         if (inheritedState is not null) { scope.Annotations[InheritedStateAnnotation] = inheritedState; }
         if (assets is not null) { scope.Annotations["AssetContext"] = assets; }
@@ -299,7 +299,7 @@ public static partial class WorldDocumentEmitter {
                 break;
 
             case RecordDeclarationNode recordNode: {
-                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                    if (!WorldDocumentView.IsRoot(scope: scope, target: target)) {
                         ReportUnrecognizedSectionStatement(
                             admitted: "document members (write 'record' directly at the document root or inside 'state { }')",
                             scope: scope,
@@ -319,7 +319,7 @@ public static partial class WorldDocumentEmitter {
                 }
 
             case StatePoolDeclarationNode poolNode: {
-                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                    if (!WorldDocumentView.IsRoot(scope: scope, target: target)) {
                         ReportUnrecognizedSectionStatement(
                             admitted: "document members (write 'pool' directly at the document root or inside 'state { }')",
                             scope: scope,
@@ -339,7 +339,7 @@ public static partial class WorldDocumentEmitter {
                 }
 
             case StatePairPoolDeclarationNode pairPoolNode: {
-                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                    if (!WorldDocumentView.IsRoot(scope: scope, target: target)) {
                         ReportUnrecognizedSectionStatement(
                             admitted: "document members (write 'pairPool' directly at the document root or inside 'state { }')",
                             scope: scope,
@@ -618,15 +618,7 @@ public static partial class WorldDocumentEmitter {
                     // A test reaches no member of the document it is written in. It is collected against the
                     // scope and lowered once the document is finished, since a generated test world is that
                     // finished document plus what the test asked for.
-                    if (!ReferenceEquals(
-                        objA: target,
-                        objB: (scope.Annotations.TryGetValue(
-                        key: "WorldDocumentRoot",
-                        value: out var documentRoot
-                    )
-                            ? documentRoot
-                            : null)
-                    )) {
+                    if (!WorldDocumentView.IsRoot(scope: scope, target: target)) {
                         scope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.TestShapeInadmissible,
                             message: $"test '{test.Name}' is written inside another construct — a test states a whole world's or a whole module's behaviour, so it stands at the root of the document or the module body it is about",
@@ -681,7 +673,7 @@ public static partial class WorldDocumentEmitter {
         var id = block.Identifier;
 
         if (TryLowerCompositionEndpointBlock(block: block, parent: parent, scope: scope)) { return; }
-        if ((id == "presenting") && ReferenceEquals(objA: parent, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+        if ((id == "presenting") && WorldDocumentView.IsRoot(scope: scope, target: parent)) {
             LowerRowGroup(block: block, member: "presentationFrame", parent: parent, paths: PresentationRows, scope: scope);
             return;
         }
@@ -722,7 +714,7 @@ public static partial class WorldDocumentEmitter {
         // also a construct of the creation document a prototype holds, so it is read as one at any depth.
         var arm = WorldConstructs.Table.RootArmOf(keyword: id);
 
-        if ((arm is not (null or WorldRootArm.Shapes)) && !ReferenceEquals(objA: parent, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+        if ((arm is not (null or WorldRootArm.Shapes)) && !WorldDocumentView.IsRoot(scope: scope, target: parent)) {
             arm = null;
         }
         var lowered = DocumentLowering.At(context: null, scope: scope, lower: () => (arm ?? WorldRootArm.Field) switch {
@@ -834,7 +826,7 @@ public static partial class WorldDocumentEmitter {
 
         if (
             string.Equals(a: id, b: "exports", comparisonType: StringComparison.Ordinal) &&
-            ReferenceEquals(objA: parent, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))
+            WorldDocumentView.IsRoot(scope: scope, target: parent)
         ) {
             MergeExportsObject(incoming: blockObj, target: parent);
             return;
@@ -1267,9 +1259,9 @@ public static partial class WorldDocumentEmitter {
         }
     }
     private static Dictionary<string, object?> CreateModuleAnnotations(DocumentScope scope, JsonObject expanded) {
-        var annotations = new Dictionary<string, object?>(comparer: StringComparer.Ordinal) {
-            ["WorldDocumentRoot"] = expanded,
-        };
+        var annotations = new Dictionary<string, object?>(comparer: StringComparer.Ordinal);
+
+        WorldDocumentView.Install(annotations: annotations, root: expanded);
 
         foreach (var catalogName in new[] { "DeclaredRows", "DeclaredPools", "DeclaredGates" }) {
             if (scope.Annotations.TryGetValue(key: catalogName, value: out var value) && (value is ImmutableHashSet<string>.Builder catalog)) {

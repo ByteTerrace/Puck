@@ -57,14 +57,16 @@ internal sealed record McpParameter(string Name, JsonObject Schema, Func<JsonEle
         schema["description"] = description;
         return new(Admits: value => ((value.ValueKind == JsonValueKind.Number) && value.TryGetInt64(value: out var number) && (number >= minimum) && (number <= maximum)), Name: name, Schema: schema);
     }
-    /// <summary>Declares a boolean argument whose default is false.</summary>
+    /// <summary>Declares a boolean argument.</summary>
     /// <param name="name">The argument's name.</param>
     /// <param name="description">What it means, for the client.</param>
+    /// <param name="default">The value a call that omits it means; <see cref="McpArguments.Flag"/> reads it with the same
+    /// default.</param>
     /// <returns>The declaration.</returns>
-    public static McpParameter Flag(string name, string description) => new(
+    public static McpParameter Flag(string name, string description, bool @default = false) => new(
         Admits: static value => (value.ValueKind is JsonValueKind.True or JsonValueKind.False),
         Name: name,
-        Schema: new JsonObject { ["type"] = "boolean", ["default"] = false, ["description"] = description }
+        Schema: new JsonObject { ["type"] = "boolean", ["default"] = @default, ["description"] = description }
     );
     /// <summary>Declares an argument whose schema and rule are written out, for a shape the other forms do not cover.</summary>
     /// <param name="name">The argument's name.</param>
@@ -132,6 +134,34 @@ internal sealed class McpInput {
     }
 }
 
+/// <summary>Builds a tool's output schema. Every object in it stays open to members it does not name: a client keeps the
+/// tool list it read when it connected while the local adapter activates newer builds under it, and a closed schema
+/// would make that client refuse every answer of a build that adds a member. Inputs stay closed (<see cref="McpInput"/>),
+/// since the server reads them.</summary>
+internal static class McpOutput {
+    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed.</summary>
+    /// <param name="schema">The output schema as written, naming every member a build answers with.</param>
+    /// <returns>The schema clients are shown.</returns>
+    public static JsonElement Schema(string schema) {
+        var root = JsonNode.Parse(json: schema)!;
+
+        Open(node: root);
+        return JsonElement.Parse(json: root.ToJsonString());
+
+        static void Open(JsonNode? node) {
+            switch (node) {
+                case JsonObject value:
+                    if (value["additionalProperties"] is JsonValue closed && closed.TryGetValue<bool>(value: out var allowed) && !allowed) { _ = value.Remove(propertyName: "additionalProperties"); }
+                    foreach (var (_, child) in value) { Open(node: child); }
+                    break;
+                case JsonArray items:
+                    foreach (var child in items) { Open(node: child); }
+                    break;
+            }
+        }
+    }
+}
+
 /// <summary>The admitted arguments of one call, read by name.</summary>
 /// <param name="values">The admitted values by name.</param>
 internal readonly struct McpArguments(IReadOnlyDictionary<string, JsonElement> values) {
@@ -145,8 +175,9 @@ internal readonly struct McpArguments(IReadOnlyDictionary<string, JsonElement> v
     public long? Integer(string name) => (((values is not null) && values.TryGetValue(key: name, value: out var value)) ? value.GetInt64() : null);
     /// <summary>Returns a named boolean argument.</summary>
     /// <param name="name">The argument's name.</param>
-    /// <returns>The flag, or false when the call did not name it.</returns>
-    public bool Flag(string name) => ((values is not null) && values.TryGetValue(key: name, value: out var value) && value.GetBoolean());
+    /// <param name="default">The value when the call did not name it, the declaration's default.</param>
+    /// <returns>The flag.</returns>
+    public bool Flag(string name, bool @default = false) => (((values is not null) && values.TryGetValue(key: name, value: out var value)) ? value.GetBoolean() : @default);
     /// <summary>Returns a named argument's raw value.</summary>
     /// <param name="name">The argument's name.</param>
     /// <returns>The value, or <see langword="null"/> when the call did not name it.</returns>
