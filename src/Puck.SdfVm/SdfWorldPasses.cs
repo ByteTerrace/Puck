@@ -129,6 +129,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             if (runtime.Latest is { } schedule) {
                 foreach (var row in schedule.Instances) {
                     if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
+                    if (!row.IsRoot && row.LatestFrame < 0 && row.Status == RenderGraphInstanceStatus.Waiting) { continue; }
                     if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { IsReleased: false, StandsParked: false } residency) {
                         readers.Add(residency);
                     }
@@ -136,7 +137,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             }
             foreach (var residency in m_residencies.Keys) {
                 if (residency.IsReleased || residency.StandsParked || residency.SightLetGo) { continue; }
-                if (residency.OwesPreparation || residency.SourceWaiting is not null) { readers.Add(residency); }
+                if (residency.OwesPreparation) { readers.Add(residency); }
             }
         }
         return [.. readers];

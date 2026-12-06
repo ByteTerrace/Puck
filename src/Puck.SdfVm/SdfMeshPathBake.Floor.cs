@@ -110,7 +110,7 @@ public sealed partial class SdfMeshPathBake {
             var bytes = SdfMeshRegion.PlacedBytesOf(mesh: detail);
 
             floor.Evicted = true;
-            floor.RetierRefused = true;
+            floor.DeclinedTier = TierDecline.Evicted;
             floor.DemandedTier = group.DemandedTier;
             floor.DemandPixel = group.DemandPixel;
             floor.RetierDeltaBytes = -bytes;

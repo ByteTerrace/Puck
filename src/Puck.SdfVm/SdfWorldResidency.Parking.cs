@@ -119,11 +119,10 @@ public sealed partial class SdfWorldResidency {
             return ((pressed > 0d) && m_sighted && (shown != 0L) && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: Math.Max(val1: m_wantedAt, val2: shown)).TotalSeconds >= pressed));
         }
     }
-    /// <summary>Gets whether the residency holds tables that have not yet held a frame the views can render (every pipeline
-    /// they record with built), so the world has not been shown and the sight cannot have let it go
-    /// (<see cref="SightLetGo"/>). It owes a preparation until that frame stands (<see cref="OwesPreparation"/>), unless a
-    /// pipeline it waits on was refused, which no preparation settles.</summary>
-    public bool OwesFirstFrame => ((Volatile.Read(location: ref m_shownAt) == 0L) && (m_tables is not null) && (m_pipelineWaiting?.Refusal is null));
+    /// <summary>Gets whether a captured frame still needs its first renderable tables. Preparation continues through
+    /// table and pipeline builds until the frame stands or the build is refused.</summary>
+    public bool OwesFirstFrame => Volatile.Read(ref m_shownAt) == 0L && m_frame is not null &&
+        m_pipelines.Refusal is null && m_pipelineWaiting?.Refusal is null;
     // Records the first frame the current tables hold that the views can render (SightLetGo counts from it). Called where
     // the tables become ready.
     private void NoteFrameShown() {

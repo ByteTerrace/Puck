@@ -63,6 +63,7 @@ public sealed partial class SdfMeshPathBake {
             return SdfProductOutcome.Pending;
         }
         using (EnterGate(site: SdfMeshBakeReport.Gate.Observe)) {
+            if (m_program is null) { return SdfProductOutcome.Pending; }
             var outcome = SdfProductOutcome.Empty;
             foreach (var group in m_groups) {
                 if (group.Retired || !group.Listed || group.RefusedBox || (FarTierOf(group: group) is not { } far)) { continue; }
@@ -86,7 +87,7 @@ public sealed partial class SdfMeshPathBake {
         if (previous is not null && previous.Shape == group.Shape && Uses(previous, withinFarTier: !terminal)) { return previous; }
 
         // A completed budget decision or a rung that meshed nothing settles at the best available result.
-        if (previous is not null || !(group.RetierRefused || group.FarHeldBack || group.EmptyResult || DetailSettled)) { return null; }
+        if (previous is not null || !(group.DeclinedTier != TierDecline.None || group.FarHeldBack || group.EmptyResult || DetailSettled)) { return null; }
         return Uses(group, withinFarTier: false) ? group : null;
 
         bool Uses(Group candidate, bool withinFarTier) =>

@@ -564,7 +564,7 @@ public sealed partial class SdfMeshPathBake {
     /// the store does not hold logs why, by the identity's parts (<see cref="SdfMeshStore.ExplainMisses"/>).</summary>
     public SdfMeshBakeIdentity Identity { get; set; } = new(value: UInt128.Zero);
     private SdfMeshBakeIdentity? m_planIdentity;
-    internal bool KernelIdentityPending => m_planIdentity?.Value != Identity.Value;
+    internal bool KernelIdentityPending => m_planIdentity is { } plan && plan.Value != Identity.Value;
 
 
     private readonly Lock m_gate = new();
@@ -784,6 +784,7 @@ public sealed partial class SdfMeshPathBake {
         using (EnterGate(site: BakeGate.Read)) {
             var parts = new List<string>();
 
+            if (KernelIdentityPending) { parts.Add(item: "the bake still holds the previous kernels' plan"); }
             if (m_failedProducts > 0) { parts.Add(item: $"{m_failedProducts} required mesh product(s) failed"); }
             if (m_shapeRefusedProducts > 0) { parts.Add(item: $"{m_shapeRefusedProducts} required mesh shape(s) refused"); }
             if (m_placementRefusedProducts > 0) { parts.Add(item: $"{m_placementRefusedProducts} required mesh placement(s) refused"); }
@@ -4746,7 +4747,7 @@ public sealed partial class SdfMeshPathBake {
         public int SpareMovedFrames { get; set; }
         public int SpareMovedRung { get; set; }
         public long RetierDeltaBytes { get; set; }
-        public bool RetierRefused { get; set; }
+        public TierDecline DeclinedTier { get; set; }
         // Whether the latest GPU take passed the group over because the device did not bind the glyph atlas its geometry
         // hashed (TakeUnderGate); world.residency says so.
         public bool AtlasWaits { get; set; }

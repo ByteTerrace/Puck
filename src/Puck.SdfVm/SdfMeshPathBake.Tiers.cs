@@ -16,10 +16,11 @@ public sealed partial class SdfMeshPathBake {
     // its new program's index; one left standing off this list is finished by nothing and holds a ladder bake forever.
     private readonly List<Group> m_replacing = [];
 
-    // The groups whose demanded tier is finer than the one they draw, as of the latest frame, the worst owed error among
+    // The groups that still owe a finer tier, as of the latest decision, the worst owed error among
     // them in display pixels and the longest owed interval in frames; the worst of each before every group first landed
     // (the warm-up, NoteOwed) and since; and the finer tiers that landed, those the library already held among them.
     private int m_tiersOwed;
+    private readonly int[] m_tiersDropped = new int[(int)TierDecline.Evicted + 1];
     private float m_owedError;
     private int m_owedFrames;
     private float m_warmupWorstOwedError;
@@ -273,7 +274,12 @@ public sealed partial class SdfMeshPathBake {
                 replaced is { DrawsOwn: true, Shown: not null }) || (group.EmptyResult && group.Tier > replaced.Tier)) {
                 // The replaced group keeps drawing, and a finer tier is not tried until the demand asks another; the
                 // replacement retires, letting go of the floor it kept.
-                replaced.RetierRefused = true;
+                replaced.DeclinedTier = group.CpuOutcome switch {
+                    SdfProductOutcome.Empty => TierDecline.Empty,
+                    SdfProductOutcome.Failed => TierDecline.Failed,
+                    SdfProductOutcome.ShapeRefused => TierDecline.ShapeRefused,
+                    _ => TierDecline.PlacementRefused,
+                };
                 GiveBack(index: index, replaced: replaced, replacement: group);
                 continue;
             }
@@ -400,6 +406,7 @@ public sealed partial class SdfMeshPathBake {
         candidates.Clear();
         spare.Clear();
         firsts.Clear();
+        Array.Clear(m_tiersDropped);
 
         // Only the groups the demand watch measured or the list set since they last stood (Attend): every other group
         // demands the tier it draws, with nothing owed and nothing in flight, so it adds nothing below.
@@ -451,7 +458,8 @@ public sealed partial class SdfMeshPathBake {
             group.FarHeldBack = false;
             if (demanded != group.DemandedTier) {
                 group.DemandedTier = demanded;
-                group.RetierRefused = false;
+                group.DeclinedTier = TierDecline.None;
+                group.OwedFrames = 0;
             }
             if (group.RetryPending || group.Failed || group.ShapeRefused || group.PlacementRefused) {
                 if (!group.RetryPending) { group.FirstDetailOwed = false; }
@@ -490,7 +498,7 @@ public sealed partial class SdfMeshPathBake {
                     group.SpareMovedFrames = group.SpareFrames;
                     group.SpareMovedRung = rung;
                 }
-                if (!group.Done || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
+                if (!group.Done || (group.Replaces is not null) || group.DeclinedTier != TierDecline.None || group.Ahead) { return; }
 
                 var bytes = group.PlacedBytes;
                 var saving = (bytes - SdfMeshTier.BytesAt(bytes: bytes, from: resident, to: demanded));
@@ -510,7 +518,11 @@ public sealed partial class SdfMeshPathBake {
             // frame draws coarser than its demand: a group that meshed nothing owes its finer rung but adds no error.
             var drawing = (group.Replaces ?? group);
 
-            if (!drawing.Done) {
+            // A terminal attempt leaves its predecessor drawing. This demand has an answer until it asks another
+            // tier, so it contributes to the declined count instead of keeping the debt clock running.
+            var declined = group.DeclinedTier;
+            if (declined != TierDecline.None) { m_tiersDropped[(int)declined]++; }
+            if (!drawing.Done || declined != TierDecline.None) {
                 group.OwedFrames = 0;
                 return;
             }
@@ -522,7 +534,7 @@ public sealed partial class SdfMeshPathBake {
             }
             // A group that meshed nothing owes its finer tier like any other: a finer lattice may find the surface its
             // cells stepped over, and one that finds none takes its place and owes nothing more.
-            if (!group.Done || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
+            if (!group.Done || (group.Replaces is not null) || group.Ahead) { return; }
             if (!StoodHold(frames: group.OwedFrames, elapsed: elapsed)) {
                 owedWaiting++;
                 return;
@@ -864,11 +876,14 @@ public sealed partial class SdfMeshPathBake {
         }
         return started;
     }
-    // How a tier's replacement started (StartReplacement): none started, so the group is not asked that tier again until
-    // its demand names another (Group.RetierRefused); the library's mesh landed at once; or it bakes or loads while the
+    // How a tier's replacement started (StartReplacement): none started; the library's mesh landed at once;
+    // or it bakes or loads while the
     // mesh it replaces keeps drawing. Only a replacement that bakes or loads keeps the detail unsettled: one the library
     // held moves the detail between meshes already held and settles nothing (Group.Took).
     private enum TierStart : byte { None, Landed, Baking }
+
+    // A terminal answer for the group's current demanded tier. Retier clears it when the demand names a different rung.
+    private enum TierDecline : byte { None, Empty, Failed, ShapeRefused, PlacementRefused, NoPlan, Evicted }
 
     // Plans a group again at another tier, as Plan would plan it at this frame, and starts it in the group's place: the
     // library's mesh of that geometry lands at once, and otherwise the group bakes (or loads from the store) while the
@@ -894,13 +909,13 @@ public sealed partial class SdfMeshPathBake {
         // A dynamic slot no active instance rides any more plans nothing, and the next program drops the group; until then
         // it is not asked this tier again, or every decision would ask it and the detail would never settle.
         if (ReferenceEquals(objA: group, objB: old)) {
-            old.RetierRefused = true;
+            old.DeclinedTier = TierDecline.NoPlan;
             return TierStart.None;
         }
         group.FirstDetail = first || (retry && old.FirstDetail);
         group.FailureRetried = retry && old.Failed;
         group.FirstDetailOwed = group.FailureRetried && old.FirstDetailOwed;
-        group.RetierRefused = retry && !old.Failed;
+        if (retry && !old.Failed) { group.DeclinedTier = TierDecline.PlacementRefused; }
         group.RetierDeltaBytes = delta;
         group.OwedFrames = old.OwedFrames;
         group.DemandedTier = old.DemandedTier;

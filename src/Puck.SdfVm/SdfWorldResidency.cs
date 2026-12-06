@@ -334,7 +334,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// Read on the frame thread; never waits.</summary>
     public bool MeshesFirstArriving => (!m_parked && ((MeshPathBake.OwedGroups > 0) || DrawsAwaitMeshes));
     /// <summary>Gets whether the residency owes work its preparation serves whether or not anything reads it this frame
-    /// (its minimum): its tables have shown no frame yet (<see cref="OwesFirstFrame"/>), its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
+    /// (its minimum): its source still owes a capture, its first frame has yet to show (<see cref="OwesFirstFrame"/>),
+    /// its bake owes the current kernels, its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
     /// frame, a far product is owed from it (<see cref="SdfMeshPathBake.FarDemand"/>), whose far tier lands the same way,
     /// or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
     /// so a world becomes resident and lit before its glass shows. False once all are done, when only a reader prepares
@@ -343,7 +344,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
     public bool OwesPreparation => MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null) ||
-        (!m_parked && !SightLetGo && (OwesFirstFrame || PackRefused || MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
+        (!m_parked && !SightLetGo && (SourceWaiting is not null || OwesFirstFrame || PackRefused || MeshPathBake.KernelIdentityPending ||
+            MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
     /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
     /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
     /// (<see cref="SdfWorldPasses.BeginFrame"/>), since its only reader may be withholding its views until the
