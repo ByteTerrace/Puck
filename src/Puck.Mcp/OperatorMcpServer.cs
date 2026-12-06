@@ -14,7 +14,7 @@ namespace Puck.Mcp;
 
 /// <summary>Official-SDK stdio adapter for an explicitly trusted local Operator; the session owns Worlds it starts.</summary>
 public static class OperatorMcpServer {
-    internal const string Instructions = "Trusted local Operator. Activated builds take effect on the next call; started Worlds and pending starts stay owned by this session across updates. Name your World in every call and inspect state after an unknown outcome before retrying. Check a .puck edit with puck_compile, whose compile session stays warm, rather than a puck compile process. A World's own log is the console verb host.log (filter with match, last, category, ticks); world.reload answers with its stage costs and work counters; puck_adapter shows the adapter's event log.";
+    internal const string Instructions = "Trusted local Operator. Activated builds take effect on the next call; started Worlds and pending starts stay owned by this session across updates. Name your World in every call and inspect state after an unknown outcome before retrying. Check a .puck edit with puck_compile, whose compile session stays warm, rather than a puck compile process; run a world's test blocks with puck_test, whose workers stay warm between calls, and find a standard-library template or function with puck_library. A World's own log is the console verb host.log (filter with match, last, category, ticks); world.reload answers with its stage costs and work counters; puck_adapter shows the adapter's event log.";
     internal const string StatusMeanings = "status is completed (returned output or data), submitted (accepted with no output; not an authoritative mutation receipt), refused (error), or unknown (attachment closed or deadline expired after dispatch; inspect state before retrying). truncated marks output cut at the 1048576-character limit or at the maxBytes of a puck_exec filter. Native JSON returns in data instead of output. A script's commands carry each line by its one-based source line number (the command text is not echoed), and the result names the World (world) only when the call named none.";
     // The deadline every console-backed tool takes.
     internal static readonly McpParameter Timeout = McpParameter.Integer(name: "timeoutMs", description: "Deadline in milliseconds; expiry closes the attachment and reports status unknown.", minimum: 1, maximum: ControlLimits.TimeoutMilliseconds, @default: 30_000);
@@ -349,6 +349,60 @@ public static class OperatorMcpServer {
         };
     }
 
+    /// <summary>The arguments <c>puck_test</c> takes.</summary>
+    internal static readonly McpInput TestArguments = new(
+        McpParameter.Text(name: "source", description: "The test world (a .puck source with test blocks) or the directory holding test worlds, relative to the adapter's checkout or a full path inside it.", required: true),
+        McpParameter.Shaped(name: "filter", admits: static value => (StringsOf(value: value) is not null),
+            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Globs over test world names, as puck test --filter takes them; a world runs when any matches."}"""),
+        McpParameter.Flag(name: "reproduce", description: "Also replay each authority's recorded input from its checkpoint and require the same hashes, as puck test --reproduce does."),
+        McpParameter.Integer(name: "jobs", description: "The most workers run at once.", maximum: 8, minimum: 1, @default: 1)
+    );
+    private static readonly SemaphoreSlim TestGate = new(initialCount: 1, maxCount: 1);
+    private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"exitCode":{"type":"integer","description":"0 pass, 1 fail, 2 refused."},"verdict":{"type":"string","enum":["pass","fail","refused"]},"warmWorkers":{"type":"integer","description":"Serving workers that waited idle when the run began; 0 means the run started its workers cold."},"elapsedMilliseconds":{"type":"number"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]}},"required":["exitCode","verdict","warmWorkers","elapsedMilliseconds","transcript"],"additionalProperties":false}""");
+
+    internal static Tool TestTool() => new() {
+        Name = "puck_test",
+        Description = "Run a world's test blocks (given/when/expect) as puck test does, in test workers this adapter keeps serving between calls: the first call starts its workers cold, and later calls reuse them warm, with the compile session's kept evaluations, until the World's sources change or the workers idle ten minutes. Answers the verdict and the verb's transcript. One test run at a time; it builds the checkout's World first when its sources changed.",
+        InputSchema = TestArguments.Schema,
+        OutputSchema = TestOutput,
+        Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
+    };
+    // Runs one test request on a pool thread, one at a time, and answers its verdict and transcript.
+    private static async Task<CallToolResult> TestAsync(IDictionary<string, JsonElement>? arguments, OperatorLanguage language, CancellationToken cancellationToken) {
+        if (!TestArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
+            return Error(message: $"Invalid argument: {refused}.", unknown: false);
+        }
+        var request = new OperatorTestRequest(
+            Filters: ((read.Value(name: "filter") is { } filter) ? (StringsOf(value: filter) ?? []) : []),
+            Jobs: (int)(read.Integer(name: "jobs") ?? 1),
+            Reproduce: read.Flag(name: "reproduce"),
+            Source: read.Text(name: "source")!);
+
+        await TestGate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        try {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var answer = await Task.Run(function: () => language.Test(arg: request), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds;
+            var verdict = answer.ExitCode switch { 0 => "pass", 1 => "fail", _ => "refused" };
+            var text = ((answer.Refusal is { } refusal) ? $"puck_test refused: {refusal}" : $"{answer.Transcript.TrimEnd()}\npuck_test: {verdict} in {(elapsed / 1000.0).ToString(format: "F1", provider: System.Globalization.CultureInfo.InvariantCulture)} s on {((answer.WarmWorkers > 0) ? $"{answer.WarmWorkers} warm worker(s)" : "cold workers")}.");
+
+            return new() {
+                Content = [new TextContentBlock { Text = text }],
+                IsError = (answer.Refusal is not null),
+                StructuredContent = JsonElement.Parse(json: new System.Text.Json.Nodes.JsonObject {
+                    ["exitCode"] = answer.ExitCode,
+                    ["verdict"] = verdict,
+                    ["warmWorkers"] = answer.WarmWorkers,
+                    ["elapsedMilliseconds"] = elapsed,
+                    ["transcript"] = answer.Transcript,
+                    ["refusal"] = answer.Refusal,
+                }.ToJsonString()),
+            };
+        } finally {
+            TestGate.Release();
+        }
+    }
+
     // A JSON array literal of the strings, for a schema's enum.
     internal static string JsonStrings(IReadOnlyList<string> values) => new JsonArray([.. values.Select(selector: static value => ((JsonNode?)JsonValue.Create(value: value)))]).ToJsonString();
     // The strings of a nonempty array of strings, or null for any other value.
@@ -596,13 +650,16 @@ public static class OperatorMcpServer {
                     },
                 },
                 Handlers = new() {
-                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { Name = "puck_adapter", Description = "Report the serving adapter process, moduleId, directory, live owned Worlds and pending starts, and the adapter's event log (activations, refused builds, retired workers, prune passes) with its newest lines.", Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true }, InputSchema = EmptyInput, OutputSchema = McpOutput.Schema(schema: """{"type":"object","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"ownedWorlds":{"type":"array","items":{"type":"object","properties":{"processId":{"type":"integer"},"attachmentId":{"type":["string","null"]}},"required":["processId","attachmentId"],"additionalProperties":false}},"pendingStarts":{"type":"array","items":{"type":"string"}},"log":{"type":"string","description":"The adapter's event log in its install root."},"recent":{"type":"array","items":{"type":"string"},"description":"The log's newest lines, oldest first."}},"required":["processId","moduleId","directory","ownedWorlds","pendingStarts"],"additionalProperties":false}""") }, WorldsTool(), StartTool(), StartWaitTool(), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((language is null) ? (Tool[])[] : [CompileTool(), LibraryTool()])] }),
+                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { Name = "puck_adapter", Description = "Report the serving adapter process, moduleId, directory, live owned Worlds and pending starts, and the adapter's event log (activations, refused builds, retired workers, prune passes) with its newest lines.", Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true }, InputSchema = EmptyInput, OutputSchema = McpOutput.Schema(schema: """{"type":"object","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"ownedWorlds":{"type":"array","items":{"type":"object","properties":{"processId":{"type":"integer"},"attachmentId":{"type":["string","null"]}},"required":["processId","attachmentId"],"additionalProperties":false}},"pendingStarts":{"type":"array","items":{"type":"string"}},"log":{"type":"string","description":"The adapter's event log in its install root."},"recent":{"type":"array","items":{"type":"string"},"description":"The log's newest lines, oldest first."}},"required":["processId","moduleId","directory","ownedWorlds","pendingStarts"],"additionalProperties":false}""") }, WorldsTool(), StartTool(), StartWaitTool(), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((language is null) ? (Tool[])[] : [CompileTool(), LibraryTool(), TestTool()])] }),
                     CallToolHandler = async (context, token) => {
                         if ((context.Params?.Name == "puck_compile") && (language is not null)) {
                             return await CompileAsync(arguments: context.Params.Arguments, cancellationToken: token, language: language).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         if ((context.Params?.Name == "puck_library") && (language is not null)) {
                             return await LibraryAsync(arguments: context.Params.Arguments, cancellationToken: token, language: language).ConfigureAwait(continueOnCapturedContext: false);
+                        }
+                        if ((context.Params?.Name == "puck_test") && (language is not null)) {
+                            return await TestAsync(arguments: context.Params.Arguments, cancellationToken: token, language: language).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         if (context.Params?.Name == "puck_adapter") {
                             if (context.Params.Arguments is { Count: > 0 }) { return Error("puck_adapter takes no arguments.", false); }

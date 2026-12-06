@@ -23,7 +23,21 @@ public static partial class TestCommand {
     private const string ScratchPrefix = "puck-test-";
 
 
-    private static int Run(string path, string? worldArtifact, string? keep, int jobs, bool reproduce, string? cacheDirectory, string? workers, string? record, string? compare, string[] filters, bool json = false) {
+    /// <summary>Runs <c>puck test</c> over the test worlds under <paramref name="path"/> with a caller's worker runner, as
+    /// the verb runs them with <see cref="TestWorkers.OneShot"/>: a long-lived host passes a <see cref="TestWorkers.Held"/>
+    /// runner so its later runs start warm. The report goes to standard output and error, as the verb's does.</summary>
+    /// <param name="runner">The worker runner.</param>
+    /// <param name="path">The test world, or the directory holding test worlds.</param>
+    /// <param name="filters">The <c>--filter</c> globs; empty for every world.</param>
+    /// <param name="reproduce">Whether recorded input must reproduce every authority (<c>--reproduce</c>).</param>
+    /// <param name="jobs">The most workers run at once (<c>--jobs</c>).</param>
+    /// <returns>The verb's exit code: 0 pass, 1 fail, 2 refused.</returns>
+    public static int Run(TestWorkers runner, string path, IReadOnlyList<string> filters, bool reproduce, int jobs) => Run(
+        cacheDirectory: null, compare: null, filters: [.. filters], jobs: jobs, keep: null, path: path, record: null, reproduce: reproduce,
+        runner: runner, worldArtifact: null, workers: null);
+
+    private static int Run(string path, string? worldArtifact, string? keep, int jobs, bool reproduce, string? cacheDirectory, string? workers, string? record, string? compare, string[] filters, bool json = false, TestWorkers? runner = null) {
+        runner ??= TestWorkers.OneShot;
         using var records = CliJsonLines.Open(json: json);
 
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
@@ -51,6 +65,7 @@ public static partial class TestCommand {
 
             try {
                 return RunIn(
+                    runner: runner,
                     filters: filters,
                     cacheDirectory: cacheDirectory,
                     compare: compare,
@@ -72,6 +87,7 @@ public static partial class TestCommand {
         using var run = RunDirectory.Create(prefix: ScratchPrefix);
 
         return run.Conclude(exitCode: RunIn(
+            runner: runner,
             filters: filters,
             cacheDirectory: cacheDirectory,
             compare: compare,
@@ -88,7 +104,7 @@ public static partial class TestCommand {
     }
     // One run of the verb inside runDirectory: the --keep directory, or a run directory the caller concludes with the
     // exit code this returns.
-    private static int RunIn(string path, string? worldArtifact, int jobs, bool reproduce, string repositoryRoot, string runDirectory, string? cacheDirectory, IReadOnlyList<TestLeg> legs, string? record, string? compare, string[] filters, CliJsonLines? records) {
+    private static int RunIn(TestWorkers runner, string path, string? worldArtifact, int jobs, bool reproduce, string repositoryRoot, string runDirectory, string? cacheDirectory, IReadOnlyList<TestLeg> legs, string? record, string? compare, string[] filters, CliJsonLines? records) {
         var preparation = new WorldBootWork();
         using var attribution = WorldBootWork.Attribute(work: preparation);
 
@@ -122,7 +138,8 @@ public static partial class TestCommand {
             return 2;
         }
 
-        using var held = lease;
+        // A held runner keeps the build pinned for its serving workers; a one-shot run releases it here.
+        using var held = runner.Pin(build: lease);
 
         var parallelism = Math.Min(val1: jobs, val2: worlds.Count);
 
@@ -147,7 +164,7 @@ public static partial class TestCommand {
 
             Parallel.For(fromInclusive: 0, toExclusive: batches.Length,
                 parallelOptions: new ParallelOptions { MaxDegreeOfParallelism = parallelism },
-                body: worker => batchPassed[(offset + worker)] = RunBatch(artifact: artifact!, chunk: worker, indices: batches[worker],
+                body: worker => batchPassed[(offset + worker)] = RunBatch(runner: runner, artifact: artifact!, chunk: worker, indices: batches[worker],
                     reproduce: reproduce, runDirectory: runDirectory, worlds: worlds, cacheDirectory: cacheDirectory, leg: leg, record: recorded,
                     verifyHash: ((legIndex == 0) && (leg.Workers is not null)), heavy: heavy));
             if (leg.Workers is { }) {

@@ -1380,6 +1380,7 @@ public static class WorldBootComposition {
         return AddWorldBootShape(
             hostSettings: hostSettings,
             physicalDevices: inputs.PhysicalDevices,
+            scenario: inputs.Scenario,
             seatBindings: seatBindings,
             services: services
         );
@@ -1431,9 +1432,10 @@ public static class WorldBootComposition {
     /// <param name="hostSettings">The resolved host settings; their presentation selects the shape and their backend the
     /// GPU host.</param>
     /// <param name="physicalDevices">Whether the windowed shape opens the machine's physical input devices.</param>
+    /// <param name="scenario">Whether the boot is a test worker's scenario, which reads no command from standard input.</param>
     /// <param name="seatBindings">The per-seat bindings the fixed-step simulation folds each tick's input through.</param>
     /// <returns>The same service collection.</returns>
-    private static IServiceCollection AddWorldBootShape(IServiceCollection services, WorldHostSettings hostSettings, bool physicalDevices, WorldSeatBindings seatBindings) {
+    private static IServiceCollection AddWorldBootShape(IServiceCollection services, WorldHostSettings hostSettings, bool physicalDevices, bool scenario, WorldSeatBindings seatBindings) {
         ArgumentNullException.ThrowIfNull(argument: services);
         ArgumentNullException.ThrowIfNull(argument: hostSettings);
         ArgumentNullException.ThrowIfNull(argument: seatBindings);
@@ -1472,8 +1474,10 @@ public static class WorldBootComposition {
         if (hostSettings.Headless) {
             services.AddSingleton<ICommandModule, HostMemoryCommandModule>();
             // No window, GPU device, swapchain, allocator, backend presenter, or audio device (command pump + tick
-            // host). Nothing under AddWorldPresentation is ever called on this path.
-            services.AddLauncherHeadlessTerminal();
+            // host). Nothing under AddWorldPresentation is ever called on this path. A scenario reads no command from
+            // standard input: its test worker drives it through its own session, and a serving worker's standard
+            // input carries the batches it runs (WorldTestBatch.ServeAsync).
+            services.AddLauncherHeadlessTerminal(readStandardInput: !scenario);
 
             services.AddFixedStepSimulation<WorldSimulation>(bindings: seatBindings);
         } else if (hostSettings.Offscreen) {

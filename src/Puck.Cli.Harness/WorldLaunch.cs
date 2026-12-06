@@ -80,6 +80,11 @@ public sealed record WorldLaunchRequest(string Step, string Artifact) {
     /// (<see cref="Puck.Hosting.QuietReservation"/>): the reservation already drained and holds the gpu and heavy leases,
     /// so the World takes no lease of its own beneath it and passes host admission alone.</summary>
     public bool Reserved { get; init; }
+    /// <summary>Gets the id of a World process that already stands and runs this start's work (a serving test worker given
+    /// its next batch), or <see langword="null"/> for a start of its own process. Such a launch starts nothing: its admission
+    /// reserves the work's expected peak in place of that process's own growth until the launch is disposed
+    /// (<see cref="HostReservationSink"/>).</summary>
+    public int? WithinProcess { get; init; }
     /// <summary>Gets what the World is to the host admission, which sets the commit it is expected to peak at.</summary>
     public HostStartKind Kind => Shape switch {
         WorldShape.TestBatch => HostStartKind.ReproduceReplica,
@@ -195,6 +200,7 @@ public sealed class WorldLaunch : IDisposable {
     private readonly HostStartProfile m_profile;
 
     private IDisposable? m_gpu;
+    private StandingReservation? m_standing;
     private bool m_used;
 
     private WorldLaunch(WorldLaunchRequest request, HostStartProfile profile, IDisposable? gpu) {
@@ -317,12 +323,16 @@ public sealed class WorldLaunch : IDisposable {
     }
     private static async Task<WorldLaunch> AdmitCoreAsync(WorldLaunchRequest request, Action<string> stage, CancellationToken cancellationToken) {
         var profile = request.PredictProfile();
+        // A start in a process that already stands holds its reservation until the launch is disposed: no new process
+        // appears to end it.
+        var standing = new StandingReservation();
+        var sink = ((request.WithinProcess is { } host) ? new HostReservationSink(Receive: standing.Take, WithinProcessId: host) : null);
 
         if ((!request.OpensDevice && !request.HeavySuite) || request.Reserved) {
             stage.Invoke(obj: "host-admission");
-            await AdmitHostAsync(bound: request.AdmissionWait, cancellationToken: cancellationToken, profile: profile, refuse: true, request: request, reserve: true, stage: stage).ConfigureAwait(continueOnCapturedContext: false);
+            await AdmitHostAsync(bound: request.AdmissionWait, cancellationToken: cancellationToken, profile: profile, refuse: true, request: request, reserve: true, reserved: sink, stage: stage).ConfigureAwait(continueOnCapturedContext: false);
 
-            return new WorldLaunch(gpu: null, profile: profile, request: request);
+            return new WorldLaunch(gpu: null, profile: profile, request: request) { m_standing = standing };
         }
 
         var checkout = (request.Checkout ?? (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root) ? root : Environment.CurrentDirectory));
@@ -332,16 +342,16 @@ public sealed class WorldLaunch : IDisposable {
         var lane = (request.Lane ?? CliLease.LaneOf(checkout: checkout));
         var gpu = await WorldWorkHold.AcquireAsync(checkout, name, holder, lane,
             (root, token) => LeasedAdmission.AcquireAsync(root, name, holder, lane,
-                (place, step, device, heavy, held, bound, reserve, progress, phase, cancel, _) => WorldAdmission.TryAdmitAsync(bound: bound, cancellationToken: cancel, checkout: place, device: device, heavySuite: heavy, kind: held, reserve: reserve, stage: phase, step: step),
+                (place, step, device, heavy, held, bound, reserve, progress, phase, cancel, reserved) => WorldAdmission.TryAdmitAsync(bound: bound, cancellationToken: cancel, checkout: place, device: device, heavySuite: heavy, kind: held, reserve: reserve, reserved: reserved, stage: phase, step: step),
                 checkout, request.Step, request.OpensDevice, request.HeavySuite, profile, TimeProvider.System,
-                (request.AdmissionWait ?? CliLease.DefaultWait), Console.Error, stage, token, request.Timing),
-            token => AdmitHostAsync(bound: request.AdmissionWait, cancellationToken: token, profile: profile, refuse: false, request: request, reserve: true, stage: stage), cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                (request.AdmissionWait ?? CliLease.DefaultWait), Console.Error, stage, token, request.Timing, sink),
+            token => AdmitHostAsync(bound: request.AdmissionWait, cancellationToken: token, profile: profile, refuse: false, request: request, reserve: true, reserved: sink, stage: stage), cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
-        return new WorldLaunch(gpu: gpu, profile: profile, request: request);
+        return new WorldLaunch(gpu: gpu, profile: profile, request: request) { m_standing = standing };
     }
 
-    private static async Task<bool> AdmitHostAsync(WorldLaunchRequest request, HostStartProfile profile, TimeSpan? bound, bool reserve, bool refuse, Action<string>? stage, CancellationToken cancellationToken) {
-        var admitted = await WorldAdmission.TryAdmitAsync(bound: bound, cancellationToken: cancellationToken, device: request.OpensDevice, heavySuite: request.HeavySuite, kind: profile, reserve: reserve, stage: stage, step: request.Step, checkout: request.Checkout).ConfigureAwait(continueOnCapturedContext: false);
+    private static async Task<bool> AdmitHostAsync(WorldLaunchRequest request, HostStartProfile profile, TimeSpan? bound, bool reserve, bool refuse, Action<string>? stage, CancellationToken cancellationToken, HostReservationSink? reserved = null) {
+        var admitted = await WorldAdmission.TryAdmitAsync(bound: bound, cancellationToken: cancellationToken, device: request.OpensDevice, heavySuite: request.HeavySuite, kind: profile, reserve: reserve, reserved: reserved, stage: stage, step: request.Step, checkout: request.Checkout).ConfigureAwait(continueOnCapturedContext: false);
 
         if (!admitted && refuse) { throw new HostAdmissionRefusedException(step: request.Step); }
 
@@ -465,8 +475,20 @@ public sealed class WorldLaunch : IDisposable {
         }
     }
 
-    /// <summary>Releases the GPU lease of a launch whose World never started, or that has finished its captured run.</summary>
-    public void Dispose() => Interlocked.Exchange(location1: ref m_gpu, value: null)?.Dispose();
+    /// <summary>Releases the GPU lease of a launch whose World never started, or that has finished its captured run, and
+    /// the reservation of a start in a standing process (<see cref="WorldLaunchRequest.WithinProcess"/>).</summary>
+    public void Dispose() {
+        Interlocked.Exchange(location1: ref m_gpu, value: null)?.Dispose();
+        m_standing?.Dispose();
+    }
+
+    // The reservation an admission hands a start in a standing process; an admission that judges again replaces it.
+    private sealed class StandingReservation : IDisposable {
+        private IDisposable? m_held;
+
+        public void Take(IDisposable reservation) => Interlocked.Exchange(location1: ref m_held, value: reservation)?.Dispose();
+        public void Dispose() => Interlocked.Exchange(location1: ref m_held, value: null)?.Dispose();
+    }
 
     private void Use() {
         if (m_used) { throw new InvalidOperationException(message: "An admitted World launch starts one World."); }
