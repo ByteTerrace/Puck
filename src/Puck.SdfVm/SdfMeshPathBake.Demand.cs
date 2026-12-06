@@ -754,9 +754,8 @@ public sealed partial class SdfMeshPathBake {
             // A point that did not count could come to: the box moved as far as the nearest of them stood past the top.
             if (metres >= watch.Clearance) { return true; }
             if ((group.FrustumWatch >= 0) && Demand.Moves(metres: metres, watch: m_watches.Of(record: group.FrustumWatch))) { return true; }
-            // A scale past a whole rung moves the group's finest tier (FinestTierNow), which no slack measured at the old
-            // one bounds.
-            if (SdfMeshTier.ScaleRungs(units: units) != SdfMeshTier.ScaleRungs(units: watch.Units)) { return true; }
+            // A scale that moves the group's finest tier (FinestTierNow) moves what no slack measured at the old one bounds.
+            if (FinestTierAt(group: group, units: units) != FinestTierAt(group: group, units: watch.Units)) { return true; }
             if (!float.IsFinite(f: watch.Slack)) { return false; }
 
             // In the group's own units: the world pixel moves by the travel and the box's drift over its new units, the
@@ -859,9 +858,9 @@ public sealed partial class SdfMeshPathBake {
         var bias = m_chosenBias;
         var before = group.DemandPixel;
         var pixel = reading.Pixel;
-        // A scale past a whole rung since the last measure moved the group's finest tier (FinestTierNow), so the tier a
-        // standing pixel demands may have moved with it.
-        var rungsMoved = (SdfMeshTier.ScaleRungs(units: watch.Units) != SdfMeshTier.ScaleRungs(units: reading.Units));
+        // A scale that moved the group's finest tier (FinestTierNow) since the last measure may have moved the tier a
+        // standing pixel demands with it.
+        var finestMoved = (FinestTierAt(group: group, units: watch.Units) != FinestTierAt(group: group, units: reading.Units));
 
         group.DemandPixel = pixel;
         watch.Pixel = reading.Anchor;
@@ -880,8 +879,8 @@ public sealed partial class SdfMeshPathBake {
             m_watches.Release(group: group);
         }
         Schedule(group: group, clocks: in clocks);
-        if ((bias > 0) && (rungsMoved || float.IsNaN(f: before) || (FinerTierOf(bias: bias, group: group, pixel: before) != FinerTierOf(bias: bias, group: group, pixel: pixel)))) { m_finerDemandRevision++; }
-        if (rungsMoved || float.IsNaN(f: before) || (DemandedTierOf(group: group, pixel: before) != DemandedTierOf(group: group, pixel: pixel))) { Attend(group: group); }
+        if ((bias > 0) && (finestMoved ||float.IsNaN(f: before) || (FinerTierOf(bias: bias, group: group, pixel: before) != FinerTierOf(bias: bias, group: group, pixel: pixel)))) { m_finerDemandRevision++; }
+        if (finestMoved || float.IsNaN(f: before) || (DemandedTierOf(group: group, pixel: before) != DemandedTierOf(group: group, pixel: pixel))) { Attend(group: group); }
     }
     // Leaves a measured group due on each clock at half what its band leaves there, from the readings its measure took:
     // travel at half its tier band's slack in travel units, and scale where a pixel half that far past its band's top
@@ -987,7 +986,9 @@ public sealed partial class SdfMeshPathBake {
     // scale stands at (SdfMeshBakeGroup.FinestTierAt), so a body scaled up is asked, and planned at, a tier its own size's
     // finest holds back. Every demanded tier, slack and edge reads it; a plan seals at the same rungs (Seal), so a group
     // planned at a demanded tier holds that tier.
-    private int FinestTierNow(SdfMeshBakeGroup group) => group.FinestTierAt(scaleRungs: SdfMeshTier.ScaleRungs(units: UnitsOf(group: group)));
+    private int FinestTierNow(SdfMeshBakeGroup group) => FinestTierAt(group: group, units: UnitsOf(group: group));
+    // The finest tier a group's demand may ask at a slot scale of `units` (SdfMeshBakeGroup.FinestTierAt).
+    private static int FinestTierAt(SdfMeshBakeGroup group, float units) => group.FinestTierAt(scaleSteps: SdfMeshTier.ScaleSteps(units: units));
     // The tier a group demands at a pixel under the bias, held to its rungs: the bias reaches its floor and no further
     // (SdfMeshTier.Demanded), and an owed far product's far tier is demanded beside it (WithFarTier). The one rule every
     // plan and decision asks.

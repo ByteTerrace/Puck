@@ -2040,6 +2040,30 @@ Next: fill the engine gaps first:
   wall. Bound a group's finest useful tier by its finest feature (a box's
   thinnest dimension, a declared detail, a glyph's stroke) and partition a
   sparse union's box, then time the moth lab's warm boot to settled detail.
+- [medium] A flat box's wall that falls just inside a sample plane is
+  contoured as a slanted wedge. The gallery's tall stained-glass bay
+  (`gallery-bay-stained`'s glass group) puts its outer panes' left wall
+  0.03 of a fine cell inside sample column 37 of its final lattice, and
+  `puck mesh audit --world worlds/gallery/gallery.puck --group
+  shape=f1c77b214122dec2f93dbcbe07c46a7e --cpu` counts 1054 folds and 1427
+  flipped triangles in one-row strips along that wall, faces turned about
+  150 degrees from the field's gradient with vertices up to 4 mm off it. The
+  light lab's pane of the same design, whose wall falls 0.2 of a cell from a
+  plane, bakes none. The lead came hides most of each strip, but every flat
+  box is exposed: find why the cells beside the wall column place their
+  vertices across the slab, and fix the contour so where a wall falls against
+  the lattice cannot fold it.
+- [medium] **Sixteenth-step scale keys may multiply meshes.** A dynamic
+  group's geometry key carries its slot scale in sixteenths of a rung
+  (`SdfMeshTier.ScaleSteps`), so bodies of one creation share a mesh only
+  within a step of about 4.4 % in size, where whole rungs shared within a
+  factor of two: a population with authored size variation can bake up to
+  sixteen times the geometries, and a slot whose scale animates re-keys at
+  every step it crosses. Count the distinct geometry keys and bakes on a
+  world with scaled, non-rigid bodies against whole rungs; if they multiply,
+  key those groups at whole rungs and keep sixteenths for rigid templates,
+  which hold one key per template at their copies' largest scale (the bake
+  would then need to know a template's slot, which it does not today).
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre axis
   at 0.1 mm (the count saturates and the endpoint wraps). Check dimensions and
   their product before indexing, and coarsen or partition a box past the
@@ -4887,9 +4911,13 @@ geometry, the holodeck pool and the station shell are each usable alone.
   standard's `star` sky function).
 - [low] A grid past `TopologyCompilation.MaxCells` reaches the layout as "the
   section does not declare" the topology: name the cell ceiling.
-- [medium] The standard's deck departs from true size (`cards.puck` authors a
-  card 1.76 wide, scaled by `cardScale`): author it in real millimetres;
-  `puck mesh audit --prototype card-h-k --cpu` shows the triangles fall.
+- [medium] A card bakes defective. `puck mesh audit --world
+  worlds/debug/debug.puck --prototype card-h-k --cpu` still counts folds and
+  flipped triangles on the card's creases (the audit's rest scene bakes what a
+  World bakes). The template is now budgeted at the size it is seen: a rigid
+  asset's template rows carry the largest scale its copies draw at
+  (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
+  and geometry key read that scale. Fix the folds at that budget.
 - Spider as the table's game switch (`solitaire.puck`): 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
 - Poker: seats, computer players and the hand judge, whose hidden hands read

@@ -1886,9 +1886,9 @@ public static class SdfMeshCollapse {
                     };
                     var nearest = double.PositiveInfinity;
                     var edge = point switch {
-                        1 => Key(a: candidate.Pa, b: candidate.Pb),
-                        2 => Key(a: candidate.Pb, b: candidate.Pc),
-                        _ => Key(a: candidate.Pc, b: candidate.Pa),
+                        1 => PackedIntPair.PackUnordered(a: candidate.Pa, b: candidate.Pb),
+                        2 => PackedIntPair.PackUnordered(a: candidate.Pb, b: candidate.Pc),
+                        _ => PackedIntPair.PackUnordered(a: candidate.Pc, b: candidate.Pa),
                     };
                     var key = (edge, candidate.Material);
                     var next = 0;
@@ -1966,7 +1966,6 @@ public static class SdfMeshCollapse {
                 into.Add(item: m_ringNext[at]);
             }
         }
-        private static long Key(int a, int b) => PackedIntPair.Pack(high: Math.Min(val1: a, val2: b), low: Math.Max(val1: a, val2: b));
         private void AddLine(int a, int b, double x, double y, double z) {
             var sample = m_lineX.Length;
 
@@ -1980,7 +1979,7 @@ public static class SdfMeshCollapse {
         // A sample belongs to one edge. Relink it in append order, retaining the measurement and tie order without
         // allocating and copying a new per-edge sample list whenever a collapse moves the edge.
         private void AppendLine(int a, int b, int sample) {
-            var key = Key(a: a, b: b);
+            var key = PackedIntPair.PackUnordered(a: a, b: b);
             var first = sample;
 
             if (m_lines.TryGetValue(key: key, value: out var samples)) {
@@ -2000,7 +1999,7 @@ public static class SdfMeshCollapse {
                 m_linesListed = true;
             }
             foreach (var line in m_lineNeighbours) {
-                if (!m_lines.TryGetValue(key: Key(a: from, b: line), value: out var samples)) { continue; }
+                if (!m_lines.TryGetValue(key: PackedIntPair.PackUnordered(a: from, b: line), value: out var samples)) { continue; }
 
                 for (var sample = samples.First; (sample >= 0); sample = m_lineNext[sample]) {
                     var bestOther = -1;
@@ -2030,7 +2029,7 @@ public static class SdfMeshCollapse {
         // Moves the measured line samples onto the edges they now lie on.
         private void CommitLines(int from, int to) {
             foreach (var line in m_lineNeighbours) {
-                _ = m_lines.Remove(key: Key(a: from, b: line));
+                _ = m_lines.Remove(key: PackedIntPair.PackUnordered(a: from, b: line));
             }
             foreach (var (sample, other, distance) in m_lineChoices) {
                 AppendLine(a: to, b: other, sample: sample);

@@ -15,6 +15,14 @@ public static class PackedIntPair {
     /// <returns>The packed pair.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Pack(int high, int low) => ((((long)high) << 32) | ((uint)low));
+    /// <summary>Packs an unordered pair of ints into one long: the smaller in the high word and the larger in the low
+    /// word, so <c>PackUnordered(a, b)</c> and <c>PackUnordered(b, a)</c> are one key (an edge's, a crease's, a side's).
+    /// Both words read as signed, so the key's order is the pair's order, smaller first. Two equal ints pack as a pair.</summary>
+    /// <param name="a">One word of the pair.</param>
+    /// <param name="b">The other word of the pair.</param>
+    /// <returns><c>Pack(Math.Min(a, b), Math.Max(a, b))</c>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long PackUnordered(int a, int b) => Pack(high: Math.Min(val1: a, val2: b), low: Math.Max(val1: a, val2: b));
     /// <summary>Packs two uints into one ulong.</summary>
     /// <param name="high">The word kept in bits 32 to 63.</param>
     /// <param name="low">The word kept in bits 0 to 31.</param>
