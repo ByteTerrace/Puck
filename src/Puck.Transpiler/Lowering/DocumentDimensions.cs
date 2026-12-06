@@ -61,19 +61,21 @@ public static class DocumentDimensions {
     [ThreadStatic]
     private static HashSet<ExpressionNode>? DimensionsInProgress;
 
-    /// <summary>Returns the class of the field a key names: the vocabulary's classification, or radians for
-    /// <see cref="AngleArgument"/>.</summary>
+    /// <summary>Returns the unit contract of the current destination: radians for <see cref="AngleArgument"/>, degrees
+    /// for <see cref="DegreesArgument"/>, or the destination contract carried by lowering for the current model member
+    /// (<see cref="DocumentLowering.DestinationUnit"/>). Returns <see langword="null"/> when no schema destination
+    /// governs this position.</summary>
     /// <param name="scope">The lowering scope.</param>
     /// <param name="fieldKey">The field key, or <see langword="null"/> for a value that fills no field.</param>
-    /// <returns>The field's class.</returns>
-    public static UnitDimension Classify(DocumentScope scope, string? fieldKey) {
+    /// <returns>The destination's unit contract, or <see langword="null"/>.</returns>
+    public static FieldUnit? DestinationOf(DocumentScope scope, string? fieldKey) {
         ArgumentNullException.ThrowIfNull(scope);
 
         return fieldKey switch {
-            null or ArgumentPosition => UnitDimension.None,
-            AngleArgument => UnitDimension.Radians,
-            DegreesArgument => UnitDimension.Degrees,
-            _ => scope.Vocabulary.ClassifyField(fieldKey: fieldKey),
+            null or ArgumentPosition => null,
+            AngleArgument => FieldUnit.RadiansAngle,
+            DegreesArgument => FieldUnit.DegreesAngle,
+            _ => DocumentLowering.DestinationUnit(scope: scope),
         };
     }
     /// <summary>Checks the dimension of a value a field receives, reporting a value whose dimension is proven to differ
@@ -102,7 +104,7 @@ public static class DocumentDimensions {
             return;
         }
 
-        var dimension = Classify(fieldKey: fieldKey, scope: scope);
+        var destination = DestinationOf(fieldKey: fieldKey, scope: scope);
 
         if (fieldKey is AngleArgument or DegreesArgument) {
             if (!inferred.Dimension.IsNone && (inferred.Dimension != Angle)) {
@@ -115,13 +117,15 @@ public static class DocumentDimensions {
                     span: expression.Span
                 );
             }
-        } else if (UnitConversion.DimensionOf(dimension: dimension) is { } expected) {
-            if (inferred.Dimension != expected) {
+        } else if (destination is not { } unit) {
+            return;
+        } else if (unit.AdmitsUnits) {
+            if (inferred.Dimension != unit.Dimension) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.UnitNotAdmitted,
                     message: DiagnosticText.Compose(
-                        fix: $"Change the arithmetic or the unit so the value is {ValueIn(dimension: expected)}",
-                        problem: $"{FieldName(fieldKey: fieldKey)} takes {ValueIn(dimension: expected)}, but this value is {Spelling(dimension: inferred.Dimension)}"
+                        fix: $"Change the arithmetic or the unit so the value is {ValueIn(dimension: unit.Dimension)}",
+                        problem: $"{FieldName(fieldKey: fieldKey)} takes {ValueIn(dimension: unit.Dimension)}, but this value is {Spelling(dimension: inferred.Dimension)}"
                     ),
                     span: expression.Span
                 );
@@ -150,7 +154,7 @@ public static class DocumentDimensions {
         ArgumentNullException.ThrowIfNull(lexical);
         ArgumentNullException.ThrowIfNull(scope);
 
-        return ((fieldKey is not (null or ArgumentPosition or AngleArgument)) && (Classify(fieldKey: fieldKey, scope: scope) == UnitDimension.Degrees) &&
+        return ((fieldKey is not (null or ArgumentPosition or AngleArgument)) && (DestinationOf(fieldKey: fieldKey, scope: scope)?.Degrees == true) &&
             (Bound(expression: written, lexical: lexical) is { Knowledge: DimensionKnowledge.Known } inferred) && (inferred.Dimension == Angle));
     }
     /// <summary>Returns whether a <c>let</c>'s annotated value is read in its unit: a free value is (<c>let reach: cm

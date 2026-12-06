@@ -9,6 +9,7 @@ namespace Puck.Transpiler.Ast;
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
+/// <param name="NameExpression">The interpolated name expression, or <see langword="null"/> when written literally.</param>
 public sealed partial record RuleScopeNode(
     string Name,
     WhenStatementNode? HeaderWhen,
@@ -16,7 +17,8 @@ public sealed partial record RuleScopeNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -33,7 +35,8 @@ public sealed partial record StabilizeGroupNode(
     int Length = 0,
     int Line = 1,
     int Column = 1,
-    ExpressionNode? Undo = null
+    ExpressionNode? Undo = null,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -58,7 +61,8 @@ public sealed partial record WorkflowStepNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -73,7 +77,8 @@ public sealed partial record WorkflowNode(
     int Length = 0,
     int Line = 1,
     int Column = 1,
-    ExpressionNode? Undo = null
+    ExpressionNode? Undo = null,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -163,13 +168,15 @@ public sealed partial record DecisionBlockNode(
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
+/// <param name="NameExpression">The interpolated name expression, or <see langword="null"/> when written literally.</param>
 public sealed partial record OptionBlockNode(
     string Name,
     [property: SyntaxBody] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,

@@ -88,12 +88,16 @@ public static partial class PuckParser {
 
         ExpressionNode? nameExpression = null;
         var nameQuoted = false;
+        var nameStart = cursor.Offset;
+        // What a diagnostic calls the rule: its name, or an interpolated name as written.
+        var nameDisplay = string.Empty;
 
         // `rule $"flip-{i}" { }`: the name is not known until lowering, so it rides the node as an expression
         // instead of a string, exactly as a block header's interpolated name does.
         if (TryReadName(context, NameForms.Identifier | NameForms.String | NameForms.Interpolated, out var name, out var spelling)) {
             nameExpression = spelling.Expression as InterpolatedStringNode;
             nameQuoted = spelling.Quoted && nameExpression is null;
+            nameDisplay = ((nameExpression is null) ? name : context.Scanner.Buffer[nameStart..cursor.Offset]);
         } else {
             var (nLine, nCol) = GetLineAndColumn(
                 buffer: context.Scanner.Buffer,
@@ -226,7 +230,7 @@ public static partial class PuckParser {
         if (!sawEffect && !statements.Any(SyntaxWalk.Holds<ErrorStatementNode>)) {
             diagnostics?.ReportError(
                 code: PuckDiagnosticCodes.RuleWithoutEffects,
-                message: DiagnosticText.Compose(fix: "Add an effect, such as an assignment ('score += 1'), 'push', 'remove' or 'schedule', or delete the rule", problem: $"The rule '{name}' has no effect, so it can change nothing"),
+                message: DiagnosticText.Compose(fix: "Add an effect, such as an assignment ('score += 1'), 'push', 'remove' or 'schedule', or delete the rule", problem: $"The rule '{nameDisplay}' has no effect, so it can change nothing"),
                 span: new SourceSpan(
                     startOffset,
                     (cursor.Offset - startOffset),
@@ -552,9 +556,17 @@ public static partial class PuckParser {
     private static StatementNode ParseDecisionBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, bool option = false) {
         var cursor = context.Scanner.Cursor;
         var name = string.Empty;
+        // `option $"pick-{i}" { }`: an interpolated name is known only at lowering, so it rides the node as an
+        // expression, and diagnostics here call the option by the name as written.
+        InterpolatedStringNode? nameExpression = null;
+        var nameDisplay = string.Empty;
 
         SkipWhiteSpace(context: context);
-        if (option && !TryReadName(context, NameForms.String, out name, out _)) {
+        var nameStart = cursor.Offset;
+        if (option && TryReadName(context, NameForms.String | NameForms.Interpolated, out name, out var spelling)) {
+            nameExpression = spelling.Expression as InterpolatedStringNode;
+            nameDisplay = ((nameExpression is null) ? name : context.Scanner.Buffer[nameStart..cursor.Offset]);
+        } else if (option) {
             var tokens = Tokens(context);
             var start = cursor.Offset;
             var token = tokens.At(start);
@@ -574,7 +586,7 @@ public static partial class PuckParser {
             return new ErrorStatementNode(message, startOffset, cursor.Offset - startOffset, line, col);
         }
 
-        var bodyName = option ? $"body for option '{name}'" : "'decision' body";
+        var bodyName = option ? $"body for option '{nameDisplay}'" : "'decision' body";
         SkipWhiteSpace(context: context);
         if (!TryConsume(c: '{', context: context)) {
             throw CreateException(context: context, message: $"Expected '{{' starting {bodyName}");
@@ -589,10 +601,10 @@ public static partial class PuckParser {
             if (!statements.Any(static statement => statement is ScoreStatementNode)) {
                 diagnostics?.ReportError(
                     code: PuckDiagnosticCodes.DecisionStructure,
-                    message: DiagnosticText.Compose(fix: "Add 'score <expression>' so the decision can rank the option", problem: $"The option '{name}' has no 'score'"),
+                    message: DiagnosticText.Compose(fix: "Add 'score <expression>' so the decision can rank the option", problem: $"The option '{nameDisplay}' has no 'score'"),
                     span: span);
             }
-            return new OptionBlockNode(Name: name, Statements: statements, Offset: startOffset, Length: length, Line: line, Column: col);
+            return new OptionBlockNode(Name: name, Statements: statements, Offset: startOffset, Length: length, Line: line, Column: col, NameExpression: nameExpression);
         }
 
         if (!statements.Any(static statement => statement is PropertyNode { Name: "periodSeconds" }) &&

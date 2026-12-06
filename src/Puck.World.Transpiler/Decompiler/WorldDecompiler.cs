@@ -435,10 +435,14 @@ public static partial class WorldDecompiler {
                     sb: sb,
                     value: value
                 ),
+                WorldRootArm.Cartridge => TryDecompileCartridge(
+                    sb: sb,
+                    value: value
+                ),
                 // A `ruleGroups` array is resolved with the rules it claims before either section prints, above;
-                // unsugared, it prints as an ordinary field, which is also what `cartridge`, `host` and the
+                // unsugared, it prints as an ordinary field, which is also what `host` and the
                 // compile-time layer take.
-                WorldRootArm.Cartridge or WorldRootArm.CompileTime or WorldRootArm.Field or WorldRootArm.RuleGroups => false,
+                WorldRootArm.CompileTime or WorldRootArm.Field or WorldRootArm.RuleGroups => false,
                 // An arm added to the description with no printer here throws by name at the first document that
                 // takes it, which is what `ConstructRootArmLawTests` drives one probe per root construct to reach.
                 _ => throw new NotSupportedException(message: $"'{key}' takes a root arm this printer has no case for."),
@@ -460,6 +464,29 @@ public static partial class WorldDecompiler {
     // One printer per root arm. Each answers whether it printed the section as its construct: a node whose shape
     // or sugar requirement does not hold prints as an ordinary field instead, which is the fallback the row's own
     // description names.
+    private static bool TryDecompileCartridge(StringBuilder sb, JsonNode? value) {
+        if (value is not JsonObject cartridge) {
+            return false;
+        }
+
+        sb.AppendLine(value: "cartridge {");
+        foreach (var (k, v) in cartridge) {
+            if ((k == "hash") && (v is null)) {
+                continue;
+            }
+            if (k == "hash") {
+                sb.AppendLine(
+                    CultureInfo.InvariantCulture,
+                    $"    {PuckPrinter.PrintPropertyName(level: 1, name: k)}: {FormatFieldArgument(context: null, form: WorldArgumentForm.Hash, indentLevel: 1, node: v)}"
+                );
+            } else {
+                EmitField(sb: sb, key: k, value: v, indentLevel: 1);
+            }
+        }
+        sb.AppendLine(value: "}");
+
+        return true;
+    }
     private static bool TryDecompileAddons(StringBuilder sb, JsonNode? value) {
         if ((value is not JsonArray addons) || HoldsNull(levels: 1, node: addons)) {
             return false;
@@ -1085,14 +1112,14 @@ public static partial class WorldDecompiler {
     );
     // One field, in the one spelling its value's shape calls for.
     internal static void EmitField(StringBuilder sb, string key, JsonNode? value, int indentLevel, Type? holder = null) {
-        // A null hash carries no digest; its authored spelling is the absence of a pin.
-        if ((key == "hash") && (value is null)) { return; }
+        var position = ((holder is null) ? null : WorldCallArguments.MemberType(member: key, owner: holder));
+        var form = ((holder is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: key, owner: holder));
+        // A null content pin carries no digest; its authored spelling is the absence of a pin.
+        if ((form == WorldArgumentForm.Hash) && (value is null)) { return; }
         var indent = new string(
             c: ' ',
             count: (indentLevel * 4)
         );
-        var position = ((holder is null) ? null : WorldCallArguments.MemberType(member: key, owner: holder));
-        var form = ((holder is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: key, owner: holder));
 
         // A section holding only its rows prints as the array of them, its one spelling.
         if (
@@ -1131,7 +1158,6 @@ public static partial class WorldDecompiler {
                 context: position,
                 form: form,
                 indentLevel: indentLevel,
-                key: key,
                 node: value
             )}"
         );
@@ -1366,15 +1392,16 @@ public static partial class WorldDecompiler {
 
             sb.AppendLine(value: "{");
             foreach (var (k, v) in obj) {
-                if ((k == "hash") && (v is null)) { continue; }
+                var memberForm = ((context is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: k, owner: context));
+
+                if ((memberForm == WorldArgumentForm.Hash) && (v is null)) { continue; }
                 // An object literal follows the same one-spelling rule a block does: no colon in front of a
                 // container. The literal grammar admits `key { }` and `key [ ]` directly.
                 sb.AppendLine(
                     CultureInfo.InvariantCulture,
-                    $"{itemIndent}{PuckPrinter.PrintPropertyName(level: (indentLevel + 1), name: k)}{(PrintsAsText(form: ((context is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: k, owner: context)), node: v) ? ": " : FieldSeparator(value: v))}{FormatFieldArgument(
-                        key: k,
+                    $"{itemIndent}{PuckPrinter.PrintPropertyName(level: (indentLevel + 1), name: k)}{(PrintsAsText(form: memberForm, node: v) ? ": " : FieldSeparator(value: v))}{FormatFieldArgument(
                         context: ((context is null) ? null : WorldCallArguments.MemberType(member: k, owner: context)),
-                        form: ((context is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: k, owner: context)),
+                        form: memberForm,
                         indentLevel: (indentLevel + 1),
                         node: v
                     )}"
@@ -1399,7 +1426,9 @@ public static partial class WorldDecompiler {
         var arm = WorldCallArguments.ArmType(baseType: context, discriminator: type);
 
         foreach (var (k, v) in obj) {
-            if ((k == "hash") && (v is null)) { continue; }
+            var argForm = ((arm is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: k, owner: arm));
+
+            if ((argForm == WorldArgumentForm.Hash) && (v is null)) { continue; }
             if (string.Equals(
                 a: k,
                 b: "$type",
@@ -1419,9 +1448,9 @@ public static partial class WorldDecompiler {
                     continue;
                 }
             }
-            args.Add(item: $"{k}: {FormatArgument(
+            args.Add(item: $"{k}: {FormatFieldArgument(
                 context: ((arm is null) ? null : WorldCallArguments.MemberType(member: k, owner: arm)),
-                form: ((arm is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: k, owner: arm)),
+                form: argForm,
                 indentLevel: indentLevel,
                 node: v
             )}");
@@ -1448,8 +1477,8 @@ public static partial class WorldDecompiler {
     // An argument is printed in its one spelling: a name, a key, an expression and a closed word bare, text quoted.
     // The bare forms print the document's spelling and the finished text is respelled with the rest of the source;
     // a key is the exception, since its document spelling reads as an operand anywhere outside brackets.
-    private static string FormatFieldArgument(string key, JsonNode? node, WorldArgumentForm form, int indentLevel, Type? context = null) {
-        if ((key == "hash") && (node is JsonValue value) && value.TryGetValue<string>(value: out var hash)) {
+    private static string FormatFieldArgument(JsonNode? node, WorldArgumentForm form, int indentLevel, Type? context = null) {
+        if ((form == WorldArgumentForm.Hash) && (node is JsonValue value) && value.TryGetValue<string>(value: out var hash)) {
             if ((hash == "auto") || Puck.Assets.AssetContentHash.TryParse(hash: out _, text: hash)) { return "auto"; }
             if (Puck.Assets.ContentPin.TryParseHex(hex: hash, pin: out var pin)) { return PuckStrings.Write(value: pin.ToString()); }
         }

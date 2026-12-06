@@ -65,7 +65,7 @@ public sealed record WorldSpeakerFeed(WorldSpeakerSource Source, [property: Docu
 /// (finite support is the cull).</param>
 /// <param name="Curve">The falloff curve token (<see cref="WorldAudioDefaults.CurveSmoothstep"/> or
 /// <see cref="WorldAudioDefaults.CurveLinear"/>), or <see langword="null"/> for the audio-defaults curve.</param>
-public sealed record WorldSpeakerAttenuation(float Radius, [property: DocumentText("a curve name")] string? Curve);
+public sealed record WorldSpeakerAttenuation([property: DocumentUnit("m")] float Radius, [property: DocumentText("a curve name")] string? Curve);
 /// <summary>
 /// One placeable speaker in the world — the camera family's sibling: abstract, name-keyed,
 /// <c>$type</c>-discriminated, whole-row <c>UpsertSpeaker</c>/<c>RemoveSpeaker</c>. Routing chiasmus: screens
@@ -90,7 +90,7 @@ public abstract record WorldSpeaker(
     /// <param name="Position">The emitter position, world space.</param>
     /// <param name="Feed">The feed it plays.</param>
     /// <param name="Attenuation">The attenuation policy, or <see langword="null"/> for the audio defaults.</param>
-    public sealed record Fixed(string Name, DocumentVector3 Position, WorldSpeakerFeed Feed, WorldSpeakerAttenuation? Attenuation = null)
+    public sealed record Fixed(string Name, [property: DocumentUnit("m")] DocumentVector3 Position, WorldSpeakerFeed Feed, WorldSpeakerAttenuation? Attenuation = null)
         : WorldSpeaker(
         Name: Name,
         Feed: Feed,
@@ -124,9 +124,9 @@ public abstract record WorldSpeaker(
     /// <c>DefaultBedFadeSeconds</c>).</param>
     public sealed record Bed(
         string Name,
-        DocumentVector3 Center,
-        float Radius,
-        float InnerRadius,
+        [property: DocumentUnit("m")] DocumentVector3 Center,
+        [property: DocumentUnit("m")] float Radius,
+        [property: DocumentUnit("m")] float InnerRadius,
         WorldSpeakerFeed Feed,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FadeSeconds = null
     ) : WorldSpeaker(

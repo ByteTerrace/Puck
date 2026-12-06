@@ -67,7 +67,7 @@ kind.
 | `draw` | `rule` | statement | `rules[].effects[][transformState]` | Moves one token from the front of an ordered zone to another. |
 | `for each` | `rule` | block | `rules[].effects[][forEachPool]` | Visits every live instance in ascending slot order. |
 | `if` | `rule` | block | `rules[].effects[][if]` | A conditional effect. |
-| `local` | `rule` | statement | `rules[].locals[]` | One working value declared before the rule's gate and effects; later declarations are refused. |
+| `local` | `rule` | statement | `rules[].locals[]` | One working value declared in a rule; merges in written order with an explicit `locals` array. |
 | `push` | `rule` | statement | `rules[].effects[][pushState]` | Appends a value to a history ring, overwriting the oldest slot when the ring is full. |
 | `release` | `rule` | statement | `rules[].effects[][release]` | Releases the instance named by a lexical pool binding. |
 | `remove` | `rule` | statement | `rules[].effects[][removeStateCell]` | Drops a cell from its row; a later read of that key reads zero. |
@@ -352,7 +352,7 @@ rule "name" { [local …]* [when Gate] [mode: …] [forEach: …] [maxFirings: N
 | `mode:` | property | enumeration (`Edge`, `Level`) | — | `mode` | — | Whether the rule fires on the gate becoming true or on every tick it is true. |
 | `forEach:` | property | reference | — | `forEach` | — | What the rule iterates, one evaluation per binding of `$each`: a keyed row's live keys, `$zones` for its zone table's entries, `$bodies` for every live body in ascending index order, `$players` for every body a player occupies (a local seat's or an admitted visitor's) in ascending index order, `region(placement)` for the bodies inside a placement's region, `inputEvents(owner)` for the input events a step admitted, or `contacts(screen)` for the tick's finger, pen and mouse-click contacts whose ray lands on a Simulation screen, read with `contact(each, seat|device|id|phase|x|y)`. A sweep written as a call names its reserved channel by its arguments, as a gate's fact does. |
 | `maxFirings:` | property | number | — | `maxFirings` | — | The most bindings of one iterating sweep that may fire in a tick; the sweep stops there, the rest wait for a later tick, and the work sheet prices the rule's firings at this number instead of the iterated row's capacity. |
-| `effects` (required) | body | statements | — | `effects` | — | The effect statements the rule fires, in written order; a rule with none is refused. |
+| `effects` (required) | body | statements | — | `effects` | — | The effect statements the rule fires, in written order; merges in written order with an explicit `effects` array; a rule with none is refused. |
 
 Printed back as `rule` when the node carries `effects`, `name`, and every predicate and effect target in it has a sugar spelling that reparses to the same tree; otherwise the generic value path, for the whole `rules` array. Every field of the node the description does not name prints as an ordinary property.
 
@@ -554,7 +554,7 @@ option "name" { [when Gate] score: <operand> [neighbors { … }] <effect>* }
 |---|---|---|---|---|---|---|
 | `name` (required) | header | name | — | `name` | — | The option's name, which the chosen result reports. |
 | `score:` (required) | property | operand | — | `score` | — | What the option is worth this period; an option without one is refused. |
-| `effects` | body | statements | — | `effects` | — | What fires when this option is the one chosen. |
+| `effects` | body | statements | — | `effects` | — | What fires when this option is the one chosen; merges in written order with an explicit `effects` array. |
 
 Printed back as `option` when the node carries `name`, `score`, and its gate has a `when` spelling; otherwise `gate: <call-form>`, an ordinary option-body property. Every field of the node the description does not name prints as an ordinary property.
 
@@ -810,7 +810,7 @@ when <expression>
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
 |---|---|---|---|---|---|---|
-| `gate` (required) | header | gate | — | `gate` | — | The condition expression; a second `when` in one rule or option is refused. |
+| `gate` (required) | header | gate | — | `gate` | — | The condition expression; multiple `when` gates in one rule or option conjoin with `all`. |
 
 Printed back as `when` when the node carries `gate`, and its predicates have an expression spelling that preserves their document shape; otherwise `gate: <call-form>`, an ordinary rule-body property. Every field of the node the description does not name prints as an ordinary property.
 

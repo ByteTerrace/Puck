@@ -11,7 +11,7 @@ internal sealed class InertVocabulary : IDocumentVocabulary {
     public static InertVocabulary Instance { get; } = new();
 
     /// <inheritdoc/>
-    public UnitDimension ClassifyField(string fieldKey) => UnitDimension.None;
+    public FieldUnit? ClassifyDestination(object? context, string? memberName, DocumentScope scope) => ((memberName is not null) ? FieldUnit.RefuseUnits : null);
     /// <inheritdoc/>
     public string? NameCallArgument(string callName, int positionalIndex) => null;
     /// <summary>Returns a resolver that reads <paramref name="schema"/> with this vocabulary and everything else,

@@ -324,7 +324,11 @@ shape Prism $"{half}-{row[0]}" {
 }
 ```
 
-`DocumentLowering.ExpandConditionalStatements` is the one expansion every section uses. A rule body's `if` is a
+`DocumentLowering.ExpandBody` is the one expansion pipeline every section and construct body (`views`, `state`,
+`state.world`, `spaces`, `placements`, `prototypes`, `rules`, `stabilize`, `decision`, `option`, `rule`) runs for
+`let`, `if`, `for`, and direct or indirect template invocations; any statement a construct's dispatcher does not handle
+is refused (`PUCK036` or `PUCK136`), never silently dropped. Construct headers (`enum`, `record`, `pool`, `pairPool`,
+`rules`, `stabilize`, `workflow`, `step`, `option`) also admit interpolated names (`$"..."`). A rule body's `if` is a
 different construct: the rule evaluates it when it runs.
 
 A `for` also stands inside a rule body, a workflow step's body, and any effect list (an `if` branch, a
@@ -1047,13 +1051,16 @@ document (`DocumentDimensions`):
 | Anything else (a member read, a record, an author's `function`, a collection builtin) | Unknown, never refused |
 
 A value whose dimension is proven to differ from its field's is PUCK025 (`radius: 2m * 3m`, `angle: 4m/s`), and one
-that carries a dimension into a field that admits none is PUCK024. Which of a document's fields is a length, a time
-or an angle is that document's own vocabulary (`WorldDocumentEmitterUnits.Classify` says `delaySeconds` is a time);
-what a unit measures and is worth is `UnitConversion`'s, the one table, which a second vocabulary reuses. A unit
-converts to its canonical unit where it is written: metres, seconds, lumens, candela, kelvin, and an angle in degrees
-where its field holds degrees (`yawDegrees: 0.5rad`) and in radians everywhere else. An argument to an author's
-`function` fills no field: it admits any dimension, converts there (an angle to radians), and carries its dimension
-into the body, which is judged where the body fills a field (`walkableOver(..., districtReach, ...)` in the city).
+that carries a dimension into a model member that admits none is PUCK024. Each destination field's unit contract
+(including compound dimensions such as `m/s` and `rad/s`) comes from its schema metadata (`[DocumentUnit]` on
+`WorldModelShape`, carried through lowering by `WorldDocumentVocabulary.ClassifyDestination`), and special value
+lowering (`hash`, `shade`, units) applies only where a value fills a model member with that contract—never inside a
+plain compile-time `let` object. What a unit measures and is worth is `UnitConversion`'s, the one table, which a second
+vocabulary reuses. A unit converts to its canonical unit where it is written: metres, seconds, lumens, candela, kelvin,
+and an angle in degrees where its field holds degrees (`yawDegrees: 0.5rad`) and in radians everywhere else. An
+argument to an author's `function` fills no field: it admits any dimension, converts there (an angle to radians), and
+carries its dimension into the body, which is judged where the body fills a field (`walkableOver(..., districtReach, ...)`
+in the city).
 
 `schedule <row> in 250ms` reads its delay as the value `scheduleState(delaySeconds: 250ms)` takes, so it converts
 against the same field and accepts the same expressions (a number, a template parameter, arithmetic); the two

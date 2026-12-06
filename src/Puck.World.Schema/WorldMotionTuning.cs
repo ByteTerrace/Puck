@@ -70,10 +70,10 @@ public sealed record WorldMotion(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldHold>? Holds = null,
     [property: JsonPropertyName("upTurn"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldUpTurnRates? UpTurnRaw = null,
     [property: JsonPropertyName("obstruction"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldObstructionLatch? ObstructionRaw = null,
-    float GroundSnap = 0f,
-    float StepHeight = 0f,
+    [property: DocumentUnit("m")] float GroundSnap = 0f,
+    [property: DocumentUnit("m")] float StepHeight = 0f,
     WorldMotionFactors? Factors = null,
-    float EmbedEscape = 0f,
+    [property: DocumentUnit("m")] float EmbedEscape = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSlope? Slope = null
 ) {
     /// <summary>Gets the obstruction witness latch tuning, defaulted when the kit authors none.</summary>
@@ -143,9 +143,9 @@ public sealed record WorldObstructionLatch(float Displacement = 0f, float IdleTh
 /// ease instead of snapping.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public readonly record struct WorldMotionDefaults(
-    float MoveSpeed,
-    float TurnSpeed,
-    float MaxSmoothError
+    [property: DocumentUnit("m/s")] float MoveSpeed,
+    [property: DocumentUnit("rad/s")] float TurnSpeed,
+    [property: DocumentUnit("m")] float MaxSmoothError
 ) {
     /// <summary>Gets the motion of an unconfigured world.</summary>
     public static WorldMotionDefaults Default => default;
@@ -175,7 +175,7 @@ public readonly record struct MotionScalarEnvelope(float Min, float Max);
 /// no held speed multiplier. The multiplier applies AFTER <paramref name="Envelope"/> clamps the resolved value:
 /// the envelope pins the base rate, the multiplier rides on top.</param>
 public sealed record WorldSpeed(
-    float Value,
+    [property: DocumentUnit("m/s")] float Value,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MotionScalarEnvelope? Envelope = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSpeedHeld? Held = null
 );
@@ -203,7 +203,7 @@ public sealed record WorldSlope(float Climb = 1f, float Descend = 1f);
 /// its first step. Zero (the default) never does.</param>
 /// <param name="TurnAround">How the body turns round when pushed back against its heading at speed, or
 /// <see langword="null"/> (the default) to turn as the facing does whatever the angle.</param>
-public sealed record WorldFacing(float Rate = 0f, float HalfLife = 0f, float AtOnceBelow = 0f, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldTurnAround? TurnAround = null);
+public sealed record WorldFacing([property: DocumentUnit("rad/s")] float Rate = 0f, [property: DocumentUnit("s")] float HalfLife = 0f, [property: DocumentUnit("m/s")] float AtOnceBelow = 0f, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldTurnAround? TurnAround = null);
 /// <summary>A walker's turn-around: pushed on the ground more than <see cref="Beyond"/> from its heading while it
 /// moves at <see cref="Above"/> or faster, the body skids, then pivots. For <see cref="Skid"/> seconds its heading holds
 /// and its planar target is zero, so its shaping brakes it; then for <see cref="Spin"/> seconds its heading swings to
@@ -223,10 +223,10 @@ public sealed record WorldFacing(float Rate = 0f, float HalfLife = 0f, float AtO
 /// through its share of the remaining angle, so the last step lands it on the push.</param>
 public sealed record WorldTurnAround(
     [property: DocumentText("a per-body slot name")] string Timer,
-    float Beyond,
-    float Above = 0f,
-    float Skid = 0f,
-    float Spin = 0f
+    [property: DocumentUnit("rad")] float Beyond,
+    [property: DocumentUnit("m/s")] float Above = 0f,
+    [property: DocumentUnit("s")] float Skid = 0f,
+    [property: DocumentUnit("s")] float Spin = 0f
 );
 /// <summary>A kit's held speed multiplier — the declared channel a body reads while held (not edge-triggered — a
 /// continuous multiplier, unlike the press/release <see cref="ActionSpec"/> vocabulary) to apply

@@ -318,7 +318,8 @@ public sealed partial record EnumDeclarationNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -351,6 +352,7 @@ public sealed partial record RecordFieldNode(
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
+/// <param name="NameExpression">The interpolated name expression, or <see langword="null"/> when written literally.</param>
 public sealed partial record StatePoolDeclarationNode(
     string Name,
     string RecordName,
@@ -359,7 +361,8 @@ public sealed partial record StatePoolDeclarationNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -378,7 +381,8 @@ public sealed partial record StatePairPoolDeclarationNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(Offset, Length, Line, Column);
 /// <summary><c>record Name { field1: Type1 ... }</c>. Lowers to columnar state row sets (Structure of Arrays).</summary>
 public sealed partial record RecordDeclarationNode(
@@ -387,7 +391,8 @@ public sealed partial record RecordDeclarationNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,

@@ -165,8 +165,8 @@ public class DiagnosticsFixTests {
         );
 
         var (_, refusedDiagnostics) = Compile(body: """
-            poses {
-                rows [ { name: "isolated", yaw: 110deg, pitch: 12deg } ]
+            host {
+                width: 110deg
             }
             """);
 

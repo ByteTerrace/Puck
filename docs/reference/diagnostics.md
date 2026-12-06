@@ -151,9 +151,9 @@ Fix: move the inner effects into the outer transaction, or make the two siblings
 
 ### PUCK026
 
-A `rule` has no effect, so it can change nothing.
+A `rule` has no effect, so it can change nothing, or a construct header's computed name evaluated to empty text.
 
-Fix: add an effect (an assignment, `push`, `remove` or `schedule`), or delete the rule.
+Fix: add an effect (an assignment, `push`, `remove` or `schedule`), delete the rule, or supply a non-empty name.
 
 ### PUCK029
 
@@ -169,10 +169,11 @@ Fix: keep one. The bare flag is the default solid; the block overrides it.
 
 ### PUCK036
 
-A section block holds a statement its grammar has no place for.
+A section or construct block holds a statement its dispatcher has no place for.
 
-Cause: each section (`placements`, `prototypes` and the rest) accepts only its own statements. A statement that did not
-parse draws its parse error alone.
+Cause: every section and construct body (`views`, `state`, `spaces`, `placements`, `prototypes`, `rules`, `stabilize`,
+`decision`, `option`, `rule`) expands `let`, `if`, `for`, and template calls and then refuses any statement it does not
+handle instead of dropping it. A statement that did not parse draws its parse error alone.
 
 Fix: the message lists what the section admits. Write one of those forms.
 
@@ -214,11 +215,12 @@ Fix: write a `step` whose body is the step's own `when` and effects, give each s
 
 ### PUCK100
 
-A rule's name is a template parameter's own identifier, so every instantiation would mint the same name.
+A `rule`, `rules`, `stabilize`, `workflow`, or `step` name is a template parameter's own bare identifier, so every
+instantiation would mint the same name.
 
 Example: inside `template t(name) { rule name { ... } }`.
 
-Fix: use an interpolated name, `rule $"{name}-open" { }`, or move the rule outside the template.
+Fix: use an interpolated name, `rule $"{name}-open" { }`, or move the declaration outside the template.
 
 ### PUCK103
 
@@ -547,7 +549,7 @@ Fix: declare the local that is read above the local that reads it.
 
 ### PUCK024
 
-A value carries a unit in a field the dimension table does not cover.
+A value carries a unit into a model member whose schema admits no unit.
 
 Fix: remove the unit and write the number alone.
 
@@ -593,14 +595,16 @@ Fix: rename it.
 
 ### PUCK053
 
-A default or `bounds` argument does not fit the row's kind, or a declaration's `= value` is not the shape its row takes.
+A default, `bounds` argument, or pool/record initializer does not fit the cell's kind, or a declaration's `= value` is
+not the shape its row or pool takes.
 
 Example: `slot ready = 3` for a Bool row, `initial: a > b` where the comparison is not a constant, `table scores = 5`,
-or `pile deck of cards = 3`.
+`pile deck of cards = 3`, or `pool items of Item capacity(4) = 5`.
 
-Fix: write a literal of the row's kind: whole number for Int, decimal for Fixed, `true` or `false` for Bool, quoted text
-for Text. The message names the kind and what was written. A table's `= value` is an array, keyed `0`, `1`, ... in
-order, or an object, keyed by its members; a pile's is an array of its starting token keys.
+Fix: write a value of the cell's kind: whole number for Int, whole number or decimal for Fixed (`2` reads as `2.0`),
+`true` or `false` for Bool, quoted text for Text. The message names the kind and what was written. A table's `= value`
+is an array, keyed `0`, `1`, ... in order, or an object, keyed by its members; a pile's is an array of its starting
+token keys; a pool's is an array of seed objects.
 
 ### PUCK054
 
@@ -865,10 +869,11 @@ use.
 
 ### PUCK107
 
-A row declaration's `: Type` names a record (`table cards: Card`). A row's cells hold a cell kind (`: Fixed`) or an
-enum's ordinals (`: Suit`); a record's instances live in a pool.
+A row declaration's `: Type` or a `record` field's `: Type` names a record (`table cards: Card` or `record Hand { card: Card }`).
+A row's cells and a record's fields hold a cell kind (`: Fixed`) or an enum's ordinals (`: Suit`); a record's instances
+live in a pool.
 
-Fix: declare `pool cards of Card capacity(...)`.
+Fix: declare `pool cards of Card capacity(...)`, or store an instance key/ordinal in the field.
 
 ### PUCK108
 

@@ -25,7 +25,7 @@ public sealed class GeneratedNameLawTests {
             prototypes [{ id: "arch", document {
                 schema: "puck.creation.v2",
                 palette [{ color: "#808080" }],
-                shapes [{ id: 0, type: "Box", position [0, 0, 0], rotation [0, 0, 0, 1], scale [1, 2, 0.1], material: 0, blend: "Union", smooth: 0 }],
+                shapes [{ id: 0, type: Box, position [0, 0, 0], rotation [0, 0, 0, 1], scale [1, 2, 0.1], material: 0, blend: Union, smooth: 0 }],
                 behavior { faces [{ name: "portal", shapeId: 0 }] }
             } }]
             placements [{

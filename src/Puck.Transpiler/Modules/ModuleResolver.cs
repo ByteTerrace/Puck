@@ -5,7 +5,6 @@ using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
 using Puck.Transpiler.Rewriting;
-using Puck.Transpiler.Units;
 using Operand = Puck.State.ExpressionSpelling;
 
 namespace Puck.Transpiler.Modules;
@@ -84,7 +83,6 @@ public static class ModuleResolver {
     private sealed class FileDocuments : IDocumentVocabulary {
         public static FileDocuments Instance { get; } = new();
 
-        public UnitDimension ClassifyField(string fieldKey) => UnitDimension.None;
         public string? NameCallArgument(string callName, int positionalIndex) => null;
     }
 

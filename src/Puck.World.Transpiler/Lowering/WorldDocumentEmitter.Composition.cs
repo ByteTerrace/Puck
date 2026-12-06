@@ -4,6 +4,7 @@ using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Units;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -96,9 +97,16 @@ public static partial class WorldDocumentEmitter {
                 Refuse(message: DiagnosticText.Compose(fix: "Write each option once, as 'name: value' or a block", problem: "A link's options repeat a name or are not properties"), node: property, scope: scope);
                 continue;
             }
-            var dimension = p.Name switch { "center" => "position", "width" or "height" or "hysteresis" => (p.Name + "Meters"), "pitch" or "yaw" => (p.Name + "Degrees"), _ => p.Name };
+            var unit = p.Name switch {
+                "center" or "width" or "height" or "hysteresis" => FieldUnit.Meters,
+                "pitch" or "yaw" => FieldUnit.DegreesAngle,
+                _ => FieldUnit.RefuseUnits,
+            };
 
-            options[p.Name] = DocumentLowering.LowerValue(p.Value, scope, dimension);
+            options[p.Name] = DocumentLowering.AtDestination(
+                destination: unit,
+                lower: () => DocumentLowering.LowerValue(expr: p.Value, fieldKey: p.Name, scope: scope)
+            );
         }
         scope.Budget.Spend(count: 1, span: declaration.Span);
         var origin = (scope.SourceMap?.CaptureOrigin(span: declaration.Span) ?? new SourceOrigin(declaration.Span, null, null));

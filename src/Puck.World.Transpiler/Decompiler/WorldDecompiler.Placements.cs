@@ -174,6 +174,7 @@ public static partial class WorldDecompiler {
                 (v is JsonValue numeric) &&
                 (UnitSuffixFor(
                 fieldKey: k,
+                holder: typeof(WorldPlacement),
                 value: numeric
             ) is { } unit)
             ) {

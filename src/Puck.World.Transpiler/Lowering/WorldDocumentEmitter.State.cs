@@ -4,6 +4,7 @@ using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Units;
 using Puck.World.Transpiler.Vocabulary;
 
 namespace Puck.World.Transpiler.Lowering;
@@ -35,19 +36,29 @@ public static partial class WorldDocumentEmitter {
             span: block.Span
         );
 
+        var expanded = ExpandBlockCached(
+            block: block,
+            expander: static (stmts, s) => DocumentLowering.ExpandBody(statements: stmts, scope: s, inRuleBody: false),
+            scope: scope
+        );
+
         // Pre-pass: Lower spaces block first so that world block can reference declared spaces
-        foreach (var stmt in block.Statements) {
+        foreach (var (stmt, stmtScope) in expanded) {
             if (stmt is BlockNode { Identifier: "spaces", Name: null, Target: null } spacesBlock) {
+                using var origin = stmtScope.EnterOrigin();
+
                 ValidateAndLowerSpacesBlock(
                     block: spacesBlock,
-                    scope: scope,
+                    scope: stmtScope,
                     stateObj: stateObj,
                     statePointer: statePointer
                 );
             }
         }
 
-        foreach (var stmt in block.Statements) {
+        foreach (var (stmt, stmtScope) in expanded) {
+            using var origin = stmtScope.EnterOrigin();
+
             if (stmt is BlockNode { Identifier: "spaces", Name: null, Target: null }) {
                 continue;
             }
@@ -55,7 +66,7 @@ public static partial class WorldDocumentEmitter {
             if (stmt is BlockNode { Identifier: "world", Name: null, Target: null } worldBlock) {
                 LowerStateWorldBlock(
                     block: worldBlock,
-                    scope: scope,
+                    scope: stmtScope,
                     stateObj: stateObj,
                     statePointer: statePointer
                 );
@@ -67,7 +78,7 @@ public static partial class WorldDocumentEmitter {
                 var records = ((stateObj["records"] as JsonArray) ?? new JsonArray());
 
                 stateObj["records"] = records;
-                records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: DocumentJsonPointer.Child(name: "records", pointer: statePointer)), scope: scope, state: stateObj));
+                records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: DocumentJsonPointer.Child(name: "records", pointer: statePointer)), scope: stmtScope, state: stateObj));
                 continue;
             }
 
@@ -75,24 +86,24 @@ public static partial class WorldDocumentEmitter {
                 var pools = ((stateObj["pools"] as JsonArray) ?? new JsonArray());
 
                 stateObj["pools"] = pools;
-                scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pools.Count, pointer: DocumentJsonPointer.Child(name: "pools", pointer: statePointer)), span: poolNode.Span);
-                pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: scope));
+                stmtScope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pools.Count, pointer: DocumentJsonPointer.Child(name: "pools", pointer: statePointer)), span: poolNode.Span);
+                pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: stmtScope));
                 continue;
             }
             if (stmt is StatePairPoolDeclarationNode pairPoolNode) {
                 var pairPools = ((stateObj["pairPools"] as JsonArray) ?? new JsonArray());
 
                 stateObj["pairPools"] = pairPools;
-                scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pairPools.Count, pointer: DocumentJsonPointer.Child(name: "pairPools", pointer: statePointer)), span: pairPoolNode.Span);
-                pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: scope));
+                stmtScope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pairPools.Count, pointer: DocumentJsonPointer.Child(name: "pairPools", pointer: statePointer)), span: pairPoolNode.Span);
+                pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: stmtScope));
                 continue;
             }
 
             var rowsBefore = ((stateObj["world"] as JsonArray)?.Count ?? 0);
 
-            scope.CurrentPointer = statePointer;
+            stmtScope.CurrentPointer = statePointer;
             ProcessStatement(
-                scope: scope,
+                scope: stmtScope,
                 statement: stmt,
                 target: stateObj
             );
@@ -100,12 +111,12 @@ public static partial class WorldDocumentEmitter {
             // The array form composes with declaration blocks as a second writing of any section does: its rows append,
             // and a row name stays unique across every writing of `state.world` in this scope.
             if ((stmt is PropertyNode { Name: "world" } prop) && (stateObj["world"] is JsonArray written)) {
-                var seenNames = StateWorldNames(scope: scope);
+                var seenNames = StateWorldNames(scope: stmtScope);
 
                 for (var index = rowsBefore; (index < written.Count); index++) {
                     if ((written[index] is JsonObject { } row) && (row["name"] is JsonValue rowName) &&
                         rowName.TryGetValue<string>(value: out var name) && !seenNames.Add(item: name)) {
-                        scope.Diagnostics.ReportError(
+                        stmtScope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.StateDeclarationDuplicateName,
                             message: $"'state.world' declares row '{name}' more than once",
                             span: prop.Span
@@ -155,6 +166,23 @@ public static partial class WorldDocumentEmitter {
 
         return names;
     }
+    private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandStateWorld(BlockNode block, DocumentScope scope) {
+        var expanded = ExpandBlockCached(
+            block: block,
+            expander: static (stmts, s) => DocumentLowering.ExpandBody(statements: stmts, scope: s, inRuleBody: false),
+            scope: scope
+        );
+
+        foreach (var (stmt, stmtScope) in expanded) {
+            if (stmt is StateTableDeclarationNode or StateSlotDeclarationNode or StatePileDeclarationNode or StateGridDeclarationNode) {
+                foreach (var member in ExpandFamily(declaration: DocumentLowering.ResolveDeclarationName(scope: stmtScope, statement: stmt), scope: stmtScope)) {
+                    yield return member;
+                }
+                continue;
+            }
+            yield return (stmt, stmtScope);
+        }
+    }
     private static void LowerStateWorldBlock(BlockNode block, JsonObject stateObj, DocumentScope scope, string statePointer) {
         // Authoring is judged per scope: rows a `use` stamped here were authored by that module, so a block written
         // beside them appends to them rather than authoring the section twice. Declaration blocks and the array form
@@ -180,10 +208,11 @@ public static partial class WorldDocumentEmitter {
         var pendingReferences = new List<PendingStateReference>();
         var totalVectorBytes = 0L;
 
-        foreach (var (stmt, rowScope) in Expand(
-            block.Statements,
-            scope
+        foreach (var (stmt, rowScope) in ExpandStateWorld(
+            block: block,
+            scope: scope
         )) {
+            using var origin = rowScope.EnterOrigin();
             // A template that declares rows over an enum carries the enum beside them, so a call of it here declares
             // the enum as one written in the state block does.
             if (stmt is EnumDeclarationNode enumNode) {
@@ -743,6 +772,14 @@ public static partial class WorldDocumentEmitter {
                         continue;
                     }
 
+                    if (key.StartsWith(value: '$')) {
+                        scope.Diagnostics.ReportError(
+                            code: PuckDiagnosticCodes.StateDeclarationReservedKey,
+                            message: $"pile '{pile.Name}' token '{key}' carries the reserved '$' prefix — reserved keys are engine-minted",
+                            span: pile.Initializer.Span
+                        );
+                    }
+
                     cellsArr.Add(item: new JsonObject { ["key"] = key, ["value"] = true });
                 }
             }
@@ -979,8 +1016,9 @@ public static partial class WorldDocumentEmitter {
                     if (
                         (modifier.Arguments.Count != 1) ||
                         (modifier.Arguments[0].Name is not null) ||
-                        !TryResolveStateFloat(
+                        !TryResolveStateLength(
                         expr: modifier.Arguments[0].Value,
+                        fieldKey: "cellSize",
                         scope: scope,
                         value: out cellSize
                     ) ||
@@ -1010,18 +1048,21 @@ public static partial class WorldDocumentEmitter {
                     if (
                         (modifier.Arguments.Count != 3) ||
                         modifier.Arguments.Any(predicate: a => (a.Name is not null)) ||
-                        !TryResolveStateFloat(
+                        !TryResolveStateLength(
                         expr: modifier.Arguments[0].Value,
+                        fieldKey: "origin",
                         scope: scope,
                         value: out originX
                     ) ||
-                        !TryResolveStateFloat(
+                        !TryResolveStateLength(
                         expr: modifier.Arguments[1].Value,
+                        fieldKey: "origin",
                         scope: scope,
                         value: out originY
                     ) ||
-                        !TryResolveStateFloat(
+                        !TryResolveStateLength(
                         expr: modifier.Arguments[2].Value,
+                        fieldKey: "origin",
                         scope: scope,
                         value: out originZ
                     )
@@ -1050,8 +1091,9 @@ public static partial class WorldDocumentEmitter {
                     if (
                         (modifier.Arguments.Count != 1) ||
                         (modifier.Arguments[0].Name is not null) ||
-                        !TryResolveStateFloat(
+                        !TryResolveStateLength(
                         expr: modifier.Arguments[0].Value,
+                        fieldKey: "band",
                         scope: scope,
                         value: out band
                     )
@@ -1112,7 +1154,7 @@ public static partial class WorldDocumentEmitter {
                     if (
                         (modifier.Arguments.Count == 1) &&
                         (modifier.Arguments[0].Name is null) &&
-                        (modifier.Arguments[0].Value is IdentifierExpressionNode { Name: { } positionsName })
+                        (ResolveRowArgument(expr: modifier.Arguments[0].Value, scope: scope) is { Length: > 0 } positionsName)
                     ) {
                         positionsRow = positionsName;
                         positionsSpan = modifier.Span;
@@ -1141,10 +1183,10 @@ public static partial class WorldDocumentEmitter {
 
                     foreach (var arg in modifier.Arguments) {
                         switch (arg.Name) {
-                            case "tokens" when (arg.Value is IdentifierExpressionNode { Name: { } tokensName }):
+                            case "tokens" when (ResolveRowArgument(expr: arg.Value, scope: scope) is { Length: > 0 } tokensName):
                                 inverseTokens = tokensName;
                                 break;
-                            case "codes" when (arg.Value is IdentifierExpressionNode { Name: { } codesName }):
+                            case "codes" when (ResolveRowArgument(expr: arg.Value, scope: scope) is { Length: > 0 } codesName):
                                 inverseCodes = codesName;
                                 break;
                             default:
@@ -1451,34 +1493,18 @@ public static partial class WorldDocumentEmitter {
                 return false;
         }
     }
-    private static bool TryResolveStateFloat(ExpressionNode expr, DocumentScope scope, out double value) {
-        var literal = ResolveStateLiteral(
-            expr: expr,
-            scope: scope
+    private static string? ResolveRowArgument(ExpressionNode expr, DocumentScope scope) => expr switch {
+        IdentifierExpressionNode { Name: { Length: > 0 } written } => DocumentLowering.ResolveRowReference(expression: null, scope: scope, written: written),
+        _ => ResolveNameArgument(expr: expr, scope: scope),
+    };
+    private static bool TryResolveStateLength(ExpressionNode expr, string fieldKey, DocumentScope scope, out double value) {
+        var lowered = DocumentLowering.AtDestination(
+            destination: FieldUnit.Meters,
+            lower: static state => DocumentLowering.LowerValue(expr: state.expr, fieldKey: state.fieldKey, scope: state.scope),
+            state: (expr, fieldKey, scope)
         );
 
-        switch (literal) {
-            case LiteralExpressionNode { Unit: null, Value: long l }:
-                value = l;
-
-                return true;
-            case LiteralExpressionNode { Unit: null, Value: ulong ul }:
-                value = ul;
-
-                return true;
-            case LiteralExpressionNode { Unit: null, Value: double d }:
-                value = d;
-
-                return true;
-            case LiteralExpressionNode { Unit: null, Value: decimal exact }:
-                value = (double)exact;
-
-                return true;
-            default:
-                value = 0.0;
-
-                return false;
-        }
+        return DocumentLowering.TryReadNumber(node: lowered, number: out value);
     }
     // A pile's `of` and a grid's `positions`/`inverse` name another `state.world` row that may be declared earlier
     // or later in the same block — settled once every row has its own JSON object, so declaration order never
@@ -1619,14 +1645,7 @@ public static partial class WorldDocumentEmitter {
                         break;
                     }
                     sawSpace = true;
-                    string? spaceName = null;
-                    if (modifier.Arguments.Count > 0) {
-                        if (modifier.Arguments[0].Value is IdentifierExpressionNode idNode) {
-                            spaceName = idNode.Name;
-                        } else if (modifier.Arguments[0].Value is LiteralExpressionNode { Value: string sVal }) {
-                            spaceName = sVal;
-                        }
-                    }
+                    var spaceName = ((modifier.Arguments.Count > 0) ? ResolveNameArgument(expr: modifier.Arguments[0].Value, scope: scope) : null);
                     if (string.IsNullOrEmpty(value: spaceName)) {
                         scope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
@@ -1967,11 +1986,7 @@ public static partial class WorldDocumentEmitter {
         var spaceMod = modifiers.FirstOrDefault(predicate: m => string.Equals(a: m.Name, b: "space", comparisonType: StringComparison.OrdinalIgnoreCase));
 
         if ((spaceMod is not null) && (spaceMod.Arguments.Count > 0)) {
-            if (spaceMod.Arguments[0].Value is IdentifierExpressionNode idNode) {
-                spaceName = idNode.Name;
-            } else if (spaceMod.Arguments[0].Value is LiteralExpressionNode { Value: string sVal }) {
-                spaceName = sVal;
-            }
+            spaceName = ResolveNameArgument(expr: spaceMod.Arguments[0].Value, scope: scope);
         }
 
         if (string.IsNullOrEmpty(value: spaceName)) {

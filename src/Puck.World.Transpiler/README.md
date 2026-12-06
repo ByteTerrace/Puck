@@ -183,12 +183,12 @@ when the rows are all a section holds.
 Expressions: the rule language's infix operators, grouped by the binding the operator table
 (`Puck.State.ExpressionOperators`) gives them ([Comparisons are 1 or 0](../../docs/reference/dsl.md#comparisons-are-1-or-0)), `.` member access, `(...)` calls,
 `[a, b]` arrays, `{ k: v }` objects, `a..b` ranges, `#rrggbb[aa]` colors, and number literals with an optional unit
-suffix (`s ms hz rad deg m mm cm % pct`), every one of which is checked against the field-dimension table in
-`Lowering/WorldDocumentEmitterUnits` (which says which field is a length or a time; what the suffix is worth is
-the core's `UnitConversion`)—a unit on a field the table does not cover is PUCK024 and a unit the field's
-own dimension does not admit is PUCK025, so no suffix ever converts a value silently. A call argument classifies by
-its qualified `call.argument` key, an ordinary property by its bare name: `orbit(yaw: 45deg)` is radians-native and
-converts, a `yaw:` property on any other block is not in the table at all and is refused. A call `name(k: v, ...)` lowers to `{"$type":"name","k":v,...}`—the
+suffix (`s ms hz rad deg m mm cm % pct` and compounds such as `m/s`, `rad/s`), every one of which is checked against
+the target model member's `[DocumentUnit]` contract carried through lowering (`WorldDocumentVocabulary.ClassifyDestination`;
+what the suffix is worth is the core's `UnitConversion`)—a unit on a model member that admits none is PUCK024 and a
+unit the member's own dimension does not admit is PUCK025, so no suffix ever converts a value silently. Plain
+compile-time `let` objects carry no model destination, so units, `hash`, and `shade` lowering apply only once a value
+lands on a model member with that contract. A call `name(k: v, ...)` lowers to `{"$type":"name","k":v,...}`—the
 universal escape hatch for any `$type` object; positional args are special-cased only for `orbit`/`fov`.
 
 A member has one spelling, and the document model decides which. Lowering carries the model type each value
@@ -410,7 +410,7 @@ A cell body admits `let`, `for` and `if` around its
 entries and a computed key (`$"{station.id}-card{k}" = k`, or `[expression] = value` by the one bracket rule), so
 `table pick { for s in stations { [s.id] = 0 } }` writes the cells a hand-built row's `cells: map(…)` wrote.
 `DocumentLowering.ResolveDeclarationName` settles a computed name and `DocumentLowering.ExpandCellBody` flattens a
-body, each the one door its section's expansion (`WorldDocumentEmitter.ExpandOne`) and the template renamer pass, so a
+body, each the one door its section's expansion (`DocumentLowering.ExpandBody`) and the template renamer pass, so a
 generated declaration lowers exactly as one written out. A table's `= value` is an array, keyed `0`, `1`, … in order,
 or an object, keyed by its members in order (`table prices = { apple: 2, pear: 3 }`, or any computed object); a
 pile's is an array of its starting token keys; any other value is PUCK053, never dropped. A key or name that

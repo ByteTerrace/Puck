@@ -194,18 +194,18 @@ public abstract record WorldCameraProgramOp {
     /// preceding <see cref="LookAt"/>'s target offset, which must name a subject; absent keeps the rest target.</param>
     public sealed record Clearance(
         BindableScalar Cutaway,
-        BindableScalar EyeRadius,
-        BindableScalar SurfaceSkin,
-        BindableScalar MaxRise,
-        BindableScalar MinimumBoom,
-        BindableScalar FadeStart,
-        BindableScalar FadeEnd,
+        [property: DocumentUnit("m")] BindableScalar EyeRadius,
+        [property: DocumentUnit("m")] BindableScalar SurfaceSkin,
+        [property: DocumentUnit("rad")] BindableScalar MaxRise,
+        [property: DocumentUnit("m")] BindableScalar MinimumBoom,
+        [property: DocumentUnit("m")] BindableScalar FadeStart,
+        [property: DocumentUnit("m")] BindableScalar FadeEnd,
         BindableScalar CloseTargetStartFraction,
         BindableScalar CloseTargetFullFraction,
-        BindableScalar NearMargin,
-        BindableScalar RetractionSkin,
-        BindableScalar ObstructedTargetSkin,
-        DocumentVector3? CloseTargetOffset = null
+        [property: DocumentUnit("m")] BindableScalar NearMargin,
+        [property: DocumentUnit("m")] BindableScalar RetractionSkin,
+        [property: DocumentUnit("m")] BindableScalar ObstructedTargetSkin,
+        [property: DocumentUnit("m")] DocumentVector3? CloseTargetOffset = null
     ) : WorldCameraProgramOp;
     /// <summary>
     /// <para>Cuts the view just past the <paramref name="Surface"/>-th surface its centre ray crosses: the seat walks the
@@ -238,12 +238,12 @@ public abstract record WorldCameraProgramOp {
     /// at every depth.</param>
     public sealed record Cut(
         BindableScalar Surface,
-        BindableScalar Skin,
-        BindableScalar Reach,
-        BindableScalar Hold,
-        BindableScalar Radius,
+        [property: DocumentUnit("m")] BindableScalar Skin,
+        [property: DocumentUnit("m")] BindableScalar Reach,
+        [property: DocumentUnit("m")] BindableScalar Hold,
+        [property: DocumentUnit("m")] BindableScalar Radius,
         BindableScalar Spread,
-        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LeadFieldOfView = null
+        [property: DocumentUnit("rad")] [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LeadFieldOfView = null
     ) : WorldCameraProgramOp;
     /// <summary>Orbits the eye about its pivot. <paramref name="Yaw"/> and <paramref name="Pitch"/> are live-bindable
     /// like <see cref="FieldOfView"/>'s field of view: a seat rig whose yaw reads a state cell turns the CAMERA when that cell
@@ -257,7 +257,7 @@ public abstract record WorldCameraProgramOp {
     /// <param name="Look">Whether a seat's live look turns this orbit, adding to its yaw and pitch. False holds the
     /// orbit at its authored angles while the seat looks around, for a framing the rules aim (a lock-on that keeps the
     /// eye behind the body, facing its target).</param>
-    public sealed record Orbit(float Distance, BindableAngle Yaw, BindableAngle Pitch, DocumentVector3? PivotOffset = null,
+    public sealed record Orbit([property: DocumentUnit("m")] float Distance, BindableAngle Yaw, BindableAngle Pitch, [property: DocumentUnit("m")] DocumentVector3? PivotOffset = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Look = null) : WorldCameraProgramOp;
     /// <summary>Establishes the CURRENT subject at a point sampled from a named <c>curves</c> row by arc-length
     /// fraction, and re-seeds the eye there — the same subject-seeding role <see cref="Anchor"/> plays, so at most one
