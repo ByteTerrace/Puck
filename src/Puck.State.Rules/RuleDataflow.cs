@@ -246,10 +246,15 @@ public static class RuleDataflow {
                 reads?.Add(item: new CellAccess(Key: default, RowOrdinal: fold.RowOrdinal));
                 WalkExpression(tokens: fold.Body, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
             }
-            if (token.Call is { } call) {
+            if (token.Operation != ExpressionOp.LetRead && token.Call is { } call) {
                 WalkExpression(tokens: call.Body, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
                 if (call.Alternative is { } alternative) {
                     WalkExpression(tokens: alternative, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
+                }
+                if (call is CompiledLet let) {
+                    foreach (var slot in let.Slots) {
+                        WalkExpression(tokens: slot.Initializer, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
+                    }
                 }
             }
         }

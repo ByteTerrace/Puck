@@ -149,6 +149,8 @@ public static class ExpressionOperators {
     }
 
     private static readonly ExpressionOperator[] Entries = [
+        Define(ExpressionOp.Let, 0, ExpressionSignature.Payload, 1L, null, null, false, PayloadShape.Let),
+        Define(ExpressionOp.LetRead, 0, ExpressionSignature.Payload, 1L, null, null, false, PayloadShape.LetRead),
         Define(ExpressionOp.ToFixed, 1, ExpressionSignature.Conversion, 1L, "toFixed", null, false, PayloadShape.None),
         Define(ExpressionOp.ToInt, 1, ExpressionSignature.Conversion, 1L, "toInt", null, false, PayloadShape.None),
         Define(ExpressionOp.Or, 2, ExpressionSignature.Truth, 1L, null, "or", false, PayloadShape.None, binding: 2),

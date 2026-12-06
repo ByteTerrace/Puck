@@ -77,7 +77,7 @@ public static partial class ExpressionSpelling {
         _ => ExpressionOp.Sum,
     };
 
-    internal readonly record struct PrintContext(bool Source = false, IReadOnlySet<string>? Locals = null, string? Binder = null);
+    internal readonly record struct PrintContext(bool Source = false, IReadOnlySet<string>? Locals = null, string? Binder = null, string? LetPrefix = null);
 
     private static bool IsReduceSugar(string name) => (name is "count" or "sum" or "max" or "min");
     // A channel argument prints bare when the lexer reads it back as one word or one number.
@@ -325,6 +325,15 @@ public static partial class ExpressionSpelling {
     }
     private static SyntaxNode? Lower(Instruction instruction, Stack<SyntaxNode> stack, IReadOnlyList<Subprogram> subprograms, PrintContext context) {
         switch (instruction) {
+            case { Payload: InstructionPayload.LetRead read } when read.Index >= 0:
+                return new BoundLetRead(read.Index);
+            case { Payload: InstructionPayload.Let let } when let.Index >= 0 &&
+                    (uint)let.Value < (uint)subprograms.Count && (uint)let.Body < (uint)subprograms.Count &&
+                    let.Value < let.Body:
+                var visible = subprograms.Take(let.Body).ToArray();
+                var value = LowerBody(subprograms[let.Value], context, visible);
+                var scope = LowerBody(subprograms[let.Body], context, visible);
+                return value is null || scope is null ? null : new BoundLet(new BoundLetRead(let.Index), value, scope);
             case { Payload: InstructionPayload.Constant constant }:
                 return new Literal(Value: constant.Value);
             case { Payload: InstructionPayload.State state }:
@@ -334,7 +343,8 @@ public static partial class ExpressionSpelling {
                 return new StateRead(
                     Key: state.Key?.Spelling,
                     Name: state.Name.Spelling,
-                    TypedName: ((state.Name.PoolField is null) ? null : state.Name),
+                    TypedName: state.Name.PoolField is not null || state.Name.Call?.Channel == "family" ? state.Name : null,
+                    TypedKey: state.Key,
                     Quoted: (
                         string.Equals(
                             a: state.Name.Spelling,
@@ -1064,6 +1074,16 @@ public static partial class ExpressionSpelling {
     private static bool TryPrint(ExpressionProgram program, int parentLevel, out string text, PrintContext context = default) {
         ArgumentNullException.ThrowIfNull(program);
 
+        if (context.LetPrefix is null && (HasLet(program.Instructions) ||
+            program.Subprograms.Any(static body => HasLet(body.Instructions)))) {
+            var prefix = LetNamePrefix;
+            while (NamesStartWith(program, prefix) ||
+                context.Binder?.StartsWith(prefix, StringComparison.Ordinal) == true ||
+                context.Locals?.Any(name => name.StartsWith(prefix, StringComparison.Ordinal)) == true) {
+                prefix += "_";
+            }
+            context = context with { LetPrefix = prefix };
+        }
         var stack = new Stack<SyntaxNode>();
 
         foreach (var instruction in program.Instructions) {
@@ -1094,6 +1114,33 @@ public static partial class ExpressionSpelling {
         );
         text = builder.ToString();
         return true;
+
+        static bool HasLet(IReadOnlyList<Instruction> instructions) =>
+            instructions.Any(static instruction => instruction?.Operation == ExpressionOp.Let);
+
+        static bool NamesStartWith(ExpressionProgram program, string prefix) =>
+            Conflicts(program.Instructions, prefix) || program.Subprograms.Any(body => Conflicts(body.Instructions, prefix));
+
+        static bool Conflicts(IReadOnlyList<Instruction> instructions, string prefix) {
+            foreach (var instruction in instructions) {
+                if (instruction?.Payload switch {
+                    InstructionPayload.Fold fold => fold.Binder.StartsWith(prefix, StringComparison.Ordinal),
+                    InstructionPayload.State state => Mentions(state.Name, prefix) || Mentions(state.Key, prefix),
+                    _ => false,
+                }) { return true; }
+            }
+            return false;
+        }
+
+        static bool Mentions(StateChannelRef? channel, string prefix) =>
+            channel?.Name?.StartsWith(prefix, StringComparison.Ordinal) == true ||
+            (channel is { PoolField: not null } && channel.Spelling.StartsWith(prefix, StringComparison.Ordinal)) ||
+            channel?.Call?.Arguments.Any(argument => argument switch {
+                ChannelArgument.Expression computed => NamesStartWith(computed.Program, prefix),
+                ChannelArgument.Zone zone => NamesStartWith(zone.Program, prefix),
+                ChannelArgument.Word word => word.Text.StartsWith(prefix, StringComparison.Ordinal),
+                _ => false,
+            }) == true;
     }
 
     /// <summary>Renders an instruction list in the infix spelling, on <see cref="TryPrint(ExpressionProgram, out string)"/>'s terms.</summary>
@@ -1138,6 +1185,46 @@ public static partial class ExpressionSpelling {
         }
         internal abstract void PrintBare(StringBuilder into, PrintContext context);
     }
+
+    private const string LetNamePrefix = "__puckLet";
+
+    /// <summary>A reference to a lexical binding whose identity is shared with its declaration.</summary>
+    /// <param name="Index">The identifier assigned when the tree is emitted.</param>
+    public sealed record BoundLetRead(int Index = -1) : SyntaxNode {
+        internal override int Level => PrimaryLevel;
+        internal string PrintedName(PrintContext context) =>
+            (context.LetPrefix ?? LetNamePrefix) + Index.ToString(CultureInfo.InvariantCulture);
+        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+            if (Index < 0) { throw new SyntaxException("a let read has no enclosing declaration"); }
+            into.Add(new Instruction(ExpressionOp.LetRead, new InstructionPayload.LetRead(Index)));
+        }
+        internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(PrintedName(context));
+    }
+
+    /// <summary>A lexical binding whose initializer runs at the first read in each kind.</summary>
+    /// <param name="Binding">The identity shared by its reads.</param>
+    /// <param name="Value">The initializer in the declaring scope.</param>
+    /// <param name="Body">The body in which the binding is visible.</param>
+    public sealed record BoundLet(BoundLetRead Binding, SyntaxNode Value, SyntaxNode Body) : SyntaxNode {
+        internal override int Level => TernaryLevel - 1;
+        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+            var initializer = EmitBody(Value);
+            var body = EmitBody(Body);
+            into.Add(new Instruction(ExpressionOp.Let, new InstructionPayload.Let(Binding.Index, initializer, body)));
+
+            int EmitBody(SyntaxNode node) {
+                var instructions = new List<Instruction>();
+                node.Emit(instructions, builder);
+                return builder.Add(string.Empty, 0, instructions);
+            }
+        }
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
+            into.Append("let ").Append(Binding.PrintedName(context)).Append(" = ");
+            Value.Print(into, 0, false, context);
+            into.Append(" in ");
+            Body.Print(into, 0, false, context);
+        }
+    }
     /// <summary>An exact scalar literal.</summary>
     /// <param name="Value">The scalar value.</param>
     public sealed record Literal(decimal Value) : SyntaxNode {
@@ -1156,6 +1243,12 @@ public static partial class ExpressionSpelling {
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
             into.Add(Instruction.Operand(name: Reference, key: ReferenceKey));
         internal override void PrintBare(StringBuilder into, PrintContext context) {
+            if (TypedName?.Call is { Channel: "family", Arguments: [ChannelArgument.Word family, ChannelArgument.Expression index] } &&
+                TryPrint(index.Program, 0, out var selector, context)) {
+                into.Append(PrintName(family.Text)).Append('[').Append(selector).Append(']');
+                if (Key is { } selectedKey) { PrintIndex(into, selectedKey, context); }
+                return;
+            }
             if (TypedName is { } typed) {
                 into.Append(value: typed.Spelling);
                 return;
@@ -1193,15 +1286,19 @@ public static partial class ExpressionSpelling {
                     into.Append(value: '.').Append(value: spelled);
                     return;
                 }
-                into.Append(value: '[');
-                AppendKey(
-                    into: into,
-                    key: spelled,
-                    brackets: true,
-                    context: context
-                );
-                into.Append(value: ']');
+                PrintIndex(into, spelled, context);
             }
+        }
+
+        private void PrintIndex(StringBuilder into, string key, PrintContext context) {
+            into.Append('[');
+            if (context.Source && TypedKey?.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression computed] } &&
+                TryPrint(computed.Program, 0, out var expression, context)) {
+                into.Append(expression);
+            } else {
+                AppendKey(into, key, brackets: true, context);
+            }
+            into.Append(']');
         }
     }
     private sealed record VectorLiteral(string Value) : SyntaxNode {

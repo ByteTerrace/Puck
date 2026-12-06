@@ -1,0 +1,69 @@
+// The highland lab's determinism proof (highland.puck): `puck test worlds/debug/labs/highland-tests.puck --reproduce
+// --jobs 1` boots the lab with one change and replays each run twice. A walker crosses the boulder field, so the
+// authority builds the solid boulders' collision cells around her; midway the survey's `moisture` field is edited, so
+// the replay must restore the lattice at its edited values; and the survey's override table runs on the clock, so every
+// tick the contact cells are asked whether an override moved.
+//
+// The one change is the override table: here every override's value advances by one a second (its bounds still keep it
+// in -1..8), where the lab's table holds what is written. A written -1 removes a boulder and a written value of one or
+// more picks variant `value - 1`, so an override left alone steps through the variants as the seconds pass.
+
+schema: "puck.world.definition.v1"
+documentId: "highland"
+
+import "highland" defaults
+
+state {
+  world {
+    table highlandSurvey capacity(64) bounds(-1..8) advance(perSecond: 1)
+  }
+}
+
+// The `moisture` row is host-owned: the field lattice holds its cells and the arena none, so a rule edits it with a
+// `paintField` effect. A cell is placed by its place along x and along z on the survey's 2 m lattice from (-150, -150),
+// and its index is its row along z times the lattice's 150 cells across plus its place along x. At tick 60 the hollow's
+// middle (world -46, -12: cell 52, 69, index 10402) dries, and the meadow's south (world 0, 30: cell 75, 90, index 13575)
+// gets wet.
+rule "highland-dry-hollow" {
+  when $tick == 60
+  mode: Level
+  paintField(field: moisture, x: 52, y: 0, z: 69, value: 0.0)
+  paintField(field: moisture, x: 75, y: 0, z: 90, value: 1.0)
+}
+
+// She walks north-east from the ruins' place into the boulder field, and the field is edited under her at tick 60. She
+// ends at rest on the ground or held up by a boulder's face (the field is dense, and she can come to rest between two),
+// north of where she began, and the edited cells read back.
+test "a walker crosses the boulder field, the moisture field is edited, and the timed override table settles" {
+  when {
+    ticks 10
+    seat1: body.pose spawn:ruins 0
+    ticks 20
+    seat1: body.fly 1 0 0 0 0 0 3
+    ticks 300
+  }
+  expect {
+    (fact(body, 0, Grounded) + fact(body, 0, HoldingUnwalkable)) >= 1
+    bodyPosition(body, 0, y) > -4
+    bodyPosition(body, 0, z) < 0
+    moisture[10402] == 0
+    moisture[13575] == 1
+  }
+}
+
+// The scree under the cliff lies far from the hero's spawn, so a walker posed at the cliff's foot is the first to ask
+// for the collision cells of the boulders streamed in round her.
+test "a walker posed at the cliff's foot finds the streamed boulders under her" {
+  when {
+    ticks 10
+    seat1: body.pose spawn:cliff-foot 0
+    ticks 20
+    seat1: body.fly 1 0 0 0 0 0 2
+    ticks 90
+  }
+  expect {
+    fact(body, 0, Grounded) == 1
+    bodyPosition(body, 0, y) > -4
+    bodyPosition(body, 0, z) < -40
+  }
+}

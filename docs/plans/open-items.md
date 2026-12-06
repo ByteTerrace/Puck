@@ -1132,6 +1132,43 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
+**A HUD frame cannot show an uploaded image producer**, so the player's
+minimap (the `worldMap` producer, the one map product) shows only on a screen,
+such as the highland's survey screen on its outpost cabin. A HUD `Frame`
+element resolves camera, view, probe and capture sources
+(`WorldScreenBinder.TryAcquireFrame`); an uploaded producer (`testPattern`,
+`qr`, `color`, `worldMap`) becomes a render-graph source instance only when a
+screen shows it (`WorldSourceInstances.Of` over the screen rows), and nothing
+samples it for the overlay. The fix gives a retained HUD producer source its
+source instance (joined to `WorldScreenMappingSet.Sources` as routed sources
+are), schedules it as a root the overlay reads, and samples it by its instance
+name (`WorldViewNames.Source`) in `TryAcquireFrame`; then the standard gains a
+minimap panel over `worldMap`.
+
+**The map product is drawn every time it is asked for.** `puck map`, `world.map`
+and the `worldMap` producer each sample the ground a probe a pixel
+(`IWorldQuery.TryGroundHeight`), which the highland's relief makes about a
+millisecond a probe; a minimap waits minutes for its first image beside a
+running World. A derived product's cache (keyed by the field's inputs and the
+request) and starting each probe near its neighbour's height close it.
+
+**An authored smooth radius past half a metre is clamped without a word.**
+`ShapeDocument.SmoothRadius` clamps to `ShapeDocument.MaxSmooth` (0.5 m),
+and the canonicalizer writes the clamped value, so `smooth: 16` validates and
+draws a half-metre fillet. Failing case: the highland's terrace, authored as a
+smooth union of 16 into the floor. The compile names an authored literal past
+the clamp (and the onion and dilate clamps alike).
+
+**A creation the program builder refuses stops the whole World.** A jitter
+domain whose prototype's reach plus half its jitter passes half its spacing
+validates (`puck compile --validate`, whose `CreationCanonicalizer` checks only
+the jitter against the spacing), and then `SdfProgram.CellJitterLipschitz`
+throws at composition and the host stops. Failing case: a stepping-stone box of
+half extents 0.6 x 0.45 x 0.55 m, rounding 0.12, jittered 0.35 m on a 1.6 m
+spacing (`puck creation stats` reports it; the World dies). The fix refuses the
+one creation by name and draws the rest of the world, and the compile reports
+what `creation stats` does.
+
 **Reviews owed**, findings-only, each by a family other than its author's
 (Codex or Antigravity), on landed work in the review-only classes of
 [hazards](../development/hazards.md#silent-invariants):
@@ -1554,8 +1591,8 @@ memory attribution, GPU instance buckets, and qualification at the bars.
   `terrainBandScatterDensity`, `field(...)` sampling, a cell-indexed contact
   source, job-pool streaming around every view, progressive thinning,
   `materialOffset`, `stateTable` overrides, hashed `jitter`) is built in
-  [the scatter lab](../../worlds/debug/labs/scatter.puck), which awaits the
-  lead's run.
+  [the highland lab](../../worlds/debug/labs/highland.puck), whose frame bar
+  on the Steam Machine is not yet read.
 - [medium] A `stateTable` override has no gameplay path: a rule cannot learn
   an instance's id, which only `world.view.pick` reports. A pick or contact
   that hands the id to a rule closes it.

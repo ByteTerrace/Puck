@@ -86,7 +86,8 @@ public static partial class CreationCanonicalizer {
             (faces is not { Count: > 0 }) &&
             (sounds is not { Count: > 0 }) &&
             (reducedRate is null) &&
-            (restRate is null)
+            (restRate is null) &&
+            (behavior.FlowBend is not { Distance: > 0f })
         ) {
             return null;
         }
@@ -96,7 +97,8 @@ public static partial class CreationCanonicalizer {
             Locomotion: locomotion,
             ReducedRateAtDistance: reducedRate,
             RestRate: restRate,
-            Sounds: sounds
+            Sounds: sounds,
+            FlowBend: (behavior.FlowBend is { Distance: > 0f } bend ? bend : null)
         );
     }
     // A creation camera rides one of the creation's own shapes; a camera naming a missing shape (or carrying a
@@ -289,6 +291,17 @@ public static partial class CreationCanonicalizer {
         );
     }
     private static void ValidateBehavior(CreationDocument document, List<DocumentValidationError> errors) {
+        if (document.Behavior?.FlowBend is { } bend) {
+            if (!float.IsFinite(bend.Height) || (bend.Height <= 0f) || !float.IsFinite(bend.Distance) || (bend.Distance < 0f)) {
+                errors.Add(new(Message: "Flow bend requires a positive finite height and a non-negative finite distance.", Path: "behavior.flowBend"));
+            }
+            if (bend.Distance > 0f &&
+                (document.Palette is not { } palette || (uint)bend.Slot >= (uint)Math.Min(palette.Count, CreationDocument.PaletteSize) ||
+                 palette[bend.Slot].Flow is not { Frame: SdfFlowFrame.World } flow ||
+                 flow.Lane is < SdfLanes.FirstWorld || flow.CoverageLane is < SdfLanes.FirstWorld)) {
+                errors.Add(new(Message: "Flow bend requires a world-space palette flow with world lanes or constant values.", Path: "behavior.flowBend.slot"));
+            }
+        }
         if (document.Behavior?.Faces is { Count: > 0 } faces) {
             var faceNames = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
 

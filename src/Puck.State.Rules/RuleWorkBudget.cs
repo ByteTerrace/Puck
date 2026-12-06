@@ -125,12 +125,18 @@ public static partial class RuleWorkBudget {
                     ));
 
                     break;
+                case { Step: ExpressionStep.LetRead }:
+                    cost += OperationCost(token.Operation, kind: token.CarrierKind ?? kind);
+                    break;
                 case { Call: { } call }: {
                     priced ??= new Dictionary<(CompiledExpressionToken[] Body, CellKind Kind), RuleWork>();
                     var body = PriceBody(call.Body);
 
                     if (call.Alternative is { } alternative) {
                         body = RuleWork.Max(left: body, right: PriceBody(alternative));
+                    }
+                    if (call is CompiledLet let) {
+                        foreach (var slot in let.Slots) { body += PriceBody(slot.Initializer); }
                     }
                     cost += (token.Step == ExpressionStep.Call ? body : OperationCost(operation: token.Operation, kind: token.CarrierKind ?? kind) + body);
 

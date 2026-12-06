@@ -140,6 +140,14 @@ public abstract record InstructionPayload {
     /// <summary>One of the operand values the call in flight consumed, read inside a subprogram.</summary>
     /// <param name="Index">The argument's position in the call's operand list, counted from zero.</param>
     public sealed record Argument(int Index) : InstructionPayload;
+    /// <summary>Declares a lazy binding for the duration of a body.</summary>
+    /// <param name="Index">The lexical binding identifier.</param>
+    /// <param name="Value">The initializer subprogram index.</param>
+    /// <param name="Body">The body subprogram index.</param>
+    public sealed record Let(int Index, int Value, int Body) : InstructionPayload;
+    /// <summary>Reads an enclosing lexical binding.</summary>
+    /// <param name="Index">The lexical binding identifier.</param>
+    public sealed record LetRead(int Index) : InstructionPayload;
     /// <summary>A topology and one of its directions or symmetry elements, for a board mask operation.</summary>
     /// <param name="Topology">A discrete topology of <c>state.lattices</c> with at most 64 cells.</param>
     /// <param name="Index">A direction of that topology, or a symmetry element for <see cref="ExpressionOp.BoardImage"/>.</param>
@@ -214,6 +222,10 @@ public enum PayloadShape : byte {
     None,
     /// <summary><see cref="InstructionPayload.Argument"/>.</summary>
     Argument,
+    /// <summary><see cref="InstructionPayload.Let"/>.</summary>
+    Let,
+    /// <summary><see cref="InstructionPayload.LetRead"/>.</summary>
+    LetRead,
     /// <summary><see cref="InstructionPayload.Board"/>.</summary>
     Board,
     /// <summary><see cref="InstructionPayload.Call"/>.</summary>

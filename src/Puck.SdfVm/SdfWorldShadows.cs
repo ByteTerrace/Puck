@@ -401,6 +401,16 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_casterChanges++;
         m_distant.OweCaster(before: in before, after: in after);
     }
+    /// <summary>Notes that the flow the bent casters bend by moved (<see cref="SdfMeshDraw.Bend"/>): their surfaces move
+    /// inside a box that stands, which every entry that follows motion owes, and a redraw under way owes in its own camera.
+    /// The distant map draws only static casters, which never bend, so it owes nothing.</summary>
+    /// <param name="bound">The world box that holds every bent caster.</param>
+    internal void BentFlowed(in SdfMeshBox bound) {
+        m_movedChanges++;
+        foreach (var anchor in m_anchors) {
+            foreach (var entry in anchor.Entries) { entry.OweCaster(before: null, after: bound); }
+        }
+    }
     /// <summary>Notes a change to the static scene's casters no box bounds: the distant map owes its whole layer.</summary>
     internal void CastersChangedEverywhere() {
         m_casterChanges++;
@@ -1475,8 +1485,8 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             if (m_redraw is { Started: true }) { m_pending.OweAll(); }
         }
-        // Owes the places a static caster was and is, whatever its box did: a caster's change (SdfMeshDraw.SameCaster) can
-        // change its surface inside a box that stands. A side that held or holds no caster is null.
+        // Owes the places a caster was and is, whatever its box did: a static caster's change (SdfMeshDraw.SameCaster) or a
+        // bent caster's flow can change its surface inside a box that stands. A side that held or holds no caster is null.
         public void OweCaster(in SdfMeshBox? before, in SdfMeshBox? after) {
             if (m_redraw is { Started: true } redraw) { NotePending(redraw: in redraw, before: in before, after: in after, conceals: true); }
             if (!m_stands || m_owed.All || (m_texels <= 0)) { return; }

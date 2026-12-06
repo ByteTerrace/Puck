@@ -112,10 +112,11 @@ public sealed partial class WorldBody {
     // has passed the nosing; on a lone step's line, or one past its extent, never below the ground under the axis, and
     // descending, never below the body once it stands clear of the nosing.
     //
-    // A rise the ground the body stood on does not account for (the start's normal carried along the step) is a riser:
-    // the drawn foot point keeps where it stood (the offset takes the riser back). The offset then moves onto the line at
-    // no more than twice its grade by the planar distance walked, so the line's first riser and its end ease in and out;
-    // a line no nosing anchors closes onto the body at its grade.
+    // A rise the ground the body stood on does not account for (the start's normal carried along the step) is a riser
+    // when the body walked onto it: the drawn foot point keeps where it stood (the offset takes the riser back). The
+    // offset then moves onto the line at no more than twice its grade by the planar distance walked, so the line's first
+    // riser and its end ease in and out; a line no nosing anchors closes onto the body at its grade, and a body standing
+    // still closes it at its walking pace.
     // The nosing the line runs through: the foothold the step stands level on, else the edge a grounded body's collider
     // rests on.
     private FixedVector3? StoodNosing(FixedVector3? foothold, in ContactResolution resolution) =>
@@ -190,7 +191,9 @@ public sealed partial class WorldBody {
                 nosing: ((anchor + (heading * line.Extent)) + (up * (line.Grade * line.Extent))), past: (line.Run - line.Extent), reach: reach, up: in up);
         }
 
-        if (FixedQ4816.Abs(value: riser) > tolerance) {
+        // A rise with no walk under it climbed no step: an arrival settling onto ground above where it was set down, a
+        // push out of a surface or a support lifting the body. The drawn body takes it with the body.
+        if ((FixedQ4816.Abs(value: riser) > tolerance) && (run > FixedQ4816.Zero)) {
             line = (line with { Offset = (line.Offset - riser) });
             if (line.Kind == BodyGroundLineKind.None) {
                 line = Closing(offset: line.Offset, grade: (riser / footprint));
@@ -212,7 +215,11 @@ public sealed partial class WorldBody {
             }
         }
 
-        var rate = (FixedQ4816.Abs(value: line.Grade) * run);
+        // A body that stops on a closing line finishes closing it as its walk would have, at its walking pace, so a stop
+        // just after a riser leaves no drawn body sunk below its feet.
+        var walked = (((run > FixedQ4816.Zero) || line.Anchored) ? run
+            : ((scratch.MoveSpeed * FixedQ4816.FromInteger(value: (long)scratch.StepTicks)) / FixedQ4816.FromInteger(value: EngineTicksPerSecond)));
+        var rate = (FixedQ4816.Abs(value: line.Grade) * walked);
         var offset = FixedQ4816.MoveToward(current: line.Offset, maxDelta: (line.Anchored ? (rate + rate) : rate), target: target);
 
         m_groundLine = (((offset == FixedQ4816.Zero) && !line.Anchored) ? default : (line with { Offset = offset }));

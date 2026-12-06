@@ -32,7 +32,7 @@ public sealed partial class WorldDecompileRoundTripLawTests {
     // source writes bare, so printing one quoted refuses to compile as a closed-vocabulary word written as a string.
     [Fact]
     public void AFullScatterProgramSurvivesDecompileAndCompile() {
-        var path = RepositoryPaths.Resolve(relativePath: "worlds/debug/labs/scatter.puck");
+        var path = RepositoryPaths.Resolve(relativePath: "worlds/debug/labs/highland.puck");
         var original = WorldCompileSession.Shared.CompileFile(
             cancellationToken: TestContext.Current.CancellationToken,
             path: path

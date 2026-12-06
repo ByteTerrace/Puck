@@ -982,6 +982,14 @@ or drawn.
 Scene diagnostics are operator commands: their authority-wide counters,
 revisions and causal findings are not recipient observations.
 
+`world.map [<file.png>] [pixels:<n>] [field:<row>] [bounds:<minX,minZ,maxX,maxZ>] [scatter:off]`
+draws the running world from above, the map `puck map` draws from the
+documents, with every live body over it. It draws on two workers beside the
+frame and answers at once; `world.map status` reads the last map's size, the
+seconds it took and its legend. `world.map trail on` samples each live body's
+drawn position four times a second, so the next map draws the trail each has
+walked; `trail off` stops and forgets.
+
 Run `world.debug-view report colliders --json` or
 `world.debug-view report contacts --json` to inspect a world without enabling
 an overlay. `report all` evaluates both categories. These commands also work

@@ -137,7 +137,8 @@ public readonly record struct SdfMeshBox(Vector3 Center, Vector3 HalfX, Vector3 
         var (low, high) = (mesh.PositionLow, mesh.PositionHigh);
 
         if (draw.Displacement is { } displacement) { (low, high) = displacement.Source.Bound(high: high, low: low); }
-        (center, half) = (((low + high) * 0.5f), ((high - low) * 0.5f));
+        var bend = new Vector3(draw.Bend.Distance, 0f, draw.Bend.Distance);
+        (center, half) = (((low + high) * 0.5f), ((high - low) * 0.5f + bend));
 
         return true;
     }

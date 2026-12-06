@@ -71,7 +71,11 @@ public sealed record RuleDeadline(int Token, bool TickOnLeft, bool Strict, long 
         if (source.Operand is TickOperand) {
             return 1L;
         }
-        if (source.Expression is [{ Operand: TickOperand, Fold: null, Call: null }]) {
+        var program = source.Expression;
+        while (program is [{ Operation: ExpressionOp.Let or ExpressionOp.LetRead, Call: { } lexical }]) {
+            program = lexical.Body;
+        }
+        if (program is [{ Operand: TickOperand, Fold: null, Call: null }]) {
             return ((source.CarrierKind ?? kind) switch {
                 CellKind.Int => 1L,
                 CellKind.Fixed => (1L << 16),

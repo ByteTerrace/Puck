@@ -500,7 +500,7 @@ public readonly record struct SdfMeshDraw {
         ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
         CarryTranslation.Equals(other: other.CarryTranslation) && CarryScale.Equals(obj: other.CarryScale) && ClipPlane.Equals(other: other.ClipPlane) &&
-        (Displacement == other.Displacement) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
+        (Displacement == other.Displacement) && (Bend == other.Bend) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
     /// <summary>Returns a hash of the fields <see cref="Equals(SdfMeshDraw)"/> compares.</summary>
     /// <returns>The hash.</returns>
     public override int GetHashCode() =>
@@ -511,7 +511,8 @@ public readonly record struct SdfMeshDraw {
             CarryScale,
             ClipPlane,
             Band,
-            EdgeKey
+            EdgeKey,
+            Bend
         );
 
     /// <summary>Gets a stable surface identity for motion history when the picking identity also carries changing pose metadata.</summary>
@@ -526,7 +527,9 @@ public readonly record struct SdfMeshDraw {
     /// (<see cref="Displacement"/>), which reads the frame's sampled values, are never static, whatever
     /// <see cref="IsDynamic"/> says. Glass neither blocks nor bounces the probes' rays, and a draw without a mesh draws
     /// nothing.</summary>
-    public bool IsStatic => ((Mesh is { } mesh) && mesh.VertexMembers.IsEmpty && (Displacement is null) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
+    public bool IsStatic => ((Mesh is { } mesh) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
+    /// <summary>Gets the draw's root-relative presentation bend.</summary>
+    public SdfMeshBend Bend { get; init; }
     /// <summary>Gets the draw tag naming the views that may select the draw (<see cref="SdfMeshAudience"/>): neutral, the
     /// default, for every view. A draw disclosed to one audience is never <see cref="IsStatic"/>, since what every
     /// viewer reads alike (the irradiance volume, the distant shadow map, the far product) must hold nothing one viewer
@@ -679,7 +682,7 @@ public readonly record struct SdfMeshDraw {
         var clip = ClipPlane;
         var otherClip = other.ClipPlane;
 
-        return (!ReferenceEquals(objA: Mesh, objB: other.Mesh) || !Bitwise.Equal(left: in clip, right: in otherClip));
+        return (!ReferenceEquals(objA: Mesh, objB: other.Mesh) || (Bend != other.Bend) || !Bitwise.Equal(left: in clip, right: in otherClip));
     }
     /// <summary>Returns how a draw's staged content differs from another's: not at all, in its matrix alone, in the pose
     /// of a slot a static draw rides at one scale, or elsewhere, comparing exact bits as <see cref="SameStagedContent"/>
@@ -727,6 +730,7 @@ public readonly record struct SdfMeshDraw {
             !Equals(objA: this.MotionIdentity, objB: other.MotionIdentity) ||
             (BitConverter.SingleToInt32Bits(value: this.CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale)) ||
             (this.Displacement != other.Displacement) ||
+            (this.Bend != other.Bend) ||
             (this.Band != other.Band) ||
             !Equals(objA: this.Identity, objB: other.Identity)
         ) {
@@ -1211,7 +1215,8 @@ public static class SdfMeshRegion {
         writer[SdfMeshRecord.VertexWord] = ((uint)placement.VertexWord);
         writer[SdfMeshRecord.FlagsWord] =
             (mesh.HasNormals ? SdfMeshRecord.NormalsFlag : 0u) | (mesh.HasTriangleMaterials ? SdfMeshRecord.MaterialsFlag : 0u) | (mesh.VertexMembers.IsEmpty ? 0u : SdfMeshRecord.SkinFlag) | (draw.UsesRootMaterialFrame ? 0u : SdfMeshRecord.WorldMaterialFlag) |
-            ((clip == default) ? 0u : SdfMeshRecord.ClipFlag) | ((draw.ObjectKey & SdfMeshRecord.ObjectKeyMask) << SdfMeshRecord.ObjectKeyShift);
+            ((clip == default) ? 0u : SdfMeshRecord.ClipFlag) | ((draw.Bend.Distance > 0f) ? SdfMeshRecord.BendFlag : 0u) |
+            ((draw.ObjectKey & SdfMeshRecord.ObjectKeyMask) << SdfMeshRecord.ObjectKeyShift);
         writer[SdfMeshRecord.TriangleMaterialWord] = ((uint)placement.MaterialWord);
         writer[SdfMeshRecord.FrameSlotWord] = unchecked((uint)(draw.FrameSlot ?? SdfProgram.NoDynamicTransformSlot));
         writer[SdfMeshRecord.SkinWord] = ((uint)placement.SkinWord);
@@ -1237,6 +1242,9 @@ public static class SdfMeshRegion {
         draw.Band.Write(words: band);
         for (var word = 0; (word < SdfMeshRecord.BandWords); word++) { writer[(SdfMeshRecord.BandWord + word)] = band[word]; }
         writer[SdfMeshRecord.EdgeKeyWord] = (draw.EdgeKey & SdfMeshRecord.ObjectKeyMask);
+        writer[SdfMeshRecord.BendWord] = (uint)draw.Bend.Material;
+        writer[SdfMeshRecord.BendWord + 1] = BitConverter.SingleToUInt32Bits(draw.Bend.Height);
+        writer[SdfMeshRecord.BendWord + 2] = BitConverter.SingleToUInt32Bits(draw.Bend.Distance);
 
         return new(ChangedWords: writer.ChangedWords, PackedWords: writer.PackedWords, SelectionComputed: boxChanged);
     }
@@ -1266,11 +1274,11 @@ public static class SdfMeshRegion {
         if (rides) {
             basisChanged = (modeChanged || (BitConverter.SingleToUInt32Bits(value: scale) != BitConverter.SingleToUInt32Bits(value: previous.SlotScale)));
             poseChanged = basisChanged;
-            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement));
+            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || (draw.Bend.Distance != previous.Bend.Distance));
         } else {
             basisChanged = (modeChanged || !SameNormalBasis(left: in matrix, right: in previousMatrix));
             poseChanged = (modeChanged || !Bitwise.Equal(left: in matrix, right: in previousMatrix));
-            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || !SameDrawTranslation(left: in matrix, right: in previousMatrix));
+            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || (draw.Bend.Distance != previous.Bend.Distance) || !SameDrawTranslation(left: in matrix, right: in previousMatrix));
         }
         if (poseChanged) { WritePoseWords(matrix: in matrix, record: ref writer, rides: rides, scale: scale); }
 

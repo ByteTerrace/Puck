@@ -70,8 +70,9 @@ public static partial class RuleCompiler {
         ArgumentNullException.ThrowIfNull(argument: context);
 
         var cacheKey = (expression, context.BindingScope);
+        var cacheable = context.LexicalBinding is null;
 
-        if (context.KeyExpressions.TryGetValue(
+        if (cacheable && context.KeyExpressions.TryGetValue(
             key: cacheKey,
             value: out var cached
         )) {
@@ -114,7 +115,7 @@ public static partial class RuleCompiler {
             )
         );
 
-        context.KeyExpressions.Add(key: cacheKey, value: (reference, [.. reads]));
+        if (cacheable) { context.KeyExpressions.Add(key: cacheKey, value: (reference, [.. reads])); }
         return reference;
     }
 

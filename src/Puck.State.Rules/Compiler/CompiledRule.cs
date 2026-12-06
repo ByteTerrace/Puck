@@ -79,6 +79,10 @@ public enum ExpressionStep : byte {
     Function,
     /// <summary>A unary arithmetic operator over the value below it.</summary>
     Unary,
+    /// <summary>Enters a lexical binding's scope.</summary>
+    Let,
+    /// <summary>Reads a kinded slot of a lexical binding.</summary>
+    LetRead,
 }
 /// <summary>One token in an allocation-free postfix numeric expression. Its <see cref="Step"/> and
 /// <see cref="Consumes"/> are derived from the operation and payload whenever a token is built or one of those is
@@ -170,6 +174,8 @@ public readonly record struct CompiledExpressionToken {
             ExpressionOp.Constant => ExpressionStep.Constant,
             ExpressionOp.Argument => ExpressionStep.Argument,
             ExpressionOp.Member => ExpressionStep.Member,
+            ExpressionOp.Let => ExpressionStep.Let,
+            ExpressionOp.LetRead => ExpressionStep.LetRead,
             ExpressionOp.Operand => (((operand is not null) && operand.Addresses.IsEmpty && (operand is not IWordFoldOperand))
                 ? ExpressionStep.Read
                 : ExpressionStep.ReadAddressed),
@@ -214,7 +220,12 @@ public sealed record CompiledFold(ExpressionOp Operation, int RowOrdinal, string
 /// twice at each level is short to write and doubles with its depth; this is what lets a walk know that without
 /// taking it. A choice carries the larger count of its two bodies.</param>
 /// <param name="Alternative">The false arm of a choice, when the call site can select between two bodies.</param>
-public sealed record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, long Steps, CompiledProgram? Alternative = null);
+public record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, long Steps, CompiledProgram? Alternative = null);
+
+internal readonly record struct CompiledLetSlot(CellKind Kind, CompiledProgram Initializer);
+
+internal sealed record CompiledLet(CompiledProgram Scope, long Work, CompiledLetSlot[] Slots)
+    : CompiledSubprogram(string.Empty, 0, Scope, Work);
 /// <summary>One compiled <see cref="RuleLocal"/>: its ordinal is its slot in the evaluation's bound-value scratch,
 /// and its expression may read only locals with a smaller ordinal.</summary>
 /// <param name="Name">The authored name.</param>

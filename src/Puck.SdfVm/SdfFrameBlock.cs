@@ -79,6 +79,7 @@ public static partial class SdfFrameBlock {
     private static readonly int GridWorldOrigin = Offset(member: SdfWorldPackage.GridWorldOrigin);
     private static readonly int GridWorldPitch = Offset(member: SdfWorldPackage.GridWorldPitch);
     private static readonly int PreviousView = Offset(member: SdfWorldPackage.PreviousView);
+    private static readonly int PreviousFlowLanes = Offset(member: SdfWorldPackage.PreviousFlowLanes);
     private static readonly int Jitter = Offset(member: SdfWorldPackage.Jitter);
     internal static readonly int ViewsRate = Offset(member: SdfWorldPackage.ViewsRate);
     private static readonly int HistoryFrames = Offset(member: SdfWorldPackage.HistoryFrames);
@@ -191,6 +192,7 @@ public static partial class SdfFrameBlock {
         var rows = MemoryMarshal.Cast<byte, float>(span: block.Slice(length: (24 * sizeof(float)), start: PreviousView));
 
         rows.Clear();
+        WriteVector4(block: block, offset: PreviousFlowLanes, value: (valid ? view.FlowLanes : default));
         if (!valid) {
             return;
         }
@@ -199,7 +201,7 @@ public static partial class SdfFrameBlock {
         rows[0] = camera.Position.X; rows[1] = camera.Position.Y; rows[2] = camera.Position.Z; rows[3] = 1f;
         rows[4] = camera.Right.X; rows[5] = camera.Right.Y; rows[6] = camera.Right.Z; rows[7] = camera.TanHalfFieldOfView;
         rows[8] = camera.Up.X; rows[9] = camera.Up.Y; rows[10] = camera.Up.Z; rows[11] = camera.AspectRatio;
-        rows[12] = camera.Forward.X; rows[13] = camera.Forward.Y; rows[14] = camera.Forward.Z;
+        rows[12] = camera.Forward.X; rows[13] = camera.Forward.Y; rows[14] = camera.Forward.Z; rows[15] = view.FlowClock;
         rows[16] = view.Width; rows[17] = view.Height; rows[18] = view.Jitter.X; rows[19] = view.Jitter.Y;
         rows[20] = camera.Near;
         rows[21] = camera.FrustumOffset.X;
@@ -436,14 +438,15 @@ public static partial class SdfFrameBlock {
 
         return reads;
     }
-    // The flow layer's clock at the frame's presented tick (SdfFlow.Clock): the one value the flow layer's phase enters the
-    // kernels through. Zero for a program with no flow, so its views stand while nothing else changes.
+    // The flow layer's clock at the frame's presented tick (SdfFlow.Clock): the one value the flow layer's phase, and the
+    // lean of a bent draw (SdfMeshDraw.Bend), enter the kernels through. Zero for a program with no flow and no bent draw,
+    // so its views stand while nothing else changes.
     internal static float FlowClockOf(SdfFrame frame) =>
-        (((ShadeReadsOf(frame: frame) & SdfShadeReads.Clock) != 0) ? SdfFlow.Clock(seconds: frame.Clock.Integrate(modulus: SdfFlow.ClockPeriodSeconds, ratePerSecond: 1d)) : 0f);
+        ((frame.HasMeshBend || ((ShadeReadsOf(frame: frame) & SdfShadeReads.Clock) != 0)) ? SdfFlow.Clock(seconds: frame.Clock.Integrate(modulus: SdfFlow.ClockPeriodSeconds, ratePerSecond: 1d)) : 0f);
     // The world's render lanes (SdfFrame.WorldLanes): the one value a world lane enters the kernels through. Zero for a
     // frame whose program materials and volumes read none, so its views stand while the world's state moves.
     internal static Vector4 WorldLanesOf(SdfFrame frame) {
-        if ((ShadeReadsOf(frame: frame) & SdfShadeReads.WorldLanes) != 0) { return frame.WorldLanes; }
+        if (frame.HasMeshBend || ((ShadeReadsOf(frame: frame) & SdfShadeReads.WorldLanes) != 0)) { return frame.WorldLanes; }
         foreach (var volume in frame.Volumes) {
             if (volume.IntensityLane >= SdfLanes.FirstWorld) { return frame.WorldLanes; }
         }

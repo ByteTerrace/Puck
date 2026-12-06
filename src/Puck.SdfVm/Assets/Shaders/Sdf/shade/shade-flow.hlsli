@@ -3,7 +3,6 @@
 // alike.
 #ifndef SDF_SHADE_FLOW_HLSLI
 #define SDF_SHADE_FLOW_HLSLI
-#include "../field/sdf-noise.hlsli"
 #include "../frame/sdf-mesh.hlsli"
 #include "../frame/sdf-visibility.hlsli"
 #include "sdf-material.hlsli"
@@ -88,6 +87,17 @@ void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 no
         layerNormal = rotatePointByInverseQuaternion(normal, layerRotation);
         layerRay = rotatePointByInverseQuaternion(rayDirection, layerRotation);
     }
+    // A bent draw's layers ride its rest shape, so paints and weathering stay on the surface as it bends: in the slot's
+    // frame the rest point itself, and for a draw shading in world space the rest point placed as the unbent draw stands.
+    if (sdfMeshBends(hit.record)) {
+        float3 restPoint = sdfMeshTriangleRestPoint(hit, barycentric.xyz);
+        if (frameSlot != SDF_TRANSFORM_SLOT_NONE) {
+            layerPoint = restPoint;
+        } else {
+            float3 restNormal;
+            sdfMeshPlaced(hit.record, sdfMeshPoseOf(hit.record), restPoint, normal, layerPoint, restNormal);
+        }
+    }
 }
 // The flow layer (SdfFlow, the material's flow rows): the pattern's lookup point advects along the flow's tangential part
 // by the flow clock, in two layers half a cycle apart whose triangle weights cross-fade so neither restart shows, each
@@ -104,7 +114,7 @@ void sdfLayerFrame(SdfMeshHit hit, int frameSlot, float3 surfacePoint, float3 no
 float3 sdfApplyFlow(float3 layerPoint, float3 layerNormal, float3 layerFlow, float clock, float footprint, float4 lanes, float contact,
     SdfMaterialFlow layer, inout SdfMaterialData material, out float revealed) {
     revealed = 0.0;
-    float scale = layer.velocity.w;
+    float scale = sdfFlowScale(layer, passGroup.worldLanes);
     float4 shape = layer.shape;
     if ((scale <= 0.0) || ((shape.z <= 0.0) && (shape.w <= 0.0) && (contact <= 0.0))) return layerNormal;
     uint lane = (layer.control & SDF_FLOW_LANE_MASK);
@@ -113,26 +123,13 @@ float3 sdfApplyFlow(float3 layerPoint, float3 layerNormal, float3 layerFlow, flo
     float coverage = saturate((shape.w * ((coverageLane != 0u) ? saturate(sdfLane(lanes, coverageLane - 1u)) : 1.0)) + contact);
     float3 tangent = (flow - (layerNormal * dot(layerNormal, flow)));
     float speed = length(tangent);
-    float3 along = ((speed > 1.0e-6) ? (tangent / speed) : float3(0.0, 0.0, 0.0));
-    float squeeze = (1.0 - (1.0 / max(shape.x, 1.0)));
-    uint seed = layer.seed;
-    float offset = (0.5 + (0.5 * sdfLatticeNoise3((layerPoint * (0.125 * scale)), (seed ^ 0x68E31DA4u))));
-    float c0 = frac((clock * shape.y) + offset);
-    float c1 = frac(c0 + 0.5);
-    float w0 = (1.0 - abs((2.0 * c0) - 1.0));
-    float w1 = (1.0 - w0);
-    float3 travel = (tangent * (SDF_FLOW_CLOCK_PERIOD / shape.y));
-    float3 q0 = ((layerPoint - (travel * (c0 - 0.5))) * scale);
-    float3 q1 = (((layerPoint - (travel * (c1 - 0.5))) * scale) + float3(5.3, 2.9, 7.1));
-    q0 -= (along * (dot(q0, along) * squeeze));
-    q1 -= (along * (dot(q1, along) * squeeze));
-    float4 pattern = (((w0 * sdfLatticeNoiseGradient3(q0, seed)) + (w1 * sdfLatticeNoiseGradient3(q1, seed))) * rsqrt(max(((w0 * w0) + (w1 * w1)), 1.0e-6)));
+    float3 along;
+    float squeeze;
+    float4 pattern = sdfFlowPattern(layerPoint, tangent, shape, scale, layer.seed, clock, along, squeeze);
     float rate = (footprint * scale);
     float fade = (1.0 - smoothstep(0.35, 0.9, rate));
     if (coverage > 0.0) {
-        float threshold = (1.0 - coverage);
-        float soft = max(layer.color.w, 0.001);
-        float reveal = smoothstep((threshold - soft), (threshold + soft), (0.5 + (0.5 * clamp(pattern.x, -1.0, 1.0))));
+        float reveal = sdfFlowReveal(pattern.x, coverage, layer.color.w);
         revealed = lerp(coverage, reveal, fade);
         sdfRevealSurface(layer.color.rgb, layer.response, revealed, material);
     }
@@ -157,12 +154,26 @@ float3 sdfShadeFlow(float3 surfacePoint, float3 normal, float3 layerPoint, float
     }
     bool worldFlow = ((layer.control & SDF_FLOW_WORLD_FRAME) != 0u);
     bool slotFlow = (!worldFlow && (frameSlot != SDF_TRANSFORM_SLOT_NONE));
-    float3 flowVelocity = layer.velocity.xyz;
-    if (layer.region.w > 0.0) {
-        float distance = length(surfacePoint - layer.region.xyz);
-        float blend = 1.0 - smoothstep(0.0, layer.region.w, distance);
-        flowVelocity = lerp(flowVelocity, layer.regionVelocity, blend);
+    // The material that drives a bent draw's bend (SDF_MESH_BEND_WORD) reveals by the gust at the copy's root, the one its
+    // shape bends by, so a gust lights a whole tuft as it leans; any other world flow on the copy runs its own pattern.
+    if (worldFlow && sdfMeshBends(hit.record) && ((uint)materialId == sdfMeshRecordWord(hit.record + SDF_MESH_BEND_WORD))) {
+        SdfMaterialFlow rootFlow = sdfMeshBendFlow(hit.record);
+        float scale = sdfFlowScale(rootFlow, passGroup.worldLanes);
+        if (scale <= 0.0) return normal;
+        float3 velocity;
+        float4 pattern = sdfRootFlowPattern(rootFlow, sdfMeshPoseOf(hit.record).origin, scale, passGroup.flowClock, passGroup.worldLanes, velocity);
+        uint lane = (rootFlow.control >> SDF_FLOW_COVERAGE_LANE_SHIFT) & SDF_FLOW_LANE_MASK;
+        float coverage = saturate(layer.shape.w * saturate(sdfFlowWorldLane(passGroup.worldLanes, lane)) + contact);
+        float fade = 1.0 - smoothstep(0.35, 0.9, footprint * scale);
+        if (coverage > 0.0) {
+            revealed = lerp(coverage, sdfFlowReveal(pattern.x, coverage, layer.color.w), fade);
+            sdfRevealSurface(layer.color.rgb, layer.response, revealed, material);
+        }
+        if ((layer.shape.z <= 0.0) || (dot(velocity, velocity) <= 1.0e-12)) return normal;
+        float3 slope = pattern.yzw - normal * dot(pattern.yzw, normal);
+        return normalize(normal - slope * (layer.shape.z * fade));
     }
+    float3 flowVelocity = sdfFlowVelocity(layer, surfacePoint, passGroup.worldLanes);
     if (!worldFlow && !slotFlow) {
         flowVelocity = sdfMeshCarryDirection(hit.record, sdfMeshWorldDirection(hit.record, flowVelocity));
     }
