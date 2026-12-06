@@ -42,15 +42,14 @@ public sealed class RuleTickAllowance {
     private readonly HashSet<CompiledRule> m_transient;
 
     /// <summary>Returns whether a rule's work is never carried: a sweep of this tick's events, whose events are gone
-    /// next tick, or a rule whose gate holds on one tick alone (a deadline of <c>$tick ==</c>), which a later tick
-    /// would never fire.</summary>
+    /// next tick, or a rule with a tick equality that can hold for a single tick, which a later tick could miss.</summary>
     /// <param name="rule">The rule.</param>
     /// <returns><see langword="true"/> when the tick runs the rule whatever it has charged.</returns>
     public bool Transient(CompiledRule rule) => m_transient.Contains(item: rule);
 
     private static bool IsTransient(CompiledRule rule) => (
         (rule.Iteration is { BindsEvents: true }) ||
-        (RuleDeadline.Find(gate: rule.Gate) is { Exact: true })
+        (rule.Gate.Deadline is { Exact: true })
     );
 
     /// <summary>Gets the picoseconds of reference-device firing work one tick may charge.</summary>

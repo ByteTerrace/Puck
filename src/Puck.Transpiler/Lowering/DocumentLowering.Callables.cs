@@ -54,14 +54,24 @@ public static partial class DocumentLowering {
     // recursion, and a member's spelling is judged where the author wrote it. Its value is evaluated once, at the first
     // read, at no field (an angle in radians, any dimension in its canonical unit), and every later read of the call,
     // whatever field it fills, reads that value.
-    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope, bool IsDefault, SyntaxNode[] Expanding, object? Context) : DocumentBoundExpression(Source, Scope) {
+    // Its value is evaluated only through the by-need door (DocumentKeptEvaluations.ByNeed), which tells a kept evaluation
+    // whether it saw the reads behind the value.
+    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope, bool IsDefault, SyntaxNode[] Expanding, object? Context, DocumentByNeed ByNeed) : DocumentBoundExpression(Source, Scope) {
         public ArgumentValue Value { get; } = new();
     }
     // A block's `let` bound by need (BindLazily): evaluated where it was written, once for each field it is read for (a
     // unit converts into the field it fills, as a document-level let's does), and never if nothing reads it.
-    private sealed record LazyLet(ExpressionNode Source, DocumentScope Scope) : DocumentBoundExpression(Source, Scope) {
+    private sealed record LazyLet(ExpressionNode Source, DocumentScope Scope, DocumentByNeed ByNeed) : DocumentBoundExpression(Source, Scope) {
         public Dictionary<string, JsonNode?> Values { get; } = new(comparer: StringComparer.Ordinal);
     }
+    /// <summary>Returns what a kept evaluation reads of a value bound by need (<see cref="IsCallArgument"/>).</summary>
+    /// <param name="expression">The bound expression.</param>
+    /// <returns>The binding's state, or <see langword="null"/> for any other expression.</returns>
+    internal static DocumentByNeed? ByNeedOf(ExpressionNode expression) => expression switch {
+        LazyArgument argument => argument.ByNeed,
+        LazyLet let => let.ByNeed,
+        _ => null,
+    };
     /// <summary>Returns whether a bound expression is a document value bound by need (a function call's argument or a
     /// block's <c>let</c>), whose read is its value, evaluated where it was written, as opposed to a vocabulary's own
     /// lazily lowered argument.</summary>
@@ -215,7 +225,11 @@ public static partial class DocumentLowering {
     // (BindParameters), as a template's are. A declared function's body reads its parameters and nothing the caller
     // binds; a lambda's reads what it captured too. Null after a refusal, which is reported at the call.
     private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) => BodyScope(boundAt: out _, call: call, callee: callee, scope: scope, bind: bind);
+    // `boundAt` is the serial every parameter is bound at (DocumentByNeed.BoundAt), taken before any of its bindings.
+    private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, out long boundAt,
         Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) {
+        boundAt = DocumentBindingSerials.Next();
         if (BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
             return null;
         }
@@ -243,7 +257,7 @@ public static partial class DocumentLowering {
             }
             invocation.BindArgument(
                 caller: written,
-                expression: (bind?.Invoke(formal, argument, written, isDefault) ?? new LazyArgument(Context: MemberContext(scope: scope), Expanding: ExpandingFunctions(scope: written), IsDefault: isDefault, Scope: written, Source: argument)),
+                expression: (bind?.Invoke(formal, argument, written, isDefault) ?? new LazyArgument(ByNeed: new DocumentByNeed(boundAt: boundAt), Context: MemberContext(scope: scope), Expanding: ExpandingFunctions(scope: written), IsDefault: isDefault, Scope: written, Source: argument)),
                 name: formal.Name
             );
         }

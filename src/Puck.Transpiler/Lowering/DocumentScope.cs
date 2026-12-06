@@ -430,13 +430,16 @@ public sealed partial class DocumentScope {
             return false;
         }
         var lexical = LexicalScopeOf(name: name);
-        var memo = MemoFor(lexical: lexical);
+        var byNeed = DocumentLowering.ByNeedOf(expression: expression);
+        var memo = MemoFor(byNeed: byNeed, lexical: lexical);
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
         (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, fieldKey, destination);
 
         if (!memo.TryGetValue(key: key, value: out value)) {
             var arithmetic = DocumentLowering.CarriesArithmetic(expression: expression);
             var outer = HoldsNoValue;
+            // A by-need value's door would judge this read; the read is noted here instead (ReadByNeed).
+            var announced = ((byNeed is not null) ? DocumentKeptEvaluations.Announce(binding: byNeed) : null);
 
             HoldsNoValue = arithmetic;
             try {
@@ -446,6 +449,7 @@ public sealed partial class DocumentScope {
                 NoValues.AddOrUpdate(key: value, value: fault);
             } finally {
                 HoldsNoValue = outer;
+                if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
             }
             memo[key] = value;
         }
@@ -455,7 +459,13 @@ public sealed partial class DocumentScope {
             value = null;
             return false;
         }
-        if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, serial: serial, value: value); }
+        if (DocumentKeptEvaluations.Recording) {
+            if (byNeed is not null) {
+                DocumentKeptEvaluations.ReadByNeed(binding: byNeed, field: fieldKey, name: name, position: null, value: value);
+            } else {
+                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, serial: serial, value: value);
+            }
+        }
         return true;
     }
     /// <summary>Gets whether the innermost binding being evaluated on this thread is a let of arithmetic, which holds
@@ -515,14 +525,27 @@ public sealed partial class DocumentScope {
         }
         // Lowered once per position, so a let read in many places refuses a misspelling once, against its own source.
         var lexical = LexicalScopeOf(name: name);
-        var memo = MemoFor(lexical: lexical);
+        var byNeed = DocumentLowering.ByNeedOf(expression: expression);
+        var memo = MemoFor(byNeed: byNeed, lexical: lexical);
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
         (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, $"{fieldKey}\0{position}", destination);
 
         if (!memo.TryGetValue(key: key, value: out value)) {
-            value = memo[key] = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position);
+            var announced = ((byNeed is not null) ? DocumentKeptEvaluations.Announce(binding: byNeed) : null);
+
+            try {
+                value = memo[key] = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position);
+            } finally {
+                if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
+            }
         }
-        if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: position, serial: serial, value: value); }
+        if (DocumentKeptEvaluations.Recording) {
+            if (byNeed is not null) {
+                DocumentKeptEvaluations.ReadByNeed(binding: byNeed, field: fieldKey, name: name, position: position, value: value);
+            } else {
+                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: position, serial: serial, value: value);
+            }
+        }
         return true;
     }
     // The scope a binding evaluates in: the caller's for a template argument, the declaring scope for a `let`, and a
@@ -541,8 +564,12 @@ public sealed partial class DocumentScope {
         }
         using var sourceScope = Diagnostics.PushSource(sourcePath: bindingSourcePath);
         using var detached = Budget.Detach();
-        // What the binding reads and charges is its own: whatever is being recorded reads the binding's value instead.
-        using var binding = DocumentKeptEvaluations.Bind(budget: Budget);
+        // What the binding reads and charges is its own: whatever is being recorded reads the binding's value instead. A
+        // by-need value's reads and charges belong to the frames outside the call that bound it, so its whole read passes
+        // the by-need door (DocumentKeptEvaluations.ByNeed).
+        using var binding = ((DocumentLowering.ByNeedOf(expression: expression) is { } byNeed)
+            ? DocumentKeptEvaluations.ByNeed(binding: byNeed, budget: Budget)
+            : DocumentKeptEvaluations.Bind(budget: Budget));
         try {
             return evaluate(arg: bindingSourcePath);
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
@@ -558,19 +585,25 @@ public sealed partial class DocumentScope {
     // locals is kept only for the invocation it was bound to. A memoized value depends only on bindings its owning
     // scope holds fixed: a scope without locals reads nothing a loop or lambda binds, and its bindings are keyed by the
     // expression node, so a name another expression rebinds misses.
-    private Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> MemoFor(DocumentScope lexical) => (lexical.Locals.IsEmpty
-        ? lexical.m_values
-        : m_values
+    // A value bound by need holds its own memo, so a read costs the same whichever scope reads it, which a kept call's
+    // proof relies on: it reads the parameter in the call's body scope, where the body may have read it from a scope
+    // derived from that one.
+    private Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> MemoFor(DocumentScope lexical, DocumentByNeed? byNeed) => ((byNeed is not null)
+        ? byNeed.Values
+        : (lexical.Locals.IsEmpty ? lexical.m_values : m_values)
     );
 
-    /// <summary>Gets a scope for lowering a CONSTANT: the same constants and templates, with no locals in scope.</summary>
+    /// <summary>Gets a scope for lowering a CONSTANT: the same constants, templates and annotations, with no locals in
+    /// scope.</summary>
     /// <remarks>A <c>let</c> is a document-level value and cannot read a loop binding or a lambda parameter — which
-    /// is both what a reader expects of it and what makes its lowered value safe to keep.</remarks>
+    /// is both what a reader expects of it and what makes its lowered value safe to keep. It reads the same compile
+    /// state (the catalogs, the document being built, the functions being expanded) whether its reader binds locals or
+    /// not, since its value is memoized for every reader.</remarks>
     /// <returns>This scope when it already binds no locals, or a locals-free one.</returns>
     public DocumentScope ForConstant() => (Locals.IsEmpty
         ? this
         : new(
-            annotations: new(comparer: StringComparer.Ordinal),
+            annotations: Annotations,
             arguments: m_arguments,
             basePath: BasePath,
             budget: Budget,
@@ -623,19 +656,7 @@ public sealed partial class DocumentScope {
     /// <param name="statements">The statements in this lexical document scope.</param>
     /// <param name="bound">An optional observer of the constants and templates that entered the scope.</param>
     public void IndexDeclarations(IReadOnlyList<StatementNode> statements, Action<StatementNode>? bound = null) {
-        if (!Annotations.TryGetValue(key: "DeclaredRows", value: out var rowsValue)) {
-            rowsValue = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-            Annotations["DeclaredRows"] = rowsValue;
-        }
-        if (!Annotations.TryGetValue(key: "DeclaredPools", value: out var poolsValue)) {
-            poolsValue = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-            Annotations["DeclaredPools"] = poolsValue;
-        }
-        if (!Annotations.TryGetValue(key: "DeclaredGates", value: out var gatesValue)) {
-            gatesValue = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-            Annotations["DeclaredGates"] = gatesValue;
-        }
-        IndexStructuralNames(gates: ((ImmutableHashSet<string>.Builder)gatesValue!), pools: ((ImmutableHashSet<string>.Builder)poolsValue!), rows: ((ImmutableHashSet<string>.Builder)rowsValue!), statements: statements);
+        IndexStructuralNames(gates: DeclaredGates, pools: DeclaredPools, rows: DeclaredRows, statements: statements);
         IndexModuleInstances(statements: statements);
         // A `let` an imported file declares evaluates beside that file, so what it writes resolves where it was
         // written, as a module's body does.
@@ -695,7 +716,22 @@ public sealed partial class DocumentScope {
         }
     }
 
-    private static void IndexStructuralNames(IReadOnlyList<StatementNode> statements, ImmutableHashSet<string>.Builder rows, ImmutableHashSet<string>.Builder pools, ImmutableHashSet<string>.Builder gates) {
+    /// <summary>Gets the names of the rows this scope's document declares (a pool and a gate is one too), as this scope
+    /// reads and writes them.</summary>
+    public DocumentCatalogView<bool> DeclaredRows => DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: DeclaredRowsName, scope: this);
+    /// <summary>Gets the names of the pools this scope's document declares, as this scope reads and writes them.</summary>
+    public DocumentCatalogView<bool> DeclaredPools => DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: DeclaredPoolsName, scope: this);
+    /// <summary>Gets the names of the Bool rows this scope's document declares, which a gate parameter accepts, as this
+    /// scope reads and writes them.</summary>
+    public DocumentCatalogView<bool> DeclaredGates => DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: DeclaredGatesName, scope: this);
+    /// <summary>The name <see cref="DeclaredRows"/> is held under in a scope's annotations.</summary>
+    public const string DeclaredRowsName = "DeclaredRows";
+    /// <summary>The name <see cref="DeclaredPools"/> is held under in a scope's annotations.</summary>
+    public const string DeclaredPoolsName = "DeclaredPools";
+    /// <summary>The name <see cref="DeclaredGates"/> is held under in a scope's annotations.</summary>
+    public const string DeclaredGatesName = "DeclaredGates";
+
+    private static void IndexStructuralNames(IReadOnlyList<StatementNode> statements, DocumentCatalogView<bool> rows, DocumentCatalogView<bool> pools, DocumentCatalogView<bool> gates) {
         foreach (var statement in statements) {
             switch (statement) {
                 case StatePoolDeclarationNode pool: pools.Add(item: pool.Name); rows.Add(item: pool.Name); break;

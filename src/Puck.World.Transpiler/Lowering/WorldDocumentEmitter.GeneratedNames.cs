@@ -14,20 +14,8 @@ public static partial class WorldDocumentEmitter {
 
     // The names this compilation generated into its documents. One set for the whole compilation: a module expansion
     // shares it (CreateModuleAnnotations), so a name generated inside a module is known to the document it merges into.
-    private static HashSet<string> GetOrCreateGeneratedNames(DocumentScope scope) {
-        if (
-            !scope.Annotations.TryGetValue(
-            key: GeneratedNamesAnnotation,
-            value: out var held
-        ) ||
-            (held is not HashSet<string> names)
-        ) {
-            names = new HashSet<string>(comparer: StringComparer.Ordinal);
-            scope.Annotations[GeneratedNamesAnnotation] = names;
-        }
-
-        return names;
-    }
+    private static DocumentCatalogView<bool> GetOrCreateGeneratedNames(DocumentScope scope) =>
+        DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: GeneratedNamesAnnotation, scope: scope);
     // Records a name this compilation generated and returns it.
     private static string Generated(string name, DocumentScope scope) {
         if (GeneratedName.IsGenerated(name: name)) {
@@ -49,7 +37,7 @@ public static partial class WorldDocumentEmitter {
             document: document,
             visitor: (node, name) => {
                 if (
-                    generated.Contains(item: name) ||
+                    generated.ContainsKey(key: name) ||
                     IsImportQualified(document: document, name: name) ||
                     GeneratedName.TryValidateAuthored(
                     name: name,
