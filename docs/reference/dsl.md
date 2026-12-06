@@ -573,7 +573,7 @@ fires on the second element it sees. `groupBy` returns an array of records in fi
 contains the string or number `key` and an `items` array. The number `1` and the string `"1"` form separate groups.
 
 A sequence can be an array or a string. String items are one Unicode scalar value each, so `length("a😀b")`
-is 3 and `map("a😀b", c => c)` yields `["a", "😀", "b"]`. The transforms above return arrays for either
+is 3, `"a😀b"[1]` is `"😀"`, and `map("a😀b", c => c)` yields `["a", "😀", "b"]`. The transforms above return arrays for either
 input, except `reduce`, which returns the accumulated value.
 
 `map` and `filter` pass the item and, optionally, its index; `reduce` takes the running value and the item.
