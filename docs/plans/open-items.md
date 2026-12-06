@@ -853,13 +853,15 @@ port from and are never booted.
   - name the companion's body by its placement, not a population slot
     (`galleryCompanionSlot`, the lab's `companionLabBodies`): grants, addon
     requests, rule effects and the console address bodies by slot today;
-  - the guided flight has no navigation: a companion left on the slab above
-    the entrance cannot fly down to the tour's first key, so the start poses it
-    there;
+  - the guided flight has no navigation or avoidance: a companion left on the
+    slab above the entrance cannot fly down to the tour's first key, so the
+    start poses it there, and it grazed bay 13's net on the way in until the
+    keys moved to bay 12's centre; the tour ends itself when the body is held
+    `follow.reach` behind for `stall`, a safety net rather than the fix;
   - the hand-back: a return beat to the player's shoulder or a cut, instead of
     the jump from the last key to the chase camera; hold the seat during the
-    tour, with a press that skips it;
-  - the south-side canopy pass brushes the tree's crowns: pass under them;
+    tour (the skip press, the seat's `jump`, is not yet confirmed from a real
+    controller);
   - once a seat framing's condition read its fallback while
     `introSeat[0]` was 1, after a series of live reloads, until a console
     write of the cell; not reproduced since;

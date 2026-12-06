@@ -43,12 +43,30 @@ function easedShare(x) = ((1 - cosine((pi * clamp(x, 0, 1)))) / 2)
 // over the first `rampIn` metres and given up over the last `rampOut`; `settle` how long the view holds at the end.
 // `lookAhead` is how far ahead along the path the gaze looks between subjects, `aheadPitch` the share of the path's climb
 // or dive that gaze takes (a steep climb looking straight along itself stares at the ceiling), `gaze` the critically
-// damped response
-// the camera's look eases through, `eyeOffset` the eye's place in world axes from the companion's root, `fov` its
-// vertical field of view in radians, and `near` the clip that keeps the companion's own body out of its eye.
-template galleryIntroduction(owner, slot, population, keys, start, cruise = 3.4, rampIn = 3, rampOut = 4, settle = 2.5s, lookAhead = 6, aheadPitch = 0.35, gaze = { f: 1.3, zeta: 1 }, eyeOffset = [
-  0, 0.13, 0
-], fov = 1.0, near = 0.25, rateHz = 30) {
+// damped response the camera's look eases through (a damping a little under 1, so a turn of the head overshoots a
+// hair and settles, as a living head does), `eyeOffset` the eye's place in world axes from the companion's root, `fov`
+// its vertical field of view in radians, and `near` the clip that keeps the companion's own body out of its eye.
+// `alive` is what keeps the flight from reading as a camera on rails: a hovering breath (`bob` metres up and down at
+// `bobHz`, with a faster overtone), a sway across the way it flies (`sway` metres at `swayHz`), and an eye that drifts
+// round what it holds (`wander` metres at `wanderHz`) rather than locking dead on it; the frequencies share no ratio, so
+// the motion never visibly repeats. They are read on the world's clock, so a pause in the flight still breathes.
+// `follow` is how the tour waits for its companion: at full pace while the body trails the guide by no more than
+// `slack` metres (its driver's ordinary lag at speed), slowing to a stop as it falls `reach` metres behind; a body held
+// there for `stall` (snagged on something its guided flight cannot steer round) ends the tour, so a stuck companion
+// never holds the view. A press of the seat's `skip` channel ends it at once.
+template galleryIntroduction(owner, slot, population, keys, start, follow = { slack: 1.0, reach: 2.0 }, stall = 3s, skip = "jump", cruise = 3.6, rampIn = 3, rampOut = 4, settle = 2.5s, lookAhead = 6, aheadPitch = 0.35, gaze = { f: 1.3, zeta: 0.85 }, alive = {
+  bob: 0.07
+  bobHz: 0.43
+  sway: 0.1
+  swayHz: 0.27
+  wander: 0.18
+  wanderHz: 0.19
+}, eyeOffset = [0, 0.13, 0], fov = 1.0, near = 0.25, rateHz = 30) {
+  // The seat's number as input reads name it, counted from 1.
+  let seat = (owner + 1)
+  let bobRate = (((2 * pi) * alive.bobHz) / rateHz)
+  let swayRate = (((2 * pi) * alive.swayHz) / rateHz)
+  let wanderRate = (((2 * pi) * alive.wanderHz) / rateHz)
   let spline = distanceSpline(map(keys, k => k.at))
   let segments = spline.segments
   let n = length(segments)
@@ -93,6 +111,8 @@ template galleryIntroduction(owner, slot, population, keys, start, cruise = 3.4,
       slot $"intro{owner}On" = 0 bounds(0..1)
       slot $"intro{owner}Ending" = 0 bounds(0..1)
       slot $"intro{owner}EndAt" = 0
+      // When a companion held `follow.reach` behind its guide ends the tour (after `stall`); 0 while it keeps up.
+      slot $"intro{owner}StallAt" = 0
       slot $"intro{owner}Distance": Fixed = 0
       // The seat a tour frames, keyed by its body: the framing below reads it.
       table introSeat
@@ -129,6 +149,7 @@ template galleryIntroduction(owner, slot, population, keys, start, cruise = 3.4,
     pose(key: slot, spawnPoint: $"{start.id}-companion")
     $"intro{owner}Distance" = 0
     $"intro{owner}Ending" = 0
+    $"intro{owner}StallAt" = 0
     $"intro{owner}On" = 1
     introSeat[owner] = 1
   }
@@ -165,7 +186,7 @@ template galleryIntroduction(owner, slot, population, keys, start, cruise = 3.4,
     local paceShare = first(range(0, np), k => (pc == (k + 1)), k => easedShare(((s - paces[k].start) / paces[k].ramp)), 0)
     local here = (paceFrom + (paceShare * (paceTo - paceFrom)))
     local pace = (maximum(0.4, ((here * easedShare((s / rampIn))) * easedShare(((total - s) / rampOut)))) *
-      clamp((1.5 - behind), 0, 1))
+      clamp(((follow.reach - behind) / (follow.reach - follow.slack)), 0, 1))
     local cur = count(windows, w => (s >= w.start))
     local share = first(range(0, nw), k => (cur == (k + 1)), k => easedShare(((s - windows[k].start) / windows[k].ramp)), 0)
     local fx = first(range(0, nw), k => (cur == (k + 1)), k => (froms[k].ahead ? ax : froms[k].at[0]), ax)
@@ -174,8 +195,11 @@ template galleryIntroduction(owner, slot, population, keys, start, cruise = 3.4,
     local tx = first(range(0, nw), k => (cur == (k + 1)), k => (windows[k].ahead ? ax : windows[k].at[0]), ax)
     local ty = first(range(0, nw), k => (cur == (k + 1)), k => (windows[k].ahead ? ay : windows[k].at[1]), ay)
     local tz = first(range(0, nw), k => (cur == (k + 1)), k => (windows[k].ahead ? az : windows[k].at[2]), az)
-    local gx = (fx + (share * (tx - fx)))
-    local gz = (fz + (share * (tz - fz)))
+    local gx = ((fx + (share * (tx - fx))) + (alive.wander * sin((wanderRate * $tick))))
+    local gz = ((fz + (share * (tz - fz))) + (alive.wander * cos(((wanderRate * 0.83) * $tick))))
+    local bob = (alive.bob * (sin((bobRate * $tick)) + (0.4 * sin((((bobRate * 2.37) * $tick) + 1.3)))))
+    local flat = maximum(squareRoot(((dx * dx) + (dz * dz))), 0.0001)
+    local sway = (alive.sway * sin((swayRate * $tick)))
     when $"intro{owner}On" == 1
     mode: Level
     if s < total {
@@ -184,18 +208,40 @@ template galleryIntroduction(owner, slot, population, keys, start, cruise = 3.4,
       $"intro{owner}Ending" = 1
       schedule $"intro{owner}EndAt" in settle
     }
-    $"companionGuide{owner}"["x"] = cx
-    $"companionGuide{owner}"["y"] = (cy - 0.45)
-    $"companionGuide{owner}"["z"] = cz
+    if (behind >= follow.reach) and ($"intro{owner}StallAt" == 0) {
+      schedule $"intro{owner}StallAt" in stall
+    } else if behind < follow.reach {
+      $"intro{owner}StallAt" = 0
+    }
+    $"companionGuide{owner}"["x"] = (cx - (sway * (dz / flat)))
+    $"companionGuide{owner}"["y"] = ((cy - 0.45) + bob)
+    $"companionGuide{owner}"["z"] = (cz + (sway * (dx / flat)))
     $"companionGuiding{owner}"["body"] = -1
     $"companionGuiding{owner}"["ping"] = 0
     $"companionGuiding{owner}"["mode"] = 1
     $"intro{owner}GazeX" = gx
-    $"intro{owner}GazeY" = (fy + (share * (ty - fy)))
+    $"intro{owner}GazeY" = ((fy + (share * (ty - fy))) + ((alive.wander * 0.6) * sin((((wanderRate * 1.37) * $tick) + 2))))
     $"intro{owner}GazeZ" = gz
     setBodyState(key: slot, state: "faceAt", expression: 1)
     setBodyState(key: slot, state: "faceAtX", expression: gx)
     setBodyState(key: slot, state: "faceAtZ", expression: gz)
+  }
+
+  // A cut ends the tour now, through the end below: the seat's skip press, or a companion held behind its guide past
+  // `stall`.
+  rule $"intro{owner}-skip" {
+    forEach: inputEvents(seat)
+    maxFirings: 1
+    when $"intro{owner}On" == 1 and $"intro{owner}Ending" == 0 and inputEdge(seat, skip, Press, each)
+    mode: Level
+    $"intro{owner}Ending" = 1
+    $"intro{owner}EndAt" = $tick
+  }
+  rule $"intro{owner}-stalled" {
+    when $"intro{owner}On" == 1 and $"intro{owner}Ending" == 0 and $"intro{owner}StallAt" > 0 and $tick >= $"intro{owner}StallAt"
+    mode: Level
+    $"intro{owner}Ending" = 1
+    $"intro{owner}EndAt" = $tick
   }
 
   // The end: the view holds `settle` at the last key, then the companion goes back to its owner and the seat's own
@@ -254,34 +300,65 @@ template galleryIntroduction(owner, slot, population, keys, start, cruise = 3.4,
   ]
 }
 
-// The gallery's tour, from the owner's flown rough (a recorded camera trace): in low along the nave, curving right; a
-// steep climb through the gap between the surfaces and forms stations, the gaze settling down onto the forms station's
-// braid; a slow arc over the braid's north and east sides; a wide climbing sweep up the tree's west side, the gaze
-// turning onto the tree; and round its south and east sides at canopy height, outside the crowns (which stand 5 to 11 m
-// from the trunk, 14 to 19 m up) and under the roof (18 m), before looking ahead down the hall's east end. Every point
-// above the first floor stays inside the nave's void (z 20.4 to 51.6, east of x 22). Places are world points in metres
-// (the hall's floor at y 0, the nave running east along z 36, the tree's trunk at x 44.5).
-let galleryIntroBraid = [34.5, 4.5, 47.25]
-let galleryIntroTree = [44.5, 10, 36]
+// The gallery's tour, from the owner's flown rough (a recorded camera trace) and the owner's account of it. The
+// companion's gaze rests on one thing only, the forms station's plinth, the first thing a player should want to touch;
+// everything else is seen because the flight carries the view past it. In along the nave at a brisk pace; slowing as
+// the gaze settles on the plinth; the gaze turning forward and up, the climb cresting and slowing over the nest with
+// eggs on the tree's north fork, so the eggs peek up into the frame and slide out beneath (the nest is where a secret
+// will one day be); quick through the hall's east end, the climbing wall passing through the sweep; through level 1's
+// rope netting on a curve (bay 12's net, whose mesh passes a body the companion's size, crossed near square to it), which
+// shows a player such a crossing can be made; along the toybox aisle past its machines and out through bay 8's net (bay
+// 7, the tree's gate, is barred by its magic pane); up into level 2's south aisle in a loop over the chess boards; and up
+// through the tree's boughs on its east side to level 3's north portals, ending before a mirror.
+// Crossings: each arcade arch springs 1.82 m over its floor and rises 2.08 m more at its bay's centre (x 24.5 + 5k), a
+// balcony's rail stands 1.1 m over its floor, and the floors stand at 0, 4.55, 9.05 and 13.55 m. Places are world
+// points in metres (the nave running east along z 36, the tree's trunk at x 44.5).
+let galleryIntroSubjects = {
+  plinth: [34.5, 2.2, 47.25]
+  portal: [49.5, 15.0, 58.6]
+}
 let galleryIntroKeys = [
-  tourKey([5.6, 1.9, 35.3])
-  tourKey([12.5, 1.6, 35.2])
-  tourKey([19.5, 1.6, 36.6])
-  tourKey([24.6, 1.9, 39.0])
-  tourKey([27.3, 3.3, 43.0], look: galleryIntroBraid, lead: 2, ramp: 6)
-  tourKey([29.6, 6.0, 46.9])
-  tourKey([32.0, 8.2, 49.6], pace: 2.2)
-  tourKey([35.2, 8.3, 50.3])
-  tourKey([38.2, 7.6, 48.0], look: "ahead", lead: 1, ramp: 6)
-  tourKey([37.8, 7.0, 44.4])
-  tourKey([34.4, 8.0, 41.0], look: galleryIntroTree, lead: 1, ramp: 10, pace: 3.4)
-  tourKey([33.2, 10.4, 35.6])
-  tourKey([33.6, 13.6, 29.8])
-  tourKey([37.0, 16.2, 25.3])
-  tourKey([44.5, 16.5, 23.3])
-  tourKey([52.3, 16.2, 26.5])
-  tourKey([57.4, 15.6, 35.0], look: "ahead", lead: 2, ramp: 8)
-  tourKey([54.0, 15.3, 44.0])
-  tourKey([50.0, 15.0, 48.6])
+  tourKey([6.0, 1.5, 36.0])
+  tourKey([13.0, 1.4, 36.1])
+  tourKey([20.5, 1.6, 36.5])
+  tourKey([26.8, 1.85, 37.6], look: galleryIntroSubjects.plinth, lead: 4, ramp: 6, pace: 2.6, paceRamp: 8)
+  tourKey([31.4, 1.85, 40.0])
+  tourKey([34.9, 1.8, 42.4])
+  tourKey([38.6, 2.5, 43.9], look: "ahead", lead: 1, ramp: 6, pace: 3.2)
+  tourKey([42.6, 5.0, 45.0])
+  tourKey([46.4, 7.9, 45.6], pace: 2.4)
+  tourKey([49.6, 7.9, 46.2])
+  tourKey([53.8, 8.4, 46.6], pace: 4.0)
+  tourKey([59.0, 8.6, 46.9])
+  tourKey([64.4, 8.1, 45.6])
+  tourKey([68.6, 7.3, 41.6])
+  tourKey([71.8, 6.7, 36.0])
+  tourKey([73.4, 6.5, 30.5], pace: 4.6, paceRamp: 8)
+  tourKey([72.4, 6.3, 25.2])
+  tourKey([69.6, 6.1, 20.3])
+  tourKey([66.4, 5.9, 17.1])
+  tourKey([61.4, 6.1, 15.9])
+  tourKey([56.5, 6.5, 16.3], pace: 4.0)
+  tourKey([52.4, 6.9, 17.4])
+  tourKey([48.9, 7.0, 19.8])
+  tourKey([46.5, 7.8, 22.6])
+  tourKey([42.6, 9.1, 23.6], pace: 3.0)
+  tourKey([38.4, 10.3, 23.0])
+  tourKey([35.5, 11.0, 20.6])
+  tourKey([34.9, 11.3, 17.4])
+  tourKey([37.3, 11.3, 15.2])
+  tourKey([40.5, 11.3, 15.1])
+  tourKey([43.0, 11.6, 17.3], pace: 3.6)
+  tourKey([44.6, 12.3, 20.2])
+  tourKey([46.0, 13.1, 23.0])
+  tourKey([47.3, 13.9, 26.0])
+  tourKey([47.6, 14.6, 29.0])
+  tourKey([48.2, 15.2, 32.2], look: galleryIntroSubjects.portal, lead: 0, ramp: 9)
+  tourKey([47.5, 15.5, 35.6])
+  tourKey([47.8, 15.6, 39.2])
+  tourKey([48.6, 15.6, 43.2])
+  tourKey([49.3, 15.5, 47.4])
+  tourKey([49.6, 15.3, 51.2])
+  tourKey([49.6, 15.2, 54.6])
 ]
 let galleryIntroStart = { id: "intro-threshold", position [3.6, 0, 36], yawDegrees: 270 }
