@@ -558,6 +558,9 @@ lives there, so it never constrains expression, and a capability is removed
 only when nothing an author could want is lost. A spelling that costs more is a
 compiler or engine defect, never a style note.
 
+After lowering finishes, compiled JSON puts each object's `$type` discriminator
+first and orders its other members by ordinal name. Arrays retain their order.
+
 Confidence comes from three instruments:
 
 - a spelling-equivalence corpus, in which pairs that mean the same compile to

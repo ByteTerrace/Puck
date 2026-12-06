@@ -177,12 +177,10 @@ public static partial class WorldDocumentEmitter {
         var subjects = new List<TestWorldSubject>(capacity: composition.Worlds.Count);
 
         foreach (var pending in composition.Worlds.Values) {
-            var canonical = ((JsonObject)DocumentLowering.Canonicalize(node: pending.Json)!);
-
-            outputs.Add(item: new WorldOutput(pending.Name, canonical, pending.Map, LowerTests(document: canonical, scope: pending.Scope, stem: pending.Name), pending.Declaration.Entry));
+            outputs.Add(item: new WorldOutput(pending.Name, pending.Json, pending.Map, LowerTests(document: pending.Json, scope: pending.Scope, stem: pending.Name), pending.Declaration.Entry));
             subjects.Add(item: new TestWorldSubject(
                 Entry: pending.Declaration.Entry,
-                Json: canonical,
+                Json: pending.Json,
                 Name: pending.Name,
                 Scope: pending.Scope
             ));
