@@ -337,6 +337,19 @@ public sealed class DocumentEvaluationBudget {
     /// <param name="sourcePath">The source file owning <paramref name="span"/>, or <see langword="null"/> for the root.</param>
     /// <returns>A scope that releases the level when disposed.</returns>
     public DepthScope Expand(SourceSpan span, string? label = null, string? sourcePath = null) {
+        Admit(span: span);
+
+        return Enter(label: label, level: null, sourcePath: sourcePath, span: span);
+    }
+    /// <summary>Enters one template or module expansion, held until the returned scope is disposed.</summary>
+    /// <param name="level">The expansion, which the statements it produces carry.</param>
+    /// <returns>A scope that releases the level when disposed.</returns>
+    internal DepthScope Expand(ExpansionLevel level) {
+        Admit(span: level.Span);
+
+        return Enter(label: level.Label, level: level, sourcePath: level.SourcePath, span: level.Span);
+    }
+    private void Admit(SourceSpan span) {
         Step(span: span);
         if (m_depth >= DepthLimit) {
             throw new DocumentEvaluationException(
@@ -346,24 +359,6 @@ public sealed class DocumentEvaluationBudget {
                 Related = BuildExpansionChain(),
             };
         }
-
-        return Enter(label: label, level: null, sourcePath: sourcePath, span: span);
-    }
-    /// <summary>Enters one template or module expansion, held until the returned scope is disposed.</summary>
-    /// <param name="level">The expansion, which the statements it produces carry.</param>
-    /// <returns>A scope that releases the level when disposed.</returns>
-    internal DepthScope Expand(ExpansionLevel level) {
-        Step(span: level.Span);
-        if (m_depth >= DepthLimit) {
-            throw new DocumentEvaluationException(
-                $"Templates, modules, loops and conditionals nest at most {DepthLimit} expansions deep; check for a template or module that expands itself.",
-                level.Span
-            ) {
-                Related = BuildExpansionChain(),
-            };
-        }
-
-        return Enter(label: level.Label, level: level, sourcePath: level.SourcePath, span: level.Span);
     }
     /// <summary>Re-enters an expansion's level while the statements it produced lower, after the expansion that
     /// produced them has ended. The limit was checked when the expansion began, so a re-entry never refuses.</summary>
