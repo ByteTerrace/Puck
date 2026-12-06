@@ -158,7 +158,12 @@ function patienceHome(station) = gameStationPoint(station, [0, (gameStationSurfa
 template patienceStationCards(station, index = 0, holodeck = true) {
   if holodeck {
     placements {
-      holodeckPool(bodies: patienceStationPool(station), kit: "cardSlab", pool: $"{index}", parent: (station.parent ?? null))
+      holodeckPool(
+        bodies: patienceStationPool(station),
+        kit: "cardSlab",
+        pool: $"{index}",
+        parent: (station.parent ?? null)
+      )
     }
   }
   placements {

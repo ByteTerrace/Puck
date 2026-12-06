@@ -213,7 +213,8 @@ function displayDefault(display) = exhibitEntry(display.default).index
 
 // A display's floor height, and `front`, the sign of z its console faces along (1 at yaw 180, -1 at yaw 0).
 function displayFloor(display) = display.floor
-function displayFront(display) = ((display.yaw == 0) ? -1 : 1)// A point given in the display plinth's own author frame (architecture.puck's: +X to the right of a viewer facing the
+function displayFront(display) = ((display.yaw == 0) ? -1 : 1)
+// A point given in the display plinth's own author frame (architecture.puck's: +X to the right of a viewer facing the
 // console, +Y up, +Z toward that viewer), placed in the display's frame: the plinth stands at `displayScale`, a yaw-180
 // display's author axes are the frame's, and a yaw-0 display's turn x and z about.
 function displayPoint(display, p) = [

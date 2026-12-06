@@ -157,7 +157,8 @@ function portalOrigin(otherwise = null, title = "THE WAY BACK", note = "Walking 
 // Whether an entry is the way back (`portalOrigin`).
 function portalReturns(entry) = (entry.destination == "$origin")
 // The worlds an entry may open: its own, or, for the way back, the one it falls back on.
-function portalTargets(entry) = (portalReturns(entry) ? (((entry.otherwise ?? null) == null) ? [] : [entry.otherwise]) : [entry])
+function portalTargets(entry) = (portalReturns(entry) ? (((entry.otherwise ?? null) == null) ? [] : [entry.otherwise]) :
+  [entry])
 // The mirror a portal shows wired to nothing, as the route its face boots on.
 let portalMirror = {
   destination: "$self"
