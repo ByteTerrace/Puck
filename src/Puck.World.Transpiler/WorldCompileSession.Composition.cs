@@ -243,7 +243,7 @@ public sealed partial class WorldCompileSession {
     /// <paramref name="rootResolvedPath"/>, compiling every basis/import whose <c>.puck</c> source exists along the
     /// way. Returns <paramref name="rootBytes"/>'s own re-parse (as <paramref name="composed"/> being
     /// <see langword="null"/>) when the root names neither — see
-    /// <see cref="WorldDefinitionFileSource.TryComposeChainWithImports(IWorldDocumentSource, string, byte[], out JsonObject, out string, string, IMachineValidationCatalog, WorldDocumentOrigins, bool)"/>.</summary>
+    /// <see cref="WorldDefinitionFileSource.TryComposeChainWithImports"/>.</summary>
     /// <param name="rootResolvedPath">The root document's own resolved path — a basis/import reference resolves
     /// relative to its directory.</param>
     /// <param name="rootBytes">The root document's already-read raw bytes (JSON, whether hand-authored or already
@@ -270,8 +270,7 @@ public sealed partial class WorldCompileSession {
         bool retainRoot = true
     ) => TryComposeWithChain(catalog: catalog, catalogFingerprint: catalogFingerprint, chain: out _, composed: out composed, origins: origins, reason: out reason, retainRoot: retainRoot,
         rootBytes: rootBytes, rootResolvedPath: rootResolvedPath, sourceCompilation: sourceCompilation);
-    /// <summary>Composes as <see cref="TryCompose"/> does, and hands back every document the composition read
-    /// (<see cref="WorldDefinitionFileSource.TryComposeChainWithImports(IWorldDocumentSource, string, byte[], out JsonObject, out IReadOnlyList{WorldComposedLink}, out string, string, IMachineValidationCatalog, WorldDocumentOrigins, bool)"/>).</summary>
+    /// <summary>Composes as <see cref="TryCompose"/> does, and hands back every document the composition read.</summary>
     /// <param name="rootResolvedPath">The root's resolved path.</param>
     /// <param name="rootBytes">The root document's bytes.</param>
     /// <param name="composed">The composed tree.</param>

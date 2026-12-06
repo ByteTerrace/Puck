@@ -214,7 +214,7 @@ public static class WorldSemanticValidator {
         // and is read only to place a finding no layer of the source authors. Such a finding is first read against the
         // documents the composition read (WorldFindingLocator's sole writer), and composes again with origins, once,
         // only when that cannot answer or the finding is reported.
-        if (!TryComposeWorldReading(
+        if (!TryComposeWorld(
             catalogFingerprint: catalogFingerprint,
             chain: out var chain,
             composed: out var composed,
@@ -241,6 +241,7 @@ public static class WorldSemanticValidator {
 
                     return (TryComposeWorld(
                         catalogFingerprint: catalogFingerprint,
+                        chain: out _,
                         composed: out var tracked,
                         diagnostics: new DiagnosticBag(),
                         loweredJson: loweredJson,
@@ -276,13 +277,11 @@ public static class WorldSemanticValidator {
     /// <param name="origins">Collects the authored origin of every value the composition retains, so a finding
     /// against a basis's or an import's row can be placed in the source that authored it
     /// (<see cref="ValidateWorld"/>); <see langword="null"/> to keep none.</param>
+    /// <param name="chain">Every document the composition read, or <see langword="null"/> when the root names no
+    /// imports.</param>
     /// <returns><see langword="true"/> when the graph composed.</returns>
-    public static bool TryComposeWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, out JsonObject composed, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null, WorldDocumentOrigins? origins = null) =>
-        TryComposeWorldReading(catalogFingerprint: catalogFingerprint, chain: out _, composed: out composed, diagnostics: diagnostics, loweredJson: loweredJson, machines: machines,
-            origins: origins, sourceCompilation: sourceCompilation, sourceMap: sourceMap, sourcePath: sourcePath);
-    // The composition, and every document it read (its chain), null when the root names no imports.
-    private static bool TryComposeWorldReading(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, out JsonObject composed, out IReadOnlyList<WorldComposedLink>? chain,
-        IMachineValidationCatalog? machines, string catalogFingerprint, WorldCompiledSource? sourceCompilation, WorldDocumentOrigins? origins) {
+    public static bool TryComposeWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, out JsonObject composed, out IReadOnlyList<WorldComposedLink>? chain,
+        IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null, WorldDocumentOrigins? origins = null) {
         ArgumentNullException.ThrowIfNull(loweredJson);
         ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
