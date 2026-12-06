@@ -618,6 +618,7 @@ public sealed class SdfMeshDresser : IDisposable {
                     Trace = m_trace,
                     Band = m_band,
                     UsesRootMaterialFrame = copy.UsesRootMaterialFrame,
+                    Bend = copy.TemplateRange?.Bend ?? default,
                 };
                 return true;
             }

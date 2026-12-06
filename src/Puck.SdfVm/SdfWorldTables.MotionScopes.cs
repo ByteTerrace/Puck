@@ -145,6 +145,7 @@ public sealed partial class SdfWorldTables {
                 SdfMotionCause.Reader => $"slot{detail}({string.Join(separator: '+', values: m_paintReaders.Concat(second: m_frameReaders).Where(predicate: reader => (reader.Slot == detail)).Select(selector: static reader => reader.Reader).Distinct())})",
                 SdfMotionCause.Overlay => $"slot{detail}",
                 SdfMotionCause.Emission => $"screen{detail}",
+                SdfMotionCause.Flow => $"{detail}bent",
                 _ => string.Empty,
             });
 
@@ -168,11 +169,66 @@ public sealed partial class SdfWorldTables {
         return string.Create(provider: CultureInfo.InvariantCulture, handler:
             $"row{row}(slot{(draw.FrameSlot ?? -1)}{((draw.Mesh is { Members.IsEmpty: false }) ? ",skinned" : string.Empty)},{((box is { } bound) ? $"at{VectorText.Compact(decimals: 1, padded: true, value: bound.Center)}~{bound.AxisHalf.Length():F1}m" : "unbounded")})");
     }
+    // The box that holds every bent caster (SdfMeshDraw.Bend) staged since none stood, whether any of them is glass or
+    // rides its slot (no fixed box bounds it), and how many rows stage one. The box grows as bent casters stage and is
+    // forgotten only when none stands, so it may still hold where a removed one stood: a flow tick then owes a little more
+    // than it moved, never less.
+    private SdfMeshBox? m_bentCasters;
+    private bool m_bentGlass;
+    private bool m_bentUnbounded;
+    private int m_bentRows;
+    // The flow the bent casters were last staged under (SdfFrameBlock.FlowClockOf, WorldLanesOf), and whether this
+    // staging's flow differs from it, which moves their surfaces inside m_bentCasters (NoteBentFlow).
+    private (float Clock, Vector4 Lanes) m_bentFlow;
+    private bool m_bentFlowed;
+
+    // Takes a staged row's change into the bent casters: a row that bends adds its box, and the count follows the rows
+    // that bend, the box going once none does.
+    private void NoteBentRow(in SdfMeshDraw was, in SdfMeshDraw now) {
+        var bent = ((now.Bend.Distance > 0f) && !now.CastsNoShadow);
+        var wasBent = ((was.Bend.Distance > 0f) && !was.CastsNoShadow);
+
+        m_bentRows += ((bent ? 1 : 0) - (wasBent ? 1 : 0));
+        if (m_bentRows <= 0) {
+            (m_bentRows, m_bentCasters, m_bentGlass, m_bentUnbounded) = (0, null, false, false);
+        }
+        if (!bent) { return; }
+        m_bentGlass |= now.Glass;
+        if (now.PlacedBySlot) {
+            m_bentUnbounded = true;
+        } else if (SdfMeshBox.TryOfFixed(draw: in now, box: out var box)) {
+            m_bentCasters = ((m_bentCasters is { } held) ? SdfMeshBox.Enclosing(first: in held, second: in box) : box);
+        }
+    }
+    // The bent casters' flow moved since they were staged: their surfaces move inside the box that holds them, which the
+    // world's shadows owe and every scope whose cull keeps it meets; one that rides its slot has no such box, and the
+    // change reaches every entry and scope. Called once a staging, after its other changes.
+    private void NoteBentFlow() {
+        if (!m_bentFlowed || (m_bentRows == 0)) { return; }
+        m_bentFlowed = false;
+        if (m_bentUnbounded) {
+            m_shadows?.MovedEverywhere();
+            MeetEveryScope(cause: SdfMotionCause.Flow, detail: m_bentRows);
+            return;
+        }
+        if (m_bentCasters is not { } bound) { return; }
+        m_shadows?.BentFlowed(bound: in bound);
+        if (m_motionOpen == 0) { return; }
+        foreach (var scope in m_motionScopes) {
+            if ((scope.MetStaging != m_motionStaging) && scope.Shows(box: bound, isGlass: m_bentGlass)) {
+                Meet(cause: SdfMotionCause.Flow, detail: m_bentRows, scope: scope);
+            }
+        }
+    }
     // Starts a staging: lets go of the scopes nothing asked about, and opens the rest.
     private void BeginMotionStaging(SdfFrame frame) {
         m_motionStaging++;
         m_motionTransforms = frame.DynamicTransforms;
         m_movedReaderSlots.Clear();
+        var flow = (frame.HasMeshBend ? (SdfFrameBlock.FlowClockOf(frame: frame), SdfFrameBlock.WorldLanesOf(frame: frame)) : default);
+
+        m_bentFlowed |= (flow != m_bentFlow);
+        m_bentFlow = flow;
         for (var index = (m_motionScopes.Count - 1); (index >= 0); index--) {
             var scope = m_motionScopes[index];
 
@@ -595,6 +651,7 @@ public sealed partial class SdfWorldTables {
         FlushMotion();
         NoteSlotMotion();
         FlushMotion();
+        NoteBentFlow();
         SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.ScopeChanges, amount: m_motionChanges);
         SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.ScopeTests, amount: m_motionTests);
         (m_motionChanges, m_motionTests) = (0L, 0L);

@@ -7,7 +7,15 @@ namespace Puck.SdfVm;
 /// <param name="FirstInstance">The first program instance ordinal.</param>
 /// <param name="InstanceCount">The number of program instances in the template.</param>
 public readonly record struct SdfMeshTemplateRange(int FirstInstance, int InstanceCount) {
+    /// <summary>Gets the presentation bend shared by the template's placed copies.</summary>
+    public SdfMeshBend Bend { get; init; }
 }
+
+/// <summary>The lateral bend of a placed mesh template, in its root's local units.</summary>
+/// <param name="Material">The absolute program material index supplying the world-space flow.</param>
+/// <param name="Height">The local height above the root at full bend weight.</param>
+/// <param name="Distance">The upper bound on lateral displacement. Zero leaves the mesh rigid.</param>
+public readonly record struct SdfMeshBend(int Material, float Height, float Distance);
 /// <summary>A half-open run of a composed program's instances that one emitter declared
 /// (<see cref="SdfFrame.IncidentalInstances"/>).</summary>
 /// <param name="FirstInstance">The first program instance ordinal.</param>

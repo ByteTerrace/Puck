@@ -450,7 +450,11 @@ public sealed partial class WorldRigidAssets {
                 scratch.Hidden = hidden;
                 scratch.Text = text;
             }
-            asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: (builder.InstanceCount - first));
+            asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: (builder.InstanceCount - first)) {
+                Bend = document.Behavior?.FlowBend is { Distance: > 0f } bend
+                    ? new SdfMeshBend(Material: scratch.Palette[bend.Slot], Height: bend.Height, Distance: bend.Distance)
+                    : default,
+            };
             picks.Instances(first, builder.InstanceCount, scratch.Target);
             WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.StaticTemplates);
         }

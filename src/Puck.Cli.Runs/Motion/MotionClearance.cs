@@ -27,8 +27,8 @@ public interface IMotionClearance {
 /// The camera clearance check of <c>puck motion</c>, made on the CPU from the world's own documents. Each slot camera's rig is
 /// compiled as the World compiles it (<see cref="WorldCameraRigCompiler"/>) and resolved against body 0's pose at the still's tick,
 /// giving the eye and the aim point a frame would use. The geometry is the one the seat camera's clearance keeps its eye out of
-/// (<see cref="WorldCameraClearance"/>): every placement the field query can read, emitted as <see cref="WorldPlacementStamper.EmitStatic"/>
-/// emits it and read through <see cref="SdfFieldEvaluator"/>, which holds no body. An eye is blocked when a sphere of
+/// (<see cref="WorldCameraClearance"/>): the world's presentation query field (<see cref="WorldPresentationField"/>), its solid
+/// placements and screens, which holds no body. An eye is blocked when a sphere of
 /// the eye radius the seat framing's clearance op authors (<see cref="WorldCameraProgramOp.Clearance.EyeRadius"/>) about it overlaps geometry, and the sight line is blocked when a thin sphere swept from
 /// the eye to the aim point hits geometry before the point.
 /// </summary>
@@ -41,11 +41,11 @@ public sealed class MotionClearance : IMotionClearance {
     private static readonly FixedQ4816 FixedSightRadius = FixedQ4816.FromDouble(value: SightRadius);
 
     private readonly WorldDefinition m_definition;
-    private readonly SdfFieldEvaluator m_field;
+    private readonly WorldQueryField m_field;
     private readonly Dictionary<string, IWorldCameraProgramRig> m_rigs = new(comparer: StringComparer.Ordinal);
     private readonly IReadOnlyList<WorldPlacement> m_placements;
 
-    private MotionClearance(WorldDefinition definition, SdfFieldEvaluator field, IReadOnlyList<WorldPlacement> placements, WorldClient client) {
+    private MotionClearance(WorldDefinition definition, WorldQueryField field, IReadOnlyList<WorldPlacement> placements, WorldClient client) {
         m_definition = definition;
         m_field = field;
         m_placements = placements;
@@ -75,10 +75,15 @@ public sealed class MotionClearance : IMotionClearance {
         }
 
         var usable = WorldPlacementStamper.Queryable(definition: definition, placements: definition.Placements);
+        var presentation = new WorldPresentationField();
 
-        var all = new SdfProgramBuilder();
+        presentation.Rebuild(definition: definition, faces: []);
+        presentation.Adopt(wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10)));
+        if (presentation.Field is not { } field) {
+            error = $"'{fullPath}': the world built no presentation query field";
 
-        WorldPlacementStamper.EmitStatic(builder: all, creations: definition.Creations, definition: definition, placements: usable);
+            return false;
+        }
 
         var inert = new RestScene.Inert();
         var client = new WorldClient(
@@ -88,7 +93,7 @@ public sealed class MotionClearance : IMotionClearance {
             seatRouter: new WorldSeatAuthorityRouter()
         );
 
-        clearance = new MotionClearance(client: client, definition: definition, field: new SdfFieldEvaluator(program: all.Build(), reading: SdfFieldReading.Contact, regional: true), placements: usable);
+        clearance = new MotionClearance(client: client, definition: definition, field: field, placements: usable);
         error = string.Empty;
 
         return true;
@@ -148,7 +153,7 @@ public sealed class MotionClearance : IMotionClearance {
     /// <summary>Returns the signed distance from a point to the world's static geometry.</summary>
     /// <param name="point">The point, in metres.</param>
     /// <returns>The distance in metres, negative inside geometry, or <see langword="null"/> where the field reads nothing.</returns>
-    public float? Distance(Vector3 point) => (m_field.TryDistance(distance: out var distance, material: out _, position: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point)))
+    public float? Distance(Vector3 point) => (m_field.TryDistance(distance: out var distance, position: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point)))
         ? ((float)((double)distance))
         : null);
     /// <inheritdoc/>

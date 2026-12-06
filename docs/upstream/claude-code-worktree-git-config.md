@@ -8,7 +8,7 @@ Failed to resolve HEAD in /home/deck/Source/Puck: git rev-parse failed (git said
 
 Git refuses an environment whose `GIT_CONFIG_COUNT` names more key/value pairs than are set, so the git process that Claude Code runs internally is handed `GIT_CONFIG_COUNT` of at least 5 with no `GIT_CONFIG_VALUE_4`. Agents with no worktree (`general-purpose`, `scout`) start normally, and git run through the Bash tool works.
 
-**Where.** Claude Code 2.1.334 (native build, `~/.local/share/claude/versions/2.1.334`), SteamOS on the Steam Machine, in a session started with `/remote-control`.
+**Where.** Claude Code 2.1.334 and 2.1.337 (native builds, `~/.local/share/claude/versions/`), SteamOS on the Steam Machine, in a session started with `/remote-control`.
 
 Nothing outside Claude Code sets these variables:
 - `env | grep GIT_CONFIG` in the Bash tool is empty, and so is `/proc/<pid>/environ` of the `claude` process.

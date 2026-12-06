@@ -133,16 +133,22 @@ public sealed class SdfReprojectionDeviceLawTests {
             MemoryMarshal.Cast<byte, Vector4>(span: block.AsSpan(length: 96, start: offset)).CopyTo(destination: probes.AsSpan(length: 6, start: ((index * 7) + 1)));
         }
         // No draw carries a frame slot or members, so neither frame's dynamic transforms are read; each binding needs a row.
-        // The previous table holds the preceding frame's draw records, at the mesh region's stride.
+        // The previous table holds each draw's pose words in the preceding frame, packed at SdfMeshRecord.PoseWords a draw,
+        // as the mesh history copy lays them from the records (SdfWorldTables.Motion).
         SdfMeshDraw[] previousDraws = [
             draws[0].PlacedAt(objectToWorld: PreviousMesh),
             draws[1],
             draws[2],
             draws[3],
         ];
-        var previousRecords = new uint[(previousDraws.Length * SdfMeshRecord.DrawWords)];
+        var previousDrawRecords = new uint[(previousDraws.Length * SdfMeshRecord.DrawWords)];
+        var previousRecords = new uint[(previousDraws.Length * SdfMeshRecord.PoseWords)];
 
-        SdfMeshRegion.WriteDraws(generations: [1u, 1u, 1u, 1u], destination: previousRecords, draws: previousDraws, meshes: meshes);
+        SdfMeshRegion.WriteDraws(generations: [1u, 1u, 1u, 1u], destination: previousDrawRecords, draws: previousDraws, meshes: meshes);
+        for (var draw = 0; (draw < previousDraws.Length); draw++) {
+            previousDrawRecords.AsSpan(start: (draw * SdfMeshRecord.DrawWords), length: SdfMeshRecord.PoseWords)
+                .CopyTo(destination: previousRecords.AsSpan(start: (draw * SdfMeshRecord.PoseWords)));
+        }
         byte[][] contents = [
             MemoryMarshal.AsBytes(span: meshWords.AsSpan()).ToArray(),
             MemoryMarshal.AsBytes(span: new Vector4[3].AsSpan()).ToArray(),
@@ -158,8 +164,7 @@ public sealed class SdfReprojectionDeviceLawTests {
                     new GpuGroupBinding(binding: 6, kind: GpuBindingKind.ReadOnlyBuffer),
                     new GpuGroupBinding(binding: 7, kind: GpuBindingKind.ReadOnlyBuffer),
                     new GpuGroupBinding(binding: 8, kind: GpuBindingKind.ReadOnlyBuffer),
-                    new GpuGroupBinding(binding: 9, kind: GpuBindingKind.ReadOnlyBuffer),
-                    new GpuGroupBinding(binding: 10, kind: GpuBindingKind.ReadOnlyBuffer)])], pushesIndex: false, stages: GpuShaderStage.Compute));
+                    .. MeshModuleStandIns.Layout(first: 9)])], pushesIndex: false, stages: GpuShaderStage.Compute));
         using var module = services.ShaderModuleFactory.Create(stage: GpuShaderStage.Compute,
             bytecode: File.ReadAllBytes(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Assets", path3: "Shaders", path4: (Kernel + extension))));
         using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: default);
@@ -201,8 +206,7 @@ public sealed class SdfReprojectionDeviceLawTests {
             frameSampled.Write<uint>(data: [SdfFrameSampled.None]);
             services.Bindings.WriteBuffer(binding: 7, bufferHandle: frameSampled.BufferHandle, bufferSize: frameSampled.SizeBytes,
                 descriptorSetHandle: set, elementStride: 4u, kind: GpuBindingKind.ReadOnlyBuffer);
-            buffers.AddRange(collection: MeshPoseStandIns.Bind(posedBinding: 10, poseTableBinding: 9, regionWords: meshWords.Length,
-                services: services, set: set));
+            buffers.AddRange(collection: MeshModuleStandIns.Bind(first: 9, regionWords: meshWords.Length, services: services, set: set));
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 

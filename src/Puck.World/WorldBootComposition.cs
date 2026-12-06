@@ -1205,6 +1205,7 @@ public static class WorldBootComposition {
         // debug world binds the verb. A windowed boot draws it on the overlay and feeds it from the pointer.
         services.AddSingleton<WorldAnnotations>();
         services.AddSingleton<ICommandModule, WorldAnnotationCommandModule>();
+        services.AddSingleton<ICommandModule, WorldMapCommandModule>();
 
         // The shader-pipeline verb surface (pipeline.*). CORE-registered for the same command-vocabulary-parity reason
         // as WorldViewCommandModule above; pipeline.load's row upsert is core so it genuinely works headless, and
