@@ -850,15 +850,20 @@ ancient machine lies half sunk in a boulder field to the east.
 
 - One set of terrain bands (`terrainBand`) paints the ground and the cliff by slope and altitude
   (`terrainMaterial`) and gives the scatter its density (`terrainBandScatterDensity`), so turf, scree and slate are
-  where the cover says they are.
-- The survey's field lattice holds `moisture` (wet in the hollow and along the stream) and `track` (painted along the
-  service track). The reeds and tall grass read the first and every cover reads the second through `field(...)`, so
-  the track grows nothing.
-- Six covers stream round the viewer and thin toward their radius: a sward, flower drifts, tall grass, reeds, solid
-  slate boulders and scrub on the cliff's shelves. The boulders' collision is built round a body as it nears, the
+  where the cover says they are. Over the bands the meadow is painted in patches of the lattices its covers read
+  (`terrainPatch`), so the paint lies under each cover and carries its pattern past where the cover streams, and the
+  cliff's faces are painted as standing columns (`terrainJoints`).
+- The survey's field lattice holds `moisture` (wet in the hollow and along the stream) and `track` (along the service
+  track), each painted as a stroke. The reeds and tall grass read the first and every cover reads the second through
+  `field(...)`, so the track grows nothing.
+- Seven covers stream round the viewer: a sward, flower drifts, tall grass, reeds, scrub on the cliff's shelves and
+  rubble on its talus, each thinning and shrinking into the ground toward its reach (`thinShrink`), and solid slate
+  boulders in three silhouettes, which stream whole. The boulders' collision is built round a body as it nears, the
   survey's sparse table (`highlandSurvey`) overrides single boulders (`world.view.pick` names a boulder's key as
   `scatter=<id>`), and a rare surveyed variant shows the survey's paint. The flowers stand off the origin and turned
   25 degrees, so a placement's position and turn move its cells.
+- Water stands in the hollow and runs down the stream bed as one sheet wearing the standard's flow layer (`flowed`).
+- The far rim is two rings of peaks (`terrainPeak`), each paler and bluer than the one before it.
 - Every plant bends in one gust flow (`flowBend`).
 - Stepping stones across the stream are one solid hashed `jitter`.
 - The outpost (a relay mast whose fan antenna opens with the `highlandRelay` slot, a drill rig over an excavation, a

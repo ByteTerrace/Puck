@@ -157,7 +157,10 @@ function rockCutRotation(c) = c.axis == "z" ? [0, 0, sine(c.angle / 2), cosine(c
 // A stylized boulder: a chunky block and a lower shoulder bevelled by flat cuts into broad planes and chamfers, seated
 // about a quarter of its height into the ground. One weathered material reads it as rock: a paler tone along the
 // chamfered edges, soft mottling, and moss settling on the faces that look up, so no colour patch has a hard edge.
-template mossyRock(id, colors = limestoneRock) {
+// `stone` is the block's half-extents, which set the silhouette: wide and low for a slab, narrow and tall for a tor.
+// `mottling` is how strongly the paler tone patches the faces beside its edges (zero keeps it to the edges), and the
+// moss settles on faces whose upward lean passes `mossFrom`, over a band `mossEdge` wide (narrow for a painted edge).
+template mossyRock(id, colors = limestoneRock, stone = [0.9, 0.6, 0.7], mottling = 0.55, mossFrom = 0.36, mossEdge = 0.22) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
@@ -171,12 +174,12 @@ template mossyRock(id, colors = limestoneRock) {
           scale: 1.6,
           edge: 0.9,
           reach: 0.7,
-          noise: 0.55,
+          noise: mottling,
           threshold: 0.62,
           softness: 0.3,
           settle: 1,
-          settleThreshold: 0.36,
-          settleWidth: 0.22
+          settleThreshold: mossFrom,
+          settleWidth: mossEdge
         )
       ]
       noise {
@@ -188,7 +191,7 @@ template mossyRock(id, colors = limestoneRock) {
       }
       shape Box "stone" {
         position [0, rockCentre, 0]
-        scale [0.9, 0.6, 0.7]
+        scale: stone
         rounding: 0.05
         material: 0
       }
