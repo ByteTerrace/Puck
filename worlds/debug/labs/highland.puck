@@ -1,0 +1,1099 @@
+// The highland lab (README.md): Puck's procedural generation in one place, a remote upland basin part-way through being
+// surveyed. A layered cliff of slate and teal-grey rock closes the basin to the north, its sheer steps over grassy
+// ledges; a meadow floor runs south from its foot; a damp hollow in the west sends a stream bed south; the basin's far
+// rim stands out to the horizon. Boot it with `--world worlds/debug/labs/highland.puck`.
+//
+// The world's frame: yaw 0 faces -Z, north, toward the cliff; +X is east. The hero spawn stands on the meadow's south
+// side looking at the cliff.
+
+schema: "puck.world.definition.v1"
+documentId: "highland"
+
+import "stage" defaults
+import "lab-standard"
+import "highland-sky"
+import "../../standard/camera"
+import "../../standard/skies"
+import "../../standard/terrain"
+import "../../standard/scatter"
+import "../../standard/foliage"
+import "../../standard/architecture"
+import "../../standard/styles"
+import "../../standard/displays"
+import "lab-kit"
+
+metadata {
+  title: "Highland lab"
+  description: "A remote upland basin built by Puck's procedural generation: a layered cliff, a meadow floor, a damp hollow and its stream bed, and a far rim streamed to the horizon."
+}
+
+// ---- The treatment ----
+
+// The cel style every highland material wears: the standard's band with a cool teal shade, so a ledge's back and a
+// boulder's underside read as held colour a step below the lit paint rather than as darkness.
+let highlandStyle = celStyle with {
+  threshold: 0.1
+  softness: 0.2
+  shadowTint [0.34, 0.5, 0.58]
+  restore: 0.5
+  form: 0.5
+}
+
+// The ground's paint, laid by slope and altitude in world space. The meadow is golden-green; the ground above 6 m, out
+// in the wind and the sun, is a paler, drier gold, and the ground below the floor's level (the hollow, the stream bed,
+// the dips in the relief) a deeper, cooler green, so the basin's rises and hollows read as value before any grass. The
+// scree slopes between 26 and 38 degrees are grey-brown, and past 38 degrees is slate.
+let highlandTurf = "#8A9A50"
+let highlandBands = [
+  terrainBand("#B0AA66", amount: 0.75, slope: [0 - terrainOpen, 24], slopeWidth: 4, altitude: [6, terrainOpen], altitudeWidth: 1.5)
+  terrainBand("#5F7E48", amount: 0.8, slope: [0 - terrainOpen, 30], slopeWidth: 6, altitude: [0 - terrainOpen, -0.4], altitudeWidth: 1.2)
+  terrainBand("#8B8672", amount: 0.85, slope: [26, 38], slopeWidth: 3)
+  terrainBand("#5D6F77", amount: 1, slope: [38, terrainOpen], slopeWidth: 3)
+]
+let highlandBreakup = { scale: 0.035, jitter [4, 0.6, 0.015], variation: 0.2, seed: 5501 }
+let highlandGroundRow = celPaint(
+  terrainMaterial({ color: highlandTurf, roughness: 0.95, specular: 0.02 }, highlandBands, breakup: highlandBreakup, world: 1),
+  highlandStyle
+)
+// The far rim's paint: the ground's turf, drier gold and slate, with no thin layers, which at two hundred metres would
+// rule the hills like paper; a cooler, paler slate so the rim sits back behind the cliff.
+let highlandRimRow = celPaint(
+  terrainMaterial({ color: "#93A257", roughness: 0.95, specular: 0.02 }, [
+    terrainBand("#B8B46C", amount: 0.7, slope: [0 - terrainOpen, 26], slopeWidth: 6, altitude: [12, terrainOpen], altitudeWidth: 4)
+    terrainBand("#8E9488", amount: 0.8, slope: [28, 40], slopeWidth: 5)
+    terrainBand("#74868C", amount: 1, slope: [40, terrainOpen], slopeWidth: 5)
+  ], breakup: highlandBreakup, world: 1),
+  highlandStyle
+)
+// The far ring's paint: the same bands washed toward the sky's blue-grey, so the far ring recedes behind the near.
+let highlandFarRimRow = celPaint(
+  terrainMaterial({ color: "#8FA08C", roughness: 0.95, specular: 0.02 }, [
+    terrainBand("#A9AE96", amount: 0.7, slope: [0 - terrainOpen, 26], slopeWidth: 6, altitude: [30, terrainOpen], altitudeWidth: 6)
+    terrainBand("#8C97A0", amount: 1, slope: [34, terrainOpen], slopeWidth: 6)
+  ], breakup: highlandBreakup, world: 1),
+  highlandStyle
+)
+// The service track's graded gravel: a warm grey-ochre, paler than the scree, so the way reads as made.
+let highlandGravelRow = celPaint({ color: "#A89C7E", roughness: 0.97, specular: 0.02 }, highlandStyle)
+
+// ---- The ground ----
+
+// The basin's floor stands at y 0 over x -150..150 and z -150..150. The hollow is a bowl cut west of the meadow, and
+// the stream bed a chain of shallow rounded troughs meandering from its lip to the south-west. The outpost's terrace
+// and the hollow's floor are kept out of the relief, so they stand where their shapes put them.
+// A dish cut only its lowest metre into the floor, so its rim slopes gently into the meadow with no edge to paint.
+let highlandHollow = { label: "hollow", centre [-46, 2.6, -12], radii [19, 3.6, 16] }
+let highlandStream = [
+  { label: "stream-1", position [-50, 0.3, 3], half [3.4, 1.4, 7.5], rotation: rotate([0, 1, 0], 8) }
+  { label: "stream-2", position [-53, 0.25, 13], half [3.5, 1.4, 7.5], rotation: rotate([0, 1, 0], 34) }
+  { label: "stream-3", position [-55, 0.2, 24], half [3.6, 1.4, 8.5], rotation: rotate([0, 1, 0], 2) }
+  { label: "stream-4", position [-60, 0.15, 36], half [3.7, 1.4, 8.5], rotation: rotate([0, 1, 0], 38) }
+  { label: "stream-5", position [-63, 0.1, 50], half [3.8, 1.4, 10.5], rotation: rotate([0, 1, 0], 12) }
+]
+let highlandTerrace = { position [38, 5.6, -50], half [16, 0.6, 9] }
+// Where the outpost's pieces stand on the terrace's top (y 6.2): the relay mast at its west end, the drill rig over its
+// excavation at the east end and the cabin between them by the track's head.
+let highlandTerraceTop = 6.2
+let highlandMastAt = [26, highlandTerraceTop, -53]
+let highlandRigAt = [46, highlandTerraceTop, -51]
+let highlandCabinAt = [35, highlandTerraceTop, -46]
+
+// The service track: a graded gravel way from the meadow's south side east and north to the terrace, climbing onto it
+// over its last stretch. Each point is where the track's top runs; a segment is a slab between two points, 4 m wide,
+// whose body reaches under the floor so the ramp stands on its own embankment. The floor's relief is kept out of the
+// track's slabs, so the ground runs flat to its edges as a graded way does.
+let highlandTrack = [
+  [6, 0.06, 46]
+  [22, 0.06, 32]
+  [42, 0.06, 16]
+  [57, 0.06, -4]
+  [60, 1.4, -22]
+  [52, 6.26, -39]
+]
+let highlandTrackWidth = 4
+function highlandTrackSegment(i) = let a = highlandTrack[i] in
+let b = highlandTrack[(i + 1)] in
+let run = hypotenuse((b[0] - a[0]), (b[2] - a[2])) in
+let pitch = (arcTangent2((b[1] - a[1]), run) * 1rad) in
+let deep = ((b[1] > 0.5) ? 4 : 0.5) in
+let turn = compose(rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)), rotate([1, 0, 0], (0 - pitch))) in
+{
+  label: $"track-{i}"
+  a: a
+  b: b
+  run: run
+  // The gravel: a slab 0.3 m deep whose top runs through the points.
+  position: (((a + b) / 2) - rotatePoint(turn, [0, 0.15, 0]))
+  half [(highlandTrackWidth / 2), 0.15, ((run / 2) + 1)]
+  rotation: turn
+  // The embankment under it, in the ground's own paint, 1.2 m wider each side and its top 8 cm under the gravel's,
+  // reaching `deep` down so a raised stretch stands on it.
+  bankPosition: (((a + b) / 2) - rotatePoint(turn, [0, (deep + 0.08), 0]))
+  bankHalf [((highlandTrackWidth / 2) + 1.2), deep, ((run / 2) + 1)]
+}
+let highlandTrackSegments = map(range(0, (length(highlandTrack) - 1)), i => highlandTrackSegment(i))
+
+// ---- The cliff ----
+
+// The cliff closes the basin to the north in three steps, as the Faroes' stacked flows stand: each step a sheer face
+// (its hamar) over a broad grassy slope (its rók) that rises behind it to the foot of the next face, so from the meadow
+// the cliff reads as bands of slate between green shelves. It stands as columns about 30 m wide along an arc whose ends
+// come forward round the basin; each column is a face, a slope, a face, a slope and a last face over the top. A
+// column's height (`highlandLift`) rises west of centre and falls to the east, where the terrace is, and its set-back
+// and turn vary by slow sines of its index, so neighbouring columns step against each other into buttresses and bays.
+// Three slender pinnacles stand off the foot to the east, where an old slip left them. The cliff is its own creation,
+// under a rougher relief than the floor's.
+let highlandColumns = 9
+let highlandColumnSpan = 30
+// How far forward the arc stands at `x`, and the turn, in degrees about up, that faces a column along it.
+function highlandArcZ(x) = (22 * ((x / 130) * (x / 130)))
+function highlandArcYaw(x) = (0 - (arcTangent(((44 * x) / (130 * 130))) * 1rad))
+function highlandLift(x, k) = ((5 * cosine(((x + 30) * 0.014))) + (1.5 * sine(((k * 2.3) * 1rad))))
+// Column `k`'s centre, turn and the fronts and tops of its three faces: each face 7 to 8 m tall over the slope below it,
+// each slope rising 6 m over the 26 to 30 m between faces.
+function highlandColumn(k) = let x = (((highlandColumnSpan * (k - ((highlandColumns - 1) / 2))) + (4 * sine(((k * 2.3) * 1rad))))) in
+let lift = highlandLift(x, k) in
+let front0 = ((-64 + highlandArcZ(x)) + (3 * sine(((k * 1.3) * 1rad)))) in
+{
+  k: k
+  x: x
+  yaw: (highlandArcYaw(x) + (5 * sine(((k * 2.9) * 1rad))))
+  fronts [front0, ((front0 - 30) + (3 * sine(((k * 1.9) * 1rad)))), ((front0 - 58) + (3 * sine(((k * 0.7) * 1rad))))]
+  tops [(7 + lift), (20 + lift), (34 + lift)]
+}
+let highlandColumnRows = map(range(0, highlandColumns), k => highlandColumn(k))
+// Face `t` of a column, in three jointed blocks `j` side by side along the column's front, each from under the floor
+// up to about the face's top, 18 m deep behind its front (the last face 44 m, so its top is the cliff's crown). A
+// block's set-back and height vary by a hash of its place, so the face breaks into vertical joints, as a basalt flow
+// cracks into columns.
+function highlandFace(column, t, j) = let depth = ((t == 2) ? 22 : 9) in
+let width = (highlandColumnSpan / 3) in
+let along = (width * (j - 1)) in
+let jitter = (floorModulo(hash(((column.k * 16) + (t * 4)) + j, 4409), 1000) / 1000) in
+let back = ((2.4 * jitter) - 1.2) in
+let top = (column.tops[t] + ((2.2 * jitter) - 0.6)) in
+let turn = (column.yaw * 1deg) in
+{
+  label: $"face-{t}-{column.k}-{j}"
+  position: ([column.x, ((top / 2) - 1), (column.fronts[t] - depth)] + [(along * cosine(turn)), 0, ((back - (along * sine(turn))))])
+  half [((width / 2) + 1.6), ((top / 2) + 1), depth]
+  rotation: rotate([0, 1, 0], (column.yaw + ((6 * jitter) - 3)))
+}
+// The slope behind face `t`: from 4 m behind its front at its top, rising 6 m to the front of face `t + 1`. A slab whose
+// top passes through the slope's middle line, its body six metres deep under it, tilted about +X by the slope's grade
+// (in radians from arcTangent2, so read as `* 1rad`) so its top faces south and rises to the north.
+function highlandSlope(column, t) = let run = ((column.fronts[t] - 4) - column.fronts[(t + 1)]) in
+let grade = arcTangent2(6, run) in
+let middle = [column.x, (column.tops[t] + 3), (((column.fronts[t] - 4) + column.fronts[(t + 1)]) / 2)] in
+{
+  label: $"slope-{t}-{column.k}"
+  position: (middle - [0, (6 * cosine(grade)), (6 * sine(grade))])
+  half [((highlandColumnSpan / 2) + 4), 6, ((run / (2 * cosine(grade))) + 2)]
+  rotation: compose(rotate([0, 1, 0], column.yaw), rotate([1, 0, 0], (grade * 1rad)))
+}
+let highlandCliff = flatMap(highlandColumnRows, column => concat(
+  flatMap(range(0, 3), t => map(range(0, 3), j => highlandFace(column, t, j))),
+  map(range(0, 2), t => highlandSlope(column, t))
+))
+let highlandPinnacles = [
+  { label: "pinnacle-1", position [72, 6, -48], scale [3.6, 9, 3.2], rotation: rotate([0, 0, 1], 4) }
+  { label: "pinnacle-2", position [82, 8, -51], scale [2.8, 11, 2.6], rotation: rotate([1, 0, 0], -3) }
+  { label: "pinnacle-3", position [90, 4.5, -46], scale [3.2, 6.5, 3.4], rotation: rotate([0, 0, 1], -6) }
+]
+// The cliff's paint: slate, with turf in big masses on whatever lies flatter than 26 degrees (the shelves and the top),
+// grey-brown scree only on the steeper banks, and on the faces one thin rust parting every 5.3 m whose height wanders
+// by nearly two metres across the cliff (its breakup's altitude jitter), so the flows pinch and swell rather than ruling
+// the face like a page.
+let highlandCliffBreakup = { scale: 0.02, jitter [5, 1.8, 0.015], variation: 0.15, seed: 5507 }
+let highlandCliffBands = [
+  terrainBand("#9AA652", amount: 0.95, slope: [0 - terrainOpen, 26], slopeWidth: 7)
+  terrainBand("#8B8672", amount: 0.7, slope: [30, 40], slopeWidth: 4)
+  terrainBand("#8E5E4C", amount: 0.45, slope: [44, terrainOpen], slopeWidth: 4, altitude: [0, 0.35], altitudeWidth: 0.12, period: 5.3)
+]
+let highlandCliffRow = celPaint(
+  terrainMaterial({ color: "#5D6F77", roughness: 0.94, specular: 0.03 }, highlandCliffBands, breakup: highlandCliffBreakup, world: 1),
+  highlandStyle
+)
+
+prototypes {
+  prototype "highland-ground" {
+    document {
+      name: "highland-ground"
+      schema: "puck.creation.v2"
+      palette [highlandGroundRow, highlandGravelRow]
+      noise {
+        frequency: 0.03
+        amplitude: 3
+        octaves: 5
+        gain: 0.5
+        lacunarity: 2
+        seed: 7319
+        masks [
+          {
+            fade: 6
+            shapes: concat(
+              [
+                {
+                  type: "Superellipsoid"
+                  name: "hollow"
+                  exponent: 2
+                  position: highlandHollow.centre
+                  scale: highlandHollow.radii
+                }
+                { type: "Box", name: "terrace", position: highlandTerrace.position, scale: highlandTerrace.half }
+              ],
+              map(highlandStream, cut => {
+                type: "Superellipsoid"
+                name: cut.label
+                exponent: 2
+                position: cut.position
+                scale: cut.half
+                rotation: cut.rotation
+              }),
+              map(highlandTrackSegments, segment => {
+                type: "Box"
+                name: segment.label
+                position: segment.bankPosition
+                scale: (segment.bankHalf + [1.5, 0, 0])
+                rotation: segment.rotation
+              })
+            )
+          }
+        ]
+      }
+      shape Box "floor" {
+        material: 0
+        position [0, -2, 0]
+        scale [150, 2, 150]
+      }
+      // The terrace is graded fill: a broad mound whose flattened top carries the pad, its sides running down into the
+      // floor at scree and turf slopes rather than standing sheer (a creation's smooth blend reaches only half a metre).
+      shape Superellipsoid "terrace-mound" {
+        material: 0
+        exponent: 2.5
+        position: (highlandTerrace.position + [0, -17.1, 0])
+        scale [32, 18, 22]
+      }
+      shape Box "terrace" {
+        material: 0
+        rounding: 0.4
+        position: (highlandTerrace.position + [0, -1, 0])
+        scale: (highlandTerrace.half + [0, 1, 0])
+      }
+      // The drill rig's excavation: a shallow dished pit cut into the terrace under the rig, its sloped walls catching
+      // the light, and the spoil heaped beside it.
+      shape Superellipsoid "excavation" {
+        blend: Subtraction
+        smooth: 0.3
+        material: 0
+        exponent: 2.4
+        position: (highlandRigAt + [0, 0.6, 0])
+        scale [3.4, 1.8, 3.4]
+      }
+      shape Superellipsoid "spoil" {
+        material: 0
+        exponent: 2
+        position: (highlandRigAt + [-4.6, -0.5, 2.2])
+        scale [2.2, 1.3, 1.7]
+      }
+      shape Superellipsoid "hollow" {
+        blend: Subtraction
+        smooth: 0.45
+        exponent: 2
+        material: 0
+        position: highlandHollow.centre
+        scale: highlandHollow.radii
+      }
+      // The stream bed: a chain of shallow elliptical troughs, each overlapping the next, so the bed reads as one worn
+      // channel with sloping banks.
+      for cut in highlandStream {
+        shape Superellipsoid $"{cut.label}" {
+          blend: Subtraction
+          smooth: 0.45
+          material: 0
+          exponent: 2
+          position: cut.position
+          scale: cut.half
+          rotation: cut.rotation
+        }
+      }
+      for segment in highlandTrackSegments {
+        shape Box $"{segment.label}-bank" {
+          material: 0
+          rounding: 0.4
+          position: segment.bankPosition
+          scale: segment.bankHalf
+          rotation: segment.rotation
+        }
+        shape Box $"{segment.label}" {
+          material: 1
+          rounding: 0.04
+          position: segment.position
+          scale: segment.half
+          rotation: segment.rotation
+        }
+      }
+    }
+  }
+}
+
+prototypes {
+  prototype "highland-cliff" {
+    document {
+      name: "highland-cliff"
+      schema: "puck.creation.v2"
+      palette [highlandCliffRow]
+      noise {
+        frequency: 0.05
+        amplitude: 3.2
+        octaves: 3
+        gain: 0.5
+        lacunarity: 2
+        seed: 8821
+      }
+      for block in highlandCliff {
+        shape Box $"{block.label}" {
+          material: 0
+          rounding: 1.4
+          position: block.position
+          scale: block.half
+          rotation: block.rotation
+        }
+      }
+      for pinnacle in highlandPinnacles {
+        shape Superellipsoid $"{pinnacle.label}" {
+          material: 0
+          exponent: 3
+          position: pinnacle.position
+          scale: pinnacle.scale
+          rotation: pinnacle.rotation
+        }
+      }
+    }
+  }
+}
+
+// ---- The ground cover ----
+
+// The survey's field lattice: 2 m cells over the whole basin. `moisture` is wet in the hollow and along the stream bed
+// and dry elsewhere; `track` is one along the service track. The scatter programs read both, as the ground's paint reads
+// slope: reeds and tall grass follow the water, and nothing grows on the track.
+function highlandTrackRects(segment) = map(range(0, (ceiling((segment.run / 3)) + 1)), k =>
+  let at = (segment.a + ((segment.b - segment.a) * (k / ceiling((segment.run / 3))))) in
+  { $type: "rect", minX: (at[0] - 3), maxX: (at[0] + 3), minZ: (at[2] - 3), maxZ: (at[2] + 3), value: 1 }
+)
+state {
+  lattices [
+    field(name: "highlandSurveyGrid", origin: [-150, -6, -150], cellSize: 2, width: 150, depth: 150)
+  ]
+  world {
+    row {
+      name: "moisture"
+      kind: "Fixed"
+      domain: cellsOf(topology: highlandSurveyGrid)
+      field {
+        initial: 0.12
+        min: 0
+        max: 1
+        simulationOnly: true
+        paint: concat(
+          [{ $type: "rect", minX: -62, maxX: -30, minZ: -26, maxZ: 2, value: 0.95 }],
+          map(highlandStream, cut => {
+            $type: "rect"
+            minX: (cut.position[0] - 5)
+            maxX: (cut.position[0] + 5)
+            minZ: (cut.position[2] - (cut.half[2] + 1))
+            maxZ: (cut.position[2] + (cut.half[2] + 1))
+            value: 0.8
+          })
+        )
+      }
+    }
+    row {
+      name: "track"
+      kind: "Fixed"
+      domain: cellsOf(topology: highlandSurveyGrid)
+      field {
+        initial: 0
+        min: 0
+        max: 1
+        simulationOnly: true
+        paint: flatMap(highlandTrackSegments, segment => highlandTrackRects(segment))
+      }
+    }
+    // The survey's marks on single boulders: a cell keyed by a boulder's scatter id overrides it (-1 takes it away, a
+    // value of one or more picks variant value - 1, 3 the surveyed boulder).
+    table highlandSurvey capacity(64) bounds(-1..8)
+  }
+}
+
+// The wind over the basin: gusts from the west-south-west, their fronts lighting the grass a dry gold as they pass.
+let highlandGusts = meadowWind with {
+  velocity [2.2, 0, 1.3]
+  coverage: 0.25
+  seed: 11
+  surface { color: "#D6CC86", roughness: 0.8, metal: 0 }
+}
+// The kit's colours. The sward is the turf's own greens and golds; tall grass dries to straw at the tips; reeds are
+// darker and bluer; the flower drifts are the gallery's coral and cream; the boulders are the cliff's slate under moss.
+let swardGreens = ["#5E7034", "#9EAA52"]
+let swardGolds = ["#7C8A3E", "#B8B460"]
+let tallGrass = ["#6E7A3C", "#C4B66C"]
+let reedGreens = ["#4C6B3E", "#7F8F4A"]
+let slateRock = ["#5D6F77", "#8A9699", "#7F9A4A"]
+// A surveyed boulder is the same slate with the survey's orange paint settled on its upper faces, where moss would be.
+let surveyedRock = ["#5D6F77", "#8A9699", "#E07A3C"]
+let scrubGreens = ["#3E5A44", "#4E6E4C", "#6A8550"]
+prototypes {
+  grassTuft("highland-sward", wind: highlandGusts, colors: swardGreens, shadows: false)
+  grassTuft("highland-sward-gold", wind: highlandGusts, colors: swardGolds, shadows: false)
+  grassTuft("highland-tall-grass", wind: highlandGusts, bendDistance: 0.3, colors: tallGrass, height: 2.2, spread: 1.3)
+  grassTuft("highland-reeds", wind: highlandGusts, bendDistance: 0.2, colors: reedGreens, height: 3.4, spread: 0.6, lean: 0.35)
+  // The drifts' leafy mounds wear the turf's own green, so the heads stand in the grass rather than on pads.
+  flowerCluster("highland-coral", head: "#E8735A", accent: "#F2B48C", stem: "#93A24E", wind: highlandGusts)
+  flowerCluster("highland-cream", head: "#F4EAC8", accent: "#D9A441", stem: "#93A24E", wind: highlandGusts)
+  mossyRock("highland-boulder", colors: slateRock)
+  mossyRock("highland-surveyed", colors: surveyedRock)
+  scrubClump("highland-scrub", colors: scrubGreens)
+}
+
+// The programs that place the cover, each a density over the ground a sample lands on. `flat` is the share of the
+// ground gentle enough for turf; `clumps` and `drifts` are low-frequency lattice noise that gathers grass into clumps
+// and flowers into drifts; the track's row clears its way, and the moisture row draws the wet-ground species.
+let highlandTurfBand = terrainBand(highlandTurf, slope: [0 - terrainOpen, 22], slopeWidth: 5)
+let highlandScreeBand = terrainBand("#8B8672", slope: [24, 40], slopeWidth: 4)
+function highlandOffTrack() = (1 - field("track", surface.position))
+function highlandFlat() = terrainBandScatterDensity(highlandTurfBand, breakup: highlandBreakup)
+function highlandClumps(frequency, seed) = smoothstep(-0.2, 0.45, lattice(surface.position * frequency, seed))
+function highlandSwardProgram() = {
+  // One clump field drives density and height together: the sward thickens and stands taller in its clumps and
+  // thins and shortens between them.
+  density: highlandFlat() * highlandOffTrack() * (0.3 + (0.7 * highlandClumps(0.09, 31)))
+  scale: 0.6 + (0.55 * highlandClumps(0.09, 31)) + (0.2 * scatterRandom(1))
+}
+function highlandTallProgram() = {
+  density: highlandOffTrack() * max(
+    smoothstep(0.25, 0.6, field("moisture", surface.position)) * (1 - smoothstep(0.75, 0.9, field("moisture", surface.position))),
+    terrainBandScatterDensity(terrainBand("#000000", slope: [10, 30], slopeWidth: 4), breakup: highlandBreakup) * highlandClumps(0.06, 43)
+  )
+  scale: 0.8 + 0.5 * scatterRandom(1)
+}
+function highlandReedProgram() = {
+  density: smoothstep(0.6, 0.85, field("moisture", surface.position)) * highlandClumps(0.2, 47)
+  scale: 0.75 + 0.5 * scatterRandom(1)
+}
+function highlandFlowerProgram() = {
+  density: highlandFlat() * highlandOffTrack() * smoothstep(0.3, 0.55, lattice(surface.position * 0.045, 57))
+  scale: 0.85 + 0.35 * scatterRandom(1)
+}
+// The boulders gather on the scree under the cliff and in the boulder field to the east round the ruins, and a few lie
+// out on the meadow; none on the track.
+function highlandBoulderProgram() = {
+  density: highlandOffTrack() * max(
+    max(terrainBandScatterDensity(highlandScreeBand, breakup: highlandBreakup),
+      (1 - smoothstep(14, 30, length((surface.position - [74, surface.position.y, -16]))))),
+    0.012
+  )
+  scale: 0.6 + 0.9 * scatterRandom(1) * scatterRandom(2)
+}
+function highlandScrubProgram() = {
+  density: terrainBandScatterDensity(highlandTurfBand, breakup: highlandBreakup) * smoothstep(5, 8, surface.position.y) * highlandClumps(0.05, 61)
+  scale: 0.7 + 0.6 * scatterRandom(1)
+}
+// One cover's placement: its spacing, cell and stream radius in metres, where it starts thinning, how far its copies
+// lean with the ground, its variants and its program (a call of one above, which the scatter compiles where it is
+// written). It projects its samples down onto the ground and the cliff and streams round the viewer, thinning toward its
+// stream radius. Solid cover has its collision built round a body as it nears, and a table overrides single copies. Its
+// bounds are in its own frame, so a placement set `at` a point and turned by `yaw` degrees moves and turns its cells.
+// `targets` names what it lands on: the ground and the cliff by default.
+template highlandCoverPlacement(cover, program, at = [0, 0, 0], yaw = 0, targets = ["highland-ground", "highland-cliff"]) {
+  placement $"{cover.label}" {
+    prototype: cover.variants[0].prototypeId
+    position: at
+    yawDegrees: yaw
+    if cover.solid {
+      solid
+      grip {
+        holdable: true
+      }
+    }
+    surface {
+      targets: targets
+      fromOffset [0, 60, 0]
+      direction [0, -1, 0]
+      reach: 90
+      minFacing: cover.facing
+    }
+    groundScatter(
+      bounds: scatterBounds([-140, -6, -140], [140, 40, 140]),
+      minSpacing: cover.spacing,
+      cellSize: cover.cell,
+      streamRadius: cover.radius,
+      thinFrom: cover.thinFrom,
+      thinTo: cover.radius,
+      alignToSurface: cover.align,
+      maxTiltDegrees: cover.tilt,
+      maxPerCell: 360,
+      stateTable: cover.table,
+      variants: cover.variants,
+      program: program
+    )
+  }
+}
+let highlandSward = {
+  label: "highland-sward", spacing: 0.45, cell: 8, radius: 30, thinFrom: 12, align: 0.6, tilt: 12, facing: 0.6, solid: false, table: ""
+  variants [scatterVariant("highland-sward", weight: 3, scaleRange: [0.85, 1.2]), scatterVariant("highland-sward-gold", weight: 2, scaleRange: [0.85, 1.2])]
+}
+let highlandFlowers = {
+  label: "highland-flowers", spacing: 1.1, cell: 12, radius: 44, thinFrom: 20, align: 0.6, tilt: 10, facing: 0.6, solid: false, table: ""
+  variants [scatterVariant("highland-coral", weight: 1, scaleRange: [0.85, 1.15]), scatterVariant("highland-cream", weight: 1, scaleRange: [0.85, 1.15])]
+}
+let highlandTallGrass = {
+  label: "highland-tall-grass", spacing: 0.9, cell: 12, radius: 52, thinFrom: 26, align: 0.4, tilt: 10, facing: 0.45, solid: false, table: ""
+  variants [scatterVariant("highland-tall-grass", weight: 1, scaleRange: [0.85, 1.25])]
+}
+let highlandReeds = {
+  label: "highland-reeds", spacing: 0.7, cell: 12, radius: 52, thinFrom: 26, align: 0.2, tilt: 6, facing: 0.5, solid: false, table: ""
+  variants [scatterVariant("highland-reeds", weight: 1, scaleRange: [0.8, 1.2])]
+}
+let highlandBoulders = {
+  label: "highland-boulders", spacing: 3.2, cell: 24, radius: 120, thinFrom: 60, align: 0.5, tilt: 16, facing: 0.25, solid: true, table: "highlandSurvey"
+  variants [
+    scatterVariant("highland-boulder", weight: 8, scaleRange: [0.6, 1.5]),
+    scatterVariant("highland-boulder", weight: 4, scaleRange: [1.4, 2.4]),
+    scatterVariant("highland-surveyed", weight: 0.2, scaleRange: [0.8, 1.2])
+  ]
+}
+let highlandScrub = {
+  label: "highland-scrub", spacing: 3, cell: 32, radius: 140, thinFrom: 70, align: 0.7, tilt: 14, facing: 0.6, solid: false, table: ""
+  variants [scatterVariant("highland-scrub", weight: 1, scaleRange: [0.8, 1.4])]
+}
+prototypes {
+  prototype "highland-stepping-stone" {
+    document {
+      name: "highland-stepping-stone"
+      schema: "puck.creation.v2"
+      palette [celPaint({ color: "#6E7E84", roughness: 0.92, specular: 0.04 }, highlandStyle)]
+      // A copy stays inside its cell: half the jitter plus the stone's reach under its tumble stays under half the
+      // spacing, or the packed program refuses the creation.
+      shape Box "stone" {
+        material: 0
+        rounding: 0.12
+        scale [0.5, 0.35, 0.45]
+        domain [
+          {
+            $type: "jitter"
+            spacing [2.3, 100, 2.3]
+            amount: 0.3
+            seed: 41
+            tumble: 0.12
+            limit [2, 0, 2]
+            flavor: Blue
+          }
+        ]
+      }
+    }
+  }
+}
+
+// ---- The outpost and the ruins ----
+
+// The survey outpost wears the gallery's building language (architecture.puck's kit: cream shells, ochre bands, deep
+// teal steel, orange fan leaves) under the highland's cel style, so it reads as the same people's work in another place.
+// Each piece is a creation whose origin is its foot on the ground.
+let outpostPalette = map(kitPalette, row => celPaint(row, highlandStyle))
+// A thin rod `r` thick from `from` to `to` (a guy wire, a leg, a cable): a cylinder along +Y, centred on its middle,
+// turned onto the run. (A capsule stands on its lower end, so it would reach from the middle to past the far end.)
+function outpostRod(label, from, to, r, material) = let run = (to - from) in
+let length = squareRoot(dot(run, run)) in
+let d = (run / length) in
+{
+  label: label
+  position: ((from + to) / 2)
+  scale [r, (length / 2), r]
+  rotation: ((abs(d[1]) > 0.9999) ? [0, 0, 0, 1] : rotate([d[2], 0, (0 - d[0])], (arcCosine(d[1]) * 1rad)))
+  material: material
+}
+template outpostRods(rods) {
+  for rod in rods {
+    shape Cylinder $"{rod.label}" {
+      material: rod.material
+      position: rod.position
+      scale: rod.scale
+      rotation: rod.rotation
+    }
+  }
+}
+// The relay mast: a teal pole on a weighted foot with cream collars, an equipment case with an ochre band, three guy
+// wires to ground anchors, and its fan antenna (a separate creation, so its leaves animate) at the top.
+let outpostMastHeight = 9.8
+// Thick enough (4 cm) that the bake holds each wire whole rather than breaking it into dashes.
+let outpostGuys = map(range(0, 3), i => outpostRod($"guy-{i}", [0, 8.4, 0], polarPoint(4.2, (90 + (120 * i)), 0), 0.04, kitHub))
+// The drill rig: three teal legs to a crown over the excavation, an ochre drill string into the pit, a terracotta
+// clamp at the collar, and a cream engine on a teal skid beside it.
+let outpostApex = [0, 7.2, 0]
+let outpostLegs = map(range(0, 3), i => outpostRod($"leg-{i}", polarPoint(3.3, (30 + (120 * i)), 0), outpostApex, 0.13, kitTeal))
+// The survey's stakes along both edges of the track's meadow reach: a post every quarter of each segment, 2.7 m out
+// from its middle line, each with an orange flag.
+function outpostStakes(i) = let segment = highlandTrackSegments[i] in
+let d = (segment.b - segment.a) in
+let across = ([d[2], 0, (0 - d[0])] / hypotenuse(d[0], d[2])) in
+flatMap([0.25, 0.75], t => map([-1, 1], side => {
+  label: $"stake-{i}-{floor((t * 4))}-{((side + 1) / 2)}"
+  at: ((segment.a + (d * t)) + (across * (2.7 * side)) - [0, 0.06, 0])
+}))
+let outpostStakePlaces = flatMap(range(0, 4), i => outpostStakes(i))
+dynamics [
+  { name: "highland-relay", f: 0.4, r: 0, zeta: 1 }
+]
+state {
+  world {
+    // Whether the relay is sending: its fan antenna spreads open while this reads 1 and folds while it reads 0.
+    slot highlandRelay = 1
+  }
+}
+prototypes {
+  prototype "outpost-mast" {
+    document {
+      name: "outpost-mast"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      shape Box "foot" {
+        material: kitTeal
+        rounding: 0.05
+        position [0, 0.2, 0]
+        scale [0.75, 0.2, 0.75]
+      }
+      shape Cylinder "pole" {
+        material: kitTeal
+        position [0, (outpostMastHeight / 2), 0]
+        scale [0.16, (outpostMastHeight / 2), 0.16]
+      }
+      for (height, i) in [3.2, 6.2, 8.6] {
+        shape Cylinder $"collar-{i}" {
+          material: kitCream
+          rounding: 0.03
+          position [0, height, 0]
+          scale [0.3, 0.09, 0.3]
+        }
+      }
+      shape Box "case" {
+        material: kitCream
+        rounding: 0.08
+        position [0, 1.7, -0.38]
+        scale [0.55, 0.5, 0.32]
+      }
+      shape Box "case-band" {
+        material: kitOchre
+        position [0, 1.85, -0.38]
+        scale [0.57, 0.08, 0.34]
+      }
+      outpostRods(outpostGuys)
+    }
+  }
+  prototype "outpost-relay" {
+    document {
+      name: "outpost-relay"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      fanShade(base: 0, signal: "state.highlandRelay", dynamics: "highland-relay", radius: 1.5)
+    }
+  }
+  prototype "outpost-rig" {
+    document {
+      name: "outpost-rig"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      outpostRods(outpostLegs)
+      shape Box "crown" {
+        material: kitCream
+        rounding: 0.08
+        position: (outpostApex + [0, 0.3, 0])
+        scale [0.55, 0.35, 0.55]
+      }
+      shape Cylinder "sheave" {
+        material: kitBrass
+        position: (outpostApex + [0, 0.3, -0.58])
+        rotation: structureAcross
+        scale [0.32, 0.05, 0.32]
+      }
+      shape Cylinder "string" {
+        material: kitOchre
+        position [0, 2.3, 0]
+        scale [0.2, 4.8, 0.2]
+      }
+      shape Cylinder "clamp" {
+        material: kitTerracotta
+        rounding: 0.04
+        position [0, 0.55, 0]
+        scale [0.42, 0.16, 0.42]
+      }
+      shape Box "skid" {
+        material: kitTeal
+        rounding: 0.04
+        position [4.6, 0.15, 0.6]
+        scale [1.5, 0.15, 1.1]
+      }
+      shape Box "engine" {
+        material: kitCream
+        rounding: 0.3
+        position [4.6, 1.15, 0.6]
+        scale [1.35, 0.85, 0.95]
+      }
+      shape Box "engine-band" {
+        material: kitOchre
+        position [4.6, 1.3, 0.6]
+        scale [1.37, 0.12, 0.97]
+      }
+      for k in range(0, 3) {
+        shape Box $"vent-{k}" {
+          material: (((k % 2) == 0) ? kitShade : kitShadeDeep)
+          rounding: 0.02
+          position [(4.1 + (0.45 * k)), 1.55, -0.38]
+          scale [0.16, 0.22, 0.04]
+        }
+      }
+    }
+  }
+  prototype "outpost-cabin" {
+    document {
+      name: "outpost-cabin"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      for side in [-1, 1] {
+        shape Box $"skid-{side}" {
+          material: kitTeal
+          position [0, 0.12, (0.9 * side)]
+          scale [2.5, 0.12, 0.16]
+        }
+      }
+      shape Box "shell" {
+        material: kitCream
+        rounding: 0.38
+        position [0, 1.5, 0]
+        scale [2.6, 1.28, 1.25]
+      }
+      shape Box "band" {
+        material: kitOchre
+        position [0, 1.15, 0]
+        scale [2.62, 0.16, 1.27]
+      }
+      shape Box "door" {
+        material: kitTeal
+        rounding: 0.04
+        position [-1.45, 1.2, 1.25]
+        scale [0.48, 0.92, 0.05]
+      }
+      shape Cylinder "window" {
+        material: kitGlass
+        position [0.9, 1.65, 1.24]
+        rotation: structureAcross
+        scale [0.38, 0.04, 0.38]
+      }
+      shape Cylinder "window-rim" {
+        material: kitTeal
+        position [0.9, 1.65, 1.23]
+        rotation: structureAcross
+        scale [0.46, 0.035, 0.46]
+      }
+    }
+  }
+  prototype "outpost-stake" {
+    document {
+      name: "outpost-stake"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      shape Box "post" {
+        material: kitOchre
+        position [0, 0.55, 0]
+        scale [0.035, 0.65, 0.035]
+      }
+      shape Prism "flag" {
+        material: kitShade
+        position [0.17, 1.02, 0]
+        rotation [0, 0, -0.7071, 0.7071]
+        scale [0.11, 0.16, 0.008]
+        taper: 1
+      }
+    }
+  }
+}
+
+// The ruins of an ancient machine, half sunk in the boulder field east of the meadow: a great ring standing on edge,
+// four rib plates fallen round it and a split dome shell with its core still faintly lit. Its shell is a pale weathered
+// alloy, edged lighter and mossed where it faces up, so it reads as old and as made.
+let ruinShell = celPaint(landscapeSurface(
+  { color: "#C4BDA4", roughness: 0.9, specular: 0.03 },
+  under: "#8E9796",
+  deposit: "#7F9A4A",
+  seed: 9917,
+  scale: 0.35,
+  edge: 0.8,
+  reach: 0.6,
+  noise: 0.5,
+  threshold: 0.58,
+  softness: 0.3,
+  settle: 1,
+  settleThreshold: 0.4,
+  settleWidth: 0.24
+), highlandStyle)
+let ruinCore = { color: "#4FD6C8", roughness: 0.4, specular: 0.04, emissive: 420 }
+let highlandRuinsAt = [76, 0, -18]
+let ruinRibs = [
+  { position [9.5, 1.2, -3], half [0.7, 4.2, 1.7], rotation: compose(rotate([0, 1, 0], 25), rotate([0, 0, 1], 38)) }
+  { position [6, 0.8, 7.5], half [0.6, 3.6, 1.5], rotation: compose(rotate([0, 1, 0], -40), rotate([0, 0, 1], -52)) }
+  { position [-4, 0.6, -8], half [0.65, 3.8, 1.6], rotation: compose(rotate([0, 1, 0], 70), rotate([1, 0, 0], 47)) }
+  { position [13, 0.4, 4], half [0.55, 3, 1.3], rotation: compose(rotate([0, 1, 0], -10), rotate([0, 0, 1], 70)) }
+]
+prototypes {
+  prototype "highland-ruins" {
+    document {
+      name: "highland-ruins"
+      schema: "puck.creation.v2"
+      palette [ruinShell, ruinCore]
+      // The ring: a washer 16 m across stood on edge east to west, leaning a little, its lower third underground.
+      shape Cylinder "ring" {
+        material: 0
+        rounding: 0.3
+        position [0, 3, 0]
+        rotation: compose(rotate([0, 1, 0], 15), rotate([0, 0, 1], 80))
+        scale [8, 1.2, 8]
+      }
+      shape Cylinder "ring-bore" {
+        blend: Subtraction
+        smooth: 0.2
+        material: 0
+        position [0, 3, 0]
+        rotation: compose(rotate([0, 1, 0], 15), rotate([0, 0, 1], 80))
+        scale [6.3, 2, 6.3]
+      }
+      for (rib, i) in ruinRibs {
+        shape Box $"rib-{i}" {
+          material: 0
+          rounding: 0.35
+          position: rib.position
+          scale: rib.half
+          rotation: rib.rotation
+        }
+      }
+      // The dome: a shell split open to the south-west, half sunk, the core inside it.
+      shape Superellipsoid "dome" {
+        material: 0
+        exponent: 2
+        onion: 0.35
+        position [-11, -0.5, 9]
+        scale [5.5, 4.2, 5.5]
+      }
+      shape Box "dome-split" {
+        blend: Subtraction
+        smooth: 0.25
+        material: 0
+        position [-14.5, 2.5, 12.5]
+        rotation: rotate([0, 1, 0], 45)
+        scale [3.2, 3.5, 3.2]
+      }
+      shape Sphere "core" {
+        material: 1
+        position [-11, 1.2, 9]
+        scale [1.1, 1.1, 1.1]
+      }
+    }
+  }
+}
+
+// The far rim: sectors of a ring of walls 210 m to 260 m out, each its own creation (terrain.puck's sector frame), so
+// each bakes as its own group and the basin closes on every side the cliff does not.
+// Two rings: a near one of ten overlapping sectors whose peaks rise and fall round the basin, so its skyline is one
+// ridge broken by notches and spurs, and a far one of eight higher, paler sectors standing behind it.
+let highlandRim = concat(
+  map(range(0, 10), k => {
+    label: $"rim-{k}"
+    compass: ((36 * k) + (9 * sine(((k * 2.7) * 1rad))))
+    foot: (205 + (18 * sine(((k * 1.9) * 1rad))))
+    peak: (34 + (14 * sine(((k * 2.3) + 1) * 1rad)))
+    radial: 55
+    across: 82
+    far: false
+  }),
+  map(range(0, 8), k => {
+    label: $"rim-far-{k}"
+    compass: ((45 * k) + 20)
+    foot: 330
+    peak: (68 + (18 * sine(((k * 1.7) + 2) * 1rad)))
+    radial: 70
+    across: 150
+    far: true
+  })
+)
+
+prototypes {
+  for rim in highlandRim {
+    prototype $"highland-{rim.label}" {
+      document {
+        name: $"highland-{rim.label}"
+        schema: "puck.creation.v2"
+        palette [(rim.far ? highlandFarRimRow : highlandRimRow)]
+        terrainRelief(seed: (9100 + floor(rim.compass)), amplitude: 4, frequency: 0.022)
+        terrainMass(rim.label, rim.foot, rim.peak, rim.radial, rim.across, exponent: 2.2)
+        terrainFloorCut(top: (rim.peak + 20))
+      }
+    }
+  }
+}
+
+placements {
+  // The basis's own floor gives way to the basin's.
+  placement "floor" {
+    $drop: true
+  }
+  placement "highland-ground" {
+    prototype: "highland-ground"
+    position [0, 0, 0]
+    solid
+    grip {
+      holdable: true
+    }
+  }
+  placement "highland-cliff" {
+    prototype: "highland-cliff"
+    position [0, 0, 0]
+    solid
+    grip {
+      holdable: true
+    }
+  }
+  for rim in highlandRim {
+    placement $"highland-{rim.label}" {
+      prototype: $"highland-{rim.label}"
+      position [0, 0, 0]
+      yawDegrees: sectorYaw(rim.compass)
+      solid
+    }
+  }
+  // The cover, nearest and densest first.
+  highlandCoverPlacement(highlandSward, highlandSwardProgram())
+  // The flowers stand off the origin and turned, which proves a placement's frame carries its cells; their drifts are
+  // world-space noise, so they lie where they would at the origin.
+  highlandCoverPlacement(highlandFlowers, highlandFlowerProgram(), at: [12, 0, -6], yaw: 25)
+  highlandCoverPlacement(highlandTallGrass, highlandTallProgram())
+  highlandCoverPlacement(highlandReeds, highlandReedProgram())
+  // The boulders lie on the basin's ground alone: on the cliff's shelves they would hang over the faces' edges.
+  highlandCoverPlacement(highlandBoulders, highlandBoulderProgram(), targets: ["highland-ground"])
+  highlandCoverPlacement(highlandScrub, highlandScrubProgram())
+  // The outpost on the terrace, its relay's fan at the mast's head facing the meadow, the stakes along the track, and
+  // the ruins in the boulder field.
+  placement "outpost-mast" {
+    prototype: "outpost-mast"
+    position: highlandMastAt
+    solid
+  }
+  placement "outpost-relay" {
+    prototype: "outpost-relay"
+    position: (highlandMastAt + [0, (outpostMastHeight + 0.15), 0])
+    yawDegrees: 180
+  }
+  placement "outpost-rig" {
+    prototype: "outpost-rig"
+    position: highlandRigAt
+    solid
+  }
+  placement "outpost-cabin" {
+    prototype: "outpost-cabin"
+    position: highlandCabinAt
+    yawDegrees: 8
+    solid
+  }
+  for stake in outpostStakePlaces {
+    placement $"outpost-{stake.label}" {
+      prototype: "outpost-stake"
+      position: stake.at
+    }
+  }
+  placement "highland-ruins" {
+    prototype: "highland-ruins"
+    position: highlandRuinsAt
+    solid
+    grip {
+      holdable: true
+    }
+  }
+  // Stepping stones across the stream bed's middle reach: one solid stone a hashed jitter repeats.
+  placement "highland-stepping-stones" {
+    prototype: "highland-stepping-stone"
+    position [-55, -0.7, 24]
+    solid
+    grip {
+      holdable: true
+    }
+  }
+}
+
+// ---- Places, cameras and air ----
+
+// Each place stands south of its subject, facing it.
+let highlandPlaces = [
+  { id: "hero", position [0, 0.4, 30], yaw: 0 }
+  { id: "cliff-foot", position [-4, 0.4, -40], yaw: 0 }
+  { id: "hollow", position [-40, 0.4, 14], yaw: 20 }
+  { id: "terrace", position [38, 6.4, -36], yaw: 0 }
+  { id: "ruins", position [60, 0.4, 0], yaw: -50 }
+]
+spawnPoints: map(highlandPlaces, p => { id: p.id, position: p.position, yawDegrees: p.yaw })
+
+bodies {
+  seatSpawns [hero]
+}
+
+// The fixed views: the whole basin from the south, the cliff's steps close, the hollow and its stream bed, the
+// terrace, and the far rim across the meadow.
+let highlandCameras = [
+  { name: "highland-overview", eye [10, 16, 70], target [0, 6, -60], fov: 1 }
+  { name: "highland-cliff", eye [24, 6, -30], target [-6, 10, -86], fov: 0.9 }
+  { name: "highland-hollow", eye [-26, 6, 20], target [-50, 0, -10], fov: 0.9 }
+  { name: "highland-terrace", eye [60, 12, -20], target [36, 6, -52], fov: 0.9 }
+  { name: "highland-rim", eye [-20, 4, 40], target [120, 20, 120], fov: 0.9 }
+  { name: "highland-ruins", eye [54, 7, 6], target [74, 2.5, -16], fov: 0.9 }
+  { name: "highland-survey-screen", eye [35.4, 8, -41.6], target [34.9, 7.7, -44.7], fov: 0.8 }
+]
+
+cameras: map(highlandCameras, camera => lookCamera(camera.name, camera.eye, camera.target, camera.fov))
+
+views {
+  for camera in highlandCameras {
+    cameraLayout(camera.name)
+  }
+}
+
+commands [
+  goCommand(
+    help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace, ruins).",
+    home: "hero"
+  )
+]
+
+// The survey's map screen on the cabin's front, beside its door: the basin from above round the body, 90 m across, north
+// up, the map `puck map` and `world.map` draw (the worldMap producer).
+let highlandCabinTurn = (8 * 1deg)
+let highlandMapScreenLocal = [-0.25, 1.7, 1.27]
+screens [
+  fixedDisplay(
+    index: 0,
+    origin: (highlandCabinAt + [
+      ((highlandMapScreenLocal[0] * cosine(highlandCabinTurn)) + (highlandMapScreenLocal[2] * sine(highlandCabinTurn))),
+      highlandMapScreenLocal[1],
+      ((highlandMapScreenLocal[2] * cosine(highlandCabinTurn)) - (highlandMapScreenLocal[0] * sine(highlandCabinTurn)))
+    ]),
+    half: [0.44, 0.33],
+    right: [cosine(highlandCabinTurn), 0, (0 - sine(highlandCabinTurn))],
+    source: producer(id: "worldMap", settings: { width: 256, height: 192, span: 90 }),
+    luminance: 150nit,
+    adaptation: displayAdaptation
+  )
+]
+
+render {
+  farDistance: 520
+  atmosphere {
+    clearDayAir()
+  }
+}

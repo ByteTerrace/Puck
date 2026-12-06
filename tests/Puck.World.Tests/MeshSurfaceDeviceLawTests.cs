@@ -33,8 +33,7 @@ public sealed class MeshSurfaceDeviceLawTests {
     private const uint TransformsBinding = 3U;
     private const uint SampledBinding = 4U;
     private const uint DrawsBinding = 5U;
-    private const uint PoseTableBinding = 6U;
-    private const uint PosedBinding = 7U;
+    private const uint StandInsBinding = 6U;
 
     // The slanted triangle on the plane x + y = 1, wound so its face normal is +(1, 1, 0), with that normal at every
     // vertex and palette entry 3 on its one triangle.
@@ -142,8 +141,7 @@ public sealed class MeshSurfaceDeviceLawTests {
                         new GpuGroupBinding(binding: TransformsBinding, kind: GpuBindingKind.ReadOnlyBuffer),
                         new GpuGroupBinding(binding: SampledBinding, kind: GpuBindingKind.ReadOnlyBuffer),
                         new GpuGroupBinding(binding: DrawsBinding, kind: GpuBindingKind.ReadOnlyBuffer),
-                        new GpuGroupBinding(binding: PoseTableBinding, kind: GpuBindingKind.ReadOnlyBuffer),
-                        new GpuGroupBinding(binding: PosedBinding, kind: GpuBindingKind.ReadOnlyBuffer),
+                        .. MeshModuleStandIns.Layout(first: StandInsBinding),
                     ],
                     ordinal: Group
                 )],
@@ -204,7 +202,7 @@ public sealed class MeshSurfaceDeviceLawTests {
             sizes: GpuDescriptorPoolSizes.ForGroups(groups: description.Layout!.Groups)
         );
         ReadOnlyMemory<byte> values;
-        IGpuStorageBuffer[] poseStandIns = [];
+        IGpuStorageBuffer[] standIns = [];
 
         try {
             var set = bindings.AllocateSet(
@@ -212,8 +210,7 @@ public sealed class MeshSurfaceDeviceLawTests {
                 name: default,
                 poolHandle: pool
             );
-            poseStandIns = MeshPoseStandIns.Bind(posedBinding: PosedBinding, poseTableBinding: PoseTableBinding,
-                regionWords: words.Length, services: services, set: set);
+            standIns = MeshModuleStandIns.Bind(first: StandInsBinding, regionWords: words.Length, services: services, set: set);
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 
@@ -317,7 +314,7 @@ public sealed class MeshSurfaceDeviceLawTests {
             );
         } finally {
             bindings.DestroyPool(poolHandle: pool);
-            foreach (var buffer in poseStandIns) {
+            foreach (var buffer in standIns) {
                 buffer.Dispose();
             }
         }

@@ -409,6 +409,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             entry.InstalledTemporal = temporal;
             var poses = PosesOf(entry: entry, tables: tables);
 
+            var frame = view.Residency.Frame!;
+            var bends = frame.HasMeshBend;
             entry.Temporal.Prepare(
                 camera: SnapshotOf(view: view).Camera,
                 counted: ((entry.Convergence is { IsActive: true } convergence) ? convergence.Samples : null),
@@ -426,7 +428,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                 previousPoses: poses.PreviousPoses,
                 renderHeight: renderHeight,
                 renderWidth: renderWidth,
-                time: view.Residency.Frame!.Time
+                time: frame.Time,
+                flowClock: (bends ? SdfFrameBlock.FlowClockOf(frame: frame) : 0f),
+                flowLanes: (bends ? SdfFrameBlock.WorldLanesOf(frame: frame) : default)
             );
         }
         return entry.Temporal;

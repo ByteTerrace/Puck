@@ -161,7 +161,7 @@ template mossyRock(id, colors = limestoneRock) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
-      name: "weathered-limestone"
+      name: id
       palette [
         landscapeSurface(
           { color: colors[0], roughness: 0.96, specular: 0.025 },
@@ -728,13 +728,18 @@ template scrubClump(id, size = 1, crowns = 3, colors = ["#2D4A3B", "#3A5D47", "#
 
 // A clump of flowers as painted masses: a low leafy mound carrying grouped round heads in two colours. It has no thin
 // stems or blades, whose millimetre depth would set the bake's cell for the whole clump.
-template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35", count = 6) {
+template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35", count = 6, wind = null, bendDistance = 0.08) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
       name: "flower-cluster"
+      if wind != null {
+        behavior {
+          flowBend { slot: 0, height: 0.2, distance: bendDistance }
+        }
+      }
       palette [
-        { color: stem, roughness: 0.97, specular: 0.01, wrap: 0.3 }
+        { color: stem, roughness: 0.97, specular: 0.01, wrap: 0.3, flow: wind }
         { color: head, roughness: 0.9, specular: 0.02, wrap: 0.4 }
         { color: accent, roughness: 0.9, specular: 0.02, wrap: 0.4 }
       ]
@@ -766,34 +771,38 @@ template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35
   }
 }
 
-template grassTuft(id) {
+// A tuft of flat blades fanned out round its root, alternating between two colours. `height` scales the blades' length
+// and the bend's reach of full weight, `spread` how far from the root they rise, and `lean` how far each tilts out, so
+// one template is a short sward tuft, tall grass or a stand of reeds. `wind`, a world-space flow, bends the tuft and
+// tints it in the same gusts; `shadows: false` keeps a dense sward from casting into every shadow layer.
+template grassTuft(id, wind = null, bendDistance = 0.18, colors = ["#526F35", "#8CA454"], height = 1, spread = 1, lean = 1, blades = 7, shadows = true) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
       name: id
-      palette [
-        {
-          color: "#526F35",
-          roughness: 0.97,
-          specular: 0.01
+      if wind != null {
+        behavior {
+          flowBend { slot: 0, height: 0.33 * height, distance: bendDistance }
         }
-        {
-          color: "#8CA454",
-          roughness: 0.96,
-          specular: 0.01
-        }
-      ]
-      for i in range(0, 7) {
+      }
+      palette: map(colors, color => {
+        color: color
+        roughness: 0.97
+        specular: 0.01
+        flow: wind
+        castsShadow: shadows
+      })
+      for i in range(0, blades) {
+        let tilt = (0.15 + i % 3 * 0.12) * lean
         shape Prism $"blade-{i}" {
-          position [-0.08 * cosine(i * 2.39996323), 0.12 + i % 3 * 0.03, -0.08 * sine(i * 2.39996323)]
-          scale [0.024, 0.14 + i % 3 * 0.035, 0.009]
+          position [-0.08 * spread * cosine(i * 2.39996323), (0.12 + i % 3 * 0.03) * height, -0.08 * spread * sine(i * 2.39996323)]
+          scale [0.024, (0.14 + i % 3 * 0.035) * height, 0.009]
           taper: 0
-          rotation [(0 - (cosine(i * 2.39996323 / 2) * sine((0.15 + i % 3 * 0.12) / 2)))
-            sine(i * 2.39996323 / 2) * cosine((0.15 + i % 3 * 0.12) / 2), (0 -
-              (-sine(i * 2.39996323 / 2) * sine((0.15 + i % 3 * 0.12) / 2)))
-            cosine(i * 2.39996323 / 2) * cosine((0.15 + i % 3 * 0.12) / 2),
+          rotation [(0 - (cosine(i * 2.39996323 / 2) * sine(tilt / 2)))
+            sine(i * 2.39996323 / 2) * cosine(tilt / 2), (0 - (-sine(i * 2.39996323 / 2) * sine(tilt / 2)))
+            cosine(i * 2.39996323 / 2) * cosine(tilt / 2),
           ]
-          material: i % 2
+          material: i % length(colors)
         }
       }
     }

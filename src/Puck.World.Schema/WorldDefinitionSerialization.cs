@@ -224,6 +224,7 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldQrSettings))]
 [JsonSerializable(typeof(WorldColorSettings))]
 [JsonSerializable(typeof(WorldTestPatternSettings))]
+[JsonSerializable(typeof(WorldMapSettings))]
 // The host-section defaults row (the world.row.set host payload shape + the document `host` section). WorldBackendPreference
 // and the surface format ride explicit name-map converters (below) rather than the camelCase enum policy, which would emit
 // "directX" / "r8G8B8A8Unorm"; PresentMode keeps the generic camelCase converter (immediate/adaptive/…).

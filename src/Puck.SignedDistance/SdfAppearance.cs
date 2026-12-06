@@ -28,13 +28,17 @@ public sealed class SdfAppearance {
     public const uint PaintWinningFrame = uint.MaxValue;
     /// <summary>The bits of a flow's control word (material row 30.w) holding its lane plus one, zero for a constant flow
     /// (<c>SDF_FLOW_LANE_MASK</c>).</summary>
-    public const uint FlowLaneMask = 0xFFu;
+    public const uint FlowLaneMask = 0xFu;
     /// <summary>The bit of a flow's control word saying its velocity is in world space rather than the surface's object
     /// frame (<c>SDF_FLOW_WORLD_FRAME</c>).</summary>
     public const uint FlowWorldFrame = 0x100u;
-    /// <summary>The shift of the byte of a flow's control word holding its coverage lane plus one, zero for a constant
+    /// <summary>The shift of the bits of a flow's control word holding its coverage lane plus one, zero for a constant
     /// coverage (<c>SDF_FLOW_COVERAGE_LANE_SHIFT</c>).</summary>
     public const int FlowCoverageLaneShift = 16;
+    /// <summary>The shift of the bits holding the world-space yaw lane plus one, or zero for no turn.</summary>
+    public const int FlowYawLaneShift = 20;
+    /// <summary>The shift of the bits holding the frequency multiplier lane plus one, or zero for a constant.</summary>
+    public const int FlowScaleLaneShift = 24;
 
     private const int WordsPerVector = 4;
     // The screen frame's admission tolerances. The skew bound is a cosine (~0.057 degrees); the unit bound admits the
@@ -104,7 +108,9 @@ public sealed class SdfAppearance {
     private static SdfShadeReads LayerReads(SdfMaterial material) {
         var reads = ((material.Flow is null) ? SdfShadeReads.None : SdfShadeReads.Clock);
 
-        if (IsWorldLane(lane: material.Weathering?.Lane) || IsWorldLane(lane: material.Flow?.Lane) || IsWorldLane(lane: material.Flow?.CoverageLane)) { reads |= SdfShadeReads.WorldLanes; }
+        if (IsWorldLane(lane: material.Weathering?.Lane) || IsWorldLane(lane: material.Flow?.Lane) ||
+            IsWorldLane(lane: material.Flow?.CoverageLane) || material.Flow?.YawLane is not null ||
+            material.Flow?.ScaleLane is not null) { reads |= SdfShadeReads.WorldLanes; }
         return reads;
     }
     // What a material's emission reads, whatever shades it.
@@ -538,7 +544,9 @@ public sealed class SdfAppearance {
     // FlowCoverageLaneShift.
     private static uint FlowControl(SdfFlow flow) =>
         LanePlusOne(lane: flow.Lane) | ((flow.Frame == SdfFlowFrame.World) ? FlowWorldFrame : 0u) |
-        (LanePlusOne(lane: flow.CoverageLane) << FlowCoverageLaneShift);
+        (LanePlusOne(lane: flow.CoverageLane) << FlowCoverageLaneShift) |
+        (LanePlusOne(lane: flow.YawLane) << FlowYawLaneShift) |
+        (LanePlusOne(lane: flow.ScaleLane) << FlowScaleLaneShift);
     private static uint LanePlusOne(int? lane) => ((lane is { } index) ? (((uint)index) + 1u) : 0u);
     // PaintVectorsPerEntry float4 rows. KEEP IN SYNC with sdfApplyPaints in shade/shade-layers.hlsli.
     // 0 frame origin, shape type (uint bits); 1 frame rotation; 2 residual scale, its smallest component;

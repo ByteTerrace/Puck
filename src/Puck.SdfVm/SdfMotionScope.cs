@@ -33,6 +33,8 @@ internal enum SdfMotionCause : byte {
     Seed,
     /// <summary>A screen whose emitted light reaches the cull published a new reduction.</summary>
     Emission,
+    /// <summary>The flow bent draws bend by moved (<see cref="SdfMeshDraw.Bend"/>), inside the box that holds them.</summary>
+    Flow,
 }
 /// <summary>
 /// What one raster pass of a view, and the passes that shade what it drew, can show of a residency's changes: the cull

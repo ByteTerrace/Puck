@@ -14,17 +14,19 @@
 [[vk::binding(4, 3)]] StructuredBuffer<uint> sdfFrameSampled : register(t4, space3);
 // The draw records sit in the region buffer at the words the cases name; binding 5 is that buffer again.
 [[vk::binding(5, 3)]] StructuredBuffer<uint> sdfMeshDraws : register(t5, space3);
-// The pose table: every case's draw is rigid, so each word is SDF_MESH_UNPOSED and the posed vertices (one stand-in
-// pair) are read by no draw.
+// The mesh module's own tables (MeshModuleStandIns): every case's draw is rigid and unbent, so each pose word is
+// SDF_MESH_UNPOSED, and the posed vertices and the program words (one zero word each) are read by no draw.
 [[vk::binding(6, 3)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t6, space3);
 [[vk::binding(7, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t7, space3);
+[[vk::binding(8, 3)]] StructuredBuffer<uint4> sdfWords : register(t8, space3);
 // The pass values the mesh module reads: every case's draw lies below the hit door's bound, a rejection counts nowhere,
-// and the view has no pose overlay (a zero slot count), so every slot reads its own row.
+// the view has no pose overlay (a zero slot count), so every slot reads its own row, and no draw reads the world lanes.
 struct MeshProbePass {
     uint meshDraws;
     uint4 poseOverlay;
+    float4 worldLanes;
 };
-static const MeshProbePass passGroup = { 0xFFFFFFFFu, uint4(0u, 0u, 0u, 0u) };
+static const MeshProbePass passGroup = { 0xFFFFFFFFu, uint4(0u, 0u, 0u, 0u), float4(0.0, 0.0, 0.0, 0.0) };
 void puckCountRejectedHit() {
 }
 

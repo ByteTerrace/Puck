@@ -10,6 +10,14 @@ namespace Puck.World;
 /// <param name="Width">The pattern framebuffer width in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 /// <param name="Height">The pattern framebuffer height in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 public sealed record WorldTestPatternSettings(int Width, int Height);
+/// <summary>The settings of the <c>worldMap</c> producer: the world from above round a body, north up, as
+/// <c>puck map</c> draws it (the ground, the scatter, the routes and the spawn points drawn once a world, on a worker)
+/// with the live bodies marked over it each frame; a player's minimap.</summary>
+/// <param name="Width">The image width in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
+/// <param name="Height">The image height in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
+/// <param name="Span">How many metres the image's width shows, within (0, 4000].</param>
+/// <param name="Body">The body the image is centred on, by index; the first local seat's body by default.</param>
+public sealed record WorldMapSettings(int Width, int Height, float Span = 80f, int Body = 0);
 /// <summary>The settings of the <c>qr</c> producer: an authorable QR code (ISO/IEC 18004). The document names a payload
 /// string and the engine derives the scannable module grid (<see cref="Puck.Assets.Qr.QrEncoder"/>), rendered CPU-side
 /// into a static B8G8R8A8 framebuffer and uploaded once, never re-derived from the tick. <c>screen.source &lt;index&gt;
@@ -89,6 +97,8 @@ public static class WorldImageProducerSettings {
     public const string QrId = "qr";
     /// <summary>The test-pattern producer's id.</summary>
     public const string TestPatternId = "testPattern";
+    /// <summary>The world map producer's id.</summary>
+    public const string WorldMapId = "worldMap";
 
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldScreenSource.Producer, Binding> Bindings = new();
 
