@@ -3109,6 +3109,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     m_listChecks = candidates.Exists(match: static candidate => candidate.ValidateHits);
                     if (!candidates[0].Trace && !m_listChecks) {
                         m_traceOwed = false;
+                        // Every cell a reader can read holds a probe traced against this geometry (a listing puts traces
+                        // first), so what stays unwritten no reader reads. A lighting that moves never lets a listing come
+                        // up empty, so this, not the empty listing alone, is what clears the unwritten term under motion.
+                        m_readersFilled = true;
                         PayGeometry(serial: snapshot.GeometryEvent);
                     }
                 }
@@ -3388,8 +3392,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (!DrainStands(snapshot: in snapshot)) { return; }
             m_drained = DrainKey();
             // The drain lit every probe of the windows and filled every history its passes could: what the last pass left
-            // young is all the fill owes.
+            // young is all the fill owes, and every cell a reader can read is written.
             m_historyOwed = young;
+            m_readersFilled = true;
             m_nextLightCheck = 0;
             m_owed = false;
             m_traceOwed = false;
