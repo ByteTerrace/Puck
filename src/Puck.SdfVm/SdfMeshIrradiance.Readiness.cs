@@ -110,8 +110,9 @@ public sealed partial class SdfMeshIrradiance {
         }
     }
     // Publishes the debt's deadline from where the worker stands: its cursors over its listing (m_candidates), the batches
-    // waiting on the device, the deferred probes and the rows the listing's batches did not land. With no list standing
-    // only the deferred probes, the refused rows and the waiting batches hold it.
+    // waiting on the device, the accepted batches whose publish step the device has not yet run (a probe's light reaches
+    // the views only with its step), the deferred probes and the rows the listing's batches did not land. With no list
+    // standing only the deferred probes, the refused rows, the waiting batches and the steps in flight hold it.
     private void PublishDebt() {
         var deadline = Math.Min(val1: m_listDeferredDeadline, val2: m_listRefusedDeadline);
 
@@ -120,6 +121,9 @@ public sealed partial class SdfMeshIrradiance {
             if (m_listRelightCursor < m_candidates.Count) { deadline = Math.Min(val1: deadline, val2: m_listDeadlines[m_listRelightCursor]); }
         }
         foreach (var batch in m_ahead) { deadline = Math.Min(val1: deadline, val2: batch.Deadline); }
+        foreach (var step in m_publishing) {
+            if (!step.Call.Done) { deadline = Math.Min(val1: deadline, val2: step.Deadline); }
+        }
         Volatile.Write(location: ref m_debtDeadline, value: deadline);
     }
     // Clears the debt: a drain or a finished list leaves every readable probe current but the deferred ones and the rows
@@ -157,10 +161,12 @@ public sealed partial class SdfMeshIrradiance {
         }
     }
     // The one door a geometry event is paid through: pays every event up to `serial`, for a listing taken under it whose
-    // traces were all accepted, unless a window's refill is still owed, which every such event owes too. A caller states
-    // what its listing landed; the refill is tested here, so no path pays ahead of it. Under the gate.
+    // traces were all accepted, unless a window's refill is still owed or an accepted trace's publish step has not run
+    // (m_tracesPublishing), which every such event owes too: a trace is paid once the views can read it. A caller states
+    // what its listing landed; the refill and the publication are tested here, so no path pays ahead of them, and a
+    // staged frame that finds the geometry settled pays what was held back (SettleGeometry). Under the gate.
     private void PayGeometry(int serial) {
-        if (m_refillOwed) { return; }
+        if (m_refillOwed || (m_tracesPublishing > 0)) { return; }
 
         var paid = 0;
 
@@ -182,13 +188,18 @@ public sealed partial class SdfMeshIrradiance {
         var movingWindows = MovingWindows;
         var movingLighting = MovingLighting;
         var moving = (movingLighting || movingWindows);
-        var lit = AtRestUnder(movingLighting: movingLighting, movingWindows: movingWindows);
         var names = new List<string>();
+        // One read of the terms: a task that completes between two reads would give a verdict whose lit and pending
+        // disagree.
+        var terms = SettlingTerms(names: names);
+        var lit = AtRestUnder(movingLighting: movingLighting, movingWindows: movingWindows, terms: terms);
         var behind = false;
 
-        if (SettlingTerms(names: names) != SdfMeshSettling.None) {
+        if (terms != SdfMeshSettling.None) {
             if (lit) { return new SdfProbeReadiness(Behind: false, Lit: true, Pending: null); }
-            if (moving && !RecoveringFromFault) {
+            // With no bound (Bounded), owed work under motion is neither within nor past one: the terms name it, as work
+            // still settling.
+            if (moving && Bounded && !RecoveringFromFault) {
                 var geometry = new List<string>();
                 var settling = GeometryTerms(names: geometry);
 

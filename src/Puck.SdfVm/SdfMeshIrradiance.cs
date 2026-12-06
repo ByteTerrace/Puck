@@ -601,8 +601,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private readonly Stack<BatchState> m_freeBatches = new(capacity: SdfMeshProbeGpuWork.Stages);
     private int m_batchesMade;
     // The publish steps the worker submitted whose completion it has not waited out, oldest first (PublishAccepted,
-    // FinishPublishing); the worker's alone.
-    private readonly Queue<(SdfMeshProbeGpuWork Service, SdfMeshProbeGpuWork.Call Call)> m_publishing = new();
+    // FinishPublishing), each with the earliest deadline among its batch's probes, which the readiness verdict holds until
+    // the device has run the step (PublishDebt); the worker's alone.
+    private readonly Queue<(SdfMeshProbeGpuWork Service, SdfMeshProbeGpuWork.Call Call, long Deadline)> m_publishing = new();
 
     private int m_selectionLighting;
     private int m_selectionSweep;
@@ -640,7 +641,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private int m_publication;
     // The publication's generations, each from zero as a publication begins: the batches Accept has accepted under it
     // (m_generation), and the last of them the device has shown (m_shown, NotePublished). A volume traced on the host
-    // shows a generation as it accepts it. Under the gate.
+    // shows a generation once the worker has written its records into the words (StoreLanded). Under the gate.
     private long m_generation;
     private long m_shown;
     private readonly Stopwatch m_clock = new();
@@ -1003,22 +1004,28 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // The arrival's test, stricter than the lit verdict's: at rest, or under a moving lighting with the geometry settled and
     // the relight within its age bound, so the unbudgeted first fill runs until the geometry has none owed. Under the gate.
-    private bool ConvergedTerms => AtRestUnder(movingLighting: MovingLighting, movingWindows: false);
+    private bool ConvergedTerms => AtRestUnder(movingLighting: MovingLighting, movingWindows: false, terms: SettlingTerms(names: null));
     // The lit verdict (SdfProbeReadiness.Lit, ReadinessOf): at rest with no readable probe past its relight deadline
     // (RelightBehind: one a listing deferred by phase holds the verdict until its relight lands, though no term holds),
     // or, while something moves (a lighting whose directionals or sky map moved with the presented clock, or windows the
     // views' cameras moved across cells, twice within the motion span, the later within it of now), no fault held, a
     // listing made, no readable probe past its relight deadline, and the geometry either settled or, while the windows
     // move, its oldest unpaid event within the finest level's bound. A probe no view or bounce can read is relit once a
-    // reader can, and is not judged.
+    // reader can, and is not judged. `terms` is the caller's one read of SettlingTerms, so a verdict that also names the
+    // terms reads the same ones it decided by.
     // Invariant: geometry work owed is steady state only while the windows move, since only moving windows make it recur.
     // A moving lighting alone owes relights, never geometry: the geometry a single jump owes (a posed camera's window, a
     // changed scene) ends given time however the lighting moves, so it is work still settling, never the device's standing
-    // state. This test is the one place that admits owed geometry, and ReadinessOf names it as it decides. Under the gate.
-    private bool AtRestUnder(bool movingLighting, bool movingWindows) =>
-        (((SettlingTerms(names: null) == SdfMeshSettling.None) && !RelightBehind) ||
-            ((movingLighting || movingWindows) && !RecoveringFromFault && m_debtListed && !RelightBehind &&
+    // state. And owed work under motion is steady state only within a bound, which the budget's age target sets
+    // (Bounded): with none, nothing owed is within its bound, so the volume is lit only at rest. This test is the one
+    // place that admits owed work, and ReadinessOf names it as it decides. Under the gate.
+    private bool AtRestUnder(bool movingLighting, bool movingWindows, SdfMeshSettling terms) =>
+        (((terms == SdfMeshSettling.None) && !RelightBehind) ||
+            (Bounded && (movingLighting || movingWindows) && !RecoveringFromFault && m_debtListed && !RelightBehind &&
                 (movingWindows ? ((m_worker is not { IsFaulted: true }) && !GeometryBehind) : !GeometrySettling)));
+    // Whether the budget bounds how far the light may trail what moves (its age target): only then can owed work under
+    // motion be within its bound, or past it. Under the gate.
+    private bool Bounded => (m_budget.Age > 0f);
 
     // Whether the published geometry is still changing: a scene build, a trace or a window's refill owed. A relight in
     // progress leaves the probes' cells, origins and surface maps as they stand. Under the gate.
@@ -1244,7 +1251,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var low = WindowLow(current: level.Low, layout: layout, level: level.Index, resizing: resizing);
 
                 if (resizing || (low != level.Low)) {
-                    followed |= (low != level.Low);
+                    // A window laid out again (a resize, a respacing, the first layout) has moved with no camera: it owes
+                    // its geometry once, which ends given time, so it is no window motion (MovingWindows).
+                    followed |= (!resizing && (low != level.Low));
                     level.Low = low;
                     moved = true;
 
@@ -1817,13 +1826,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         } while (serial == 0u);
         return serial;
     }
-    // Where a level's window centres for the first view. The finest level's anchor is its camera moved ahead along its
-    // horizontal forward by a quarter of the window's horizontal extent, so the finest probes cover what the view looks
-    // across rather than as much behind it, and the camera stays a quarter of the window inside its back face; a view
-    // looking straight up or down keeps its camera. A coarser level centres on the camera: its window already reaches
-    // past the finest one's on every side.
     // Where a level's window centres: the anchoring view's camera, the finest window led along its level gaze by the
-    // world's look-ahead (SdfIndirectWindow.LookAhead), none by default. The frame thread's, as Stage is.
+    // world's look-ahead (SdfIndirectWindow.LookAhead), none by default, so the finest probes cover what the view looks
+    // across; a view looking straight up or down keeps its camera. A coarser level centres on the camera: its window
+    // already reaches past the finest one's on every side. The frame thread's, as Stage is.
     private float m_lookAhead;
     private Vector3 WindowAnchor(Layout layout, int level) {
         var camera = m_viewCameras[0];
@@ -3223,15 +3229,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             PublishDebt();
         }
     }
-    // Whether each level's probe cache has room for the cells a run of the list would add to it: the run's traces, each
-    // of which may be a cell its cache does not hold. A level without room is left its demand (ProbeCache.Request) and
-    // the upkeep is started, so the room is made while the worker is away. Under the gate.
+    // Whether each level's probe cache has room for the cells a run of the list would add to it: the run's traces of cells
+    // the cache would take a place for (ProbeCache.Adds), the one rule its write admits by (TrySet), so a retrace of a
+    // held cell asks no room. A level without room is left its demand (ProbeCache.Request) and the upkeep is started, so
+    // the room is made while the worker is away. Under the gate.
     private bool RoomFor(List<Candidate> candidates, int first, int count) {
         Span<int> adds = stackalloc int[SdfMeshIrradianceProbe.Levels];
         var room = true;
 
         for (var index = first; (index < (first + count)); index++) {
-            if (candidates[index].Trace) { adds[candidates[index].Level]++; }
+            var candidate = candidates[index];
+
+            if (candidate.Trace && m_levels[candidate.Level].Cache.Adds(key: candidate.Cell)) { adds[candidate.Level]++; }
         }
         for (var level = 0; (level < adds.Length); level++) {
             if (m_levels[level].Cache.Request(count: adds[level])) { continue; }
@@ -3536,8 +3545,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private void OrderCandidates(List<Candidate> candidates, bool all) {
         Counters.Add(kind: UnreadDeferred, amount: m_listDeferred);
         m_listDeferred = 0;
+        // A drain's order is a function of its windows alone (level, then Morton order relative to the window's low), never
+        // of the camera's place within them: within a pass a batch reads the batches before it, so the order is part of
+        // the light, and its key (DrainKey) holds the windows but not the camera.
         if (all) {
-            candidates.Sort(comparison: static (a, b) => ((a.Level != b.Level) ? a.Level.CompareTo(value: b.Level) : CompareSpatial(a: a, b: b)));
+            candidates.Sort(comparison: static (a, b) => ((a.Level != b.Level) ? a.Level.CompareTo(value: b.Level) : a.Morton.CompareTo(value: b.Morton)));
             return;
         }
         candidates.Sort(comparison: static (a, b) => {
@@ -3720,7 +3732,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             var service = batch.Service!;
 
-            m_publishing.Enqueue(item: (service, service.Publish(answer: GpuAnswer, scene: batch.Snapshot.Scene, step: step)));
+            m_publishing.Enqueue(item: (service, service.Publish(answer: GpuAnswer, scene: batch.Snapshot.Scene, step: step), batch.Deadline));
         } catch {
             LosePublication(publication: step.Publication);
             throw;
@@ -3917,7 +3929,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     //   under it standing (EndPublication). A failure inside the hold still publishes the rows accepted before it.
     // Where it stops: a view reads the device's generation, which trails the volume's by the steps in flight; the views'
     // signature moves only once the device has run the step (NotePublished), and the volume reads as unsettled until then
-    // (Dirty). A volume traced on the host has no device to trail and shows a generation as it accepts it.
+    // (Dirty). A volume traced on the host has no device to trail and shows a generation once its records are in its
+    // words (StoreLanded).
     private void Accept(BatchState batch) {
         var (count, results) = (batch.Count, batch.Results);
         var step = ((batch.Service is not null) ? StepOf(batch: batch) : null);
@@ -4011,7 +4024,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     (step.Generation, step.Moved, step.Traced, step.Retraced) = (generation, moved, (traced > 0), retraced);
                     if (traced > 0) { m_tracesPublishing++; }
                 } else {
-                    m_shown = generation;
+                    // A volume traced on the host shows the generation once its records are in its words (StoreLanded).
                     m_landedMoved |= moved;
                     m_geometryOwed |= retraced;
                     m_tracedLanded |= (traced > 0);
@@ -4037,8 +4050,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Writes the CPU volume's landed probes into its words, with no borrowing from neighbours. The worker composes them
     // outside the gate, from the cache, so the frame that publishes the volume composes nothing, and writes them under it
     // unless the window moved meanwhile, when it composes the cells the moved window holds again, or the volume's
-    // publication changed, when what landed belongs to a volume no longer published. A device volume's keys are written
-    // by Accept itself.
+    // publication changed, when what landed belongs to a volume no longer published. The hold that writes them shows the
+    // generation Accept began (m_shown), so the volume reads unpublished (Dirty) while its cache holds rows its words do
+    // not; a failure before it leaves the generation unshown, which ends the publication as the worker leaves
+    // (FinishPublishing). A device volume's keys are written by Accept itself.
     private void StoreLanded() {
         if (m_landed.Count == 0) { return; }
 
@@ -4074,6 +4089,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     words.AsSpan(length: SdfMeshIrradianceProbe.ProbeWords, start: (index * SdfMeshIrradianceProbe.ProbeWords)).CopyTo(destination: SlotWords(cell: cell, level: level));
                 }
                 m_landed.Clear();
+                // Only this worker accepts, and a publication's end would have returned above, so the generation is the
+                // one the landing's Accept began.
+                m_shown = m_generation;
 
                 return;
             }

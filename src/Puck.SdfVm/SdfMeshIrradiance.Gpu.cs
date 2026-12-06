@@ -372,13 +372,22 @@ public sealed partial class SdfMeshIrradiance {
         return true;
     }
     // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer; throws where a job of it did not run.
-    // Whether the answer is accepted is Accept's to decide.
+    // Whether the answer is accepted is Accept's to decide. A relight that does not answer (a job cancelled with its
+    // publication, or failed) lands no row: each is counted refused (NoteRefused), so its deadline holds the readiness
+    // verdict until a listing lists it again and a drain's pass with it certifies nothing, before the failure goes on.
     private void EndRelightGpu(BatchState batch) {
         var call = batch.Call!;
 
         batch.Call = null;
 
-        var words = batch.Service!.Answer(call: call);
+        ReadOnlySpan<uint> words;
+
+        try {
+            words = batch.Service!.Answer(call: call);
+        } catch {
+            NoteRefused(deadline: batch.Deadline, rows: batch.Count);
+            throw;
+        }
         var (probes, lights) = (batch.Results, batch.Lights!);
 
         // The bounded batch answer carries convergence only. Lighting and geometry remain on the device; cache entries

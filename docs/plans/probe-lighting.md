@@ -169,8 +169,9 @@ Where it stops:
   a lockstep frame see every generation accepted.
 - `TrimGpuHits` drops the hit owners of cells outside the windows. Such a cell
   is traced again when a window returns to it.
-- A volume traced on the host has no device to trail. It accepts and shows a
-  generation in the same hold.
+- A volume traced on the host has no device to trail. It shows a generation in
+  the hold that writes the accepted rows' records into its words, so it reads
+  as unsettled while its cache holds rows its words do not.
 
 What it costs, at the High tier (73,728 slots):
 

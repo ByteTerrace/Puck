@@ -305,25 +305,41 @@ public sealed partial class SdfMeshIrradiance {
         // Whether a reader finds a table's entry of a key: always, but in a table a retention drains, only inside its box.
         private static bool Shown(Table table, (int X, int Y, int Z) key) => ((table.Keep is not { } keep) || keep.Holds(key: key));
 
+        // A reader walks the chain from the head, taking each table's older link before it searches the table: the upkeep
+        // moves an entry into the head before it unlinks the older table, so a key the search missed in the head is still in
+        // the older table the reader took, whose storage outlives the reader's hold. Read after the search, the link could
+        // already be gone, and a key that never left the cache would read as absent.
         public bool ContainsKey((int X, int Y, int Z) key) {
-            for (var table = Volatile.Read(location: ref m_table); (table is not null); table = Volatile.Read(location: ref table.Older)) {
+            for (var table = Volatile.Read(location: ref m_table); (table is not null);) {
+                var older = Volatile.Read(location: ref table.Older);
+
                 if (Find(key: key, table: table) >= 0) { return Shown(key: key, table: table); }
+                table = older;
             }
             return false;
         }
-        // A read of a probe's blocks is good for as long as the hold it was taken under stays open.
+        // A read of a probe's blocks is good for as long as the hold it was taken under stays open. It walks the chain as
+        // ContainsKey does.
         public bool TryGetValue((int X, int Y, int Z) key, out ProbeData value, in ReaderEpochs<Reclaimable>.Hold hold) {
             if (!hold.IsOpen) { throw new InvalidOperationException(message: "A probe cache read needs an open hold of the volume's reader epochs."); }
-            for (var table = Volatile.Read(location: ref m_table); (table is not null); table = Volatile.Read(location: ref table.Older)) {
+            for (var table = Volatile.Read(location: ref m_table); (table is not null);) {
+                var older = Volatile.Read(location: ref table.Older);
                 var slot = Find(key: key, table: table);
 
-                if (slot < 0) { continue; }
-                if (Shown(key: key, table: table)) { return table.Values.TrySnapshot(entry: table.Entries[slot], value: out value); }
-                break;
+                if (slot >= 0) {
+                    if (Shown(key: key, table: table)) { return table.Values.TrySnapshot(entry: table.Entries[slot], value: out value); }
+                    break;
+                }
+                table = older;
             }
             value = default;
             return false;
         }
+        // Whether a write of a key would take a place in the head (TrySet): false for a key the head holds, which the write
+        // replaces, and for one the drain would still move, whose place the head already keeps (Room). The volume gate is
+        // held.
+        public bool Adds((int X, int Y, int Z) key) =>
+            ((m_table is not { } table) || ((Find(key: key, table: table) < 0) && !((table.Older is { } older) && (AwaitingMove(drained: older, key: key) >= 0))));
 
         // Asks that the head have room for `count` entries it does not hold: true when it has, and otherwise false with
         // the demand left for the upkeep, which the caller starts and waits for or returns to. Nothing is claimed: a

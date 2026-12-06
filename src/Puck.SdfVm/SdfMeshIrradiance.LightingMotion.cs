@@ -81,5 +81,5 @@ public sealed partial class SdfMeshIrradiance {
     }
     // The lighting's motion as Describe prints it: moving or still, and how long ago it last moved.
     private string DescribeMotion() => string.Create(provider: CultureInfo.InvariantCulture,
-        handler: $"lighting-motion={(MovingLighting ? "moving" : "still")} lighting-moved={((m_movedAt == 0L) ? "never" : $"{Time.GetElapsedTime(startingTimestamp: m_movedAt).TotalSeconds:0.##}s")}");
+        handler: $"lighting-motion={(MovingLighting ? "moving" : "still")} lighting-moved={((m_movedAt == 0L) ? "never" : $"{Time.GetElapsedTime(startingTimestamp: m_movedAt).TotalSeconds:0.##}s")} windows-motion={(MovingWindows ? "moving" : "still")} windows-moved={((m_windowsMovedAt == 0L) ? "never" : $"{Time.GetElapsedTime(startingTimestamp: m_windowsMovedAt).TotalSeconds:0.##}s")}");
 }
