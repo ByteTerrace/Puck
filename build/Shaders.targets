@@ -48,8 +48,13 @@
              back republishes from the cache. The build also writes it into every application's runtimeconfig.json
              (ShaderCompiler.SpirvOptimizationOption), so a World's runtime compiles (world.shaders.reload) match the
              kernels it was built with. `puck kernel-statistics` compares two levels' kernels
-             through its directory option, pointed at each build's deployed kernels. DXIL stays at -O3. -->
+             through its directory option, pointed at each build's deployed kernels. -->
         <PuckSpirvOptimization Condition="'$(PuckSpirvOptimization)' == ''">0</PuckSpirvOptimization>
+        <!-- The DXC optimization level, 0 to 3, every DXIL output compiles at, 3 unless a build asks otherwise
+             (ShaderCompiler.DefaultDxilOptimization). A lower level is a diagnostic: a defect that shows on Direct3D 12 at
+             -O3 and goes at -p:PuckDxilOptimization=0 is one DXC's optimizer or the driver exposes, not one in the
+             source. It keys the cache and reaches runtimeconfig.json as PuckSpirvOptimization does. -->
+        <PuckDxilOptimization Condition="'$(PuckDxilOptimization)' == ''">3</PuckDxilOptimization>
         <!-- The include directory every stage source resolves a shared header through (#include "Shared/luma.hlsli"):
              Puck.Shaders' Assets/Shaders, ShaderIncludeDirectories.CheckoutDirectory, the two stating one directory. A
              deployed kernel tree finds the same headers in Assets/Shaders beside the application, where Puck.Shaders
@@ -78,6 +83,7 @@
     <!-- Every application compiles its runtime shaders at the level the build compiled its kernels at. -->
     <ItemGroup>
         <RuntimeHostConfigurationOption Include="Puck.Shaders.SpirvOptimization" Value="$(PuckSpirvOptimization)" />
+        <RuntimeHostConfigurationOption Include="Puck.Shaders.DxilOptimization" Value="$(PuckDxilOptimization)" />
     </ItemGroup>
 
     <!-- One output a stage source and enabled target, written beside the source as <stem>.spv or <stem>.dxil with a
@@ -151,7 +157,7 @@
              compiles everything afresh) never reads another's record, and a build that enables a backend the last one left
              off (SPIR-V after a DXIL-only build) never reads that build's record as making the backend's older outputs
              current. -->
-        <_PuckShaderBuildInputs>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-build.$([MSBuild]::StableStringHash('$(PuckShaderCacheDirectory)|$(DxcCommand)|$(PuckSpirvOptimization)|$(PuckShaderIncludeDirectory)|$(PuckShaderSpirvEnabled)|$(PuckShaderDxilEnabled)|$(PuckComputeShaderDxilEnabled)|$(_PuckShaderHostBuildsDxil)').ToString('x8')).inputs'))</_PuckShaderBuildInputs>
+        <_PuckShaderBuildInputs>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-build.$([MSBuild]::StableStringHash('$(PuckShaderCacheDirectory)|$(DxcCommand)|$(PuckSpirvOptimization)|$(PuckDxilOptimization)|$(PuckShaderIncludeDirectory)|$(PuckShaderSpirvEnabled)|$(PuckShaderDxilEnabled)|$(PuckComputeShaderDxilEnabled)|$(_PuckShaderHostBuildsDxil)').ToString('x8')).inputs'))</_PuckShaderBuildInputs>
     </PropertyGroup>
     <Target Name="_PuckReadShaderBuildInputs" Condition="'$(DesignTimeBuild)' != 'true'">
         <ReadLinesFromFile File="$(_PuckShaderBuildInputs)" Condition="Exists('$(_PuckShaderBuildInputs)')">
@@ -171,7 +177,7 @@
          *.interface.hlsli): the generator writes those as it builds, which ResolveProjectReferences finishes first. -->
     <Target Name="CompileShaders" AfterTargets="ResolveProjectReferences" Condition="'$(DesignTimeBuild)' != 'true' and ('@(PuckShaderOutput)' != '' or '@(_PuckExistingShaderBytecode)' != '')" DependsOnTargets="ResolveShaderBuildTool;_PuckReadShaderBuildInputs"
             Inputs="@(_PuckShaderBuildRead);@(_PuckShaderBuildProduct);@(_PuckExistingShaderBytecode);$(PuckShaderBuildTool);@(_PuckShaderBuildToolFile);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_PuckShaderBuildInputs)">
-        <PuckBuildTask Operation="shaders" CacheDirectory="$(PuckShaderCacheDirectory)" DxcCommand="$(DxcCommand)" Host="$(_PuckShaderBuildHost)" IncludeDirectory="$(PuckShaderIncludeDirectory)" InputsFile="$(_PuckShaderBuildInputs)" LockFile="$(_PuckShaderPublishLock)" Mode="compile" Outputs="@(PuckShaderOutput)" SpirvOptimization="$(PuckSpirvOptimization)" ProjectDirectory="$(MSBuildProjectDirectory)" RequestFile="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-build.txt'))" Tool="$(PuckShaderBuildTool)" />
+        <PuckBuildTask Operation="shaders" CacheDirectory="$(PuckShaderCacheDirectory)" DxcCommand="$(DxcCommand)" Host="$(_PuckShaderBuildHost)" IncludeDirectory="$(PuckShaderIncludeDirectory)" InputsFile="$(_PuckShaderBuildInputs)" LockFile="$(_PuckShaderPublishLock)" Mode="compile" Outputs="@(PuckShaderOutput)" SpirvOptimization="$(PuckSpirvOptimization)" DxilOptimization="$(PuckDxilOptimization)" ProjectDirectory="$(MSBuildProjectDirectory)" RequestFile="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-build.txt'))" Tool="$(PuckShaderBuildTool)" />
         <PropertyGroup>
             <_PuckShadersCompiled>true</_PuckShadersCompiled>
         </PropertyGroup>
@@ -181,7 +187,7 @@
          skips the build (CI packs over a finished build) instead checks that each is on disk with the sidecar its
          current closure and options publish, compiling nothing, so it ships exactly what a build would. -->
     <Target Name="CollectShaderBytecode" AfterTargets="CompileShaders" BeforeTargets="AssignTargetPaths;_GetPackageFiles" Condition="'$(DesignTimeBuild)' != 'true' and ('@(PuckShaderOutput)' != '' or '@(_PuckExistingShaderBytecode)' != '')" DependsOnTargets="ResolveShaderBuildTool">
-        <PuckBuildTask Operation="shaders" Condition="'$(_PuckShadersCompiled)' != 'true'" DxcCommand="$(DxcCommand)" Host="$(_PuckShaderBuildHost)" IncludeDirectory="$(PuckShaderIncludeDirectory)" LockFile="$(_PuckShaderPublishLock)" Mode="check" Outputs="@(PuckShaderOutput)" SpirvOptimization="$(PuckSpirvOptimization)" ProjectDirectory="$(MSBuildProjectDirectory)" RequestFile="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-check.txt'))" Tool="$(PuckShaderBuildTool)" />
+        <PuckBuildTask Operation="shaders" Condition="'$(_PuckShadersCompiled)' != 'true'" DxcCommand="$(DxcCommand)" Host="$(_PuckShaderBuildHost)" IncludeDirectory="$(PuckShaderIncludeDirectory)" LockFile="$(_PuckShaderPublishLock)" Mode="check" Outputs="@(PuckShaderOutput)" SpirvOptimization="$(PuckSpirvOptimization)" DxilOptimization="$(PuckDxilOptimization)" ProjectDirectory="$(MSBuildProjectDirectory)" RequestFile="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'shader-check.txt'))" Tool="$(PuckShaderBuildTool)" />
         <ItemGroup>
             <Content Include="@(PuckShaderOutput)" CopyToOutputDirectory="PreserveNewest" RemoveMetadata="Stage;Backend;SourcePath" />
         </ItemGroup>

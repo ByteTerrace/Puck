@@ -91,7 +91,8 @@ public sealed class GpuCreationFaultsLawTests {
         var (kind, create) = Creations()[key];
         var gpu = new FakeGpuDevice(countCalls: true);
         var faults = new GpuCreationFaults();
-        var services = GpuCreationFaults.Wrap(
+        var services = GpuCreationDoor.Wrap(
+            hold: static () => default,
             faults: faults,
             services: gpu.Services
         );
@@ -160,7 +161,8 @@ public sealed class GpuCreationFaultsLawTests {
     public void ArmingAgainReplacesTheKindsFaultCountedFromNow() {
         var gpu = new FakeGpuDevice(countCalls: true);
         var faults = new GpuCreationFaults();
-        var services = GpuCreationFaults.Wrap(
+        var services = GpuCreationDoor.Wrap(
+            hold: static () => default,
             faults: faults,
             services: gpu.Services
         );
@@ -193,7 +195,8 @@ public sealed class GpuCreationFaultsLawTests {
     public void DisarmingClearsEveryFaultAndEveryCount() {
         var gpu = new FakeGpuDevice(countCalls: true);
         var faults = new GpuCreationFaults();
-        var services = GpuCreationFaults.Wrap(
+        var services = GpuCreationDoor.Wrap(
+            hold: static () => default,
             faults: faults,
             services: gpu.Services
         );
@@ -273,44 +276,22 @@ public sealed class GpuCreationFaultsLawTests {
         ));
     }
     [Fact]
-    public void WithoutFaultsTheServicesAreReturnedUnchanged() {
-        var gpu = new FakeGpuDevice(countCalls: true);
-
-        Assert.Same(
-            actual: GpuCreationFaults.Wrap(
-                faults: null,
-                services: gpu.Services
-            ),
-            expected: gpu.Services
-        );
-    }
-    [Fact]
-    public void TheRecorderSubmitterAndSurfaceTransfersPassThroughUnwrapped() {
-        var gpu = new FakeGpuDevice(countCalls: true);
-        var services = GpuCreationFaults.Wrap(
-            faults: new GpuCreationFaults(),
-            services: gpu.Services
-        );
-
-        Assert.Same(actual: services.Recorder, expected: gpu.Services.Recorder);
-        Assert.Same(actual: services.QueueSubmitter, expected: gpu.Services.QueueSubmitter);
-        Assert.Same(actual: services.SurfaceTransferFactory, expected: gpu.Services.SurfaceTransferFactory);
-    }
-    [Fact]
-    public void WrappingAFaultingSetAgainIsRefused() {
+    public void WrappingADoorAgainIsRefused() {
         var faults = new GpuCreationFaults();
-        var services = GpuCreationFaults.Wrap(
+        var services = GpuCreationDoor.Wrap(
+            hold: static () => default,
             faults: faults,
             services: new FakeGpuDevice(countCalls: true).Services
         );
 
-        _ = Assert.Throws<ArgumentException>(testCode: () => GpuCreationFaults.Wrap(faults: faults, services: services));
+        _ = Assert.Throws<ArgumentException>(testCode: () => GpuCreationDoor.Wrap(faults: faults, hold: static () => default, services: services));
     }
     [Fact]
     public void EveryPassThroughMemberForwardsWithoutCounting() {
         var gpu = new FakeGpuDevice(countCalls: true);
         var faults = new GpuCreationFaults();
-        var services = GpuCreationFaults.Wrap(
+        var services = GpuCreationDoor.Wrap(
+            hold: static () => default,
             faults: faults,
             services: gpu.Services
         );
@@ -442,7 +423,8 @@ public sealed class GpuCreationFaultsLawTests {
     public void TheRevisionChangesOnEveryArmDisarmAndFiringAndOnNothingElse() {
         var gpu = new FakeGpuDevice(countCalls: true);
         var faults = new GpuCreationFaults();
-        var services = GpuCreationFaults.Wrap(
+        var services = GpuCreationDoor.Wrap(
+            hold: static () => default,
             faults: faults,
             services: gpu.Services
         );

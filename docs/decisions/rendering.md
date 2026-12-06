@@ -2784,7 +2784,9 @@ neutral engine default). The owner's rulings:
 
    All three follow change: a destination is published again only when it
    changes, and a still view is a derived product keyed by its inputs.
-5. **Vendor binaries.** Windows builds may ship the Agility SDK; FSR 3.1
+5. **Vendor binaries.** The Agility SDK is an opt-in vendor package an
+   author or release enables, and the redistributable WARP rides development
+   and CI builds only; FSR 3.1
    (MIT) is the default optional upscaler; FSR 4 and XeSS are engine-optional
    on the hardware that runs each; DLSS is an opt-in vendor package, never an
    engine part ([the register](runtime-and-delivery.md#vendor-binaries)).

@@ -135,21 +135,19 @@ void sdfCellNearest(float3 q, uint seed, float randomness, out float first, out 
     firstDelta = 0.0; secondDelta = 0.0;
     firstHash = 0u;
     firstCell = int3(0, 0, 0);
-    [loop] for (int z = -1; z <= 1; z++) {
-        [loop] for (int y = -1; y <= 1; y++) {
-            [loop] for (int x = -1; x <= 1; x++) {
-                int3 offset = int3(x, y, z);
-                uint3 hash = sdfPcg3d(asuint(cell + offset) ^ uint3(seed, seed ^ SDF_NOISE_SEED_STREAM_Y, seed ^ SDF_NOISE_SEED_STREAM_Z));
-                float3 feature = 0.5 + randomness * (float3(hash >> 16u) * (1.0 / 65536.0) - 0.5);
-                float3 delta = f - (float3(offset) + feature);
-                float squared = dot(delta, delta);
-                if (squared < first) {
-                    second = first; secondDelta = firstDelta;
-                    first = squared; firstDelta = delta; firstHash = hash.x; firstCell = offset;
-                } else if (squared < second) {
-                    second = squared; secondDelta = delta;
-                }
-            }
+    // One loop over the cells in z/y/x order, x fastest: a shader JIT's work grows with loop nesting
+    // (docs/upstream/warp-jit-quadratic.md).
+    [loop] for (uint visit = 0u; visit < 27u; visit++) {
+        int3 offset = (int3(int(visit % 3u), int((visit / 3u) % 3u), int(visit / 9u)) - 1);
+        uint3 hash = sdfPcg3d(asuint(cell + offset) ^ uint3(seed, seed ^ SDF_NOISE_SEED_STREAM_Y, seed ^ SDF_NOISE_SEED_STREAM_Z));
+        float3 feature = 0.5 + randomness * (float3(hash >> 16u) * (1.0 / 65536.0) - 0.5);
+        float3 delta = f - (float3(offset) + feature);
+        float squared = dot(delta, delta);
+        if (squared < first) {
+            second = first; secondDelta = firstDelta;
+            first = squared; firstDelta = delta; firstHash = hash.x; firstCell = offset;
+        } else if (squared < second) {
+            second = squared; secondDelta = delta;
         }
     }
 }
@@ -169,24 +167,21 @@ precise float sdfCellBorderFrom(float3 q, uint seed, float randomness, float fir
     float spread = 0.5 * abs(randomness);
     float border = 1.0e20;
     gradient = 0.0;
-    [loop] for (int z = -2; z <= 2; z++) {
-        [loop] for (int y = -2; y <= 2; y++) {
-            [loop] for (int x = -2; x <= 2; x++) {
-                int3 offset = firstCell + int3(x, y, z);
-                float3 reach = max(abs(f - (float3(offset) + 0.5)) - spread, 0.0);
-                if (((length(reach) - nearest) * 0.5) >= border) { continue; }
-                uint3 hash = sdfPcg3d(asuint(cell + offset) ^ uint3(seed, seed ^ SDF_NOISE_SEED_STREAM_Y, seed ^ SDF_NOISE_SEED_STREAM_Z));
-                float3 feature = 0.5 + randomness * (float3(hash >> 16u) * (1.0 / 65536.0) - 0.5);
-                float3 delta = f - (float3(offset) + feature);
-                float3 apart = delta - firstDelta;
-                float separation = dot(apart, apart);
-                // The nearest feature itself, which bounds nothing.
-                if (separation <= 0.0) { continue; }
-                float inverse = rsqrt(separation);
-                float distance = 0.5 * (dot(delta, delta) - first) * inverse;
-                if (distance < border) { border = distance; gradient = apart * inverse; }
-            }
-        }
+    // One loop over the cells in z/y/x order, x fastest, as sdfCellNearest's.
+    [loop] for (uint visit = 0u; visit < 125u; visit++) {
+        int3 offset = firstCell + (int3(int(visit % 5u), int((visit / 5u) % 5u), int(visit / 25u)) - 2);
+        float3 reach = max(abs(f - (float3(offset) + 0.5)) - spread, 0.0);
+        if (((length(reach) - nearest) * 0.5) >= border) { continue; }
+        uint3 hash = sdfPcg3d(asuint(cell + offset) ^ uint3(seed, seed ^ SDF_NOISE_SEED_STREAM_Y, seed ^ SDF_NOISE_SEED_STREAM_Z));
+        float3 feature = 0.5 + randomness * (float3(hash >> 16u) * (1.0 / 65536.0) - 0.5);
+        float3 delta = f - (float3(offset) + feature);
+        float3 apart = delta - firstDelta;
+        float separation = dot(apart, apart);
+        // The nearest feature itself, which bounds nothing.
+        if (separation <= 0.0) { continue; }
+        float inverse = rsqrt(separation);
+        float distance = 0.5 * (dot(delta, delta) - first) * inverse;
+        if (distance < border) { border = distance; gradient = apart * inverse; }
     }
     return border;
 }

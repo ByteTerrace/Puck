@@ -619,6 +619,19 @@ table the host builds and a device recreated after a loss adds its table again.
 - **`VkResult` is a value, not always an error.** Use `.ThrowIfFailed(op)` for genuine
   failures, but let the frame presenter's outcome enum drive swapchain recreation—don't throw
   on `ErrorOutOfDateKhr` / `SuboptimalKhr` / `NotReady`.
+- **A creation off the pump holds the device.** The pump destroys the logical device on a
+  recovery (`VulkanRenderer.RecreateDevice`) or at teardown, while creations run on other
+  threads, so every device-object creation that can run off the pump holds the device for its
+  call: `IVulkanDeviceContext.HoldDevice` enters `VulkanLogicalDevice.Hold`, whose
+  `ReleaseGate` makes `VulkanLogicalDevice.Dispose` refuse later holds at once and wait for the
+  standing ones before it destroys anything. Every call through the context's services passes
+  `GpuCreationDoor`, which holds around it; what the backend creates off the services holds
+  for itself (a mapped buffer's chunk allocations, a surface import, a submission fence or
+  drain, the queue timeline and its join semaphore, a structure's compaction query pool, the
+  drain fence, the queue breadcrumbs). The instance, surface, device, swapchain and the
+  presentation chain are made only on the pump and need none. While the device is down for a
+  recreation, `VulkanRenderer.Device` throws `DeviceLostException`; before the first
+  initialization it throws `InvalidOperationException`.
 - **Public is intentional.** Wide visibility is a deliberate design choice for this layer; a
   large public surface is not a smell here.
 - **Bindings are spec-faithful mirrors.** A `Vk*` struct is a byte-identical ABI mirror of its

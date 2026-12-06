@@ -8,16 +8,6 @@
         <ProjectReference Include="../Puck.Commands/Puck.Commands.csproj" />
         <ProjectReference Include="../Puck.Input/Puck.Input.csproj" />
     </ItemGroup>
-    <PropertyGroup>
-        <!-- The operating system whose native binaries an output carries: the runtime identifier's when one reaches this
-             project as a global property (`-p:RuntimeIdentifier=`), else the machine's own. A library never sees the
-             identifier a referencing project sets for itself (a player publish's SelfContained, which targets the
-             current runtime), so the machine's own decides there. browser-wasm and other targets take none. -->
-        <PuckNativeOs Condition="'$(RuntimeIdentifier)' == 'win-x64'">windows</PuckNativeOs>
-        <PuckNativeOs Condition="'$(RuntimeIdentifier)' == 'linux-x64'">linux</PuckNativeOs>
-        <PuckNativeOs Condition="'$(PuckNativeOs)' == '' and '$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">windows</PuckNativeOs>
-        <PuckNativeOs Condition="'$(PuckNativeOs)' == '' and '$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linux</PuckNativeOs>
-    </PropertyGroup>
     <ItemGroup>
         <!-- The allocator's native library (MimallocAllocator loads "mimalloc" from the application directory) rides this
              project alone, so it reaches an output exactly when the project does, through the project reference: declared

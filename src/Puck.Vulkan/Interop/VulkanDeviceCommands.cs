@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Vulkan.Bindings;
 
 namespace Puck.Vulkan.Interop;
@@ -14,6 +15,10 @@ namespace Puck.Vulkan.Interop;
 public sealed unsafe class VulkanDeviceCommands {
     /// <summary>Gets the memory this device sub-allocates its buffers and offscreen images from.</summary>
     public VulkanMemoryArena Arena => (m_arena ??= new VulkanMemoryArena(device: this));
+    /// <summary>Gets the creations gate of the logical device that owns this table (<see cref="VulkanLogicalDevice.Hold"/>),
+    /// which its destruction closes; set as the logical device takes the table, before any memory is allocated, and
+    /// <see langword="null"/> for a table no logical device owns.</summary>
+    public ReleaseGate? Creations { get; internal set; }
 
     private VulkanMemoryArena? m_arena;
 

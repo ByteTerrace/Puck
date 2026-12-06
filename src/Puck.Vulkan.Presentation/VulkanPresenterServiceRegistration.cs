@@ -42,8 +42,9 @@ public static class VulkanPresenterServiceRegistration {
     }
 
     /// <summary>Returns how a Vulkan device context creates its neutral services
-    /// (<see cref="IGpuDeviceContext.Services"/>), each bound to the context it is handed and passing through the host's
-    /// <see cref="GpuCreationFaults"/> when one is registered. The native APIs are resolved here, once, so the provider
+    /// (<see cref="IGpuDeviceContext.Services"/>), each bound to the context it is handed, holding its current device for
+    /// every call (<see cref="GpuCreationDoor"/>) and passing through the host's <see cref="GpuCreationFaults"/> when one
+    /// is registered. The native APIs are resolved here, once, so the provider
     /// never escapes into the context: the renderer creates its services through it, and so does a headless device
     /// context over a logical device of its own.</summary>
     /// <param name="serviceProvider">The provider holding the native APIs and factories
@@ -75,7 +76,8 @@ public static class VulkanPresenterServiceRegistration {
                 isEnabled: nameObjects
             );
 
-            return GpuCreationFaults.Wrap(faults: creationFaults, services: new GpuDeviceServices {
+            // Every call through the services that reaches the device holds it (GpuCreationDoor), whichever thread makes it.
+            return GpuCreationDoor.Wrap(faults: creationFaults, hold: deviceContext.HoldDevice, services: new GpuDeviceServices {
                 AccelerationStructures = new VulkanGpuAccelerationStructures(
                 bufferApi: bufferApi,
                 deviceContext: deviceContext,

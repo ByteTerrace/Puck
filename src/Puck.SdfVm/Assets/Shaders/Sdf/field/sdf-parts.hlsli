@@ -55,63 +55,39 @@ bool sdfInstanceCannotWin(float gap, float gain, float incumbent) {
 }
 
 // Compiled whole-scope programs: entry = (shared leaf run, placement binding run, count|distance gain|dynamic,
-// scope scale);
-// an instance the table does not compile has a zero count, its distance gain and nothing else.
-// Each leaf = (canonical shape instruction, optional domain instruction + 1, 0, 0); each placement binding =
-// (packed pose slot (SDF_TRANSFORM_SLOT_UNPACK), material, original shape instruction, 0). Geometry payloads and flags come from the canonical instructions, not the
-// placement that first happened to render. KEEP IN SYNC with SdfProgram.PartPrograms.cs.
-void sdfComposePartProgram(inout SdfHit parent, float3 worldPosition, uint4 part, uint dataOffset, int instanceIndex, bool trackMaterial, inout SdfDynamicRoot root) {
-    SdfHit child;
-    child.distance = SDF_FAR_DISTANCE;
-    child.material = 0;
-    child.instanceIndex = -1;
-    child.frameSlot = SDF_TRANSFORM_SLOT_NONE;
-
-    uint leafCount = part.z & SDF_PART_LEAF_COUNT_MASK;
-    if (!sdfProgramRange(part.x, leafCount, 1u) || !sdfProgramRange(part.y, leafCount, 1u)) {
-        parent = sdfIsaErrorHit();
-        return;
-    }
-
-    [loop]
-    for (uint leaf = 0u; leaf < leafCount; leaf++) {
-        uint4 code = sdfProgramWord(part.x + leaf);
-        if (code.x >= sdfProgramLayout.instructionCount || code.y > sdfProgramLayout.instructionCount) { parent = sdfIsaErrorHit(); return; }
-        uint4 shape = sdfFieldHeader(code.x);
-        uint4 binding = sdfProgramWord(part.y + leaf);
-        float3 localPosition = worldPosition;
-        int slot = SDF_TRANSFORM_SLOT_NONE;
+// scope scale); an instance the table does not compile has a zero count, its distance gain and nothing else. Each
+// leaf = (canonical shape instruction, optional domain instruction + 1, 0, 0); each placement binding = (packed pose
+// slot (SDF_TRANSFORM_SLOT_UNPACK), material, original shape instruction, 0). Geometry payloads and flags come from the
+// canonical instructions, not the placement that first happened to render. A part is the instance's own scope, so
+// mapCore's part phase opens it with the generic push, composes each leaf through the walk's one shape site, and
+// closes it with the generic pop at the scope scale. KEEP IN SYNC with SdfProgram.PartPrograms.cs.
+//
+// One leaf's shape point, distance factor and slot: the leaf's pose, then its one optional domain op, in the generic
+// scalar walk's arithmetic order (the compiler admits at most one domain op after the pose and before the primitive;
+// arbitrary chains stay in the generic walk). Returns false for a malformed leaf, from one place (sdf-blend.hlsli
+// says why).
+bool sdfPartLeafPoint(float3 worldPosition, uint4 code, uint4 binding, uint dataOffset, inout SdfDynamicRoot root, out float3 localPosition, out float distanceScale, out int slot) {
+    localPosition = worldPosition;
+    distanceScale = 1.0;
+    slot = SDF_TRANSFORM_SLOT_NONE;
+    bool malformed = ((code.x >= sdfProgramLayout.instructionCount) || (code.y > sdfProgramLayout.instructionCount));
 #ifdef SDF_DYNAMIC_TRANSFORMS
-        if (binding.x != SDF_TRANSFORM_SLOT_STATIC_WORD) {
-            uint pose = (uint)SDF_TRANSFORM_SLOT_UNPACK(binding.x);
-            slot = (int)pose;
-            localPosition = sdfWorldPointInSlot(worldPosition, pose, root);
-        }
-#endif
-
-        float distanceScale = 1.0;
-        if (code.y != 0u) {
-            uint domainIndex = code.y - 1u;
-            uint4 domain = sdfFieldHeader(domainIndex);
-            float4 data0 = sdfFieldData(dataOffset, domainIndex, 0u);
-            // These operations retain the generic scalar walk's arithmetic order. The compiler admits at most one
-            // domain op after the pose and before the primitive; arbitrary chains stay in the reference VM.
-            switch (SDF_INSTRUCTION_OP(domain)) {
-#include "../isa/sdf-field-parts.hlsli"
-                default: parent = sdfIsaErrorHit(); return;
-            }
-        }
-
-        float4 shapeData0 = sdfFieldData(dataOffset, code.x, 0u);
-        float4 shapeData1 = sdfFieldData(dataOffset, code.x, 1u);
-        float candidate = evaluateShape(SDF_INSTRUCTION_SHAPE(shape), localPosition, shapeData0, shapeData1) * distanceScale;
-        sdfComposeCandidate(child, candidate, SDF_INSTRUCTION_BLEND(shape), trackMaterial ? (int)binding.y : 0,
-            instanceIndex, slot, shapeData1.x, 0.0, trackMaterial);
+    if (!malformed && (binding.x != SDF_TRANSFORM_SLOT_STATIC_WORD)) {
+        uint pose = (uint)SDF_TRANSFORM_SLOT_UNPACK(binding.x);
+        slot = (int)pose;
+        localPosition = sdfWorldPointInSlot(worldPosition, pose, root);
     }
-
-    // Same hard-union PopField semantics as the generic scalar walk, through its baked candidate scale.
-    float candidate = child.distance * asfloat(part.w);
-    sdfComposeCandidate(parent, candidate, SDF_BLEND_UNION, child.material, child.instanceIndex, child.frameSlot, 0.0, 0.0, trackMaterial);
+#endif
+    if (!malformed && (code.y != 0u)) {
+        uint domainIndex = (code.y - 1u);
+        uint4 domain = sdfFieldHeader(domainIndex);
+        float4 data0 = sdfFieldData(dataOffset, domainIndex, 0u);
+        switch (SDF_INSTRUCTION_OP(domain)) {
+#include "../isa/sdf-field-parts.hlsli"
+            default: malformed = true; break;
+        }
+    }
+    return !malformed;
 }
 
 #endif

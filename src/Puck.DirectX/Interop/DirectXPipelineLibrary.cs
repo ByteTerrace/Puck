@@ -119,7 +119,8 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
                             length: ((nuint)data.Length)
                         )
                     );
-                } catch (COMException exception) {
+                } catch (Exception exception) when (exception is COMException or ArgumentException) {
+                    // A blob the runtime does not recognize is E_INVALIDARG, which interop raises as ArgumentException.
                     NativeMemory.Free(ptr: blob);
                     file.Refuse(reason: $"CreatePipelineLibrary refused it (0x{exception.HResult:X8})");
                 }

@@ -56,7 +56,7 @@ public sealed partial class SdfProgram {
     }
 
     /// <summary>Reads whether one segment-directory entry carries a rigid-leaf plan (<see cref="SegmentRigidPlanFlag"/>),
-    /// which <c>mapCore</c> runs in place of its generic loop.</summary>
+    /// which <c>mapCore</c> runs in place of its generic interpreter.</summary>
     /// <param name="segment">The zero-based directory entry, below <see cref="SkipSegmentCount"/>.</param>
     /// <returns><see langword="true"/> when the entry is planned.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The entry is absent.</exception>

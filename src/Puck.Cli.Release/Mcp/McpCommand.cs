@@ -10,7 +10,7 @@ public static class McpCommand {
     // Starts one World through the CLI's one World launch (WorldLaunch). The build comes from the same content-keyed
     // store `puck test` and `puck canary` use: an unchanged source state reuses its build, a changed one is built once (into
     // the store, never over the checkout's bin/Release, which a running World may hold open), and a concurrent build of one
-    // state is shared; a World that opens a device on Vulkan or a backend its document picks builds with SPIR-V. The build
+    // state is shared; a World that opens a device on Vulkan or a backend its document picks builds with SPIR-V, and one started with direct3dAgility carries the Agility SDK's D3D12 folder (a publish drops it otherwise). The build
     // blocks, so it runs on its own thread; a cancelled start abandons it and releases whatever it finishes with. The build
     // comes before the GPU lease, so a long build never holds the machine's GPU.
     private static async Task<OperatorWorldStart> StartWorldAsync(OperatorWorldRequest world, Action<string> stage, CancellationToken cancellationToken) {
@@ -20,7 +20,7 @@ public static class McpCommand {
         stage(obj: "building");
 
         var resolving = Task.Run(function: () => {
-            var resolved = WorldLaunch.TryResolve(build: out var build, error: out var error, logDirectory: logs, named: null, repositoryRoot: world.Checkout,
+            var resolved = WorldLaunch.TryResolve(agility: world.Direct3DAgility, build: out var build, error: out var error, logDirectory: logs, named: null, repositoryRoot: world.Checkout,
                 spirv: WorldLaunch.NeedsSpirv(backend: world.Backend, shape: shape), verb: "mcp");
 
             if (resolved) {

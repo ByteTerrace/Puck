@@ -22,6 +22,10 @@ struct ViewportData {
     // cameraRayDirection below. An unjittered symmetric camera has (0,0). w = FAR DISTANCE.
     float4 lens;
 };
+// The view's mode (a debug view's, or final shading), which the view's row carries in its forward row's last component.
+int sdfViewMode(ViewportData view) {
+    return (int)round(view.forward.w);
+}
 ViewportData worldView() {
     ViewportData data;
     data.position = float4(passGroup.viewPosition, 0.0);

@@ -15,7 +15,12 @@ public sealed unsafe partial class DirectXGpuRecorder {
     public void DrawIndirectCount(nint commandBufferHandle, nint pipelineLayoutHandle, nint argumentBufferHandle, ulong argumentBufferOffset, nint countBufferHandle, ulong countBufferOffset, uint maxDrawCount) {
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var layout = ((DirectXPipelineLayout)GCHandle.FromIntPtr(value: pipelineLayoutHandle).Target!);
-        var signature = layout.DrawSignature(device: ((ID3D12Device*)deviceContext.Device.Handle));
+        nint signature;
+
+        // The layout's signature is created on its first indirect draw, on whichever thread records it.
+        using (var hold = deviceContext.HoldDevice()) {
+            signature = layout.DrawSignature(device: hold.Device);
+        }
 
         ((ID3D12GraphicsCommandList*)state.CommandList)->ExecuteIndirect(
             ArgumentBufferOffset: (argumentBufferOffset + ((0 > layout.RootConstantsParamIndex) ? (ulong)(GpuDrawIndirectCommand.IndexCountWord * sizeof(uint)) : 0UL)),
