@@ -98,7 +98,7 @@ The restart runs in this order (owner):
 
 The rows below are not separate projects. Most answer one of a few questions
 that several systems now each answer for themselves, so each leap builds the
-one answer and lets its rows fall out of it ([AGENTS.md](../../AGENTS.md#how-code-is-written),
+one answer and lets its rows fall out of it ([AGENTS.md](../../AGENTS.md#how-the-engine-is-built),
 systems that answer the same question become one). [The system map](system-map.md)
 and [its engine-wide duplicates](system-map/engine-duplicates.md) name the
 confirmed overlaps and the order to merge them; its merges come first, so each

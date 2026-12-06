@@ -105,7 +105,7 @@ scratch worlds, never in engine simulation logic.
 ## Coverage
 
 The owner's coverage target is suspended with the other test requirements
-([AGENTS.md](../../../../AGENTS.md#puck-is-pre-release)), so neither CI nor
+([AGENTS.md](../../../../AGENTS.md#how-work-is-done)), so neither CI nor
 the CLI measures coverage, and the test hosts carry no coverage extension. The
 standing target, when the owner restores it: the smallest set of tests that
 reaches 100% line coverage of live `src/` from the CPU suites, plus a short

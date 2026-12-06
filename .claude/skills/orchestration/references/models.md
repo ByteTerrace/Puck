@@ -72,6 +72,7 @@ lead routes by those descriptions; the table holds what they leave out:
 - The work where the strongest judgement changes the outcome (a design, an architecture, a design
   review, breaking a spiral, a hard diagnosis) goes to `specialist` at `xhigh` or `max` effort, or to
   Antigravity's Carbon, and the brief says why.
+- Fable, an escalation otherwise, also reviews the gallery's looks at its milestones as a second opinion.
 - Escalate when quality or progress calls for it: a stalled lane moves to a stronger role or another
   family, never to a third attempt on the same footing.
 - Spread implementation across `implementer` and the other families so ready work never waits for a free slot, and
