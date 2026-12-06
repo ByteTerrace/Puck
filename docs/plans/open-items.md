@@ -3795,6 +3795,13 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
+- [low] A cell addressed by names and literal keys (`row[near]`, `box.size`) lowers
+  to one operand read, so a `let … in` or a rule `local` bound to one could be written
+  in place wherever it is read, saving the slot. Today both spellings keep the slot
+  and only a bare name is written in place
+  (`WorldDocumentEmitter.OperandExpansion.cs`, `LowerBinding`). Widen it in both
+  lowerings at once, so the two spellings still reach one form (`ProjectionLawTests`
+  holds them to it).
 - [low] The core rule compiler and the world's facts compiler each run the same
   name check and ordered traversal in their `CompileAll`
   (`RuleCompiler.CompileAll`, `WorldFactsCompiler.CompileAll`). Make them one,
