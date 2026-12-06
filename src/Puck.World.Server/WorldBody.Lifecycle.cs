@@ -396,6 +396,8 @@ public sealed partial class WorldBody {
         // The axis is re-seated rather than steered: the rate limit that keeps a walked reorientation continuous is
         // exactly wrong here, because nothing continuous happened.
         m_grounded = false;
+        m_groundNormal = FixedVector3.Zero;
+        m_groundLine = default;
         m_lastContactCount = 0;
         m_obstructionWitness = FixedVector3.Zero;
         m_obstructionWitnessGraceTicks = 0;
