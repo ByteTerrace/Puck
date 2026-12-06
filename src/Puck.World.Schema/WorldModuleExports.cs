@@ -54,6 +54,25 @@ public sealed class WorldModuleSurface {
 /// channel's segment, a key indirection, an expression operand, a binding token — is found the same way it is
 /// renamed.</summary>
 public static class WorldModuleExports {
+    /// <summary>Checks that a lowered module declares and exports each required name.</summary>
+    public static bool Provides(JsonObject module, IReadOnlyList<string> required) {
+        if (!TryRead(module: module, moduleName: "Module", exports: out var exports, reason: out _)) { return false; }
+        var names = new HashSet<string>(collection: exports.Of(facet: WorldExportFacet.Read)
+            .Concat(second: exports.Of(facet: WorldExportFacet.Action)).Concat(second: exports.Of(facet: WorldExportFacet.Binding)),
+            comparer: StringComparer.Ordinal);
+        var provided = new HashSet<string>(comparer: StringComparer.Ordinal);
+        WorldModuleNamespace.Visit(node: module, type: typeof(WorldDefinition), visitor: (_, _, value, field, _) => {
+            if (field.Role == WorldNameRole.Declares && WorldModuleNamespace.IsModuleScoped(kind: field.Kind) && value is JsonValue leaf &&
+                leaf.TryGetValue<string>(out var name) && names.Contains(item: name)) {
+                provided.Add(item: name);
+                if (Puck.State.GeneratedName.IsGenerated(name)) {
+                    provided.Add(item: name[(name.LastIndexOf(Puck.State.GeneratedName.Joiner) + 1)..]);
+                }
+            }
+        });
+        return required.All(predicate: provided.Contains);
+    }
+
     // What every registered site's Rewrite asks its declared-name map: a map that answers nothing and remembers
     // every question is the name enumeration, with no second parser over the spellings.
     private sealed class NameProbe : IReadOnlyDictionary<string, string> {
@@ -386,6 +405,12 @@ public static class WorldModuleExports {
     public static bool TryTake(JsonObject module, string moduleName, [NotNullWhen(true)] out WorldExports? exports, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: module);
 
+        if (!TryRead(module: module, moduleName: moduleName, exports: out exports, reason: out reason)) { return false; }
+        _ = module.Remove(propertyName: WorldExports.MemberName);
+        return true;
+    }
+
+    private static bool TryRead(JsonObject module, string moduleName, [NotNullWhen(true)] out WorldExports? exports, out string reason) {
         exports = new WorldExports();
 
         if (
@@ -408,7 +433,6 @@ public static class WorldModuleExports {
             }
         }
 
-        _ = module.Remove(propertyName: WorldExports.MemberName);
         reason = string.Empty;
 
         return true;

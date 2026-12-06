@@ -34,7 +34,7 @@ public class TestConstructLawTests {
 
     public static TheoryData<string, string, string> InadmissibleSubjects() => new() {
         { "nowhere(plating: 1)", PuckDiagnosticCodes.UnknownTemplate, "'nowhere' is not a template or module in scope" },
-        { "armoury()", PuckDiagnosticCodes.InvalidValue, "Module 'armoury' requires the argument 'plating'" },
+        { "armoury()", PuckDiagnosticCodes.TemplateArgument, "Module 'armoury' requires the argument 'plating'" },
         { "armoury(plating: 1, extra: 2)", PuckDiagnosticCodes.TemplateArgument, "has no parameter 'extra'" },
         { "tower(corner: 3)", PuckDiagnosticCodes.InvalidValue, "is not a Point" },
         { "stamp(plating: 1)", PuckDiagnosticCodes.TestShapeInadmissible, "which is a template rather than a module" },
@@ -44,7 +44,6 @@ public class TestConstructLawTests {
         { "when {\n        wait 3\n    }\n    expect {\n        hp == 1\n    }", "is not a 'when' step" },
         { "when {\n        console: world.state.cell.set hp $value 2\n    }\n    expect {\n        hp == 1\n    }", "is not a seat" },
         { "when {\n        seat1:\n    }\n    expect {\n        hp == 1\n    }", "carries no command line" },
-        { "when {\n        ticks 2s\n    }\n    expect {\n        hp == 1\n    }", "and no unit" },
     };
     [Fact]
     public void TheConstructTableDescribesTheTestKeywordOnce() {

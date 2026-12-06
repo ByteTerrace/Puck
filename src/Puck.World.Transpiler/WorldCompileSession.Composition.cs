@@ -146,24 +146,9 @@ public sealed partial class WorldCompileSession {
         passed = null;
 
         var index = WorldSourceIndex.Index(directory: directory);
-        var claims = index.Carrying(name: leaf);
+        if (!index.TrySelectDocument(name: leaf, carrier: out carrier, reason: out reason)) { return false; }
 
-        if (!WorldDocumentName.TryCarriers(
-            carriers: out var carriers,
-            claims: claims,
-            reason: out reason
-        )) {
-            // The refusal names the colliding files, so it is worded over their names alone: the directory they are in is the host's.
-            _ = WorldDocumentName.TryCarriers(
-                carriers: out _,
-                claims: claims.Select(selector: static claim => (claim with { Path = WorldDocumentLabel.Of(path: claim.Path) })),
-                reason: out reason
-            );
-
-            return false;
-        }
-
-        if (carriers.Count == 0) {
+        if (carrier is not { } found) {
             if (index.PassedSource(name: leaf) is { } file) {
                 passed = ((file.Names.Count == 0)
                     ? $"its source {WorldDocumentLabel.Of(path: file.Path)} is a module library, which emits no document"
@@ -174,13 +159,11 @@ public sealed partial class WorldCompileSession {
             return true;
         }
 
-        carrier = carriers[0];
-
-        if (carriers[0].IsSource) {
+        if (found.IsSource) {
             _ = TryCompileSource(
                 compiled: out compiled,
                 failure: out failure,
-                path: carriers[0].Path
+                path: found.Path
             );
         }
 

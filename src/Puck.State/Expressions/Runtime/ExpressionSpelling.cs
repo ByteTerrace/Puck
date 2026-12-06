@@ -102,9 +102,8 @@ public static partial class ExpressionSpelling {
 
                 break;
             case ChannelArgument.Zone zone:
-                // The document spells a live zone's index in its own dialect; in source the brackets hold an ordinary
-                // expression, whose literal keys read differently.
-                into.Append(value: RuleFacts.LiveZonePrefix).Append(value: (SourceDialect ? Reprint(infix: zone.Index) : zone.Index)).Append(value: ']');
+                // The bracketed selector lexes as part of the reserved name. Its local reads keep the channel spelling.
+                into.Append(value: zone.Spelling);
 
                 break;
             default:
@@ -149,11 +148,9 @@ public static partial class ExpressionSpelling {
         }
         if (
             (call.Channel == "local") &&
-            (call.Count == 1) &&
-            IdentifierSpelling.IsName(text: call.Text(index: 0)) &&
-            !call.Text(index: 0).Contains(value: '.')
+            (call.Count == 1)
         ) {
-            into.Append(value: call.Text(index: 0));
+            into.Append(value: PrintName(name: call.Text(index: 0)));
 
             return true;
         }
@@ -183,10 +180,7 @@ public static partial class ExpressionSpelling {
 
             if (shaped) {
                 into.Append(value: call.Text(index: 0)).Append(value: '(');
-                AppendArgument(
-                    argument: call.Arguments[1],
-                    into: into
-                );
+                AppendReductionRow(into: into, name: call.Text(index: 1));
                 into.Append(value: options).Append(value: ')');
 
                 return true;
@@ -200,51 +194,35 @@ public static partial class ExpressionSpelling {
                 into.Append(value: ", ");
             }
 
-            AppendArgument(
-                argument: call.Arguments[index],
-                into: into
-            );
+            if (call.Channel == "reduce" && index == 1) {
+                AppendReductionRow(into: into, name: call.Text(index: index));
+            } else {
+                AppendArgument(argument: call.Arguments[index], into: into);
+            }
         }
 
         into.Append(value: ')');
 
         return true;
     }
-    // A name that is one whole live zone selector prints with its index in the source dialect, where the brackets hold
-    // an ordinary expression; the document spells the index in its own dialect.
-    private static bool TryAppendLiveZone(StringBuilder into, string name) {
-        if (
-            !name.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: RuleFacts.LiveZonePrefix
-            ) ||
-            (LiveZoneIndexEnd(
-                bracket: (RuleFacts.LiveZonePrefix.Length - 1),
-                start: 0,
-                text: name
-            ) != (name.Length - 1))
-        ) {
-            return false;
+    private static void AppendReductionRow(StringBuilder into, string name) {
+        if (!TryAppendLiveSelection(into: into, name: name, respellIndex: false)) {
+            into.Append(value: PrintName(name: name));
         }
-
-        into.Append(value: RuleFacts.LiveZonePrefix)
-            .Append(value: Reprint(infix: name[RuleFacts.LiveZonePrefix.Length..^1]))
-            .Append(value: ']');
-
-        return true;
     }
     // A cell read's row chosen live by a family index (`pile[$member]`, read as `pile[$member][card]`) prints its index
     // in the source dialect, as a live zone does.
-    private static bool TryAppendLiveSelection(StringBuilder into, string name) {
+    private static bool TryAppendLiveSelection(StringBuilder into, string name, bool respellIndex = true) {
         var bracket = name.IndexOf(value: '[');
 
         if ((bracket <= 0) || !name.EndsWith(value: ']') || !IsBareName(name: name[..bracket]) || (MatchingBracket(open: bracket, text: name) != (name.Length - 1))) {
             return false;
         }
 
+        var index = name[(bracket + 1)..^1];
         into.Append(value: name[..bracket])
             .Append(value: '[')
-            .Append(value: Reprint(infix: name[(bracket + 1)..^1]))
+            .Append(value: (respellIndex ? Reprint(infix: index) : index))
             .Append(value: ']');
 
         return true;
@@ -625,6 +603,11 @@ public static partial class ExpressionSpelling {
                 into.Append(value: ']');
                 return;
             }
+        }
+        if (SourceDialect && !brackets && key.StartsWith(value: RuleFacts.LocalPrefix, comparisonType: StringComparison.Ordinal)) {
+            // In a named key argument a bare word is a literal key. Parentheses make it a local read.
+            into.Append('(').Append(value: PrintName(name: key[RuleFacts.LocalPrefix.Length..])).Append(')');
+            return;
         }
         if (
             SourceDialect &&
@@ -1281,9 +1264,6 @@ public static partial class ExpressionSpelling {
                 Quoted ||
                 !SourceDialect ||
                 !(TryAppendChannel(
-                    into: into,
-                    name: name
-                ) || TryAppendLiveZone(
                     into: into,
                     name: name
                 ) || ((key is not null) && TryAppendLiveSelection(
@@ -2347,7 +2327,7 @@ public static partial class ExpressionSpelling {
                         }
                         if (
                             (key is null) &&
-                            !quoted &&
+                            (!quoted || NeedsBackquotes(name: stateName)) &&
                             (channel is null) &&
                             (locals?.Contains(item: stateName) == true)
                         ) {

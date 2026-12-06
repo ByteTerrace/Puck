@@ -17,6 +17,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     private readonly HashSet<Diagnostic> m_held = [];
     // The sources whose value is a refused read's placeholder, with the diagnostic count when each was marked.
     private readonly List<(string? SourcePath, SourceSpan Span, int At)> m_refused = [];
+    private List<(string? SourcePath, string? Alias, IReadOnlyList<string> Names)>? m_failedImports;
 
     private string? m_activeSourcePath;
     private DiagnosticRelated? m_activeRelated;
@@ -68,11 +69,31 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     internal DocumentEvaluationException Attribute(DocumentEvaluationException error) =>
         error.WithSource(related: m_activeRelated, sourcePath: m_activeSourcePath);
 
+    internal void NoteFailedImport(string? sourcePath, string? alias, IReadOnlyList<string> names) {
+        (m_failedImports ??= []).Add(item: (sourcePath, alias, names));
+    }
+    internal bool MayComeFromFailedImport(string name) {
+        if (m_failedImports is null) { return false; }
+        foreach (var (source, alias, names) in m_failedImports) {
+            if (!Puck.Abstractions.PuckPaths.Comparer.Equals(x: source, y: m_activeSourcePath)) { continue; }
+            var candidate = name;
+            if (alias is not null) {
+                if (name.Length <= alias.Length || name[alias.Length] != Ast.QualifiedName.Separator ||
+                    !name.StartsWith(value: alias, comparisonType: StringComparison.Ordinal)) { continue; }
+                candidate = name[(alias.Length + 1)..];
+            }
+            if (names.Count == 0 || names.Contains(value: candidate, comparer: StringComparer.Ordinal)) { return true; }
+        }
+        return false;
+    }
+
     /// <summary>Gets the count of diagnostics in the bag.</summary>
     public int Count => m_diagnostics.Count;
     /// <summary>Gets how many reports the bag has taken, each one counted whether or not it held an equal report
     /// already: what tells an evaluation that reported a fault from one that reported none.</summary>
     public long Reported { get; private set; }
+    /// <summary>Counts error reports, including repeated reports of the same fault.</summary>
+    public long ReportedErrors { get; private set; }
     /// <summary>Gets whether any error-level diagnostics have been reported.</summary>
     public bool HasErrors => m_diagnostics.Exists(match: d => (d.Severity == DiagnosticSeverity.Error));
     /// <summary>Gets whether any warning-level diagnostics have been reported.</summary>
@@ -246,6 +267,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
         if (!JudgesRefused(diagnostic: diagnostic) && m_held.Add(item: diagnostic)) {
             m_diagnostics.Add(item: diagnostic);
         }
+        if (diagnostic.Severity == DiagnosticSeverity.Error) { ReportedErrors++; }
     }
     // Whether a marked placeholder's source lies inside the diagnostic's span in the same source.
     private bool JudgesRefused(Diagnostic diagnostic) {

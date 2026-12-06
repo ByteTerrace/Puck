@@ -266,10 +266,6 @@ internal static class WorldCompiler {
             }
         }
 
-        // Every source sees the enum vocabulary of its document imports. Only test lowering needs the other
-        // inherited state rows, for its given lines and verdict witnesses.
-        var hasTests = includeTests && document.Statements.Any(predicate: SyntaxWalk.Holds<TestDeclarationNode>);
-
         var (inheritedEnums, inheritedState) = ((effectiveImports == ImportHandling.Ignore)
             ? (Enums: [], State: null)
             : InheritedState(
@@ -277,7 +273,6 @@ internal static class WorldCompiler {
                 imports: (walkedImports
                     ? [.. document.Statements.OfType<ImportNode>().Where(predicate: static import => !import.NamesFile)]
                     : []),
-                keepState: hasTests,
                 session: session,
                 sourcePath: sourcePath
             ));
@@ -290,6 +285,7 @@ internal static class WorldCompiler {
             : Path.GetDirectoryName(path: sourcePath)));
         var loweringResult = WorldDocumentEmitter.LowerWithDiagnostics(
             budget: budget,
+            declaration: declaration,
             includeTests: includeTests,
             basePath: documentDirectory,
             cancellationToken: cancellationToken,
@@ -430,15 +426,13 @@ internal static class WorldCompiler {
         return result with { Inputs = reads.Inputs };
     }
 
-    // The enums a source's basis and document imports declare and, when `keepState` is set, their other state rows,
-    // read from their composed documents through the one composer, so the source lowers an enum
-    // member it writes and a test's given lines and witness rows as the composed world reads them. A basis or import
+    // The state rows and enums a source's basis and document imports declare, read through the composer.
+    // Module arguments and test programs see the same inherited state as the composed world. A basis or import
     // that does not resolve or compose leaves the source to lower alone: the source's own composition reports why
     // (PUCK035). A cycle stops at the source already being read, whose composition refuses the cycle by name.
     private static (IReadOnlyList<WorldDocumentEmitter.EnumDefinition> Enums, JsonObject? State) InheritedState(
         string? basis,
         IReadOnlyList<ImportNode> imports,
-        bool keepState,
         string? sourcePath,
         WorldCompileSession session
     ) {
@@ -459,7 +453,7 @@ internal static class WorldCompiler {
 
         try {
             var basisState = ((basis is null) ? null : TryReadComposedState(name: basis, referrer: referrer, session: session));
-            var inherited = new JsonObject { ["state"] = (keepState ? basisState : null) };
+            var inherited = new JsonObject { ["state"] = basisState };
             var enums = new Dictionary<string, WorldDocumentEmitter.EnumDefinition>(StringComparer.Ordinal);
             ReadEnums(basisState, import: null);
 
@@ -482,10 +476,10 @@ internal static class WorldCompiler {
                 }
 
                 ReadEnums(importedState, import);
-                if (keepState) {
-                    if (inherited["state"] is null) {
-                        inherited["state"] = importedState;
-                    } else if (WorldDocumentBasis.TryMerge(
+                if (inherited["state"] is null) {
+                    inherited["state"] = importedState;
+                } else {
+                    if (WorldDocumentBasis.TryMerge(
                         basis: inherited,
                         composed: out var merged,
                         overlay: new JsonObject { ["state"] = importedState },

@@ -301,6 +301,10 @@ public static partial class DocumentLowering {
                 if (scope.TryQualify(qualified: out var instanceName, reference: ident.Name)) {
                     return JsonValue.Create(value: instanceName);
                 }
+                if ((requireBinding || ident.Name.Contains(value: QualifiedName.Separator)) &&
+                    scope.Diagnostics.MayComeFromFailedImport(name: ident.Name)) {
+                    return RefusedRead();
+                }
                 if (requireBinding) {
                     return Refuse(code: PuckDiagnosticCodes.InvalidValue, message: $"'{ident.Name}' has no compile-time binding in scope.", scope: scope, span: ident.Span);
                 }
@@ -2220,6 +2224,17 @@ public static partial class DocumentLowering {
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
         bool inRuleBody
     ) {
+        var namedArgumentSeen = false;
+        foreach (var argument in call.Arguments) {
+            if (argument.Name is not null) {
+                namedArgumentSeen = true;
+            } else if (namedArgumentSeen) {
+                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.TemplateArgument,
+                    message: "A positional argument cannot follow a named argument. Put positional arguments first or name this argument.",
+                    span: argument.Span);
+                yield break;
+            }
+        }
         using var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
 
         var templateName = call.Name;
@@ -2232,6 +2247,7 @@ public static partial class DocumentLowering {
             key: templateName,
             value: out var template
         )) {
+            if (scope.Diagnostics.MayComeFromFailedImport(name: templateName)) { yield break; }
             var suggestion = DocumentNearestNames.Suggestion(
                 candidates: scope.Templates.Keys,
                 name: call.Name
@@ -2266,6 +2282,7 @@ public static partial class DocumentLowering {
         var invocationScope = definitionScope.WithConstants(
             annotations: (annotations ?? scope.Annotations),
             invocationConstants: definitionScope.Constants.Derive(),
+            diagnostics: scope.Diagnostics,
             sourcePath: template.DefinitionPath
         );
         var consumed = new HashSet<int>();
@@ -2359,7 +2376,10 @@ public static partial class DocumentLowering {
                     invocationScope.BindArgument(
                         param.Name,
                         (bindArgument?.Invoke(param, boundArgument, argScope) ?? boundArgument),
-                        argScope
+                        argScope,
+                        requiredExports: (param.Kind == "Module" && boundValue is IdentifierExpressionNode forwarded)
+                            ? [.. param.RequiredExports.Union(second: argScope.RequiredModuleExports(name: forwarded.Name), comparer: StringComparer.Ordinal)]
+                            : param.RequiredExports
                     );
                 } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                     throw scope.Diagnostics.Attribute(error: error);
@@ -2370,7 +2390,7 @@ public static partial class DocumentLowering {
                     : declarationLink);
 
                 scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
-                    code: PuckDiagnosticCodes.InvalidValue,
+                    code: PuckDiagnosticCodes.TemplateArgument,
                     message: DiagnosticText.Compose(
                         fix: $"Pass it, or give the parameter a default ('{param.Name} = ...') in the declaration",
                         problem: $"{kind} '{templateName}' requires the argument '{param.Name}', and the call does not pass it"
@@ -2496,76 +2516,11 @@ public static partial class DocumentLowering {
     private static bool IsDeclaredReference(JsonNode? lowered, DocumentScope scope, string catalogName) =>
         ((lowered is JsonValue value) && value.TryGetValue<string>(value: out var name) &&
         scope.Annotations.TryGetValue(key: catalogName, value: out var catalog) && ((ImmutableHashSet<string>.Builder)catalog!).Contains(item: name));
-    private static bool ValidateModuleSurface(TemplateParameterNode parameter, JsonNode? lowered, DocumentScope scope) {
-        if ((lowered is not JsonValue value) || !value.TryGetValue<string>(value: out var name) || !scope.Templates.TryGetValue(key: name, value: out var module) || !module.IsModule) {
-            return false;
-        }
-        var memo = new Dictionary<(string Module, string Member), bool>();
-        var visiting = new HashSet<(string Module, string Member)>();
-
-        return parameter.RequiredExports.All(predicate: required => Exports(candidate: module, moduleName: name, required: required));
-
-        bool Exports(string moduleName, TemplateNode candidate, string required) {
-            var key = (moduleName, required);
-
-            if (memo.TryGetValue(key: key, value: out var cached)) { return cached; }
-            if (!visiting.Add(item: key)) { return false; }
-            // The walk follows the module expansions a use would make, so it spends their depth.
-            using var traversal = scope.Budget.Expand(span: candidate.Span);
-
-            scope.Budget.Spend(count: 1, span: candidate.Span);
-
-            var declared = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-            CollectDeclared(candidate.Body.Statements, declared);
-            var uses = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-
-            foreach (var use in candidate.Body.Statements.OfType<ExpressionStatementNode>()) {
-                if (use is { IsUse: true, UseAlias: { } alias, Expression: CallExpressionNode call }) { uses.TryAdd(key: alias, value: call.Name); }
-            }
-            var result = false;
-
-            foreach (var exportName in candidate.Body.Statements.OfType<ExportNode>().SelectMany(selector: static export => export.Names)) {
-                var exported = QualifiedName.Parse(text: exportName);
-
-                if (!exported.IsQualified) {
-                    if ((exportName == required) && declared.Contains(item: exportName)) { result = true; break; }
-                    continue;
-                }
-                var alias = exported.Head;
-                var member = exported.Tail;
-
-                if ((member != required) || !uses.TryGetValue(key: alias, value: out var usedName)) { continue; }
-
-                var promised = candidate.Parameters.FirstOrDefault(predicate: param => ((param.Kind == "Module") && (param.Name == usedName)));
-
-                if (promised?.RequiredExports.Contains(member, StringComparer.Ordinal) == true) { result = true; break; }
-                if (scope.Templates.TryGetValue(key: usedName, value: out var usedModule) && usedModule.IsModule && Exports(candidate: usedModule, moduleName: usedName, required: member)) {
-                    result = true;
-                    break;
-                }
-            }
-            visiting.Remove(item: key);
-            memo[key] = result;
-            return result;
-        }
-
-        static void CollectDeclared(IReadOnlyList<StatementNode> statements, HashSet<string> names) {
-            foreach (var statement in statements) {
-                switch (statement) {
-                    case BlockNode { Name: { } name, Identifier: not ("state" or "world") } block: names.Add(item: name); CollectDeclared(block.Statements, names); break;
-                    case BlockNode block: CollectDeclared(block.Statements, names); break;
-                    case RuleBlockNode rule: names.Add(item: rule.Name); break;
-                    case StateTableDeclarationNode row: names.Add(item: row.Name); break;
-                    case StateSlotDeclarationNode row: names.Add(item: row.Name); break;
-                    case StatePileDeclarationNode row: names.Add(item: row.Name); break;
-                    case StateGridDeclarationNode row: names.Add(item: row.Name); break;
-                    case StatePoolDeclarationNode pool: names.Add(item: pool.Name); break;
-                    case StatePairPoolDeclarationNode pool: names.Add(item: pool.Name); break;
-                }
-            }
-        }
-    }
+    private static bool ValidateModuleSurface(TemplateParameterNode parameter, JsonNode? lowered, DocumentScope scope) =>
+        lowered is JsonValue value && value.TryGetValue<string>(value: out var name) &&
+        scope.Templates.TryGetValue(key: name, value: out var module) && module.IsModule &&
+        (parameter.RequiredExports.Count == 0 || module.Parameters.Any(predicate: static argument => (argument.DefaultValue is null)) ||
+            scope.Vocabulary.ModuleExports(name: name, required: parameter.RequiredExports, span: parameter.Span, scope: scope));
 
     /// <summary>Flattens a template invocation into the statements it produces, each paired with the scope its
     /// argument bindings are live in, for a section whose rows a dedicated dispatcher reads.</summary>

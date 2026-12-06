@@ -62,27 +62,8 @@ internal static class PuckSymbolResolver {
         if (string.IsNullOrWhiteSpace(value: directory) || string.IsNullOrWhiteSpace(value: name)) {
             return null;
         }
-        if (
-            vocabulary.TryResolveImport(
-                directory: directory,
-                library: out var library,
-                name: name,
-                reason: out _
-            ) &&
-            (library is not null)
-        ) {
-            return Path.GetFullPath(path: library);
-        }
-
-        foreach (var suffix in new[] { ".puck", ".world.puck", ".world.json" }) {
-            var candidate = Path.GetFullPath(path: Path.Combine(path1: directory, path2: (name + suffix)));
-
-            if (File.Exists(path: candidate)) {
-                return candidate;
-            }
-        }
-
-        return null;
+        _ = vocabulary.TryResolveImport(directory, name, out var path, out _, out _);
+        return path;
     }
 
     /// <summary>Extracts the bare word and optional dotted qualified name at a 0-based LSP line/character.</summary>

@@ -6,6 +6,7 @@ using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
 using Puck.Transpiler.Rewriting;
 using Puck.Transpiler.Units;
+using Operand = Puck.State.ExpressionSpelling;
 
 namespace Puck.Transpiler.Modules;
 
@@ -15,7 +16,9 @@ namespace Puck.Transpiler.Modules;
 /// among libraries, and a library importing a document, which would compose nowhere.</summary>
 public static class ModuleResolver {
     private sealed class ImportContext(PuckSourceTable sources, IDocumentVocabulary? vocabulary, CancellationToken cancellationToken) {
-        private readonly Dictionary<(string Directory, string Name), string?> m_libraries = [];
+        private readonly Dictionary<(string Directory, string Name), (bool Found, string? Path, bool Library, string Reason)> m_resolved = [];
+        private readonly Dictionary<string, HashSet<ImportNode>> m_rejected = new(comparer: Puck.Abstractions.PuckPaths.Comparer);
+        private readonly HashSet<string> m_reportedSources = new(comparer: Puck.Abstractions.PuckPaths.Comparer);
         // Each library this walk read, by full path: a walk reads one file's bytes once, so an edit made while it runs
         // cannot hand two of its steps different trees.
         private readonly Dictionary<string, PuckSourceTable.Parsed> m_read = new(comparer: Puck.Abstractions.PuckPaths.Comparer);
@@ -27,33 +30,29 @@ public static class ModuleResolver {
         public int Parsed { get; private set; }
 
         // Resolves a name once per walk; library is the library's full path, or null for a document.
-        public bool TryResolve(string directory, string name, out string? library, out string reason) {
-            reason = string.Empty;
-
-            if (m_libraries.TryGetValue(key: (directory, name), value: out library)) {
-                return true;
+        public (bool Found, string? Path, bool Library, string Reason) Resolve(string directory, string name) {
+            if (!m_resolved.TryGetValue(key: (directory, name), value: out var resolution)) {
+                var found = (Vocabulary ?? FileDocuments.Instance).TryResolveImport(directory, name, out var path, out var library, out var reason);
+                resolution = (found, (path is null ? null : Path.GetFullPath(path: path)), library, reason);
+                m_resolved.Add(key: (directory, name), value: resolution);
             }
-            if (!(Vocabulary ?? FileDocuments.Instance).TryResolveImport(
-                directory: directory,
-                library: out library,
-                name: name,
-                reason: out reason
-            )) {
-                return false;
-            }
-
-            library = ((library is null) ? null : Path.GetFullPath(path: library));
-            m_libraries.Add(key: (directory, name), value: library);
-
-            return true;
+            return resolution;
         }
-        // The library an import brings declarations from, or null when it names a document or nothing.
-        public string? Library(string directory, ImportNode import) => ((!import.NamesFile && TryResolve(
-            directory: directory,
-            library: out var library,
-            name: import.Path,
-            reason: out _
-        )) ? library : null);
+        private static string DirectoryOf(string source) => (Path.GetDirectoryName(path: source) ?? "");
+
+        public void Reject(string source, ImportNode import) {
+            if (!m_rejected.TryGetValue(key: source, value: out var edges)) {
+                m_rejected.Add(key: source, value: (edges = new(ReferenceEqualityComparer.Instance)));
+            }
+            edges.Add(item: import);
+        }
+        public bool Rejected(string source, ImportNode import) => m_rejected.TryGetValue(key: source, value: out var edges) && edges.Contains(item: import);
+        public bool FirstReport(string? path) => (path is null || m_reportedSources.Add(item: path));
+        public string? Library(string source, ImportNode import) {
+            if (import.NamesFile || Rejected(source: source, import: import)) { return null; }
+            var resolved = Resolve(directory: DirectoryOf(source: source), name: import.Path);
+            return (resolved.Found && resolved.Library ? resolved.Path : null);
+        }
         public DocumentNode Read(string path) => ReadParsed(path: path).Document;
         public int SourceLength(string path) => ReadParsed(path: path).SourceLength;
 
@@ -152,22 +151,22 @@ public static class ModuleResolver {
     // the surface it exports to its importers (explicit `export` declarations when present, otherwise all visible names).
     private static (HashSet<string> Visible, HashSet<string> Exported, bool Explicit) LibrarySurface(
         DocumentNode document,
-        string directory,
+        string source,
         ImportContext context,
         HashSet<string> active
     ) {
         var visible = DeclaredNames(document: document);
 
         foreach (var import in document.Statements.OfType<ImportNode>()) {
-            if (context.Library(directory: directory, import: import) is not { } childPath) { continue; }
+            if (context.Library(source: source, import: import) is not { } childPath) { continue; }
             if (!active.Add(item: childPath)) { continue; }
             try {
                 var childDoc = context.Read(path: childPath);
                 var (_, childExported, _) = LibrarySurface(
                     active: active,
                     context: context,
-                    directory: (Path.GetDirectoryName(path: childPath) ?? ""),
-                    document: childDoc
+                    document: childDoc,
+                    source: childPath
                 );
                 var brought = ((import.Names.Count > 0)
                     ? childExported.Where(predicate: name => import.Names.Contains(value: name, comparer: StringComparer.Ordinal))
@@ -203,9 +202,12 @@ public static class ModuleResolver {
             Dictionary<string, string>? visible = null;
 
             foreach (var name in names) {
-                if ((visible ?? symbols).ContainsKey(key: name)) {
-                    visible ??= new Dictionary<string, string>(collection: symbols, comparer: StringComparer.Ordinal);
-                    visible.Remove(key: name);
+                foreach (var symbol in symbols.Keys) {
+                    if (symbol == name || (symbol.Length > name.Length && symbol[name.Length] == QualifiedName.Separator &&
+                        symbol.StartsWith(value: name, comparisonType: StringComparison.Ordinal))) {
+                        visible ??= new Dictionary<string, string>(collection: symbols, comparer: StringComparer.Ordinal);
+                        visible.Remove(key: symbol);
+                    }
                 }
             }
 
@@ -214,6 +216,22 @@ public static class ModuleResolver {
 
         protected override PuckSyntaxRewriter Within(SyntaxNode parent, SyntaxNode child) =>
             Without(names: SyntaxScopes.Binds(child: child, node: parent).Select(selector: static binder => binder.Name));
+
+        private bool TryRewriteName(QualifiedName name, out string replacement, out IReadOnlyList<string> members) {
+            var prefix = name.ToString();
+            var count = name.Segments.Count;
+            while (!symbols.TryGetValue(key: prefix, value: out replacement!)) {
+                if (count == 1) {
+                    members = [];
+                    return false;
+                }
+                prefix = prefix[..prefix.LastIndexOf(value: QualifiedName.Separator)];
+                count--;
+            }
+            members = (count == name.Segments.Count ? [] : [.. name.Segments.Skip(count: count)]);
+            return true;
+        }
+
         protected override Puck.State.ExpressionSpelling.SyntaxNode RewriteOperandSyntax(Puck.State.ExpressionSpelling.SyntaxNode node, DocumentValueForm form) {
             if (node is Puck.State.ExpressionSpelling.SourceLambda lambda) {
                 return lambda with { Body = Without(names: [lambda.Binder, .. lambda.AdditionalParameters]).RewriteOperandSyntax(lambda.Body, DocumentValueForm.Expression) };
@@ -224,23 +242,37 @@ public static class ModuleResolver {
                     Body = Without(names: [let.Name]).RewriteOperandSyntax(let.Body, DocumentValueForm.Expression),
                 };
             }
+            if (form != DocumentValueForm.Key && QualifiedName.From(syntax: node) is { } name &&
+                TryRewriteName(name: name, replacement: out var replacement, members: out var members)) {
+                Operand.SyntaxNode reference = new Operand.SourceName(Name: replacement);
+                foreach (var member in members) {
+                    reference = new Operand.SourceAccess(Target: reference, Member: member);
+                }
+                return reference;
+            }
             var rewritten = base.RewriteOperandSyntax(form: form, node: node);
-
-            return (((rewritten is Puck.State.ExpressionSpelling.SourceName { Quoted: false } name) &&
-                (form != DocumentValueForm.Key) && symbols.TryGetValue(key: name.Name, value: out var replacement))
-                ? name with { Name = replacement } : rewritten);
+            return (rewritten is Operand.SourceCall call && symbols.TryGetValue(key: call.Name, value: out var callable))
+                ? call with { Name = callable } : rewritten;
         }
-        protected override ExpressionNode RewriteExpression(ExpressionNode expression) => (base.RewriteExpression(expression: expression) switch {
-            IdentifierExpressionNode identifier when symbols.TryGetValue(key: identifier.Name, value: out var replacement) => identifier with { Name = replacement },
-            CallExpressionNode call when symbols.TryGetValue(key: call.Name, value: out var replacement) => call with { Name = replacement },
-            var rewritten => rewritten,
-        });
+        protected override ExpressionNode RewriteExpression(ExpressionNode expression) {
+            if (QualifiedName.From(expression: expression) is { } name &&
+                TryRewriteName(name: name, replacement: out var replacement, members: out var members)) {
+                ExpressionNode reference = new IdentifierExpressionNode(replacement, expression.Offset, expression.Length, expression.Line, expression.Column);
+                foreach (var member in members) {
+                    reference = new MemberAccessExpressionNode(reference, member, expression.Offset, expression.Length, expression.Line, expression.Column);
+                }
+                return reference with { Parenthesized = expression.Parenthesized, Trivia = expression.Trivia };
+            }
+            var rewritten = base.RewriteExpression(expression: expression);
+            return (rewritten is CallExpressionNode call && symbols.TryGetValue(key: call.Name, value: out var callable))
+                ? call with { Name = callable } : rewritten;
+        }
     }
 
     private static bool TraverseImports(
         DocumentNode doc,
         string currentPath,
-        HashSet<string> visited,
+        Dictionary<string, bool> visited,
         List<string> activeChain,
         DiagnosticBag diagnostics,
         ImportContext context,
@@ -250,11 +282,10 @@ public static class ModuleResolver {
         var fullPath = Path.GetFullPath(path: currentPath);
         var currentDir = (Path.GetDirectoryName(path: fullPath) ?? "");
 
-        if (visited.Contains(item: fullPath)) {
-            return true;
+        if (visited.TryGetValue(key: fullPath, value: out var valid)) {
+            return valid;
         }
 
-        visited.Add(item: fullPath);
         activeChain.Add(item: fullPath);
 
         var success = true;
@@ -263,6 +294,7 @@ public static class ModuleResolver {
         var inLibrary = (activeChain.Count > 1);
         var currentSourcePath = (inLibrary ? fullPath : null);
         using var sourceScope = diagnostics.PushSource(related: importedFrom, sourcePath: currentSourcePath);
+        var aliases = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         foreach (var importNode in doc.Statements.OfType<ImportNode>()) {
             // The parser refuses a file spelling wherever it reads one: into the root's diagnostics, and as a parse
@@ -271,23 +303,26 @@ public static class ModuleResolver {
                 continue;
             }
 
-            if (!context.TryResolve(
-                directory: currentDir,
-                library: out var library,
-                name: importNode.Path,
-                reason: out var missing
-            )) {
-                diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.ImportTargetMissing,
-                    message: missing,
-                    span: importNode.Span
-                );
+            if (importNode.Alias is { } alias && !aliases.Add(item: alias)) {
+                diagnostics.ReportError(code: PuckDiagnosticCodes.ImportGraph, message: $"Import alias '{alias}' is used more than once in this source.", span: importNode.Span);
+                context.Reject(source: fullPath, import: importNode);
+                diagnostics.NoteFailedImport(sourcePath: currentSourcePath, alias: alias, names: importNode.Names);
                 success = false;
-
                 continue;
             }
 
-            if (library is null) {
+            var resolved = context.Resolve(directory: currentDir, name: importNode.Path);
+            if (!resolved.Found) {
+                if (context.FirstReport(path: resolved.Path)) {
+                    diagnostics.ReportError(code: PuckDiagnosticCodes.ImportTargetMissing, message: resolved.Reason, span: importNode.Span);
+                }
+                context.Reject(source: fullPath, import: importNode);
+                diagnostics.NoteFailedImport(sourcePath: currentSourcePath, alias: importNode.Alias, names: importNode.Names);
+                success = false;
+                continue;
+            }
+
+            if (!resolved.Library) {
                 if (inLibrary) {
                     diagnostics.ReportError(
                         code: PuckDiagnosticCodes.ImportGraph,
@@ -297,6 +332,7 @@ public static class ModuleResolver {
                         ),
                         span: importNode.Span
                     );
+                    context.Reject(source: fullPath, import: importNode);
                     success = false;
                 } else if (importNode.Names.Count > 0) {
                     diagnostics.ReportError(
@@ -307,19 +343,23 @@ public static class ModuleResolver {
                         ),
                         span: importNode.Span
                     );
+                    context.Reject(source: fullPath, import: importNode);
                     success = false;
                 }
 
                 continue;
             }
 
+            var library = resolved.Path!;
             if (importNode.Defaults) {
                 diagnostics.ReportError(
                     code: PuckDiagnosticCodes.ImportGraph,
                     message: $"'{importNode.Path}' is a library. Only a document import can supply defaults.",
                     span: importNode.Span
                 );
+                context.Reject(source: fullPath, import: importNode);
                 success = false;
+                continue;
             }
 
             if (activeChain.Contains(
@@ -339,6 +379,7 @@ public static class ModuleResolver {
                     ),
                     span: importNode.Span
                 );
+                context.Reject(source: fullPath, import: importNode);
                 success = false;
 
                 continue;
@@ -353,6 +394,7 @@ public static class ModuleResolver {
                     ),
                     span: importNode.Span
                 );
+                context.Reject(source: fullPath, import: importNode);
                 success = false;
 
                 continue;
@@ -375,14 +417,15 @@ public static class ModuleResolver {
                     importedFrom: nextRelated,
                     visited: visited
                 )) {
+                    diagnostics.NoteFailedImport(sourcePath: currentSourcePath, alias: importNode.Alias, names: importNode.Names);
                     success = false;
                 }
                 if (importNode.Names.Count > 0) {
                     var (_, childExported, childExplicit) = LibrarySurface(
                         active: new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer) { library },
                         context: context,
-                        directory: (Path.GetDirectoryName(path: library) ?? ""),
-                        document: subDoc
+                        document: subDoc,
+                        source: library
                     );
                     var childDeclared = DeclaredNames(document: subDoc);
                     var available = ((childExported.Count == 0)
@@ -413,24 +456,28 @@ public static class ModuleResolver {
                     }
                 }
             } catch (Exception ex) when ((ex is not OperationCanceledException)) {
-                diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.ImportGraph,
-                    message: DiagnosticText.Compose(
-                        fix: $"Fix the error in '{importNode.Path}' and compile again",
-                        problem: $"The imported module '{importNode.Path}' could not be read: {ex.Message}"
-                    ),
-                    span: importNode.Span
-                );
+                if (context.FirstReport(path: library)) {
+                    diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.ImportGraph,
+                        message: DiagnosticText.Compose(
+                            fix: $"Fix the error in '{importNode.Path}' and compile again",
+                            problem: $"The imported module '{importNode.Path}' could not be read: {ex.Message}"
+                        ),
+                        span: importNode.Span
+                    );
+                }
+                context.Reject(source: fullPath, import: importNode);
+                diagnostics.NoteFailedImport(sourcePath: currentSourcePath, alias: importNode.Alias, names: importNode.Names);
                 success = false;
             }
         }
 
-        if (inLibrary && HasExplicitExports(document: doc, exported: out _)) {
+        if (inLibrary && success && HasExplicitExports(document: doc, exported: out _)) {
             var (visible, _, _) = LibrarySurface(
                 active: new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer) { fullPath },
                 context: context,
-                directory: currentDir,
-                document: doc
+                document: doc,
+                source: fullPath
             );
 
             foreach (var export in doc.Statements.OfType<ExportNode>()) {
@@ -450,6 +497,7 @@ public static class ModuleResolver {
         }
 
         activeChain.RemoveAt(index: (activeChain.Count - 1));
+        visited.Add(key: fullPath, value: success);
         return success;
     }
 
@@ -466,8 +514,8 @@ public static class ModuleResolver {
     /// <param name="parsed">The number of libraries the walk parsed rather than found held in
     /// <paramref name="sources"/>.</param>
     /// <param name="vocabulary">The vocabulary that resolves an import's name; names are libraries when omitted.</param>
-    /// <returns>The root with the imported declarations, or <see langword="null"/> when the graph does not
-    /// resolve.</returns>
+    /// <returns>The root with the available imported declarations, or <see langword="null"/> when their cost
+    /// exceeds the evaluation budget.</returns>
     public static DocumentNode? ImportModules(
         DocumentNode rootDoc,
         string rootPath,
@@ -490,15 +538,13 @@ public static class ModuleResolver {
     }
 
     private static DocumentNode? Import(DocumentNode rootDoc, string rootPath, DiagnosticBag diagnostics, DocumentEvaluationBudget budget, ImportContext context) {
-        if (!ValidateImportGraph(context: context, diagnostics: diagnostics, rootDoc: rootDoc, rootPath: rootPath)) {
-            return null;
-        }
-        var rootDir = (Path.GetDirectoryName(path: Path.GetFullPath(path: rootPath)) ?? "");
+        var fullPath = Path.GetFullPath(path: rootPath);
+        _ = ValidateImportGraph(context: context, diagnostics: diagnostics, rootDoc: rootDoc, rootPath: fullPath);
 
         try {
             var cost = MeasureImportedModules(
                 context: context,
-                currentDir: rootDir,
+                source: fullPath,
                 depths: new(comparer: Puck.Abstractions.PuckPaths.Comparer),
                 document: rootDoc,
                 loaded: [],
@@ -513,11 +559,20 @@ public static class ModuleResolver {
             diagnostics.Report(diagnostic: ex.ToDiagnostic());
             return null;
         }
+        var imported = CollectModules(context: context, rootDoc: rootDoc, rootPath: rootPath);
+        var qualified = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+        foreach (var statement in imported) {
+            if (DeclarationName(statement: statement) is { } name && name.Contains(value: QualifiedName.Separator)) {
+                qualified.TryAdd(key: name, value: name);
+            }
+        }
         // A library's import is spent once its declarations are in, so the imports left each name a document.
-        return rootDoc with {
+        var root = (qualified.Count == 0 ? rootDoc : new ImportedSymbolRewriter(symbols: qualified).Rewrite(document: rootDoc));
+        return root with {
             Statements = [
-                .. CollectModules(context: context, rootDoc: rootDoc, rootPath: rootPath),
-                .. rootDoc.Statements.Where(predicate: statement => !((statement is ImportNode import) && (context.Library(directory: rootDir, import: import) is not null))),
+                .. imported,
+                .. root.Statements.Where(predicate: statement => statement is not ImportNode import ||
+                    (!context.Rejected(source: fullPath, import: import) && context.Library(source: fullPath, import: import) is null)),
             ],
         };
     }
@@ -528,7 +583,7 @@ public static class ModuleResolver {
     // declarations take), and an aliased import rewrites the declarations its load brought in once more.
     private static ImportCost MeasureImportedModules(
         DocumentNode document,
-        string currentDir,
+        string source,
         string namespacePath,
         HashSet<ModuleImportIdentity> loaded,
         Dictionary<string, int> depths,
@@ -550,7 +605,7 @@ public static class ModuleResolver {
 
         foreach (var import in document.Statements.OfType<ImportNode>()) {
             context.CancellationToken.ThrowIfCancellationRequested();
-            if (context.Library(directory: currentDir, import: import) is not { } path) { continue; }
+            if (context.Library(source: source, import: import) is not { } path) { continue; }
             if (((traversalDepth - 1) + ImportDepth(context: context, depths: depths, path: path, traversalDepth: (traversalDepth + 1))) >= DocumentEvaluationBudget.DepthLimit) {
                 throw new DocumentEvaluationException(
                     $"An import graph nests at most {DocumentEvaluationBudget.DepthLimit} source documents.",
@@ -568,7 +623,7 @@ public static class ModuleResolver {
                 ? Math.Max(val1: 1, val2: context.SourceLength(path: path))
                 : 0L
             );
-            var descendants = MeasureImportedModules(imported, (Path.GetDirectoryName(path: path) ?? ""), nextNamespace, loaded, depths, context, (traversalDepth + 1), currentSourcePath: path);
+            var descendants = MeasureImportedModules(imported, path, nextNamespace, loaded, depths, context, (traversalDepth + 1), currentSourcePath: path);
             var loadRewrite = AddBounded(left: ownRewriteWork, right: descendants.RewriteWork);
 
             rewriteWork = AddBounded(left: rewriteWork, right: loadRewrite);
@@ -583,11 +638,10 @@ public static class ModuleResolver {
         if (depths.TryGetValue(key: path, value: out var held)) { return held; }
         if (traversalDepth > DocumentEvaluationBudget.DepthLimit) { return traversalDepth; }
         var imported = context.Read(path: path);
-        var directory = (Path.GetDirectoryName(path: path) ?? "");
         var depth = 1;
 
         foreach (var import in imported.Statements.OfType<ImportNode>()) {
-            if (context.Library(directory: directory, import: import) is not { } child) { continue; }
+            if (context.Library(source: path, import: import) is not { } child) { continue; }
             depth = Math.Max(val1: depth, val2: checked((ImportDepth(context: context, depths: depths, path: child, traversalDepth: (traversalDepth + 1)) + 1)));
         }
         depths.Add(key: path, value: depth);
@@ -627,7 +681,7 @@ public static class ModuleResolver {
         var emitted = new HashSet<(string PathKey, string Namespace, string Symbol)>();
         var privateCounter = 0;
 
-        CollectModules(rootDoc, (Path.GetDirectoryName(path: fullPath) ?? ""), "", [], collected, context, [fullPath], emitted, ref privateCounter);
+        CollectModules(rootDoc, fullPath, "", [], collected, context, [fullPath], emitted, ref privateCounter);
 
         return collected;
     }
@@ -637,7 +691,7 @@ public static class ModuleResolver {
     // reachable without leaking into or colliding with the importer's scope.
     private static void CollectModules(
         DocumentNode document,
-        string currentDir,
+        string source,
         string namespacePath,
         HashSet<ModuleImportIdentity> loaded,
         List<StatementNode> output,
@@ -648,7 +702,7 @@ public static class ModuleResolver {
     ) {
         foreach (var import in document.Statements.OfType<ImportNode>()) {
             context.CancellationToken.ThrowIfCancellationRequested();
-            if (context.Library(directory: currentDir, import: import) is not { } path) { continue; }
+            if (context.Library(source: source, import: import) is not { } path) { continue; }
             // A compile validates its graph first; an editor's walk of a refused one stops where it would recur.
             if ((chain.Count >= DocumentEvaluationBudget.DepthLimit) || chain.Contains(path, Puck.Abstractions.PuckPaths.Comparer)) { continue; }
             var nextNamespace = ((import.Alias is not { } alias) ? namespacePath : ((namespacePath.Length == 0) ? alias : QualifiedName.Parse(text: namespacePath).Append(member: alias).ToString()));
@@ -669,7 +723,7 @@ public static class ModuleResolver {
             var nested = new List<StatementNode>();
 
             chain.Add(item: path);
-            CollectModules(imported, (Path.GetDirectoryName(path: path) ?? ""), nextNamespace, childLoaded, nested, context, chain, childEmitted, ref privateCounter);
+            CollectModules(imported, path, nextNamespace, childLoaded, nested, context, chain, childEmitted, ref privateCounter);
             chain.RemoveAt(index: (chain.Count - 1));
             nested.AddRange(collection: imported.Statements.Where(predicate: static statement => (statement is LetNode or TemplateNode))
                 .Select(selector: statement => (statement switch {
@@ -737,7 +791,7 @@ public static class ModuleResolver {
     }
 
     private static bool ValidateImportGraph(DocumentNode rootDoc, string rootPath, DiagnosticBag diagnostics, ImportContext context) {
-        var visited = new HashSet<string>(comparer: Puck.Abstractions.PuckPaths.Comparer);
+        var visited = new Dictionary<string, bool>(comparer: Puck.Abstractions.PuckPaths.Comparer);
         var activeChain = new List<string>();
 
         return TraverseImports(

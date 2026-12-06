@@ -88,15 +88,18 @@ public static partial class DocumentLowering {
     // Whether a bare name stands for a value: a binding, or one of the language's words.
     private static bool NamesValue(string name, DocumentScope scope) => ((name is "null" or "true" or "false" or "auto") || scope.TryEvaluateBinding(fieldKey: null, name: name, value: out _) ||
         scope.TryGetRefusedBinding(name: name, refusal: out _));
-    private static JsonValue RefuseUnbound(string head, string read, DocumentScope scope, SourceSpan span) => Refuse(
-        code: PuckDiagnosticCodes.InvalidValue,
-        message: DiagnosticText.Compose(
-            fix: $"Declare '{head}' with 'let', pass it as a parameter, or check its spelling",
-            problem: $"'{read}' reads through '{head}', which names no compile-time binding in scope"
-        ),
-        scope: scope,
-        span: span
-    );
+    // A read through a name an import that failed may have declared is the import's refusal, already reported.
+    private static JsonValue RefuseUnbound(string head, string read, DocumentScope scope, SourceSpan span) => (scope.Diagnostics.MayComeFromFailedImport(name: read)
+        ? RefusedRead()
+        : Refuse(
+            code: PuckDiagnosticCodes.InvalidValue,
+            message: DiagnosticText.Compose(
+                fix: $"Declare '{head}' with 'let', pass it as a parameter, or check its spelling",
+                problem: $"'{read}' reads through '{head}', which names no compile-time binding in scope"
+            ),
+            scope: scope,
+            span: span
+        ));
 
     // The one step of every read: the member or element `key` names in `target`. An object is read by a member name,
     // or by the spelling of a number (KeyText, the key groupBy writes for one); an array by a whole index or a
