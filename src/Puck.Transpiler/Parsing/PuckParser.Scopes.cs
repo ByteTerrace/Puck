@@ -180,7 +180,11 @@ public static partial class PuckParser {
 
         SkipWhiteSpace(context: context);
         while (!cursor.Eof && (cursor.Current != '}')) {
-            var stmt = ParseRuleScopeBodyStatement(context: context, diagnostics: diagnostics);
+            var stmt = RecoverBodyStatement(
+                context: context,
+                diagnostics: diagnostics,
+                parse: static (bodyContext, bodyDiagnostics, _, _, _) => ParseRuleScopeBodyStatement(context: bodyContext, diagnostics: bodyDiagnostics)
+            );
 
             if (stmt is not null) {
                 statements.Add(item: stmt);

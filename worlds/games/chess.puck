@@ -199,38 +199,22 @@ template chessGameState(keys, settleTicks, placed = false) {
     }
   }
   for g in range(0, count) {
-    row {
-      capacity: 64
-      domain: cellsOf(topology: $"chessBoard{g}")
-      kind: "Int"
-      max: 6
-      min: -6
-      name: $"chessBoard{g}"
-      inverse {
-        tokens: $"chessPieceCellOf{g}"
-        codes: $"chessPieceCodeOf{g}"
-      }
-    }
+    table $"chessBoard{g}": Int capacity(64) bounds(-6..6) domain(cellsOf(topology: $"chessBoard{g}")) inverse(
+      tokens: $"chessPieceCellOf{g}",
+      codes: $"chessPieceCodeOf{g}"
+    )
   }
   for g in range(0, count) {
-    row {
-      capacity: 64
-      cells: map(initialBoard, (code, i) => { key: $"{i}", value: code })
-      domain: cellsOf(topology: $"chessBoard{g}")
-      kind: "Int"
-      max: 6
-      min: -6
-      name: $"chessLastLegal{g}"
+    table $"chessLastLegal{g}": Int capacity(64) bounds(-6..6) domain(cellsOf(topology: $"chessBoard{g}")) {
+      for (code, i) in initialBoard {
+        $"{i}" = code
+      }
     }
   }
   // How many times each position of the current stretch of reversible play has stood, by position key. The 75-move
   // limit ends play after 150 reversible plies, so a stretch holds at most 151 positions, the initial one included.
   for g in range(0, count) {
-    row {
-      name: $"chessPositionCounts{g}"
-      kind: "Int"
-      domain: tally(capacity: 151)
-    }
+    table $"chessPositionCounts{g}": Int domain(tally(capacity: 151))
   }
   table chessPieceStartCellOf[count] as g capacity(32) {
     for k in range(0, 32) {

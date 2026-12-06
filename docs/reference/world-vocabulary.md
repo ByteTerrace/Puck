@@ -930,12 +930,13 @@ One statement writes `rules[]`, `ruleGroups[].steps[]`.
 ### `grid`
 
 ```puck
-grid name[family] [: Enum] dimensions(width:, depth:) [wrap(…)] [cellSize(n)] [origin(x, y, z)] [band(n)] [empty(v)] [positions(row)] [inverse(tokens:, codes:)] [bounds(…)] [{ "ordinal" = value … }]
+grid name[family] [: Kind | Enum] dimensions(width:, depth:) [wrap(…)] [cellSize(n)] [origin(x, y, z)] [band(n)] [empty(v)] [positions(row)] [inverse(tokens:, codes:)] [bounds(…)] [ruleOwned] [cellVisibility] [visibility(…)] [knowledge(…)] [phaseOf(row)] [follows(…)] [{ "ordinal" = value … }]
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
 |---|---|---|---|---|---|---|
 | `name` (required) | header | name | — | `name` | — | The row's name, which is also the name of the topology the declaration mints. |
+| `kind` | header | cellkind (`Int`, `Bool`) | — | `kind` | — | The domain every cell of the row holds a value in. |
 | `enum` | header | reference | — | `enum` | — | The declared enum the row's cells are drawn from, written `: Enum` after the name; the row is then Int. |
 | `dimensions(…)` (required) | modifier | value | — | `width`, `depth` | — | The topology's cell counts along +X and +Z. |
 | `wrap(…)` | modifier | enumeration (`None`, `X`, `Y`, `Both`) | — | `wrap` | `"None"` | The topology's wrapped axes. |
@@ -946,16 +947,22 @@ grid name[family] [: Enum] dimensions(width:, depth:) [wrap(…)] [cellSize(n)] 
 | `positions(…)` | modifier | reference | — | `valuesFrom` | — | Marks another row's integer values as this topology's cell ordinals, by setting that row's `valuesFrom`. |
 | `inverse(…)` | modifier | value | — | `inverse` | — | Derives the board from a tokens row and a codes row instead of from an authored body. |
 | `bounds(…)` | modifier | value | `Int` | `min`, `max`, `overflow` | — | The row's range and what a write past it does; only where the row's kind is Int. |
+| `ruleOwned(…)` | modifier | flag | — | `ruleOwned` | — | Reserves writes to rules rather than external mutations. |
+| `cellVisibility(…)` | modifier | flag | — | `cellVisibility` | — | Reserves per-cell audience policies even when no seeded cell declares one. |
+| `visibility(…)` | modifier | value | — | `visibility` | — | The row's opt-in observation audience policy. |
+| `knowledge(…)` | modifier | value | — | `knowledge` | — | The source, visibility mask and optional positions row of a remembered knowledge layer. |
+| `phaseOf(…)` | modifier | reference | — | `phaseOf` | — | The phase protocol row required on external transforms that write this row. |
+| `follows(…)` | modifier | value | — | `follows` | — | Follows another world's state row through a destination. |
 | `cells` | body | cells | — | `cells` | — | Initial cells keyed by literal topology ordinal; refused beside `inverse`. |
 
-Printed back as `grid` when the node carries `name`, and it carries no key outside `cells`, `domain`, `enum`, `inverse`, `kind`, `max`, `min`, `name`, `overflow`, and it is the only row over its topology, and that topology carries nothing outside what the modifiers can spell; otherwise `row { }` beside an explicit `state.lattices` entry.
+Printed back as `grid` when the node carries `name`, and it carries no key outside `cellVisibility`, `cells`, `domain`, `enum`, `follows`, `inverse`, `kind`, `knowledge`, `max`, `min`, `name`, `overflow`, `phaseOf`, `ruleOwned`, `visibility`, and it is the only row over its topology, and that topology carries nothing outside what the modifiers can spell; otherwise `row { }` beside an explicit `state.lattices` entry.
 
 One statement writes `state.world[]`, `state.lattices[]`.
 
 ### `pile`
 
 ```puck
-pile name[family] of tokenRow [capacity(n | auto)] { token … }
+pile name[family] of tokenRow [capacity(n | auto)] [ruleOwned] [cellVisibility] [visibility(…)] [phaseOf(row)] [follows(…)] { token … }
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
@@ -963,9 +970,14 @@ pile name[family] of tokenRow [capacity(n | auto)] { token … }
 | `name` (required) | header | name | — | `name` | — | The row's name, which every rule and binding reads it by. |
 | `of` (required) | header | reference | — | `domain` | — | The plain token-domain row supplying the keys this pile holds membership over. |
 | `capacity(…)` | modifier | number | — | `capacity` | — | The pile's member ceiling (`auto` lowers to its authored tokens' count), never past its token domain's own. |
+| `ruleOwned(…)` | modifier | flag | — | `ruleOwned` | — | Reserves writes to rules rather than external mutations. |
+| `cellVisibility(…)` | modifier | flag | — | `cellVisibility` | — | Reserves per-cell audience policies even when no seeded cell declares one. |
+| `visibility(…)` | modifier | value | — | `visibility` | — | The row's opt-in observation audience policy. |
+| `phaseOf(…)` | modifier | reference | — | `phaseOf` | — | The phase protocol row required on external transforms that write this row. |
+| `follows(…)` | modifier | value | — | `follows` | — | Follows another world's state row through a destination. |
 | `tokens` | body | tokens | — | `cells` | — | The tokens the pile starts holding, in written order; a repeat is refused. |
 
-Printed back as `pile` when the node carries `domain`, `name`, and it carries no key outside `capacity`, `cells`, `domain`, `kind`, `name`, and its kind is Bool, its domain is the ordered `keysOf` shape with nothing else on it, and every cell is a bare key holding `true`; otherwise `row { }`, the explicit form.
+Printed back as `pile` when the node carries `domain`, `name`, and it carries no key outside `capacity`, `cellVisibility`, `cells`, `domain`, `follows`, `kind`, `name`, `phaseOf`, `ruleOwned`, `visibility`, and its kind is Bool, its domain is the ordered `keysOf` shape with nothing else on it, and every cell is a bare key holding `true`; otherwise `row { }`, the explicit form.
 
 ### `row`
 
@@ -978,34 +990,62 @@ Printed back as `row`; otherwise nothing — a `row { }` is what the four declar
 ### `slot`
 
 ```puck
-slot name[family] [: Enum] [= value] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [space(name)]
+slot name[family] [: Kind | Enum] [= value] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [ruleOwned] [domain(slot)] [dynamics(…)] [cycle(…)] [draw(…)] [visibility(…)] [phaseOf(row)] [witness(row)] [follows(…)] [space(name)]
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
 |---|---|---|---|---|---|---|
 | `name` (required) | header | name | — | `name` | — | The row's name, which every rule and binding reads it by. |
+| `kind` | header | cellkind (`Int`, `Fixed`, `Bool`, `Text`, `Vector`) | — | `kind` | — | The domain every cell of the row holds a value in. |
 | `enum` | header | reference | — | `enum` | — | The declared enum the row's cells are drawn from, written `: Enum` after the name; the row is then Int. |
 | `value` | header | value | — | `value` | — | The slot's initial value; omitted, the row gains its cell from the first write. |
 | `bounds(…)` | modifier | value | `Int`, `Fixed` | `min`, `max`, `overflow` | — | The row's range and what a write past it does; only where the row's kind is Int or Fixed. |
-| `advance(…)` | modifier | rate | `Int`, `Fixed` | `advance` | — | Per-second continuous accumulation, its sign carrying the direction; only where the row's kind is Int or Fixed. |
+| `advance(…)` | modifier | rate | `Int`, `Fixed` | `advance` | — | Per-second continuous accumulation (`perSecond:` or exact `perSecondNumerator:`/`perSecondDenominator:`), its sign carrying the direction; only where the row's kind is Int or Fixed. |
+| `ruleOwned(…)` | modifier | flag | — | `ruleOwned` | — | Reserves writes to rules rather than external mutations. |
+| `domain(…)` | modifier | value | — | `domain` | — | The row's declared cell domain (`slot`, `keys`, `keysOf(...)`, `cellsOf(...)`, `ring(...)`, `tally(...)`, `window(...)`). |
+| `dynamics(…)` | modifier | value | — | `dynamics` | — | The symbolic dynamics response row easing this row's cells. |
+| `cycle(…)` | modifier | value | — | `cycle` | — | The periodic value program advancing this row's cells. |
+| `draw(…)` | modifier | value | — | `draw` | — | The draw source or inline generator and timing that fills this row. |
+| `visibility(…)` | modifier | value | — | `visibility` | — | The row's opt-in observation audience policy. |
+| `phaseOf(…)` | modifier | reference | — | `phaseOf` | — | The phase protocol row required on external transforms that write this row. |
+| `witness(…)` | modifier | reference | — | `witness` | — | The verdict row this row witnesses. |
+| `follows(…)` | modifier | value | — | `follows` | — | Follows another world's state row through a destination. |
 | `space(…)` | modifier | reference | `Vector` | `space` | — | The declared embedding space the row's value lives in; only where the row's kind is Vector. |
 
-Printed back as `slot` when the node carries `name`, and it carries no key outside `advance`, `enum`, `kind`, `max`, `min`, `name`, `overflow`, `space`, `value`, and its name is a bare identifier, its kind is a cell kind, it carries no `domain`, and every bound and its value is a literal of that kind; otherwise `row { }`, the explicit form.
+Printed back as `slot` when the node carries `name`, and it carries no key outside `advance`, `cycle`, `domain`, `draw`, `dynamics`, `enum`, `follows`, `kind`, `max`, `min`, `name`, `overflow`, `phaseOf`, `ruleOwned`, `space`, `value`, `visibility`, `witness`, and its name is a bare identifier, its kind is a cell kind, any `domain` is `slot`, and every bound, value and modifier is representable in declaration form; otherwise `row { }`, the explicit form.
 
 ### `table`
 
 ```puck
-table name[family] [: Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [space(name)] [embeds(row)] { key = value [advance(perSecond:)] [behavior(none)] }
+table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
 |---|---|---|---|---|---|---|
 | `name` (required) | header | name | — | `name` | — | The row's name, which every rule and binding reads it by. |
+| `kind` | header | cellkind (`Int`, `Fixed`, `Bool`, `Text`, `Vector`) | — | `kind` | — | The domain every cell of the row holds a value in. |
 | `enum` | header | reference | — | `enum` | — | The declared enum the row's cells are drawn from, written `: Enum` after the name; the row is then Int. |
 | `capacity(…)` | modifier | number | — | `capacity` | — | The row's cell-count ceiling; `auto` lowers to the authored cells' count, and a number smaller than them is refused. |
 | `bounds(…)` | modifier | value | `Int`, `Fixed` | `min`, `max`, `overflow` | — | The row's range and what a write past it does; only where the row's kind is Int or Fixed. |
-| `advance(…)` | modifier | rate | `Int`, `Fixed` | `advance` | — | Per-second continuous accumulation, its sign carrying the direction; only where the row's kind is Int or Fixed. |
+| `advance(…)` | modifier | rate | `Int`, `Fixed` | `advance` | — | Per-second continuous accumulation (`perSecond:` or exact `perSecondNumerator:`/`perSecondDenominator:`), its sign carrying the direction; only where the row's kind is Int or Fixed. |
 | `evicts(…)` | modifier | flag | — | `evicts` | — | Drops the oldest cell instead of refusing a write at capacity. |
+| `ruleOwned(…)` | modifier | flag | — | `ruleOwned` | — | Reserves writes to rules rather than external mutations. |
+| `gatesDrive(…)` | modifier | flag | — | `gatesDrive` | — | Refuses a body's drive and action intents while its cell reads nonzero. |
+| `cellVisibility(…)` | modifier | flag | — | `cellVisibility` | — | Reserves per-cell audience policies even when no seeded cell declares one. |
+| `domain(…)` | modifier | value | — | `domain` | — | The row's declared cell domain (`slot`, `keys`, `keysOf(...)`, `cellsOf(...)`, `ring(...)`, `tally(...)`, `window(...)`). |
+| `dynamics(…)` | modifier | value | — | `dynamics` | — | The symbolic dynamics response row easing this row's cells. |
+| `cycle(…)` | modifier | value | — | `cycle` | — | The periodic value program advancing this row's cells. |
+| `draw(…)` | modifier | value | — | `draw` | — | The draw source or inline generator and timing that fills this row. |
+| `field(…)` | modifier | value | — | `field` | — | The dense physical-field configuration for a Fixed lattice row. |
+| `visibility(…)` | modifier | value | — | `visibility` | — | The row's opt-in observation audience policy. |
+| `knowledge(…)` | modifier | value | — | `knowledge` | — | The source, visibility mask and optional positions row of a remembered knowledge layer. |
+| `phase(…)` | modifier | value | — | `phase` | — | Marks the row a guarded submission phase protocol. |
+| `phaseOf(…)` | modifier | reference | — | `phaseOf` | — | The phase protocol row required on external transforms that write this row. |
+| `valuesFrom(…)` | modifier | reference | — | `valuesFrom` | — | The topology whose cell ordinals this row's integer values name. |
+| `inverse(…)` | modifier | value | — | `inverse` | — | Derives the board from a tokens row and a codes row instead of from an authored body. |
+| `verdict(…)` | modifier | value | — | `verdict` | — | Marks the row a rule-written verdict carrying its gate description and status cell key. |
+| `witness(…)` | modifier | reference | — | `witness` | — | The verdict row this row witnesses. |
+| `follows(…)` | modifier | value | — | `follows` | — | Follows another world's state row through a destination. |
 | `space(…)` | modifier | reference | `Vector` | `space` | — | The declared embedding space the row's cells live in; only where the row's kind is Vector. |
 | `embeds(…)` | modifier | reference | `Text` | mints a companion `state.world[]` Vector row | — | Mints a companion Vector row over this row's own keys; only where the row's kind is Text. |
 | `cells` | body | cells | — | `cells` | — | The row's initial cells, omitted from the document when the table has none. |
@@ -1013,10 +1053,14 @@ table name[family] [: Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], o
 | `value` (required) | cell | value | — | `value` | — | The cell's initial value, converted per the row's kind. |
 | `advance` | cell | rate | `Int`, `Fixed` | `advance` | — | This cell's own accumulation rate, in place of the row's; only where the row's kind is Int or Fixed. |
 | `behavior` | cell | enumeration (`none`) | — | `behavior` | — | Opts the cell out of the row's accumulation; refused beside the cell's own `advance`. |
+| `dynamics` | cell | value | — | `dynamics` | — | This cell's own symbolic dynamics response row, in place of the row's. |
+| `cycle` | cell | value | — | `cycle` | — | This cell's own periodic value program, in place of the row's. |
+| `visibility` | cell | value | — | `visibility` | — | This cell's own audience policy, intersected with the row's. |
+| `observation` | cell | value | — | `observation` | — | Records when a remembered token cell was last seen and whether the latest refresh saw it. |
 
-Printed back as `table` when the node carries `name`, and it carries no key outside `advance`, `capacity`, `cells`, `domain`, `enum`, `evicts`, `kind`, `max`, `min`, `name`, `overflow`, `space`, and its name is a bare identifier, its kind is a cell kind, its `domain` is the bare `keys` shape the lowering would itself have written, every bound and cell value is a literal of the row's kind, and every `advance` rate reduces to one literal; otherwise `row { }`, the explicit form.
+Printed back as `table` when the node carries `name`, and it carries no key outside `advance`, `capacity`, `cellVisibility`, `cells`, `cycle`, `domain`, `draw`, `dynamics`, `enum`, `evicts`, `field`, `follows`, `gatesDrive`, `inverse`, `kind`, `knowledge`, `max`, `min`, `name`, `overflow`, `phase`, `phaseOf`, `ruleOwned`, `space`, `valuesFrom`, `verdict`, `visibility`, `witness`, and its name is a bare identifier, its kind is a cell kind, every bound and cell value is a literal of the row's kind, and every declared modifier is representable in declaration form; otherwise `row { }`, the explicit form.
 
-One body entry carries `advance`, `behavior`, `key`, `value` and nothing else.
+One body entry carries `advance`, `behavior`, `cycle`, `dynamics`, `key`, `observation`, `value`, `visibility` and nothing else.
 
 ## Not described, and why
 

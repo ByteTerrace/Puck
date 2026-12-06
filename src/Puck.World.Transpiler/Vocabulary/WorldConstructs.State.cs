@@ -23,7 +23,7 @@ public static partial class WorldConstructs {
         Kind: WorldMemberKind.Rate,
         Name: "advance",
         Position: WorldMemberPosition.Modifier,
-        Summary: $"Per-second continuous accumulation, its sign carrying the direction; {OnlyWhereKindIs(kinds: NumericKinds)}."
+        Summary: $"Per-second continuous accumulation (`perSecond:` or exact `perSecondNumerator:`/`perSecondDenominator:`), its sign carrying the direction; {OnlyWhereKindIs(kinds: NumericKinds)}."
     );
     private static WorldConstructMember Bounds(IReadOnlyList<string>? kinds = null) => new(
         AdmittedKinds: (kinds ?? NumericKinds),
@@ -40,13 +40,13 @@ public static partial class WorldConstructs {
         Position: WorldMemberPosition.Modifier,
         Summary: summary
     );
-    private static WorldConstructMember RowKind(IReadOnlyList<string> choices) => new(
+    private static WorldConstructMember RowKind(IReadOnlyList<string> choices, bool required = true) => new(
         Choices: choices,
         DocumentKeys: ["kind"],
         Kind: WorldMemberKind.CellKind,
         Name: "kind",
         Position: WorldMemberPosition.Header,
-        Required: true,
+        Required: required,
         Summary: "The domain every cell of the row holds a value in."
     );
     private static WorldConstructMember RowEnum() => new(
@@ -63,6 +63,138 @@ public static partial class WorldConstructs {
         Position: WorldMemberPosition.Header,
         Required: true,
         Summary: summary
+    );
+    private static WorldConstructMember RuleOwned() => new(
+        DocumentKeys: ["ruleOwned"],
+        Kind: WorldMemberKind.Flag,
+        Name: "ruleOwned",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Reserves writes to rules rather than external mutations."
+    );
+    private static WorldConstructMember GatesDrive() => new(
+        DocumentKeys: ["gatesDrive"],
+        Kind: WorldMemberKind.Flag,
+        Name: "gatesDrive",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Refuses a body's drive and action intents while its cell reads nonzero."
+    );
+    private static WorldConstructMember CellVisibility() => new(
+        DocumentKeys: ["cellVisibility"],
+        Kind: WorldMemberKind.Flag,
+        Name: "cellVisibility",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Reserves per-cell audience policies even when no seeded cell declares one."
+    );
+    private static WorldConstructMember Domain() => new(
+        DocumentKeys: ["domain"],
+        Kind: WorldMemberKind.Value,
+        Name: "domain",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "The row's declared cell domain (`slot`, `keys`, `keysOf(...)`, `cellsOf(...)`, `ring(...)`, `tally(...)`, `window(...)`)."
+    );
+    private static WorldConstructMember Dynamics(WorldMemberPosition position = WorldMemberPosition.Modifier) => new(
+        DocumentKeys: ["dynamics"],
+        Kind: WorldMemberKind.Value,
+        Name: "dynamics",
+        Position: position,
+        Summary: ((position == WorldMemberPosition.Cell)
+            ? "This cell's own symbolic dynamics response row, in place of the row's."
+            : "The symbolic dynamics response row easing this row's cells.")
+    );
+    private static WorldConstructMember Cycle(WorldMemberPosition position = WorldMemberPosition.Modifier) => new(
+        DocumentKeys: ["cycle"],
+        Kind: WorldMemberKind.Value,
+        Name: "cycle",
+        Position: position,
+        Summary: ((position == WorldMemberPosition.Cell)
+            ? "This cell's own periodic value program, in place of the row's."
+            : "The periodic value program advancing this row's cells.")
+    );
+    private static WorldConstructMember DrawModifier() => new(
+        DocumentKeys: ["draw"],
+        Kind: WorldMemberKind.Value,
+        Name: "draw",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "The draw source or inline generator and timing that fills this row."
+    );
+    private static WorldConstructMember FieldModifier() => new(
+        DocumentKeys: ["field"],
+        Kind: WorldMemberKind.Value,
+        Name: "field",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "The dense physical-field configuration for a Fixed lattice row."
+    );
+    private static WorldConstructMember Visibility(WorldMemberPosition position = WorldMemberPosition.Modifier) => new(
+        DocumentKeys: ["visibility"],
+        Kind: WorldMemberKind.Value,
+        Name: "visibility",
+        Position: position,
+        Summary: ((position == WorldMemberPosition.Cell)
+            ? "This cell's own audience policy, intersected with the row's."
+            : "The row's opt-in observation audience policy.")
+    );
+    private static WorldConstructMember Knowledge() => new(
+        DocumentKeys: ["knowledge"],
+        Kind: WorldMemberKind.Value,
+        Name: "knowledge",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "The source, visibility mask and optional positions row of a remembered knowledge layer."
+    );
+    private static WorldConstructMember Phase() => new(
+        DocumentKeys: ["phase"],
+        Kind: WorldMemberKind.Value,
+        Name: "phase",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Marks the row a guarded submission phase protocol."
+    );
+    private static WorldConstructMember PhaseOf() => new(
+        DocumentKeys: ["phaseOf"],
+        Kind: WorldMemberKind.Reference,
+        Name: "phaseOf",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "The phase protocol row required on external transforms that write this row."
+    );
+    private static WorldConstructMember ValuesFrom() => new(
+        DocumentKeys: ["valuesFrom"],
+        Kind: WorldMemberKind.Reference,
+        Name: "valuesFrom",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "The topology whose cell ordinals this row's integer values name."
+    );
+    private static WorldConstructMember Inverse() => new(
+        DocumentKeys: ["inverse"],
+        Kind: WorldMemberKind.Value,
+        Name: "inverse",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Derives the board from a tokens row and a codes row instead of from an authored body."
+    );
+    private static WorldConstructMember Verdict() => new(
+        DocumentKeys: ["verdict"],
+        Kind: WorldMemberKind.Value,
+        Name: "verdict",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Marks the row a rule-written verdict carrying its gate description and status cell key."
+    );
+    private static WorldConstructMember Witness() => new(
+        DocumentKeys: ["witness"],
+        Kind: WorldMemberKind.Reference,
+        Name: "witness",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "The verdict row this row witnesses."
+    );
+    private static WorldConstructMember Follows() => new(
+        DocumentKeys: ["follows"],
+        Kind: WorldMemberKind.Value,
+        Name: "follows",
+        Position: WorldMemberPosition.Modifier,
+        Summary: "Follows another world's state row through a destination."
+    );
+    private static WorldConstructMember Observation() => new(
+        DocumentKeys: ["observation"],
+        Kind: WorldMemberKind.Value,
+        Name: "observation",
+        Position: WorldMemberPosition.Cell,
+        Summary: "Records when a remembered token cell was last seen and whether the latest refresh saw it."
     );
     private static IReadOnlyList<WorldConstruct> State() => [
         new(
@@ -144,10 +276,11 @@ public static partial class WorldConstructs {
         new(
             DocumentMember: "state.world[]",
             Enclosing: "world",
-            Grammar: "table name[family] [: Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [space(name)] [embeds(row)] { key = value [advance(perSecond:)] [behavior(none)] }",
+            Grammar: "table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }",
             Keyword: "table",
             Members: [
                 RowName(summary: "The row's name, which every rule and binding reads it by."),
+                RowKind(choices: CellKinds, required: false),
                 RowEnum(),
                 Capacity(summary: "The row's cell-count ceiling; `auto` lowers to the authored cells' count, and a number smaller than them is refused."),
                 Bounds(),
@@ -159,6 +292,23 @@ public static partial class WorldConstructs {
                     Position: WorldMemberPosition.Modifier,
                     Summary: "Drops the oldest cell instead of refusing a write at capacity."
                 ),
+                RuleOwned(),
+                GatesDrive(),
+                CellVisibility(),
+                Domain(),
+                Dynamics(),
+                Cycle(),
+                DrawModifier(),
+                FieldModifier(),
+                Visibility(),
+                Knowledge(),
+                Phase(),
+                PhaseOf(),
+                ValuesFrom(),
+                Inverse(),
+                Verdict(),
+                Witness(),
+                Follows(),
                 new(
                     AdmittedKinds: ["Vector"],
                     DocumentKeys: ["space"],
@@ -215,12 +365,15 @@ public static partial class WorldConstructs {
                     Position: WorldMemberPosition.Cell,
                     Summary: "Opts the cell out of the row's accumulation; refused beside the cell's own `advance`."
                 ),
+                Dynamics(position: WorldMemberPosition.Cell),
+                Cycle(position: WorldMemberPosition.Cell),
+                Visibility(position: WorldMemberPosition.Cell),
+                Observation(),
             ],
             Shape: WorldConstructShape.Declaration,
             Snippet: "table ${1:name} {\n    ${2:key} = $0\n}",
             Sugar: new(
-                AdmittedKeys: ["domain", "kind"],
-                Condition: "its name is a bare identifier, its kind is a cell kind, its `domain` is the bare `keys` shape the lowering would itself have written, every bound and cell value is a literal of the row's kind, and every `advance` rate reduces to one literal",
+                Condition: "its name is a bare identifier, its kind is a cell kind, every bound and cell value is a literal of the row's kind, and every declared modifier is representable in declaration form",
                 Fallback: "`row { }`, the explicit form"
             ),
             Summary: "A keyed row, written as its cells rather than as the explicit `cells` array."
@@ -228,10 +381,11 @@ public static partial class WorldConstructs {
         new(
             DocumentMember: "state.world[]",
             Enclosing: "world",
-            Grammar: "slot name[family] [: Enum] [= value] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [space(name)]",
+            Grammar: "slot name[family] [: Kind | Enum] [= value] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [ruleOwned] [domain(slot)] [dynamics(…)] [cycle(…)] [draw(…)] [visibility(…)] [phaseOf(row)] [witness(row)] [follows(…)] [space(name)]",
             Keyword: "slot",
             Members: [
                 RowName(summary: "The row's name, which every rule and binding reads it by."),
+                RowKind(choices: CellKinds, required: false),
                 RowEnum(),
                 new(
                     DocumentKeys: ["value"],
@@ -242,6 +396,15 @@ public static partial class WorldConstructs {
                 ),
                 Bounds(),
                 Advance(),
+                RuleOwned(),
+                Domain(),
+                Dynamics(),
+                Cycle(),
+                DrawModifier(),
+                Visibility(),
+                PhaseOf(),
+                Witness(),
+                Follows(),
                 new(
                     AdmittedKinds: ["Vector"],
                     DocumentKeys: ["space"],
@@ -254,8 +417,7 @@ public static partial class WorldConstructs {
             Shape: WorldConstructShape.Declaration,
             Snippet: "slot ${1:name} = $0",
             Sugar: new(
-                AdmittedKeys: ["kind"],
-                Condition: "its name is a bare identifier, its kind is a cell kind, it carries no `domain`, and every bound and its value is a literal of that kind",
+                Condition: "its name is a bare identifier, its kind is a cell kind, any `domain` is `slot`, and every bound, value and modifier is representable in declaration form",
                 Fallback: "`row { }`, the explicit form"
             ),
             Summary: "A one-cell row, written as its value rather than as the explicit `value` field."
@@ -263,7 +425,7 @@ public static partial class WorldConstructs {
         new(
             DocumentMember: "state.world[]",
             Enclosing: "world",
-            Grammar: "pile name[family] of tokenRow [capacity(n | auto)] { token … }",
+            Grammar: "pile name[family] of tokenRow [capacity(n | auto)] [ruleOwned] [cellVisibility] [visibility(…)] [phaseOf(row)] [follows(…)] { token … }",
             Keyword: "pile",
             Members: [
                 RowName(summary: "The row's name, which every rule and binding reads it by."),
@@ -276,6 +438,11 @@ public static partial class WorldConstructs {
                     Summary: "The plain token-domain row supplying the keys this pile holds membership over."
                 ),
                 Capacity(summary: "The pile's member ceiling (`auto` lowers to its authored tokens' count), never past its token domain's own."),
+                RuleOwned(),
+                CellVisibility(),
+                Visibility(),
+                PhaseOf(),
+                Follows(),
                 new(
                     DocumentKeys: ["cells"],
                     Kind: WorldMemberKind.Tokens,
@@ -296,10 +463,11 @@ public static partial class WorldConstructs {
         new(
             DocumentMember: "state.world[]",
             Enclosing: "world",
-            Grammar: "grid name[family] [: Enum] dimensions(width:, depth:) [wrap(…)] [cellSize(n)] [origin(x, y, z)] [band(n)] [empty(v)] [positions(row)] [inverse(tokens:, codes:)] [bounds(…)] [{ \"ordinal\" = value … }]",
+            Grammar: "grid name[family] [: Kind | Enum] dimensions(width:, depth:) [wrap(…)] [cellSize(n)] [origin(x, y, z)] [band(n)] [empty(v)] [positions(row)] [inverse(tokens:, codes:)] [bounds(…)] [ruleOwned] [cellVisibility] [visibility(…)] [knowledge(…)] [phaseOf(row)] [follows(…)] [{ \"ordinal\" = value … }]",
             Keyword: "grid",
             Members: [
                 RowName(summary: "The row's name, which is also the name of the topology the declaration mints."),
+                RowKind(choices: ["Int", "Bool"], required: false),
                 RowEnum(),
                 new(
                     DocumentKeys: ["width", "depth"],
@@ -363,14 +531,14 @@ public static partial class WorldConstructs {
                     Position: WorldMemberPosition.Modifier,
                     Summary: "Marks another row's integer values as this topology's cell ordinals, by setting that row's `valuesFrom`."
                 ),
-                new(
-                    DocumentKeys: ["inverse"],
-                    Kind: WorldMemberKind.Value,
-                    Name: "inverse",
-                    Position: WorldMemberPosition.Modifier,
-                    Summary: "Derives the board from a tokens row and a codes row instead of from an authored body."
-                ),
+                Inverse(),
                 Bounds(kinds: ["Int"]),
+                RuleOwned(),
+                CellVisibility(),
+                Visibility(),
+                Knowledge(),
+                PhaseOf(),
+                Follows(),
                 new(
                     DocumentKeys: ["cells"],
                     Kind: WorldMemberKind.Cells,
@@ -382,7 +550,6 @@ public static partial class WorldConstructs {
             Shape: WorldConstructShape.Declaration,
             Snippet: "grid ${1:name} dimensions(width: ${2:8}, depth: ${3:8})",
             Sugar: new(
-                AdmittedKeys: ["kind"],
                 Condition: "it is the only row over its topology, and that topology carries nothing outside what the modifiers can spell",
                 Fallback: "`row { }` beside an explicit `state.lattices` entry"
             ),

@@ -447,52 +447,17 @@ state {
     // Her look (mothStyles): Plain shades every slot continuously, Cel her painted slots with the standard's celStyle.
     slot mothStyle: MothStyle = 1
 
-    row {
-      name: "dashPose"
-      kind: "Fixed"
-      capacity: 1
-      cells [{ key: "0", value: "0", dynamics { row: "flight-pose" } }]
+    table dashPose: Fixed capacity(1) {
+      "0" = 0 dynamics(row: `flight-pose`)
     }
-    row {
-      cells [
-        {
-          dynamics {
-            row: "flight-pose"
-          }
-          key: "0"
-          value: "0"
-        }
-      ]
-      capacity: 1
-      kind: "Fixed"
-      name: "airPose"
+    table airPose: Fixed capacity(1) {
+      "0" = 0 dynamics(row: `flight-pose`)
     }
-    row {
-      cells [
-        {
-          dynamics {
-            row: "wing-deploy"
-          }
-          key: "0"
-          value: "0"
-        }
-      ]
-      kind: "Fixed"
-      name: "airWings"
+    table airWings: Fixed {
+      "0" = 0 dynamics(row: `wing-deploy`)
     }
-    row {
-      cells [
-        {
-          dynamics {
-            row: "boot-boost"
-          }
-          key: "0"
-          value: "0"
-        }
-      ]
-      capacity: 1
-      kind: "Fixed"
-      name: "bootBoost"
+    table bootBoost: Fixed capacity(1) {
+      "0" = 0 dynamics(row: `boot-boost`)
     }
     table bootBoostEnd {
       "0" = 0
@@ -506,22 +471,17 @@ state {
     table blinkAt {
       "0" = 90
     }
-    row {
-      draw {
-        generator {
-          bound: 1
-          mode: "WithReplacement"
-          rangeMax: 150
-          rangeMin: 75
-          source: "UniformRange"
-        }
-        skip: 0
-        timing: "Event"
-      }
-      kind: "Int"
-      name: "blinkRest"
-      value: 90
-    }
+    slot blinkRest: Int = 90 draw(
+      generator: {
+        bound: 1
+        mode: WithReplacement
+        rangeMax: 150
+        rangeMin: 75
+        source: UniformRange
+      },
+      skip: 0,
+      timing: Event
+    )
   }
 }
 

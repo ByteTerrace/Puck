@@ -13,20 +13,16 @@ import "freecell"
 template solitaireState(count) {
   table solitaireCards capacity(52) = range(0, 52)
 
-  row {
-    name: "solitaireRank"
-    kind: "Int"
-    domain: keysOf(row: solitaireCards)
-    capacity: 52
-    cells: map(range(0, 52), i => { key: $"{i}", value: i % 13 + 1 })
+  table solitaireRank: Int domain(keysOf(row: solitaireCards)) capacity(52) {
+    for i in range(0, 52) {
+      $"{i}" = i % 13 + 1
+    }
   }
 
-  row {
-    name: "solitaireSuit"
-    kind: "Int"
-    domain: keysOf(row: solitaireCards)
-    capacity: 52
-    cells: map(range(0, 52), i => { key: $"{i}", value: floor(i / 13) })
+  table solitaireSuit: Int domain(keysOf(row: solitaireCards)) capacity(52) {
+    for i in range(0, 52) {
+      $"{i}" = floor(i / 13)
+    }
   }
 
   solitaireCells(name: "solitaireTable", count: count, value: 0)

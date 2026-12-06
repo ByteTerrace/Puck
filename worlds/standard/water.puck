@@ -83,19 +83,14 @@ template waterViews(views) {
     world {
       for raw in views {
         let view = defaultView with raw
-        row {
-          name: view.rowName
-          kind: "Fixed"
-          domain: cellsOf(topology: view.name)
-          field {
-            initial: view.initial
-            min: 0
-            max: view.maximumDepth
-            heightScale: view.heightScale
-            material: view.material
-            medium {}
-          }
-        }
+        table $"{view.rowName}": Fixed domain(cellsOf(topology: view.name)) field(
+          initial: view.initial,
+          min: 0,
+          max: view.maximumDepth,
+          heightScale: view.heightScale,
+          material: view.material,
+          medium: {}
+        )
       }
     }
   }

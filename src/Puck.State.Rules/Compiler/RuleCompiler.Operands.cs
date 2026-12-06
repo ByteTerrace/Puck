@@ -310,7 +310,7 @@ public static partial class RuleCompiler {
         }
         if (operand.PoolField is { Pool: { } poolName, Slot: { } slot } poolField) {
             if (!context.Catalog.TryGetPool(name: CellName.Parse(candidate: poolName), pool: out var declaredPool) || (declaredPool is null)) {
-                throw new RuleException(detail: $"'{poolName}' names no declared pool", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
+                throw new RuleException(detail: $"'{poolName}' names no declared pool{PoolSuggestion(context: context, name: poolName)}", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
             }
             throw new RuleException(
                 detail: ((((uint)slot) >= ((uint)declaredPool.Capacity))
@@ -479,7 +479,7 @@ public static partial class RuleCompiler {
             value: StateRow.ReservedNamePrefix
         )) {
             throw new RuleException(
-                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names none of the reserved channels ({ReservedChannels(context: context)})",
+                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names no known reserved channel",
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName
             );
@@ -510,7 +510,7 @@ public static partial class RuleCompiler {
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"'{name}' names no state row, and is not a reserved channel ({ReservedChannels(context: context)})",
+            detail: $"'{name}' names no declared state row{RowSuggestion(context: context, name: name)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -1543,7 +1543,7 @@ public static partial class RuleCompiler {
         )) {
             throw new RuleException(
                 detail: ((ordinal < 0)
-                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare"
+                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare{TableSuggestion(context: context, name: tokens[0])}"
                 : $"'{name}': table '{tokens[0]}' cannot load — {error}"),
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName

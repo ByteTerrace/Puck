@@ -22,18 +22,11 @@ template leadWorld(led) {
   state {
     body [{ name: "mode", kind: Counter, initial: 0, envelope { $type: "set", values [0, 1] } }]
     world {
-      row {
-        name: "pressPose"
-        kind: "Fixed"
-        capacity: 1
-        cells [{ key: "0", value: "0" }]
+      table pressPose: Fixed capacity(1) {
+        "0" = 0
       }
       // 1 while the rule is to refuse a press, as a stunned body would.
-      row {
-        name: "refuse"
-        kind: Int
-        value: 0
-      }
+      slot refuse = 0
     }
   }
   inputModes {
