@@ -3595,6 +3595,13 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
+- [low] A rule operand's syntax tree (`ExpressionSpelling`) is binary: a run of
+  one operator level is a left spine that the printer and the program emitter
+  walk in a loop and the parser counts as one level, but the binder's walks
+  (`OperandBinder.Fold`, `Expand`, `Inline`) recurse once per operator, so a run
+  of tens of thousands of operators would exhaust the stack where the document
+  side (`ChainExpressionNode`) loops. An n-ary run node there, as `SourceSum`
+  already is for `+`, closes it.
 - [medium] Dimensions are still a second walk of the syntax
   (`DocumentDimensions.InferCore`, its builtins named by string), memoized per
   binding: carry each evaluated value's dimension on the value, let every
@@ -3602,16 +3609,6 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   count position (`range(0, 3m)`), and let `puck eval` print a value with a
   unit. Check: `p12_26`-style shared lets stay linear, and every world compiles
   to the same document.
-- [low] A flat chain of more than 256 operands (`1 + 1 + … + 1`) is refused as
-  nesting: the parser's trivia walk recurses per operand before evaluation
-  sees the chain, so the fix is an iterative chain in the parser or AST.
-- [low] A name or key position (`parent:`, a placement's `parent`) refuses a
-  user function's call as a rule operand (PUCK002) where the same value read
-  through a `let` or a member is accepted: `DocumentLowering.Operand` treats
-  only collection builtins as compile-time calls.
-- [low] A rule's `x + 0` and `x * 1` stay in the program after folding
-  (`maximum(list, k => a + k * 0)` keeps four `a + 0` terms); identities that
-  keep the kind could fold.
 - [medium] The authoring-time creation store `WorldPrototype`'s remarks name
   has no implementation: build it when a creation-library step needs it, or
   delete the remark.
@@ -3657,8 +3654,8 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
     versions and rechecks them;
   - `BooleanSatisfiability` and `BottomKSketch` wait for a live consumer.
 - [low] A record a document builds (a station, a display, a zone) has no
-  declared shape: its optional members are read with `??` where they are read,
-  so a misspelled optional member falls back silently. A compile-time declared
+  declared shape: its optional members are read with `??` or `isAbsent` where
+  they are read, so a misspelled optional member falls back silently. A compile-time declared
   shape would name its members, their defaults and which may be absent.
 - [low] `puck registry --check` reported two unclassified members,
   `navigation.areaTypes` and `navigation.profiles[].exclude`.

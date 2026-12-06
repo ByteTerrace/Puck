@@ -32,9 +32,33 @@ public static class ResidualFold {
         if ((operation is "and" or "or") && Decides(node: left, truth: out var decides) && (decides == (operation == "or"))) {
             return new Syntax.Literal(Value: (decides ? 1m : 0m));
         }
-        return ((DocumentLowering.IsClosedArithmetic(node: left) && DocumentLowering.IsClosedArithmetic(node: right))
-            ? FoldContextFree(node: new Syntax.Binary(Left: left, Operator: operation, Right: right))
-            : null);
+        if (DocumentLowering.IsClosedArithmetic(node: left) && DocumentLowering.IsClosedArithmetic(node: right)) {
+            return FoldContextFree(node: new Syntax.Binary(Left: left, Operator: operation, Right: right));
+        }
+        return Identity(left: left, operation: operation, right: right);
+    }
+    /// <summary>Returns the operand an identity leaves: <c>x + 0</c>, <c>0 + x</c>, <c>x - 0</c>, <c>x * 1</c>,
+    /// <c>1 * x</c> and <c>x / 1</c> are <c>x</c>. The constant is the whole 0 or 1, which takes the other operand's
+    /// kind (Int or Fixed) and is exact in both, so the operation gives that operand's value and kind and never
+    /// faults; text, which no arithmetic reads, is left for the rule compiler to refuse.</summary>
+    /// <param name="left">The folded left side.</param>
+    /// <param name="operation">The operator's symbol.</param>
+    /// <param name="right">The folded right side.</param>
+    /// <returns>The operand the identity leaves, or <see langword="null"/> when the operation is no identity.</returns>
+    public static Syntax.SyntaxNode? Identity(Syntax.SyntaxNode left, string operation, Syntax.SyntaxNode right) {
+        var kept = operation switch {
+            "+" when Is(node: right, value: 0m) => left,
+            "+" when Is(node: left, value: 0m) => right,
+            "-" when Is(node: right, value: 0m) => left,
+            "*" when Is(node: right, value: 1m) => left,
+            "*" when Is(node: left, value: 1m) => right,
+            "/" when Is(node: right, value: 1m) => left,
+            _ => null,
+        };
+
+        return (((kept is null) || (Syntax.Ungrouped(node: kept) is Syntax.SourceString)) ? null : kept);
+
+        static bool Is(Syntax.SyntaxNode node, decimal value) => (Syntax.Ungrouped(node: node) is Syntax.Literal { Value: var number } && (number == value));
     }
     /// <summary>Folds a choice whose condition constants do not decide, over parts already folded, reusing the written
     /// node when no part changed: it folds only when all three parts are literals (a fractional condition, whose truth
@@ -168,6 +192,8 @@ public sealed class ResidualFoldSpelling : ListFoldSpelling<ResidualTerm> {
     public override bool Decides(ResidualTerm term, out bool truth) => ResidualFold.Decides(node: term.Node, truth: out truth);
 
     private static ResidualTerm Append(string operation, ResidualTerm left, ResidualTerm right) {
+        // A sum's zero term adds nothing (ResidualFold.Identity).
+        if ((operation == "+") && (right.Node is { } added) && (Syntax.Ungrouped(node: added) is Syntax.Literal { Value: 0m })) { return left; }
         if ((left.Operation == operation) && (left.Terms is { } terms)) {
             terms.Add(right.Node!);
             return left;

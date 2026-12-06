@@ -298,9 +298,11 @@ public static partial class ExpressionSpelling {
 
         return true;
     }
-    // An infix operator binds as its table row says (ExpressionOperator.Binding); the ternary is looser than every
-    // row, and a unary operator and a primary tighter.
-    private static int Level(string symbol) => (ExpressionOperators.TryFindSymbol(
+    /// <summary>Returns the level an infix operator binds at: its table row's <see cref="ExpressionOperator.Binding"/>.
+    /// The ternary is looser than every row, and a unary operator and a primary tighter.</summary>
+    /// <param name="symbol">The operator's symbol.</param>
+    /// <returns>The level; the primary level for a symbol the table does not spell as an infix operator.</returns>
+    public static int Level(string symbol) => (ExpressionOperators.TryFindSymbol(
         descriptor: out var row,
         symbol: symbol
     )
@@ -1840,8 +1842,9 @@ public static partial class ExpressionSpelling {
                 }
                 previous = symbol;
                 Advance();
-                // Each operator of a run puts what came before it one level further down the left of the tree.
-                if (sourceSyntax) {
+                // A run of operators is one level, however long: it is the nesting an author wrote, and the tree's left
+                // spine it builds is walked in a loop where it is printed (PrintSource) and emitted (Binary.Emit).
+                if (sourceSyntax && (spine == 0)) {
                     Descend();
                     spine++;
                 }

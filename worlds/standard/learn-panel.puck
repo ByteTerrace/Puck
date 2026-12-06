@@ -138,7 +138,7 @@ template learnSubjectsState(subjects) {
   table learnSubjectFormulas = map(rows, row => row.formula)
   table learnSubjectSentences = map(rows, row => row.sentence)
   table learnSubjectTerms = map(rows, row => row.scrub.term ?? "")
-  table learnSubjectScrubs = map(rows, row => ((row.scrub ?? null) == null) ? 0 : 1)
+  table learnSubjectScrubs = map(rows, row => not isAbsent(row.scrub))
   // Each subject's scrubbed term at full size and the least share of it the scrub reaches; then the term as a share of
   // its value at full size (what a sizeBy reads), and as that value (what a bound smooth reads).
   table learnSubjectValues: Fixed capacity(auto) {

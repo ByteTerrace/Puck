@@ -207,6 +207,7 @@ public static partial class RuleCompiler {
         var count = 0;
         var depth = 0;
         var output = new CompiledExpressionToken[tokens.Length];
+        var folded = false;
 
         foreach (var token in tokens) {
             var arity = RuleExpressions.Arity(token: in token);
@@ -216,7 +217,13 @@ public static partial class RuleCompiler {
             );
             // A read of live state, of a fold member, or of a call's own operand has no value at compile time, and
             // neither does a fold over a family.
-            var constant = ((token.Fold is null) && (token.Operation is not (ExpressionOp.Operand or ExpressionOp.Member or ExpressionOp.Argument)));
+            // A truth operation carries the operand it may skip as a body (ShortCircuit), constant when nothing in it
+            // reads.
+            var truthBody = ((token.Call is not null) &&(token.Operation is ExpressionOp.Not or ExpressionOp.And or ExpressionOp.Or));
+            var constant = ((token.Fold is null) && (token.Operation is not (ExpressionOp.Operand or ExpressionOp.Member or ExpressionOp.Argument)) &&
+                (!truthBody || ReaderFree(argumentsBound: false, tokens: token.Call!.Body.Tokens)));
+            // A body is a computation to fold even where the token consumes nothing from the stack.
+            var computes = ((arity != 0) || truthBody);
 
             for (var argument = (depth - arity); (argument < depth); argument++) {
                 constant &= constants[argument];
@@ -245,7 +252,7 @@ public static partial class RuleCompiler {
             // stays in the program, where the work sheet prices it like any other.
             if (
                 constant &&
-                (arity != 0) &&
+                computes &&
                 (RuleWorkBudget.Steps(tokens: output.AsSpan(
                     length: (count - start),
                     start: start
@@ -255,7 +262,7 @@ public static partial class RuleCompiler {
             }
             if (
                 constant &&
-                (arity != 0)
+                computes
             ) {
                 constant = RuleExpressions.EvaluateDetached(
                     kind: kind,
@@ -271,6 +278,7 @@ public static partial class RuleCompiler {
                         Constant: value,
                         Operation: ExpressionOp.Constant
                     );
+                    folded = true;
                 }
             }
 
@@ -278,11 +286,17 @@ public static partial class RuleCompiler {
             starts[depth++] = start;
         }
 
-        return ((count == tokens.Length)
+        // A body folds one token into one constant, so the length alone does not say whether anything folded.
+        return ((!folded && (count == tokens.Length))
             ? tokens
             : output[..count]
         );
     }
+    // Whether a body reads nothing a running rule supplies: no live state, fold member or fold at any depth, and no
+    // argument except inside a function's body, whose call supplies it.
+    private static bool ReaderFree(CompiledExpressionToken[] tokens, bool argumentsBound) => tokens.All(predicate: token =>
+        ((token.Fold is null) && (token.Operation is not (ExpressionOp.Operand or ExpressionOp.Member)) && (argumentsBound || (token.Operation != ExpressionOp.Argument)) &&
+        ((token.Call is not { } body) || ReaderFree(argumentsBound: (argumentsBound || (token.Operation is not (ExpressionOp.Not or ExpressionOp.And or ExpressionOp.Or))), tokens: body.Body.Tokens))));
     // Which operand an operation by its identity element leaves: true for the first (`x + 0`), false for the second
     // (`0 + x`), null when neither constant operand is the identity in the operation's carrier, where one is the raw
     // the carrier encodes 1 as. Only an operation that is exact on every finite value is listed.

@@ -27,6 +27,25 @@ public static partial class DocumentLowering {
             ? EvaluateRead(expr: expression, fieldKey: null, optional: true, owned: out _, scope: scope)
             : EvaluateValue(expr: expression, scope: scope));
     }
+    /// <summary>Returns whether a call is an absence test: the rule language's <c>isAbsent</c> with one positional
+    /// argument, whose read, like the left side of <c>??</c>, answers absence rather than refusing it. A function the
+    /// document declares under that name is the caller's to rule out before asking.</summary>
+    /// <param name="name">The called name.</param>
+    /// <param name="arguments">The number of arguments the call passes.</param>
+    /// <param name="firstNamed">Whether the first argument is passed by name.</param>
+    /// <returns><see langword="true"/> for an absence test.</returns>
+    public static bool IsAbsenceTest(string name, int arguments, bool firstNamed) =>
+        ((arguments == 1) && !firstNamed && (Puck.State.ExpressionVocabulary.Canonical(name: name) == "isAbsent"));
+    /// <summary>Evaluates an absence test (<see cref="IsAbsenceTest"/>): 1 when the read finds nothing, as the left
+    /// side of <c>??</c> would fall back, and 0 when it finds a value.</summary>
+    /// <param name="read">The read.</param>
+    /// <param name="scope">The lowering scope.</param>
+    /// <returns>1 or 0, or the refusal's placeholder when the read is refused for another reason than absence.</returns>
+    public static JsonNode EvaluateAbsence(ExpressionNode read, DocumentScope scope) {
+        var found = EvaluateOptional(expression: read, scope: scope);
+
+        return (IsRefusedRead(value: found) ? found! : JsonValue.Create(value: ((found is null) ? 1L : 0L)));
+    }
     // Whether an expression is a read the door walks: a dotted name, a member access or an index.
     private static bool IsReadShape(ExpressionNode expression, DocumentScope scope) => (expression switch {
         IdentifierExpressionNode ident => (QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 }) && !scope.Locals.ContainsKey(key: ident.Name),
@@ -173,10 +192,24 @@ public static partial class DocumentLowering {
                     }
                     if ((ordinal >= 0) && (ordinal < items.Count)) { return items[((int)ordinal)]; }
                     if (optional) { return null; }
+                    // A component past the array's end is named as written, with the components the array does hold.
+                    if ((key is JsonValue spelled) && spelled.TryGetValue<string>(value: out var written)) {
+                        return Refuse(
+                            code: PuckDiagnosticCodes.IndexRefused,
+                            message: DiagnosticText.Compose(
+                                fix: ((items.Count > 0)
+                                    ? $"Read a component it holds, from '.x' to '.{ComponentNames[Math.Min(val1: items.Count, val2: ComponentNames.Length) - 1]}'"
+                                    : "An empty array has no component; guard the read before reading one"),
+                                problem: $"'{receiver}.{written}' reads element {ordinal.ToString(provider: CultureInfo.InvariantCulture)}, and '{receiver}' holds {items.Count.ToString(provider: CultureInfo.InvariantCulture)} elements"
+                            ),
+                            scope: scope,
+                            span: span
+                        );
+                    }
                     return RefuseOutside(count: items.Count, noun: "array", ordinal: ordinal, scope: scope, span: span, unit: "elements");
                 }
-            // A string indexes like the array of its UTF-16 code units, the unit length(value) counts, and yields the
-            // one-unit string at that position.
+            // A string indexes like the array of its Unicode scalar values, the unit length(value) counts, and yields
+            // the string of the one scalar value at that position (a surrogate pair whole, never half of one).
             case JsonValue value when value.TryGetValue<string>(value: out var text): {
                     if (!DocumentNumbers.TryInteger(node: key, number: out var ordinal)) {
                         return Refuse(
@@ -189,9 +222,13 @@ public static partial class DocumentLowering {
                             span: span
                         );
                     }
-                    if ((ordinal >= 0) && (ordinal < text.Length)) { return JsonValue.Create(value: text.Substring(length: 1, startIndex: ((int)ordinal))); }
+                    var scalars = 0;
+
+                    foreach (var rune in text.EnumerateRunes()) {
+                        if (scalars++ == ordinal) { return JsonValue.Create(value: rune.ToString()); }
+                    }
                     if (optional) { return null; }
-                    return RefuseOutside(count: text.Length, noun: "string", ordinal: ordinal, scope: scope, span: span, unit: "characters");
+                    return RefuseOutside(count: scalars, noun: "string", ordinal: ordinal, scope: scope, span: span, unit: "characters");
                 }
             default:
                 return Refuse(

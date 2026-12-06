@@ -181,7 +181,7 @@ template galleryIntroduction(
   // it passes each key, which places every gaze and pace window by the key that authors it.
   let path = $"intro{owner}Path"
   let windows = map(
-    filter(range(0, length(keys)), i => ((keys[i].look ?? null) != null)),
+    filter(range(0, length(keys)), i => not isAbsent(keys[i].look)),
     i => {
       key: i
       lead: keys[i].lead
@@ -194,7 +194,7 @@ template galleryIntroduction(
   // The subject each window eases from: the window before it, or the path ahead before the first.
   let froms = concat([{ ahead: true, at [0, 0, 0] }], windows)
   let paces = map(
-    filter(range(0, length(keys)), i => ((keys[i].pace ?? null) != null)),
+    filter(range(0, length(keys)), i => not isAbsent(keys[i].pace)),
     i => {
       key: i
       ramp: keys[i].paceRamp
@@ -202,7 +202,7 @@ template galleryIntroduction(
     }
   )
   let lifts = map(
-    filter(range(0, length(keys)), i => ((keys[i].lift ?? null) != null)),
+    filter(range(0, length(keys)), i => not isAbsent(keys[i].lift)),
     i => {
       key: i
       ramp: keys[i].paceRamp

@@ -169,8 +169,7 @@ function portalOrigin(
 // Whether an entry is the way back (`portalOrigin`).
 function portalReturns(entry) = (entry.destination == "$origin")
 // The worlds an entry may open: its own, or, for the way back, the one it falls back on.
-function portalTargets(entry) = (portalReturns(entry) ? (((entry.otherwise ?? null) == null) ? [] : [entry.otherwise]) :
-  [entry])
+function portalTargets(entry) = (portalReturns(entry) ? (isAbsent(entry.otherwise) ? [] : [entry.otherwise]) : [entry])
 // The mirror a portal shows wired to nothing, as the route its face boots on.
 let portalMirror = {
   destination: "$self"
@@ -218,7 +217,7 @@ function portalOf(
 // routes take as their fallback.
 function portalChoice(portal) = (portal.route ?? length(portal.library))
 // Where a portal leads when it boots: its route's entry, or the mirror.
-function portalRouteOf(portal) = (((portal.route ?? null) == null) ? portalMirror : portal.library[portal.route])
+function portalRouteOf(portal) = (isAbsent(portal.route) ? portalMirror : portal.library[portal.route])
 // The rings' widths out to ring `k`, and the frame's whole reach past the canvas.
 function portalRingInset(look, k) = sum(map(slice(look.rings, 0, k), ring => ring.width))
 function portalOuter(look) = (portalCanvasHalf[0] + portalRingInset(look, length(look.rings)))
@@ -569,7 +568,7 @@ template portalPlacements(portals) {
   for portal in portals {
     placement $"{portal.id}" {
       prototype: portal.id
-      if (portal.parent ?? null) != null {
+      if not isAbsent(portal.parent) {
         parent: portal.parent
       }
       position [portal.x, portal.y, portal.z]

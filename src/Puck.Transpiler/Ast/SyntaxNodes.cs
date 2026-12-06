@@ -501,6 +501,102 @@ public sealed partial record BinaryExpressionNode(
     Line,
     Column
 );
+/// <summary>A run of infix operators of one binding level written without grouping, three operands or more:
+/// <c>a + b - c + d</c>. It stands for the left-associated operations <c>((a + b) - c) + d</c>, one node however long
+/// the run, so its length is no nesting: the parser, the trivia walk, the evaluator and the printer each walk its
+/// operands in a loop. Two operands are a <see cref="BinaryExpressionNode"/>; a coalescence (<c>??</c>) never forms
+/// a run.</summary>
+/// <param name="Operands">The operands in written order, at least three.</param>
+/// <param name="Operators">The operators, one fewer than the operands: <c>Operators[i]</c> joins the run before it to
+/// <c>Operands[i + 1]</c>.</param>
+/// <param name="Ends">For each operator, the source offset just past the operand it joins, where the left-associated
+/// operation it stands for ends; every such operation starts where the run does.</param>
+/// <param name="Offset">The character offset within the source text.</param>
+/// <param name="Length">The character length of the node span.</param>
+/// <param name="Line">The 1-based line number in source text.</param>
+/// <param name="Column">The 1-based column number in source text.</param>
+public sealed partial record ChainExpressionNode(
+    IReadOnlyList<ExpressionNode> Operands,
+    IReadOnlyList<string> Operators,
+    IReadOnlyList<int> Ends,
+    int Offset = 0,
+    int Length = 0,
+    int Line = 1,
+    int Column = 1
+) : ExpressionNode(
+    Offset,
+    Length,
+    Line,
+    Column
+) {
+    /// <summary>Gets the comments around each operator, one entry per operator: its <see cref="SyntaxTrivia.BeforeToken"/>
+    /// and <see cref="SyntaxTrivia.AfterToken"/>.</summary>
+    public IReadOnlyList<SyntaxTrivia> Links { get; init; } = [];
+    /// <summary>Returns the left-associated operation the operator at <paramref name="index"/> stands for, over the
+    /// value of the run before it: the node the parser would have built for that operator, with its span.</summary>
+    /// <param name="index">The operator's index.</param>
+    /// <param name="left">The run before the operator, or a stand-in for it.</param>
+    /// <returns>The operation.</returns>
+    public BinaryExpressionNode Link(int index, ExpressionNode left) => new(
+        Column: Column,
+        Left: left,
+        Length: (Ends[index] - Offset),
+        Line: Line,
+        Offset: Offset,
+        Operator: Operators[index],
+        Right: Operands[index + 1]
+    ) {
+        Trivia = ((index < Links.Count) ? Links[index] : SyntaxTrivia.None),
+    };
+    /// <summary>Returns the run as the left-associated operations it stands for, for a consumer that reads two
+    /// operands at a time. The result nests as deep as the run is long.</summary>
+    /// <returns>The outermost operation, parenthesized when the run is.</returns>
+    public BinaryExpressionNode ToBinary() {
+        var folded = Operands[0];
+
+        for (var index = 0; (index < Operators.Count); index++) {
+            folded = Link(index: index, left: folded);
+        }
+        var outer = (BinaryExpressionNode)folded;
+
+        return (outer with { Parenthesized = Parenthesized, Trivia = (Trivia with { AfterToken = outer.Trivia.AfterToken, BeforeToken = outer.Trivia.BeforeToken }) });
+    }
+}
+/// <summary>A run of one prefix operator written over one operand, two or more: <c>not not ready</c>, <c>- -x</c>. It
+/// stands for the operator applied <see cref="Count"/> times, innermost first, one node however long the run.</summary>
+/// <param name="Operator">The operator token (<c>not</c>, <c>-</c> or <c>~</c>).</param>
+/// <param name="Count">How many times the operator is written, at least two.</param>
+/// <param name="Operand">The expression the innermost operator applies to.</param>
+/// <param name="Offset">The character offset within the source text.</param>
+/// <param name="Length">The character length of the node span.</param>
+/// <param name="Line">The 1-based line number in source text.</param>
+/// <param name="Column">The 1-based column number in source text.</param>
+public sealed partial record PrefixChainExpressionNode(
+    string Operator,
+    int Count,
+    ExpressionNode Operand,
+    int Offset = 0,
+    int Length = 0,
+    int Line = 1,
+    int Column = 1
+) : ExpressionNode(
+    Offset,
+    Length,
+    Line,
+    Column
+) {
+    /// <summary>Returns the run as the nested prefix operations it stands for, for a consumer that reads one operator
+    /// at a time. The result nests as deep as the run is long.</summary>
+    /// <returns>The outermost operation, parenthesized when the run is.</returns>
+    public UnaryExpressionNode ToUnary() {
+        var nested = new UnaryExpressionNode(Column: Column, Length: Length, Line: Line, Offset: Offset, Operand: Operand, Operator: Operator);
+
+        for (var index = 1; (index < Count); index++) {
+            nested = new UnaryExpressionNode(Column: Column, Length: Length, Line: Line, Offset: Offset, Operand: nested, Operator: Operator);
+        }
+        return (nested with { Parenthesized = Parenthesized, Trivia = Trivia });
+    }
+}
 /// <summary>A conditional expression: <c>condition ? whenTrue : whenFalse</c>, the rule language's own spelling of
 /// <c>ExpressionOp.Select</c>. It binds looser than every infix operator and associates to the right, so
 /// <c>a ? x : b ? y : z</c> reads as a chain.</summary>

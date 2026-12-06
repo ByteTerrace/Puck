@@ -58,21 +58,21 @@ public static partial class PuckPrinter {
         // `count(a, b) == 0`), a second print would read that broken call as multi-line and drop into Fits, so pass
         // one defers to Fits directly and reaches a fixed point in one pass. An operand that is not a call (another
         // chain, a conditional) breaks by its own rule and the chain breaks around it as it always has.
-        private bool WrapsPastWidth(BinaryExpressionNode binary, int level) {
+        private bool WrapsPastWidth(ExpressionNode run, int level) {
             if (!Wraps) {
                 return false;
             }
 
-            var text = Capture(print: () => Unparenthesized(expression: binary, level: level));
-            var parentheses = (binary.Parenthesized ? 2 : 0);
+            var text = Capture(print: () => Unparenthesized(expression: run, level: level));
+            var parentheses = (run.Parenthesized ? 2 : 0);
 
             if ((text.IndexOf(value: '\n') >= 0) || (((Column() + text.Length) + parentheses) <= LineWidth)) {
                 return false;
             }
 
-            var precedence = Precedence(@operator: binary);
+            var precedence = Precedence(@operator: run);
 
-            var (operands, _) = FlattenChain(binary: binary);
+            var (operands, _) = FlattenChain(run: run);
             var firstColumn = Column();
 
             for (var index = 0; (index < operands.Count); index++) {
@@ -264,9 +264,33 @@ public static partial class PuckPrinter {
 
                         break;
                     }
-                case BinaryExpressionNode binary when !HasOperatorComments(binary) &&
-                    (WrapsPastWidth(binary: binary, level: level) || !Fits(node: binary, print: () => Unparenthesized(expression: binary, level: level))): {
-                        BrokenChain(binary: binary, level: level);
+                case BinaryExpressionNode or ChainExpressionNode when !HasOperatorComments(run: expression) &&
+                    (WrapsPastWidth(level: level, run: expression) || !Fits(node: expression, print: () => Unparenthesized(expression: expression, level: level))): {
+                        BrokenChain(level: level, run: expression);
+
+                        break;
+                    }
+                case ChainExpressionNode chain: {
+                        var precedence = Precedence(@operator: chain);
+
+                        Operand(
+                            level: level,
+                            operand: chain.Operands[0],
+                            parenthesize: GroupsOnLeft(chain.Operands[0], chain.Operators[0])
+                        );
+                        for (var index = 0; (index < chain.Operators.Count); index++) {
+                            var link = ((index < chain.Links.Count) ? chain.Links[index] : SyntaxTrivia.None);
+
+                            InlineGap(link.BeforeToken, level);
+                            m_builder.Append(' ').Append(chain.Operators[index]);
+                            InlineGap(link.AfterToken, level);
+                            m_builder.Append(' ');
+                            Operand(
+                                level: level,
+                                operand: chain.Operands[index + 1],
+                                parenthesize: (Precedence(@operator: chain.Operands[index + 1]) <= precedence)
+                            );
+                        }
 
                         break;
                     }
@@ -332,6 +356,20 @@ public static partial class PuckPrinter {
                             level: level,
                             operand: unary.Operand,
                             parenthesize: Precedence(unary.Operand) < Precedence(unary)
+                        );
+
+                        break;
+                    }
+                // A run of one prefix operator reads back as the same run, with no group between its operators.
+                case PrefixChainExpressionNode prefixes: {
+                        for (var index = 0; (index < prefixes.Count); index++) {
+                            m_builder.Append(value: prefixes.Operator);
+                            if (prefixes.Operator == "not") { m_builder.Append(value: ' '); }
+                        }
+                        Operand(
+                            level: level,
+                            operand: prefixes.Operand,
+                            parenthesize: Precedence(prefixes.Operand) < Precedence(prefixes)
                         );
 
                         break;
@@ -561,7 +599,11 @@ public static partial class PuckPrinter {
             );
             if (parenthesize) { m_builder.Append(value: ')'); }
         }
-        private static bool HasOperatorComments(BinaryExpressionNode binary) {
+        private static bool HasOperatorComments(ExpressionNode run) {
+            if (run is ChainExpressionNode chain) {
+                return chain.Links.Any(predicate: static link => ((link.BeforeToken.Count > 0) || (link.AfterToken.Count > 0)));
+            }
+            var binary = (BinaryExpressionNode)run;
             var precedence = Precedence(binary);
             for (var current = binary;;) {
                 if (current.Trivia.BeforeToken.Count > 0 || current.Trivia.AfterToken.Count > 0) { return true; }

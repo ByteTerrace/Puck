@@ -686,6 +686,19 @@ public static class PuckSyntaxTrivia {
                         Right = VisitExpression(binary.Right),
                         Trivia = TokenGaps(binary.Trivia, ContentEnd(binary.Left), binary.Right.Offset, binary.Operator),
                     };
+                // A run's operands are its children at one depth, each operator's comments its own link.
+                case ChainExpressionNode chain: {
+                        var operands = new ExpressionNode[chain.Operands.Count];
+                        var links = new SyntaxTrivia[chain.Operators.Count];
+
+                        for (var index = 0; (index < operands.Length); index++) {
+                            operands[index] = VisitExpression(chain.Operands[index]);
+                        }
+                        for (var index = 0; (index < links.Length); index++) {
+                            links[index] = TokenGaps(((index < chain.Links.Count) ? chain.Links[index] : SyntaxTrivia.None), ContentEnd(chain.Operands[index]), chain.Operands[index + 1].Offset, chain.Operators[index]);
+                        }
+                        return chain with { Operands = operands, Links = links };
+                    }
                 case MemberAccessExpressionNode access:
                     return access with {
                         Target = VisitExpression(access.Target),

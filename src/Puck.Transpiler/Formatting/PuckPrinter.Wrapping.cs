@@ -143,7 +143,11 @@ public static partial class PuckPrinter {
             Precedence(left) < PuckParser.InfixLevel(operation) ||
             (left is BinaryExpressionNode binary && ExpressionOperators.IsComparisonChain(binary.Operator, operation));
 
-        private static (List<ExpressionNode> Operands, List<string> Operators) FlattenChain(BinaryExpressionNode binary) {
+        // A run of one operator level as its operands and operators: a chain's own, or a binary operation's left spine
+        // of the same level.
+        private static (List<ExpressionNode> Operands, List<string> Operators) FlattenChain(ExpressionNode run) {
+            if (run is ChainExpressionNode chain) { return ([.. chain.Operands], [.. chain.Operators]); }
+            var binary = (BinaryExpressionNode)run;
             var precedence = Precedence(@operator: binary);
             var operands = new List<ExpressionNode> { binary.Right };
             var operators = new List<string> { binary.Operator };
@@ -163,9 +167,9 @@ public static partial class PuckPrinter {
         }
         // `a + b + c`, one operator level read left to right, as one operand a line with each operator ending the
         // line before the operand it joins. The parentheses are the flat printer's, operand by operand.
-        private void BrokenChain(BinaryExpressionNode binary, int level) {
-            var precedence = Precedence(@operator: binary);
-            var (operands, operators) = FlattenChain(binary: binary);
+        private void BrokenChain(ExpressionNode run, int level) {
+            var precedence = Precedence(@operator: run);
+            var (operands, operators) = FlattenChain(run: run);
             Operand(
                 level: level,
                 operand: operands[0],

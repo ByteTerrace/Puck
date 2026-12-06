@@ -237,6 +237,8 @@ public static class CartridgeOperand {
             // A dotted name (`drill.left`) reads a member of its head, so the head decides.
             IdentifierExpressionNode name => ((QualifiedName.Parse(text: name.Name).Head is var head) && !scope.Constants.ContainsKey(key: head) && !scope.Locals.ContainsKey(key: head)),
             BinaryExpressionNode binary => (ReadsState(expression: binary.Left, scope: scope) || ReadsState(expression: binary.Right, scope: scope)),
+            ChainExpressionNode chain => chain.Operands.Any(predicate: operand => ReadsState(expression: operand, scope: scope)),
+            PrefixChainExpressionNode prefixes => ReadsState(expression: prefixes.Operand, scope: scope),
             ConditionalExpressionNode conditional => (ReadsState(expression: conditional.Condition, scope: scope) || ReadsState(expression: conditional.WhenTrue, scope: scope) || ReadsState(expression: conditional.WhenFalse, scope: scope)),
             UnaryExpressionNode unary => ReadsState(expression: unary.Operand, scope: scope),
             MemberAccessExpressionNode member => ReadsState(expression: member.Target, scope: scope),
@@ -305,6 +307,8 @@ public static class CartridgeOperand {
                     quoted: true
                 ),
                 BinaryExpressionNode binary => $"({Spell(node: binary.Left)} {binary.Operator} {Spell(node: binary.Right)})",
+                ChainExpressionNode chain => Spell(node: chain.ToBinary()),
+                PrefixChainExpressionNode prefixes => Spell(node: prefixes.ToUnary()),
                 ConditionalExpressionNode conditional => $"({Spell(node: conditional.Condition)} ? {Spell(node: conditional.WhenTrue)} : {Spell(node: conditional.WhenFalse)})",
                 UnaryExpressionNode unary => $"({unary.Operator}{Spell(node: unary.Operand)})",
                 MemberAccessExpressionNode member => (DocumentLowering.TryComponentIndex(member: member.Member, index: out var component)

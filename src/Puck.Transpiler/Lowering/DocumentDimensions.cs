@@ -238,10 +238,14 @@ public static class DocumentDimensions {
                 return Identifier(name: identifier.Name, scope: scope);
             case UnaryExpressionNode { Operator: "-" } negated:
                 return Infer(expression: negated.Operand, scope: scope);
-            case UnaryExpressionNode { Operator: "not" }:
+            case UnaryExpressionNode { Operator: "not" } or PrefixChainExpressionNode { Operator: "not" }:
                 return InferredDimension.Free;
+            case PrefixChainExpressionNode { Operator: "-" } negated:
+                return Infer(expression: negated.Operand, scope: scope);
             case BinaryExpressionNode binary:
                 return Binary(binary: binary, scope: scope);
+            case ChainExpressionNode chain:
+                return Chain(chain: chain, scope: scope);
             case ConditionalExpressionNode conditional:
                 return Agree(
                     left: Infer(expression: conditional.WhenTrue, scope: scope),
@@ -282,42 +286,47 @@ public static class DocumentDimensions {
         }
         return inferred;
     }
-    private static InferredDimension Binary(BinaryExpressionNode binary, DocumentScope scope) {
-        switch (binary.Operator) {
+    private static InferredDimension Binary(BinaryExpressionNode binary, DocumentScope scope) => (HasRule(@operator: binary.Operator)
+        ? Combine(left: Infer(expression: binary.Left, scope: scope), @operator: binary.Operator, right: Infer(expression: binary.Right, scope: scope), scope: scope, span: binary.Span)
+        : InferredDimension.Unknown);
+    // A run folds left to right, each operator meeting the run before it as its left side, where the operation it stands
+    // for spans. The operators of one level share whether they have a dimension rule, so a run without one reads none of
+    // its operands, as the operations it stands for would not.
+    private static InferredDimension Chain(ChainExpressionNode chain, DocumentScope scope) {
+        if (!HasRule(@operator: chain.Operators[0])) { return InferredDimension.Unknown; }
+        var folded = Infer(expression: chain.Operands[0], scope: scope);
+
+        for (var index = 0; (index < chain.Operators.Count); index++) {
+            folded = Combine(left: folded, @operator: chain.Operators[index], right: Infer(expression: chain.Operands[index + 1], scope: scope), scope: scope, span: chain.Link(index: index, left: chain.Operands[index]).Span);
+        }
+        return folded;
+    }
+    private static bool HasRule(string @operator) => (@operator is "+" or "-" or "%" or "==" or "!=" or "<" or "<=" or ">" or ">=" or "*" or "/");
+    // What one infix operator with a dimension rule makes of its two sides' dimensions, reporting where the two must
+    // agree and do not.
+    private static InferredDimension Combine(InferredDimension left, string @operator, InferredDimension right, DocumentScope scope, SourceSpan span) {
+        switch (@operator) {
             case "+" or "-" or "%":
-                return Agree(
-                    left: Infer(expression: binary.Left, scope: scope),
-                    right: Infer(expression: binary.Right, scope: scope),
-                    scope: scope,
-                    span: binary.Span,
-                    what: $"'{binary.Operator}'"
-                );
+                return Agree(left: left, right: right, scope: scope, span: span, what: $"'{@operator}'");
             case "==" or "!=" or "<" or "<=" or ">" or ">=": {
-                    var compared = Agree(
-                        left: Infer(expression: binary.Left, scope: scope),
-                        right: Infer(expression: binary.Right, scope: scope),
-                        scope: scope,
-                        span: binary.Span,
-                        what: $"'{binary.Operator}'"
-                    );
+                    var compared = Agree(left: left, right: right, scope: scope, span: span, what: $"'{@operator}'");
 
                     return ((compared.Knowledge == DimensionKnowledge.Unknown) ? InferredDimension.Unknown : InferredDimension.Free);
                 }
             case "*" or "/": {
-                    var left = Infer(expression: binary.Left, scope: scope);
-                    var right = Infer(expression: binary.Right, scope: scope);
+                    var other = right;
 
-                    if ((left.Knowledge == DimensionKnowledge.Unknown) || (right.Knowledge == DimensionKnowledge.Unknown)) {
+                    if ((left.Knowledge == DimensionKnowledge.Unknown) || (other.Knowledge == DimensionKnowledge.Unknown)) {
                         return InferredDimension.Unknown;
                     }
 
-                    if ((left.Knowledge == DimensionKnowledge.Free) && (right.Knowledge == DimensionKnowledge.Free)) {
+                    if ((left.Knowledge == DimensionKnowledge.Free) && (other.Knowledge == DimensionKnowledge.Free)) {
                         return InferredDimension.Free;
                     }
 
-                    return InferredDimension.Of(dimension: ((binary.Operator == "*")
-                        ? (left.Dimension * right.Dimension)
-                        : (left.Dimension / right.Dimension)));
+                    return InferredDimension.Of(dimension: ((@operator == "*")
+                        ? (left.Dimension * other.Dimension)
+                        : (left.Dimension / other.Dimension)));
                 }
             default:
                 return InferredDimension.Unknown;

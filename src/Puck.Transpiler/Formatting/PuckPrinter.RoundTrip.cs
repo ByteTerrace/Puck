@@ -41,6 +41,8 @@ public static partial class PuckPrinter {
                     Syntax = Syntax.Ungrouped(node: syntax),
                     Text = Syntax.PrintSyntax(atom: index => PrintExpression(expression: operand.Atoms[index].Value), syntax: Syntax.Ungrouped(node: syntax)),
                 }),
+                // A run's operators carry their comments apart from its own trivia.
+                ChainExpressionNode { Links.Count: > 0 } chain => (chain with { Links = [] }),
                 _ => mapped,
             });
 
