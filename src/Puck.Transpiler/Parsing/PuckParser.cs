@@ -713,7 +713,7 @@ public static partial class PuckParser {
 
             var bodyStart = cursor.Offset;
             var (bodyLine, bodyColumn) = GetLineAndColumn(context.Scanner.Buffer, bodyStart);
-            var body = ParseBlock(context, identifier: templateName, name: null, target: null, startOffset: bodyStart, line: bodyLine, col: bodyColumn, diagnostics: diagnostics);
+            var body = ParseBlock(context, identifier: templateName, name: null, target: null, startOffset: bodyStart, line: bodyLine, col: bodyColumn, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary);
             var len = (cursor.Offset - startOffset);
 
             return new TemplateNode(Body: body, Column: col, Length: len, Line: line, Name: templateName, Offset: startOffset, Parameters: parameters) { IsModule = isModule, IsShade = isShade };
@@ -900,7 +900,7 @@ public static partial class PuckParser {
                 SkipWhiteSpace(context: context);
 
                 if (cursor.Current == '{') {
-                    var interpolated = ParseBlock(context, identifier: firstId, name: null, target: null, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics);
+                    var interpolated = ParseBlock(context, identifier: firstId, name: null, target: null, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary);
 
                     return (interpolated with { IdentifierQuoted = firstSpelling.Quoted, NameExpression = nameExpr });
                 }
@@ -916,7 +916,7 @@ public static partial class PuckParser {
         if (TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out var secondSpelling, text: out var secondId)) {
             SkipWhiteSpace(context: context);
             if (cursor.Current == '{') {
-                return (ParseBlock(context, identifier: firstId, name: secondId, target: null, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics) with { IdentifierQuoted = firstSpelling.Quoted, NameQuoted = secondSpelling.Quoted });
+                return (ParseBlock(context, identifier: firstId, name: secondId, target: null, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary) with { IdentifierQuoted = firstSpelling.Quoted, NameQuoted = secondSpelling.Quoted });
             }
 
             if ((cursor.Current == '$') && (cursor.PeekNext() == '"')) {
@@ -924,7 +924,7 @@ public static partial class PuckParser {
                     SkipWhiteSpace(context: context);
 
                     if (cursor.Current == '{') {
-                        var interpolated = ParseBlock(context, identifier: firstId, name: null, target: secondId, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics);
+                        var interpolated = ParseBlock(context, identifier: firstId, name: null, target: secondId, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary);
 
                         return (interpolated with { IdentifierQuoted = firstSpelling.Quoted, NameExpression = targetedName });
                     }
@@ -936,7 +936,7 @@ public static partial class PuckParser {
             if (TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out var thirdSpelling, text: out var thirdId)) {
                 SkipWhiteSpace(context: context);
                 if (cursor.Current == '{') {
-                    return (ParseBlock(context, identifier: firstId, name: thirdId, target: secondId, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics) with { IdentifierQuoted = firstSpelling.Quoted, NameQuoted = thirdSpelling.Quoted });
+                    return (ParseBlock(context, identifier: firstId, name: thirdId, target: secondId, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary) with { IdentifierQuoted = firstSpelling.Quoted, NameQuoted = thirdSpelling.Quoted });
                 }
             }
         }

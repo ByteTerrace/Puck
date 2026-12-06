@@ -718,9 +718,11 @@ public static partial class ExpressionSpelling {
             // name so its reader refuses it by name. A reserved name's argument segment may also carry a generated
             // name's joiner (a module instance's `alias$name`, GeneratedName.Joiner, the sigil's own character), so
             // the reserved spelling stays one bare name. The channel's own name before the first colon is an
-            // identifier and carries no joiner: `$a$b` is not one bare name.
+            // identifier and carries no joiner: `$a$b` is not one bare name. Two dots (`..`) open a range operator
+            // rather than a dotted segment, so a dot followed by another dot ends the bare name here.
             if (
-                IsNamePart(character: character) ||
+                IdentifierSpelling.IsPart(character: character) ||
+                ((character == '.') && (((index + 1) >= text.Length) || (text[(index + 1)] != '.'))) ||
                 ((character == IdentifierSpelling.Sigil) && (segmented || (text[(index - 1)] == '.')))
             ) {
                 index++;

@@ -1760,12 +1760,21 @@ public static partial class WorldDocumentEmitter {
         if ((modifier.Arguments.Count == 1) && (modifier.Arguments[0].Name is null)) {
             var lowered = DocumentLowering.LowerValue(expr: modifier.Arguments[0].Value, scope: scope);
 
-            if ((lowered is JsonValue value) && value.TryGetValue<bool>(value: out var flag)) {
-                if (flag) {
-                    target[documentKey] = true;
-                }
+            if (lowered is JsonValue value) {
+                if (value.TryGetValue<bool>(value: out var flag)) {
+                    if (flag) {
+                        target[documentKey] = true;
+                    }
 
-                return;
+                    return;
+                }
+                if (value.TryGetValue<long>(value: out var truth) && (truth is 0 or 1)) {
+                    if (truth == 1) {
+                        target[documentKey] = true;
+                    }
+
+                    return;
+                }
             }
         }
 
