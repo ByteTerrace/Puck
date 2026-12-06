@@ -3364,6 +3364,7 @@ public static partial class WorldModelShape {
             [
                 M("curve", typeof(global::System.String), typeof(global::Puck.World.WorldCameraProgramOp.Path), "Curve", Read | Write | Required, static value => ((global::Puck.World.WorldCameraProgramOp.Path)value).Curve, text: "a curve name"),
                 M("fraction", typeof(global::Puck.World.BindableScalar), typeof(global::Puck.World.WorldCameraProgramOp.Path), "Fraction", Read | Write | Required, static value => ((global::Puck.World.WorldCameraProgramOp.Path)value).Fraction, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
+                M("followSlope", typeof(global::System.Nullable<global::System.Boolean>), typeof(global::Puck.World.WorldCameraProgramOp.Path), "FollowSlope", Read | Write, static value => ((global::Puck.World.WorldCameraProgramOp.Path)value).FollowSlope),
                 M("opcode", typeof(global::System.String), typeof(global::Puck.World.WorldCameraProgramOp), "Opcode", Read, static value => ((global::Puck.World.WorldCameraProgramOp)value).Opcode),
             ],
             []),

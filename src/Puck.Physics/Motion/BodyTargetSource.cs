@@ -54,7 +54,8 @@ public abstract record BodyTargetSource {
     /// CurveArcRaw</c>), snapshot- and replay-covered exactly like every other producer accumulator.</summary>
     /// <param name="Curve">The named <c>curves</c> row to travel — a dangling name refuses at validation, exactly
     /// like a dangling <see cref="Designated.Register"/>.</param>
-    /// <param name="Rate">The signed arc-length rate, in the curve's own units per second. Negative travels the
+    /// <param name="Rate">The signed arc-length rate along the three-dimensional curve, in the curve's own units per
+    /// second. Negative travels the
     /// curve in reverse. A closed row wraps at the loop point; an open row clamps at either end and holds the
     /// endpoint target rather than overshooting it.</param>
     public sealed record CurveFollow([property: DocumentText("a curve name")] string Curve, float Rate) : BodyTargetSource;

@@ -258,6 +258,23 @@ list what looked like a duplicate and is not worth merging.
   chapter's opening and close (`WorldBenchmarkCommandModule`).
 - **Answers:** whether a reading may be taken.
 
+### Authored paths
+
+This one crosses into simulation, listed because presentation and simulation
+both read it.
+
+- **Reads:** a world's `curves` rows, in their `knots` or `points` form
+  (`WorldCurveRow`).
+- **Derives:** one compiled form per row, three-dimensional cubic-Bézier
+  segments in fixed point with an arc-length table
+  (`CompiledCurvatureSpline`), and one sampler over it
+  (`CompiledCurvatureSpline.EvaluateRaw`).
+- **Answers:** where a path is, and which way it runs, at a distance along it.
+  `curves` is the one curve system: camera rails (the camera program's `path`
+  op), producer routes (the `curve` target), rig waves (`curve:<row>`) and rule
+  reads (`curvePoint`, `curveDirection`, `curveLength`) all read this answer,
+  and none derives a curve of its own.
+
 ## The questions
 
 ### What changed
