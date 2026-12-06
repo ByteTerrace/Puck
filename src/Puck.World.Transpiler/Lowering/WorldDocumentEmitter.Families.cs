@@ -17,51 +17,16 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyList<int> Indices
     );
 
-    internal static Dictionary<string, T> GetOrCreateScopeDictionary<T>(DocumentScope scope, string key) {
-        if (!scope.Annotations.TryGetValue(key: key, value: out var obj) || (obj is not Dictionary<string, T> dict)) {
-            dict = new Dictionary<string, T>(comparer: StringComparer.Ordinal);
-            scope.Annotations[key] = dict;
-        }
-
-        return dict;
-    }
-    // The family catalog of the scope's document: whatever reads it while an evaluation is kept reads the whole catalog
-    // (StateFamilyCatalog), since a value can depend on a family's absence as much as on its members.
-    internal static Dictionary<string, StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) {
-        var families = GetOrCreateScopeDictionary<StateFamilyInfo>(key: StateFamiliesAnnotation, scope: scope);
-
-        DocumentKeptEvaluations.NoteFact(fact: StateFamilyCatalog.Instance, scope: scope);
-        return families;
-    }
-    private const string StateFamiliesAnnotation = "StateFamilies";
-    // The family catalog as a kept evaluation's fact: every family's name, size, member names and indices, in the order
-    // they were declared.
-    private sealed class StateFamilyCatalog : IDocumentFact {
-        public static StateFamilyCatalog Instance { get; } = new();
-
-        public UInt128 Ask(DocumentScope scope) {
-            var hash = new System.IO.Hashing.XxHash128();
-
-            if (scope.Annotations.GetValueOrDefault(key: StateFamiliesAnnotation) is Dictionary<string, StateFamilyInfo> families) {
-                foreach (var (name, family) in families) {
-                    Append(text: name);
-                    Append(text: family.Size.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
-                    foreach (var member in family.MemberNames) { Append(text: member); }
-                    Append(text: "|");
-                    foreach (var index in family.Indices) { Append(text: index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)); }
-                    Append(text: "\n");
-                }
-            }
-            return hash.GetCurrentHashAsUInt128();
-
-            void Append(string text) {
-                var length = text.Length;
-
-                hash.Append(source: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in length)));
-                hash.Append(source: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: text.AsSpan()));
-            }
-        }
-    }
+    // The family catalog of the scope's document. A value can depend on a family's absence as much as on its members, so
+    // a kept evaluation's record holds each question it asked of the catalog (DocumentCatalog).
+    internal static DocumentCatalogView<StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
+        DocumentCatalog<StateFamilyInfo>.Of(digest: static family => DocumentCatalogDigests.Texts(texts: [
+            family.Name,
+            family.Size.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
+            .. family.MemberNames,
+            "|",
+            .. family.Indices.Select(selector: static index => index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)),
+        ]), name: "StateFamilies", scope: scope);
     // What a row declaration says about the family it declares, or null for a single row.
     private sealed record FamilyDeclaration(string Name, ExpressionNode? NameExpression, ExpressionNode? Size, IReadOnlyList<FamilyMemberNode>? Members, string? MemberIndex);
 
@@ -78,7 +43,7 @@ public static partial class WorldDocumentEmitter {
     }
 
     private static bool IsFamily(ExpressionNode? size, IReadOnlyList<FamilyMemberNode>? members) => ((size is not null) || (members is { Count: > 0 }));
-    private static void RegisterFamily(string name, ExpressionNode? sizeExpr, IReadOnlyList<FamilyMemberNode>? members, SourceSpan span, Dictionary<string, StateFamilyInfo> families, DocumentScope scope) {
+    private static void RegisterFamily(string name, ExpressionNode? sizeExpr, IReadOnlyList<FamilyMemberNode>? members, SourceSpan span, DocumentCatalogView<StateFamilyInfo> families, DocumentScope scope) {
         if (members is { Count: > 0 }) {
             if (ExpandFamilyMembers(items: members, name: name, scope: scope, span: span) is { } declared) {
                 families[name] = declared;

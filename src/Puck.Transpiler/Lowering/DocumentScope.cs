@@ -656,19 +656,7 @@ public sealed partial class DocumentScope {
     /// <param name="statements">The statements in this lexical document scope.</param>
     /// <param name="bound">An optional observer of the constants and templates that entered the scope.</param>
     public void IndexDeclarations(IReadOnlyList<StatementNode> statements, Action<StatementNode>? bound = null) {
-        if (!Annotations.TryGetValue(key: "DeclaredRows", value: out var rowsValue)) {
-            rowsValue = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-            Annotations["DeclaredRows"] = rowsValue;
-        }
-        if (!Annotations.TryGetValue(key: "DeclaredPools", value: out var poolsValue)) {
-            poolsValue = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-            Annotations["DeclaredPools"] = poolsValue;
-        }
-        if (!Annotations.TryGetValue(key: "DeclaredGates", value: out var gatesValue)) {
-            gatesValue = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-            Annotations["DeclaredGates"] = gatesValue;
-        }
-        IndexStructuralNames(gates: ((ImmutableHashSet<string>.Builder)gatesValue!), pools: ((ImmutableHashSet<string>.Builder)poolsValue!), rows: ((ImmutableHashSet<string>.Builder)rowsValue!), statements: statements);
+        IndexStructuralNames(gates: DeclaredGates, pools: DeclaredPools, rows: DeclaredRows, statements: statements);
         IndexModuleInstances(statements: statements);
         // A `let` an imported file declares evaluates beside that file, so what it writes resolves where it was
         // written, as a module's body does.
@@ -728,7 +716,22 @@ public sealed partial class DocumentScope {
         }
     }
 
-    private static void IndexStructuralNames(IReadOnlyList<StatementNode> statements, ImmutableHashSet<string>.Builder rows, ImmutableHashSet<string>.Builder pools, ImmutableHashSet<string>.Builder gates) {
+    /// <summary>Gets the names of the rows this scope's document declares (a pool and a gate is one too), as this scope
+    /// reads and writes them.</summary>
+    public DocumentCatalogView<bool> DeclaredRows => DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: DeclaredRowsName, scope: this);
+    /// <summary>Gets the names of the pools this scope's document declares, as this scope reads and writes them.</summary>
+    public DocumentCatalogView<bool> DeclaredPools => DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: DeclaredPoolsName, scope: this);
+    /// <summary>Gets the names of the Bool rows this scope's document declares, which a gate parameter accepts, as this
+    /// scope reads and writes them.</summary>
+    public DocumentCatalogView<bool> DeclaredGates => DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: DeclaredGatesName, scope: this);
+    /// <summary>The name <see cref="DeclaredRows"/> is held under in a scope's annotations.</summary>
+    public const string DeclaredRowsName = "DeclaredRows";
+    /// <summary>The name <see cref="DeclaredPools"/> is held under in a scope's annotations.</summary>
+    public const string DeclaredPoolsName = "DeclaredPools";
+    /// <summary>The name <see cref="DeclaredGates"/> is held under in a scope's annotations.</summary>
+    public const string DeclaredGatesName = "DeclaredGates";
+
+    private static void IndexStructuralNames(IReadOnlyList<StatementNode> statements, DocumentCatalogView<bool> rows, DocumentCatalogView<bool> pools, DocumentCatalogView<bool> gates) {
         foreach (var statement in statements) {
             switch (statement) {
                 case StatePoolDeclarationNode pool: pools.Add(item: pool.Name); rows.Add(item: pool.Name); break;

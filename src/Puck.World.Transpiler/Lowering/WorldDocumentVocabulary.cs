@@ -417,10 +417,7 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
                 }
             }
         }
-        if (
-            (scope.Annotations.GetValueOrDefault(key: "DeclaredClockUnits") is Dictionary<string, FieldUnit?> declared) &&
-            declared.TryGetValue(key: clockName, value: out var unit)
-        ) {
+        if (WorldDocumentEmitter.DeclaredClockUnits(scope: scope).TryGetValue(key: clockName, value: out var unit)) {
             return unit;
         }
 

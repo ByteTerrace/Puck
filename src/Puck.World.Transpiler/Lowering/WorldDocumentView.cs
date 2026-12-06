@@ -32,7 +32,12 @@ internal sealed class WorldDocumentView(JsonObject root) {
     /// <param name="name">The member's name.</param>
     /// <returns>The member, borrowed and never written; <see langword="null"/> when no statement wrote it, or outside
     /// a document's lowering.</returns>
-    public static JsonNode? Member(DocumentScope scope, string name) => Of(scope: scope)?.Root[propertyName: name];
+    /// <remarks>What the document holds is no fact a kept evaluation's record can ask again, so a read while one is
+    /// recorded leaves it unkept (<see cref="DocumentKeptEvaluations.NoteUnheld"/>).</remarks>
+    public static JsonNode? Member(DocumentScope scope, string name) {
+        DocumentKeptEvaluations.NoteUnheld();
+        return Of(scope: scope)?.Root[propertyName: name];
+    }
 
     private static WorldDocumentView? Of(DocumentScope scope) => (scope.Annotations.GetValueOrDefault(key: Key) as WorldDocumentView);
 }

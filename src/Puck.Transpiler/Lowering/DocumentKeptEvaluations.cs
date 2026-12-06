@@ -356,6 +356,16 @@ public sealed class DocumentKeptEvaluations {
             Add(frame: frame, read: new Found(Field: null, Kind: ReadKind.Fact, Name: string.Empty, Node: (answer ??= fact.Ask(scope: scope)), Position: fact, State: default));
         }
     }
+    /// <summary>Notes a write to the compilation's state outside its bindings (<see cref="DocumentCatalog"/>): no record
+    /// holds a write to replay, so every evaluation being recorded is left unkept.</summary>
+    public static void NoteWrite() {
+        if (Recording) { Taint(); }
+    }
+    /// <summary>Notes a read of the compilation's state outside its bindings that no fact can ask again
+    /// (<see cref="DocumentCatalog.Opaque{T}"/>): every evaluation being recorded is left unkept.</summary>
+    public static void NoteUnheld() {
+        if (Recording) { Taint(); }
+    }
     private static void Add(Recorder frame, Found read) {
         if (frame.Seen.Add(item: (read.Kind, read.Name, read.Field, read.Position, read.State.Active))) { frame.Reads.Add(item: read); }
     }

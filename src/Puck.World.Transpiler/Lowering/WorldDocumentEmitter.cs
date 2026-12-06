@@ -151,9 +151,7 @@ public static partial class WorldDocumentEmitter {
             Budget = (budget ?? new DocumentEvaluationBudget { CancellationToken = cancellationToken }),
         };
 
-        var textsMap = new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal);
-
-        scope.Annotations["DiscoveredEmbeddings"] = textsMap;
+        var textsMap = DiscoveredEmbeddings(scope: scope);
 
         if (embeddings is not null) {
             scope.Annotations["EmbeddingLock"] = embeddings;
@@ -164,11 +162,10 @@ public static partial class WorldDocumentEmitter {
         if (inheritedState is not null) { scope.Annotations[InheritedStateAnnotation] = inheritedState; }
         if (assets is not null) { scope.Annotations["AssetContext"] = assets; }
         if (basePath is not null) { scope.Annotations[WorldDocumentVocabulary.DocumentDirectoryAnnotation] = WorldDocumentPaths.FullDirectory(directory: basePath); }
-        var composition = new Composition(statements: document.Statements);
+        var composition = DocumentCatalog.Opaque(create: () => new Composition(statements: document.Statements), name: CompositionAnnotation, scope: scope);
 
-        scope.Annotations[CompositionAnnotation] = composition;
         _ = GetOrCreateGeneratedNames(scope: scope);
-        scope.Annotations["ModuleAliases"] = new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance);
+        _ = ModuleAliases(scope: scope);
 
         scope.IndexDeclarations(statements: document.Statements);
         IndexInheritedEnums(document: document, enums: (inheritedEnums ?? []), scope: scope);
@@ -256,15 +253,22 @@ public static partial class WorldDocumentEmitter {
         ArgumentNullException.ThrowIfNull(spaceName);
         ArgumentNullException.ThrowIfNull(text);
 
-        if (scope.Annotations.TryGetValue(key: "DiscoveredEmbeddings", value: out var obj) &&
-            (obj is Dictionary<string, HashSet<string>> map)) {
-            if (!map.TryGetValue(key: spaceName, value: out var set)) {
-                set = new HashSet<string>(comparer: StringComparer.Ordinal);
-                map[spaceName] = set;
-            }
-            set.Add(item: text);
+        var map = DiscoveredEmbeddings(scope: scope);
+
+        if (!map.TryGetValue(key: spaceName, value: out var set)) {
+            set = new HashSet<string>(comparer: StringComparer.Ordinal);
+            map[spaceName] = set;
         }
+        set.Add(item: text);
     }
+    // The texts the document's lowering found to embed, by space: compile-wide state the compile reports once it lowers.
+    private static Dictionary<string, HashSet<string>> DiscoveredEmbeddings(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal), name: DiscoveredEmbeddingsAnnotation, scope: scope);
+    private const string DiscoveredEmbeddingsAnnotation = "DiscoveredEmbeddings";
+    // The module aliases each object a use wrote into holds, by the object's identity: state no fact can ask about.
+    private static Dictionary<JsonObject, HashSet<string>> ModuleAliases(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance), name: ModuleAliasesAnnotation, scope: scope);
+    private const string ModuleAliasesAnnotation = "ModuleAliases";
 
     private static void ProcessStatement(StatementNode statement, JsonObject target, DocumentScope scope) {
         scope.Budget.Step(span: statement.Span);
@@ -1103,10 +1107,11 @@ public static partial class WorldDocumentEmitter {
         var expanded = new JsonObject();
         var call = new CallExpressionNode(name, [], span.Offset, span.Length, span.Line, span.Column);
         var annotations = CreateModuleAnnotations(expanded: expanded, scope: scope);
-        annotations.Remove(key: "ModuleAliases");
+        // A probe's own aliases, generated names and discovered texts start empty and are dropped with it.
+        annotations.Remove(key: ModuleAliasesAnnotation);
         annotations.Remove(key: GeneratedNamesAnnotation);
+        annotations.Remove(key: DiscoveredEmbeddingsAnnotation);
         annotations["IncludeTests"] = false;
-        annotations["DiscoveredEmbeddings"] = new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal);
         if (annotations.GetValueOrDefault(key: "AssetContext") is Assets.AssetCompilationContext assets) {
             annotations["AssetContext"] = new Assets.AssetCompilationContext(rootSourcePath: assets.RootSourcePath, updateLock: assets.UpdateLock);
         }
@@ -1166,11 +1171,7 @@ public static partial class WorldDocumentEmitter {
         invocation = expansionScope;
 
         if (statement.UseAlias is { } alias) {
-            if (!scope.Annotations.TryGetValue(key: "ModuleAliases", value: out var aliasesValue)) {
-                aliasesValue = new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance);
-                scope.Annotations["ModuleAliases"] = aliasesValue;
-            }
-            var aliasesByTarget = ((Dictionary<JsonObject, HashSet<string>>)aliasesValue!);
+            var aliasesByTarget = ModuleAliases(scope: scope);
 
             if (!aliasesByTarget.TryGetValue(key: target, value: out var aliases)) {
                 aliases = new HashSet<string>(comparer: StringComparer.Ordinal);
@@ -1182,7 +1183,7 @@ public static partial class WorldDocumentEmitter {
             }
             // `alias.name` reads the instance, so the alias cannot also be a row or constant the scope reads by name.
             if (
-                (scope.Annotations.TryGetValue(key: "DeclaredRows", value: out var declaredRows) && (declaredRows is ImmutableHashSet<string>.Builder rows) && rows.Contains(item: alias)) ||
+                scope.DeclaredRows.ContainsKey(key: alias) ||
                 scope.Constants.ContainsKey(key: alias)
             ) {
                 scope.Diagnostics.ReportError(
@@ -1263,12 +1264,11 @@ public static partial class WorldDocumentEmitter {
 
         WorldDocumentView.Install(annotations: annotations, root: expanded);
 
-        foreach (var catalogName in new[] { "DeclaredRows", "DeclaredPools", "DeclaredGates" }) {
-            if (scope.Annotations.TryGetValue(key: catalogName, value: out var value) && (value is ImmutableHashSet<string>.Builder catalog)) {
-                annotations[catalogName] = catalog.ToImmutable().ToBuilder();
-            }
-        }
-        foreach (var sharedName in new[] { "IncludeTests", "EmbeddingLock", "DiscoveredEmbeddings", "AssetContext", WorldDocumentVocabulary.DocumentDirectoryAnnotation, GeneratedNamesAnnotation, "ModuleAliases", DocumentLowering.MemberContextKey }) {
+        // A module's declared names start as the using scope's and change apart from them.
+        scope.DeclaredRows.Catalog.CopyInto(annotations: annotations);
+        scope.DeclaredPools.Catalog.CopyInto(annotations: annotations);
+        scope.DeclaredGates.Catalog.CopyInto(annotations: annotations);
+        foreach (var sharedName in new[] { "IncludeTests", "EmbeddingLock", DiscoveredEmbeddingsAnnotation, "AssetContext", WorldDocumentVocabulary.DocumentDirectoryAnnotation, GeneratedNamesAnnotation, ModuleAliasesAnnotation, DocumentLowering.MemberContextKey }) {
             if (scope.Annotations.TryGetValue(key: sharedName, value: out var value)) { annotations[sharedName] = value; }
         }
         return annotations;
@@ -1289,19 +1289,16 @@ public static partial class WorldDocumentEmitter {
 
         // The placeholder is a generated name, `arg$<n>`, so no name a document declares can be one; the only names
         // it must step around are the placeholders an enclosing expansion already stands in the catalogs.
-        var occupied = (scope.Annotations.GetValueOrDefault(key: "DeclaredRows") as ImmutableHashSet<string>.Builder);
+        var occupied = scope.DeclaredRows;
 
         string placeholder;
         var ordinal = replacements.Count;
 
-        do { placeholder = GeneratedName.Join("arg", (ordinal++).ToString(provider: System.Globalization.CultureInfo.InvariantCulture)); } while ((occupied?.Contains(item: placeholder) == true) || replacements.ContainsKey(key: placeholder));
+        do { placeholder = GeneratedName.Join("arg", (ordinal++).ToString(provider: System.Globalization.CultureInfo.InvariantCulture)); } while (occupied.ContainsKey(key: placeholder) || replacements.ContainsKey(key: placeholder));
         replacements.Add(key: placeholder, value: externalName);
-        if (parameter.Kind is "Row" or "Gate") { ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredRows"]!).Add(item: placeholder); }
-        if (parameter.Kind == "Pool") {
-            ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredPools"]!).Add(item: placeholder);
-            ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredRows"]!).Add(item: placeholder);
-        }
-        if (parameter.Kind == "Gate") { ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredGates"]!).Add(item: placeholder); }
+        if (parameter.Kind is "Row" or "Gate" or "Pool") { _ = DocumentCatalog<bool>.In(annotations: invocationAnnotations, name: DocumentScope.DeclaredRowsName).TryAdd(key: placeholder, value: true); }
+        if (parameter.Kind == "Pool") { _ = DocumentCatalog<bool>.In(annotations: invocationAnnotations, name: DocumentScope.DeclaredPoolsName).TryAdd(key: placeholder, value: true); }
+        if (parameter.Kind == "Gate") { _ = DocumentCatalog<bool>.In(annotations: invocationAnnotations, name: DocumentScope.DeclaredGatesName).TryAdd(key: placeholder, value: true); }
         return new LiteralExpressionNode(
             Value: placeholder,
             Offset: value.Offset,

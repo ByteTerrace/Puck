@@ -1975,13 +1975,9 @@ public static partial class DocumentLowering {
             value: value
         );
 
-    private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
-        if (scope.Annotations.GetValueOrDefault(key: MemberOriginsKey) is not Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> table) {
-            table = new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance);
-            scope.Annotations[MemberOriginsKey] = table;
-        }
-        return table;
-    }
+    // Where each member an object holds was assigned, by the object's identity: state no fact can ask about.
+    private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance), name: MemberOriginsKey, scope: scope);
 
     private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span, string? sourcePath) {
         ArgumentNullException.ThrowIfNull(target);
@@ -2782,9 +2778,9 @@ public static partial class DocumentLowering {
             "Point" => ((lowered is JsonArray point) && (point.Count is 2 or 3) && point.All(predicate: IsNumber)),
             "Angle" => ((lowered is JsonValue angle) && (angle.TryGetValue<long>(value: out _) || angle.TryGetValue<double>(value: out _) || angle.TryGetValue<decimal>(value: out _))),
             "Asset" => ((lowered is JsonValue asset) && asset.TryGetValue<string>(value: out var assetPath) && (assetPath.Length > 0)),
-            "Pool" => IsDeclaredReference(catalogName: "DeclaredPools", lowered: lowered, scope: scope),
-            "Row" => IsDeclaredReference(catalogName: "DeclaredRows", lowered: lowered, scope: scope),
-            "Gate" => (((lowered is JsonValue gate) && gate.TryGetValue<bool>(value: out _)) || IsDeclaredReference(catalogName: "DeclaredGates", lowered: lowered, scope: scope)),
+            "Pool" => IsDeclaredReference(catalog: scope.DeclaredPools, lowered: lowered),
+            "Row" => IsDeclaredReference(catalog: scope.DeclaredRows, lowered: lowered),
+            "Gate" => (((lowered is JsonValue gate) && gate.TryGetValue<bool>(value: out _)) || IsDeclaredReference(catalog: scope.DeclaredGates, lowered: lowered)),
             "Module" => ValidateModuleSurface(lowered: lowered, parameter: parameter, scope: scope),
             _ => false,
         };
@@ -2804,9 +2800,8 @@ public static partial class DocumentLowering {
         static bool IsNumber(JsonNode? node) => ((node is JsonValue number) &&
             (number.TryGetValue<long>(value: out _) || number.TryGetValue<double>(value: out _) || number.TryGetValue<decimal>(value: out _)));
     }
-    private static bool IsDeclaredReference(JsonNode? lowered, DocumentScope scope, string catalogName) =>
-        ((lowered is JsonValue value) && value.TryGetValue<string>(value: out var name) &&
-        scope.Annotations.TryGetValue(key: catalogName, value: out var catalog) && ((ImmutableHashSet<string>.Builder)catalog!).Contains(item: name));
+    private static bool IsDeclaredReference(JsonNode? lowered, DocumentCatalogView<bool> catalog) =>
+        ((lowered is JsonValue value) && value.TryGetValue<string>(value: out var name) && catalog.ContainsKey(key: name));
     private static bool ValidateModuleSurface(TemplateParameterNode parameter, JsonNode? lowered, DocumentScope scope) =>
         lowered is JsonValue value && value.TryGetValue<string>(value: out var name) &&
         scope.Templates.TryGetValue(key: name, value: out var module) && module.IsModule &&
