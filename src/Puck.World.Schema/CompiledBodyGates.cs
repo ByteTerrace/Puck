@@ -43,6 +43,10 @@ public readonly record struct FixedBodyShaping(
 /// <param name="AtOnceBelow">The planar speed, world units per second, below which it turns at once.</param>
 /// <param name="TurnAround">The turn-around, or <see langword="null"/> for none.</param>
 public readonly record struct FixedFacing(FixedQ4816 Rate, ulong HalfLifeTicks, FixedQ4816 AtOnceBelow, FixedTurnAround? TurnAround = null);
+/// <summary>The fixed-point compilation of a <see cref="WorldSlope"/>.</summary>
+/// <param name="Climb">The share of its walk a body keeps travelling straight up.</param>
+/// <param name="Descend">The share of its walk a body keeps travelling straight down.</param>
+public readonly record struct FixedSlope(FixedQ4816 Climb, FixedQ4816 Descend);
 /// <summary>The fixed-point compilation of a <see cref="WorldTurnAround"/>.</summary>
 /// <param name="TimerSlot">The ordinal of the body timer register the move runs on.</param>
 /// <param name="Beyond">The angle, radians, between push and heading past which a push turns the body round.</param>
@@ -77,7 +81,8 @@ public readonly record struct FixedMotionTuning(
     FixedQ4816 GroundSnap,
     FixedQ4816 StepHeight,
     FixedQ4816 EmbedEscape,
-    MotionFactorInputs Factors = default
+    MotionFactorInputs Factors = default,
+    FixedSlope? Slope = null
 ) {
     /// <summary>Gets a value indicating whether any shaping row names a second-order follower — whether the body's
     /// planar/vertical follower state is live and needs carrying across an up-axis transport.</summary>

@@ -152,6 +152,7 @@ public static partial class WorldSubmissionCodec {
         WorldQuery.PlayerInput => 23,
         WorldQuery.PlayerAffordances => 24,
         WorldQuery.PlayerPlace => 25,
+        WorldQuery.PlayerTrace => 26,
         _ => throw UnknownLeaf(value: value),
     };
     private static Type? QueryType(byte kind) => kind switch {
@@ -181,6 +182,7 @@ public static partial class WorldSubmissionCodec {
         23 => typeof(WorldQuery.PlayerInput),
         24 => typeof(WorldQuery.PlayerAffordances),
         25 => typeof(WorldQuery.PlayerPlace),
+        26 => typeof(WorldQuery.PlayerTrace),
         _ => null,
     };
     private static WorldCommand ReadCommand(ref WireReader reader) {

@@ -49,7 +49,7 @@ public sealed class WorldSeatViewInput : IWorldPointerConsumer {
             slot: slot
         );
 
-        seat.View.Nudge(
+        seat.TurnLook(
             input: new Vector2(
                 x: motion.X,
                 y: -motion.Y

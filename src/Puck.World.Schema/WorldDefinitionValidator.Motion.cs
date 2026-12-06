@@ -361,6 +361,18 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
 
+        if (tuning.Slope is { } slope) {
+            RequireNonNegativeFixed(
+                value: slope.Climb,
+                name: new Subject(Member: ".slope.climb", Path: path),
+                errors: errors
+            );
+            RequireNonNegativeFixed(
+                value: slope.Descend,
+                name: new Subject(Member: ".slope.descend", Path: path),
+                errors: errors
+            );
+        }
         if (tuning.Facing is { } facing) {
             RequireNonNegativeFixed(
                 value: facing.Rate,

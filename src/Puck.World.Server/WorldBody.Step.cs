@@ -81,6 +81,7 @@ public sealed partial class WorldBody {
         scratch.SensorTarget = BodySensorTarget.None;
         scratch.TurnSpeed = ResolveTurnRate();
         scratch.StepTicks = stepTicks;
+        scratch.ShownOffsetBefore = m_groundLine.Offset;
         scratch.GoverningShapingRow = -1;
 
         // A producer's operations write only the scratch, so a run that throws leaves the body and its producer state
@@ -186,6 +187,9 @@ public sealed partial class WorldBody {
             // caller has already written the new m_position by the time CommitTeleport runs, so this collapses the
             // segment to a point exactly at the landing spot — the degenerate case the swept test reduces to.
             m_previousPosition = m_position;
+            // Nothing the body stood on or walked over comes with it.
+            m_groundNormal = FixedVector3.Zero;
+            m_groundLine = default;
         }
 
         if (resetRotation) {
@@ -486,9 +490,7 @@ public sealed partial class WorldBody {
                 IntegrateScratchVelocity(scratch: ref scratch);
                 break;
             case BodyMotionOp.CommitPose:
-                ConstrainFlockLocomotion(scratch: ref scratch);
-                m_position = scratch.NextPosition;
-                m_orientation = scratch.Orientation;
+                CommitPose(scratch: ref scratch);
                 break;
             default: {
                 var instruction = new CompiledBodyInstruction(
@@ -559,9 +561,7 @@ public sealed partial class WorldBody {
                 IntegrateScratchVelocity(scratch: ref scratch);
                 break;
             case BodyMotionOp.CommitPose:
-                ConstrainFlockLocomotion(scratch: ref scratch);
-                m_position = scratch.NextPosition;
-                m_orientation = scratch.Orientation;
+                CommitPose(scratch: ref scratch);
                 break;
             case BodyMotionOp.SetVerticalVelocity:
             case BodyMotionOp.ScaleVerticalVelocity:
@@ -649,6 +649,7 @@ public sealed partial class WorldBody {
         scratch.NextPosition = m_position;
         scratch.Orientation = m_orientation;
         scratch.PlanarSpeedBefore = m_planarVelocity.Length;
+        scratch.ShownOffsetBefore = m_groundLine.Offset;
         scratch.StepTicks = stepTicks;
         scratch.TurnSpeed = turnSpeed;
         scratch.Up = m_up;
@@ -770,8 +771,8 @@ public sealed partial class WorldBody {
             var contactStep = ContactStep(field: field, scratch: ref scratch);
 
             if (FixedStepUp.TryFollowSupport(step: ref contactStep, start: in m_position, velocity: in m_planarVelocity,
-                up: in scratch.Up, distance: GroundSnap, result: out var support)) {
-                scratch.Velocity = support.Velocity;
+                up: in scratch.Up, distance: GroundSnap, result: out var support, standing: m_groundNormal)) {
+                scratch.Velocity = AlongGround(along: support.Velocity, scratch: ref scratch);
             }
         }
         var step = m_positionAccumulator.Integrate(
@@ -782,6 +783,38 @@ public sealed partial class WorldBody {
         scratch.NextPosition = (m_position + step);
         IntegrateOverlay(scratch: ref scratch);
     }
+    // The walk along the ground the support search aimed the planar velocity onto: at the speed the drive asks (the
+    // planar velocity's own), not the longer path that aim lifts it onto, times the kit's slope share at the travel's
+    // grade (WorldSlope). Over a run of steps the level treads are walked as the ramp of the run's line
+    // (WorldBody.TryLineGrade), so a stair reads its pitch as a ramp does. The share is kept on the scratch, so the
+    // contact write-back divides it back out of what it stores: the planar velocity stays the drive's, and the share
+    // never compounds through it.
+    private FixedVector3 AlongGround(FixedVector3 along, ref BodyMotionScratch scratch) {
+        var length = along.Length;
+
+        if (length <= FixedQ4816.Zero) { return along; }
+
+        var grade = (FixedVector3.Dot(left: along, right: scratch.Up) / length);
+        var path = length;
+
+        if (grade == FixedQ4816.Zero) {
+            _ = TryLineGrade(grade: out grade, level: length, path: out path);
+        }
+
+        var share = ((m_planarVelocity.Length / path) * GroundPace(grade: grade));
+
+        if ((share <= FixedQ4816.Zero) || (share == FixedQ4816.One)) { return along; }
+
+        scratch.GroundShare = share;
+        return (along * share);
+    }
+    // The share of the walk's speed the kit's slope shares keep along ground of a grade (the sine of its slope along the
+    // travel, rising positive): one on the level and wherever the kit authors no shares.
+    private FixedQ4816 GroundPace(FixedQ4816 grade) => ((m_tuning.Slope is { } slope)
+        ? ((grade >= FixedQ4816.Zero)
+            ? (FixedQ4816.One + ((slope.Climb - FixedQ4816.One) * grade))
+            : (FixedQ4816.One - ((slope.Descend - FixedQ4816.One) * grade)))
+        : FixedQ4816.One);
     private void IntegrateScratchVelocity(ref BodyMotionScratch scratch) {
         scratch.NextPosition = (m_position + m_positionAccumulator.Integrate(
             elapsedTicks: scratch.StepTicks,
@@ -2137,6 +2170,12 @@ public sealed partial class WorldBody {
         // The body's planar speed as the step began, before the shaping stage moved it toward the target: how fast it
         // was going when this tick's push arrived (SnapYawToPlanarIntent's at-once turn reads it).
         public FixedQ4816 PlanarSpeedBefore;
+        // The ground line's offset as the step began, against which the witness reads how far the drawn body rose
+        // (WorldBody.CommitPose).
+        public FixedQ4816 ShownOffsetBefore;
+        // The share of its planar velocity a grounded walk moves at this step (WorldBody.AlongGround), which the contact
+        // write-back divides back out; zero when the step scaled none.
+        public FixedQ4816 GroundShare;
         public FixedQ4816 DirectVerticalVelocity;
         public FixedVector3 Velocity;
         public FixedVector3 NextPosition;

@@ -707,6 +707,25 @@ public readonly record struct FixedVector3(FixedQ4816 X, FixedQ4816 Y, FixedQ481
             left: this,
             right: unitAxis
         )));
+    /// <summary>Moves this vector along a unit axis until it lies in a plane: the oblique projection, which keeps every
+    /// part of the vector across the axis. A body held on walkable ground follows it this way along its up, so the
+    /// planar motion it drives is the same down a slope as up one, where <see cref="RejectFrom"/> along the plane's
+    /// tilted normal would take some of it away.</summary>
+    /// <param name="unitNormal">The plane's normal, which must be unit length.</param>
+    /// <param name="unitAxis">The axis to move along, which must be unit length.</param>
+    /// <returns><c>v − axis·((v·n)/(axis·n))</c>: the rounded <see cref="Dot"/>s, their quotient, then the axis scaled by
+    /// it (one rounding per component), subtracted componentwise; this vector unchanged when the axis lies in the plane
+    /// (a zero <c>axis·n</c>), which no movement along the axis reaches.</returns>
+    public FixedVector3 ProjectOntoPlaneAlong(FixedVector3 unitNormal, FixedVector3 unitAxis) {
+        var rise = Dot(
+            left: unitAxis,
+            right: unitNormal
+        );
+
+        return ((rise == FixedQ4816.Zero)
+            ? this
+            : (this - (unitAxis * (Dot(left: this, right: unitNormal) / rise))));
+    }
     /// <summary>Removes the part of this vector's component along a unit axis that exceeds a bound, keeping every other
     /// part: a one-sided <see cref="RejectFrom"/>. Contact responses remove a velocity's approach to a surface with the
     /// inward axis (the negated surface normal) and a zero bound, which leaves a separating velocity untouched.</summary>

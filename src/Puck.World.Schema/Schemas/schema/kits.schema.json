@@ -684,6 +684,28 @@
                 "description": "How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body\u0027s up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.",
                 "type": "number",
                 "default": 0
+              },
+              "slope": {
+                "description": "How a grade changes a grounded walk\u0027s speed \u2014 see WorldSlope. Omitted (null), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or across it.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "climb": {
+                    "description": "The share of its walk a body keeps travelling straight up; one (the default) keeps all of it, less slows a climb and more speeds it.",
+                    "type": "number",
+                    "default": 1
+                  },
+                  "descend": {
+                    "description": "The share of its walk a body keeps travelling straight down; one (the default) keeps all of it.",
+                    "type": "number",
+                    "default": 1
+                  }
+                },
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldSlope"
               }
             },
             "required": [

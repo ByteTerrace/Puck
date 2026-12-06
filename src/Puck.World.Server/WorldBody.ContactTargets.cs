@@ -31,6 +31,10 @@ public sealed partial class WorldBody {
             if (probe.Unproved || probe.Refusal != ContactRefusal.None || probe.ObstructionNormal == FixedVector3.Zero ||
                 FixedVector3.Dot(probe.ObstructionNormal, scratch.Up) >= m_walkableThreshold ||
                 FixedVector3.Dot(probe.ObstructionNormal, direction) >= FixedQ4816.Zero) { return false; }
+            // A face whose own top the body's step clears is a step, not a ledge, whatever lies past it: the walk's
+            // step-up takes it, and a run of such faces (a stair) rising more than a step over the travel's depth is
+            // still climbed a step at a time.
+            if ((probe.RequiredStepHeight > FixedQ4816.Zero) && (probe.RequiredStepHeight <= StepHeight)) { return false; }
             depth += FixedQ4816.Max(FixedQ4816.Zero, FixedVector3.Dot(ahead - start, direction));
         } else {
             if (!HoldOwnsVerticalChannel) { return false; }
