@@ -66,8 +66,8 @@ template repeatingTimer(name, period, cue = null) {
     when $tick >= $"{name}At"
     mode: Level
     $"{name}Strikes" += 1
-    for spoken in ((cue == null) ? [] : [cue]) {
-      emitCue(name: spoken)
+    if cue != null {
+      emitCue(name: cue)
     }
     schedule $"{name}At" in period
   }
