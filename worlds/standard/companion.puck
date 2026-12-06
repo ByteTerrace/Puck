@@ -392,7 +392,8 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
   }
 
   // What the companion senses this tick: the world's threat and sound, the nearest interest within its attention (its
-  // owner's face when none is), and the guide. One fold over the world's interests finds the nearest.
+  // owner's face when none is), and the guide. One fold over the world's interests finds the nearest; a world that
+  // offers none folds to -1, whose reads stand in the owner's own point.
   rule $"companion{owner}-senses" {
     local ox = bodyPosition(body, owner, x)
     local oy = bodyPosition(body, owner, y) + 1.5
@@ -403,9 +404,9 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
         (companionInterestY[i] - oy) * (companionInterestY[i] - oy) +
         (companionInterestZ[i] - oz) * (companionInterestZ[i] - oz)
     ) ?? -1
-    local dx = companionInterestX[interest] - ox
-    local dy = companionInterestY[interest] - oy
-    local dz = companionInterestZ[interest] - oz
+    local dx = (companionInterestX[interest] ?? ox) - ox
+    local dy = (companionInterestY[interest] ?? oy) - oy
+    local dz = (companionInterestZ[interest] ?? oz) - oz
     local noticed = (
       (interest >= 0) and ((dx * dx + dy * dy + dz * dz) < ($"companionReach{owner}" * $"companionReach{owner}"))
     )
@@ -577,15 +578,11 @@ template companionSight(owner, attention = 4, reach = 8, fact = "companionSight"
   }
 }
 
-// Gadgets a companion carries: a torch that lights its owner's way (`companionTorch`) and a camera that films its owner
-// (`companionCamera`). Each is an ordinary placement attached to the companion's own placement, so it rides the body
-// wherever its driver flies it, and nothing keeps it in step by hand. A world expands `companionGadgets` once, beside
-// `companionDesign`, before any gadget: it holds what every gadget shares, the camera pod's creation and the console's
-// `companion.torch`.
+// Gadgets a companion carries: a torch that lights its owner's way (`companionTorch`). Each is an ordinary placement
+// attached to the companion's own placement, so it rides the body wherever its driver flies it, and nothing keeps it in
+// step by hand. A world expands `companionGadgets` once, beside `companionDesign`, before any gadget: it holds what every
+// gadget shares, the console's `companion.torch`.
 template companionGadgets() {
-  // A thumb-sized camera pod (camera.puck's), small enough for a companion's crown.
-  cameraPod(name: "companion-camera-pod", size: 0.45)
-
   commands [
     {
       name: "companion.torch"
@@ -643,35 +640,22 @@ template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
   }
 }
 
-// The camera: a pod on the companion's crown at `carry` and a camera that rides the companion and films its owner
-// (camera.puck's `ridingCamera`, the in-world camera operator), so a screen or a HUD frame that names the camera shows
-// its owner from wherever the companion flies. The camera is `companion<owner>-camera` unless `name` names another;
-// `eyeOffset` is its eye in the companion's frame, `aim` the offset from its owner's root it aims at, `fov` its vertical
-// field of view in radians, and `response` the `dynamics` row its boom eases on (camera.puck's `cameraOperatorResponse`
-// authors `camera-operator`; null holds it rigid). `slot` is the companion's population slot, as `companion` names it.
-template companionCamera(owner, slot, name = null, carry = [0, 0.255, 0], eyeOffset = [0, 0.255, -0.04], aim = [
-  0, 1.2, 0
-], fov = 1.0, response = "camera-operator") {
-  placements {
-    placement $"companion{owner}-camera" {
-      prototype: "companion-camera-pod"
-      position [0, 0, 0]
-      attach {
-        placement: $"companion{owner}"
-        localOffset: carry
-        localYawDegrees: 0
-      }
-    }
-  }
-
+// The companion's eye: a camera that sees what the companion sees, riding its body and looking the way it faces
+// (camera.puck's `ridingCamera` with nothing framed), so a screen, a HUD frame or a seat framing that names it shows the
+// world from the companion's own perspective. Nothing is carried and nothing is drawn for it: the eye stands just ahead
+// of the companion's face, so its own body stays behind the lens. The camera is `companion<owner>-eye` unless `name`
+// names another; `eyeOffset` is the eye in the companion's frame (forward is -Z), `fov` its vertical field of view in
+// radians, `focusDistance` how far ahead it looks, and `response` the `dynamics` row it eases on (camera.puck's
+// `cameraOperatorResponse` authors `camera-operator`; null holds it rigid to the body's every turn). `slot` is the
+// companion's population slot, as `companion` names it.
+template companionEye(owner, slot, name = null, eyeOffset = [0, 0.13, -0.1], fov = 1.0, focusDistance = 6, response = "camera-operator") {
   cameras [
     ridingCamera(
-      name: ((name == null) ? $"companion{owner}-camera" : name),
+      name: ((name == null) ? $"companion{owner}-eye" : name),
       rides: entity(index: slot),
       eyeOffset: eyeOffset,
-      frames: entity(index: owner),
-      aim: aim,
       fov: fov,
+      focusDistance: focusDistance,
       response: response
     )
   ]

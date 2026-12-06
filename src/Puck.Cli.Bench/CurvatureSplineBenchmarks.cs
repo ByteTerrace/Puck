@@ -50,6 +50,14 @@ public class CurvatureSplineKernels {
             closed: true,
             knots: m_knots
         ).SegmentCount;
+    // The points form through the same knots' positions: no curvature solve, only the exact arc table.
+    [Benchmark]
+    public int CompileThroughPoints() =>
+        CurvatureSpline.CompileThroughPoints(
+            alpha: FixedQ4816.FromDouble(value: 0.5),
+            closed: true,
+            points: [.. m_knots.Select(selector: static knot => new FixedVector3(X: knot.X, Y: knot.Elevation, Z: knot.Z))]
+        ).SegmentCount;
     [Benchmark]
     public long Evaluate() {
         var sink = 0L;

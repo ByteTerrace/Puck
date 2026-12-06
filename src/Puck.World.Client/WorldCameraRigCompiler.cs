@@ -456,6 +456,7 @@ public static class WorldCameraRigCompiler {
                         ) is { } curveRow) {
                             operations.Add(item: new SdfCameraOp.Path(
                                 Curve: curveRow.Compiled,
+                                FollowsSlope: (pathOp.FollowSlope == true),
                                 Fraction: Scalar(
                                     fallback: 0f,
                                     field: WorldValueFields.PathFraction,

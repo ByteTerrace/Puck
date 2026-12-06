@@ -27,8 +27,8 @@ fixed-point evaluator's and deterministic contact's verdicts), `world.dynamics` 
 `dynamics` section's read-back: every row's authored triple, the derived
 fixed-point constants, and its live reference count), `world.curves`
 (`WorldCurveCommandModule`—the `curves` section's read-back: every row's
-authored shape, its compiled segment count and total arc length, and its live
-reference count), `world.group.*`/`world.ownership.*`/
+form and authored count (a `points` row's alpha and points too), its compiled
+segment count and total arc length, and its live reference count), `world.group.*`/`world.ownership.*`/
 `world.groups` (`WorldGroupCommandModule`—`world.group.form`/`.join`/`.leave`/
 `.kick` work the live runtime roster, added by `form` and wiped on the next
 whole-document rebuild, while the kind catalog itself is authored through

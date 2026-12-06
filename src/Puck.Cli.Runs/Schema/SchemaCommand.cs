@@ -5,6 +5,7 @@ using Puck.Cli.Qualification;
 using Puck.Cli.Registry;
 using Puck.Shaders;
 using Puck.World;
+using Puck.World.Client;
 
 namespace Puck.Cli.Schema;
 
@@ -28,6 +29,7 @@ namespace Puck.Cli.Schema;
 // Exit 0 wrote/matched, 1 check found drift, 2 usage error or missing repository root.
 public static class SchemaCommand {
     private const string CountersReportRelativePath = "tests/Puck.Counters/puck.counters.report.v1.schema.json";
+    private const string PresentationTraceRelativePath = "src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json";
     private const string ProjectionRelativePath = "src/Puck.World.Schema/Schemas/puck.world.projection.v1.schema.json";
     private const string ReleaseProfileRelativePath = "tests/Puck.Qualification/puck.release.profile.v1.schema.json";
     private const string RenderGraphRelativePath = "src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json";
@@ -165,6 +167,15 @@ public static class SchemaCommand {
                 ))
             ),
             new GeneratedFile(
+                RelativePath: PresentationTraceRelativePath,
+                Text: WorldSchema.ToCanonicalText(node: WorldSchema.ExportDocument(
+                    options: WorldPresentationTraceJsonContext.Default.Options,
+                    schemaId: WorldPresentationProbe.SchemaVersion,
+                    title: $"Puck presentation trace ({WorldPresentationProbe.SchemaVersion})",
+                    type: typeof(WorldPresentationTrace)
+                ))
+            ),
+            new GeneratedFile(
                 RelativePath: CountersReportRelativePath,
                 Text: WorldSchema.ToCanonicalText(node: WorldSchema.ExportCountersReport())
             ),
@@ -266,6 +277,8 @@ public static class SchemaCommand {
                 common.schema.json for shapes more than one section references)
               src/Puck.World.Schema/Schemas/puck.world.projection.v1.schema.json (the egress document)
               src/Puck.World.Silo/Assets/puck.silo.configuration.v1.schema.json (the silo document)
+              src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json (the document
+                world.view.trace writes: ticks observed with the seat's composed camera)
               tests/Puck.Counters/puck.counters.report.v1.schema.json (the report puck counters writes)
               tests/Puck.Qualification/puck.release.profile.v1.schema.json (the profile puck qualify reads)
               src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json (the frame-graph document)

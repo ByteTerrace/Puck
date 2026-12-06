@@ -12,7 +12,8 @@
 //             `labFlight` quest, a lap of the lab in the air whose steps each companion leads its owner toward
 //             (`lab.flight`, companion-guides.puck).
 //   gadgets   each companion carries the standard hand torch (`companion.torch <owner> 1`, best seen with the sky held at
-//             night, `lab.sky.night`), and seat 1's carries a camera (`companion0-camera`) that films her: a HUD frame
+//             night, `lab.sky.night`).
+//   its eye   what seat 1's companion sees (`companion0-eye`, the camera at its own eye, nothing carried): a HUD frame
 //             in the window's corner shows it, and so does the left wrist glass of her worn screen while her menu is
 //             open.
 //   players   each seat's companion follows its own owner and wears that owner's active roster kind; the menu's
@@ -102,7 +103,7 @@ for (slot, owner) in companionLabBodies {
   companionMarks(owner: owner)
   companionQuest(owner: owner, questId: "labFlight")
 }
-companionCamera(owner: 0, slot: companionLabBodies[0])
+companionEye(owner: 0, slot: companionLabBodies[0])
 
 cameras [
   // The flight's chase: behind seat 1's companion and a little above it, in its own frame, which its driver turns along
@@ -220,13 +221,13 @@ grants: map(
 
 // ---- The camera's feeds ----
 
-// Seat 1's worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows her companion's
-// camera while her menu raises the arm and opens its cover.
-screens [wornScreenFeed(index: 0, source: view(cameraName: `companion0-camera`), look: "moth")]
+// Seat 1's worn screen's left glass (../../standard/worn-screen.puck, on her mech suit's forearm) shows what her
+// companion sees while her menu raises the arm and opens its cover.
+screens [wornScreenFeed(index: 0, source: view(cameraName: `companion0-eye`), look: "moth")]
 
-// The companion's camera in the window's top-right corner.
+// What the companion sees, in the window's top-right corner.
 hud {
-  panels [cameraFeedPanel(id: "companion-feed", camera: "companion0-camera")]
+  panels [cameraFeedPanel(id: "companion-feed", camera: "companion0-eye")]
 }
 
 // ---- The course and the stations ----

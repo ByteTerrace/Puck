@@ -664,14 +664,20 @@ public static partial class WorldDefinitionValidator {
             return;
         }
 
-        var knots = row.Knots;
         var drawnLeftToRight = !row.Closed;
 
-        for (var index = 0; (index < knots.Count); index++) {
-            drawnLeftToRight &= ((MathF.Cos(x: knots[index].TangentYaw) > 0f) && ((index == 0) || (knots[index].Position.Value.X > knots[(index - 1)].Position.Value.X)));
+        if (row.Knots is { } knots) {
+            for (var index = 0; (index < knots.Count); index++) {
+                drawnLeftToRight &= ((MathF.Cos(x: knots[index].TangentYaw) > 0f) && ((index == 0) || (knots[index].Position.Value.X > knots[(index - 1)].Position.Value.X)));
+            }
+        }
+        if (row.Points is { } points) {
+            for (var index = 1; (index < points.Count); index++) {
+                drawnLeftToRight &= (points[index].Value.X > points[(index - 1)].Value.X);
+            }
         }
         if (!drawnLeftToRight) {
-            errors.Add(item: $"{path} '{name}' is not drawn left to right; a driver curve is open, each knot further along X than the last, each tangent pointing toward +X.");
+            errors.Add(item: $"{path} '{name}' is not drawn left to right; a driver curve is open, each knot or point further along X than the last, each knot's tangent pointing toward +X.");
         }
     }
     // The prototypes partition: every creation row (a null list) or the listed rows. A row is judged alone: the one

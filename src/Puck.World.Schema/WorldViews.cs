@@ -281,17 +281,30 @@ public enum WorldSeatYawReference : byte {
 /// own body, so the row frames only the seats that satisfy it.</param>
 /// <param name="Near">The framing's near-plane distance from its eye, in world units, so nothing nearer draws (a
 /// seated avatar between the eye and what it frames); zero keeps the camera's own. Non-negative.</param>
+/// <param name="HideRadius">The radius, in world units, about the root of the body the program's <c>anchor</c> names
+/// (an <c>entity</c> subject) within which that body fades from the seat's view as the camera's eye nears it: solid
+/// from twice the radius out, gone at the radius. A camera that eases onto another body's own eye passes through that
+/// body dissolved, never cut open by the near plane. While the camera eases onto the row from beyond three times the
+/// radius, its look holds on that body, so the camera flies into it with it in frame and takes up the program's own
+/// look as it passes inside. Zero, the default, fades nothing and eases the look straight onto the program's.
+/// Non-negative.</param>
 /// <param name="Look">Whether the seat's live look turns the row's program, as it turns a camera mode's: its orbits add
 /// the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a
 /// first-person view the player runs about in). <see langword="false"/>, the default, holds the program at its authored
 /// angles.</param>
+/// <param name="CutBack">Whether the seat's camera cuts straight back to its own, with its own look, when the row stops
+/// holding: for a framing that ends far from the seat (a tour that finishes across the world), whose ease back would
+/// carry the eye along the straight line between them through whatever stands in between. <see langword="false"/>, the
+/// default, eases back on the response the row eased in on, keeping the framing's last look.</param>
 [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldSeatFraming(
     [property: DocumentText("a seat framing id")] string Id,
     [property: DocumentText("a camera program name")] string Program,
     BindableScalar When,
     float Near = 0f,
-    bool Look = false
+    bool Look = false,
+    float HideRadius = 0f,
+    bool CutBack = false
 );
 /// <summary>The <see cref="WorldSeatFraming"/> bounds <c>WorldDefinitionValidator</c> enforces.</summary>
 public static class WorldSeatFramingCapacity {

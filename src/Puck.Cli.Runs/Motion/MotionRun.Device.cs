@@ -52,9 +52,14 @@ public static class MotionRun {
         WorldProcess process;
 
         try {
+            // A camera shot moves through a whole world, relighting it on nearly every tick: converging that before each
+            // frame costs seconds a tick, so a run with a shot keeps the ordinary budgeted lighting a player sees while
+            // lockstep still pins every tick and still.
+            string[] lighting = (request.Selected.Any(predicate: static scenario => scenario.Track) ? ["--budgeted-lighting"] : []);
+
             using var launch = WorldLaunch.Admit(cancellationToken: cancellationToken, request: new WorldLaunchRequest(Artifact: request.Artifact, Step: "motion") {
                 // Keep a long capture run inspectable through the same local Operator door as sweep and routes.
-                Arguments = ["--control", .. ((request.CacheDirectory is { } cacheDirectory) ? new[] { "--cache-dir", cacheDirectory } : [])],
+                Arguments = ["--control", .. lighting, .. ((request.CacheDirectory is { } cacheDirectory) ? new[] { "--cache-dir", cacheDirectory } : [])],
                 Backend = request.Backend,
                 ExitAfterSeconds = WorldLaunch.Backstop(deadline: request.Deadline),
                 Shape = WorldShape.Document,

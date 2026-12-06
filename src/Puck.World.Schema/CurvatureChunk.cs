@@ -53,8 +53,8 @@ public sealed class CurvatureChunk : ICompiledWorldChunk {
 
             for (var index = 0; (index < splines.Length); index++) {
                 splines[index] = CompiledCurvatureSpline.Read(reader: reader);
-                if ((splines[index].Closed != curves[index].Closed) || (splines[index].SegmentCount != (curves[index].Knots.Count - (curves[index].Closed ? 0 : 1)))) {
-                    throw new InvalidDataException(message: "The curvature knot count or closure differs.");
+                if ((splines[index].Closed != curves[index].Closed) || (splines[index].SegmentCount != (curves[index].AuthoredCount - (curves[index].Closed ? 0 : 1)))) {
+                    throw new InvalidDataException(message: "The curve's knot or point count or closure differs.");
                 }
             }
             if (stream.Position != stream.Length) { throw new InvalidDataException(message: "Trailing curvature chunk bytes."); }

@@ -729,7 +729,11 @@ internal sealed class CoalesceNode(ProgramNode value, ProgramNode fallback) : Pr
 // deterministic. The member body runs in the caller's context with the member bound, and the binding the caller had
 // is restored on every way out. A body that reads only its member makes the fold a function of the row's numbers,
 // kept by their changes (FoldAggregate); the ordered walk answers whatever that aggregate cannot settle exactly.
+// An arg fold with no candidate answers an absent value, as a read naming no cell does, so `argmin(…) ?? -1` and
+// `isAbsent` answer it; a fold that consumed a member's absence (count, all, any, sum) is the program's absence, as
+// any operator that consumes one is.
 internal sealed class FoldNode(CompiledFold fold, ProgramNode body) : ProgramNode {
+    private readonly bool m_choosing = (fold.Operation is ExpressionOp.ArgMinimum or ExpressionOp.ArgMaximum);
     private readonly ExpressionOp m_operation = fold.Operation;
     private readonly CellKind m_memberKind = fold.MemberKind;
     private readonly int m_rowOrdinal = fold.RowOrdinal;
@@ -750,7 +754,7 @@ internal sealed class FoldNode(CompiledFold fold, ProgramNode body) : ProgramNod
                 case FoldVerdict.Value:
                     return answer.Value;
                 case FoldVerdict.Absent:
-                    return Stop(context: ref context, halt: Halt.Absent);
+                    return Stop(context: ref context, halt: (m_choosing ? Halt.Marked : Halt.Absent));
                 case FoldVerdict.Domain:
                     return Stop(context: ref context, halt: Halt.Domain);
             }
@@ -783,7 +787,7 @@ internal sealed class FoldNode(CompiledFold fold, ProgramNode body) : ProgramNod
         var arena = frame.Arena;
         var time = frame.Time;
         var cursor = 0;
-        var choosing = (operation is ExpressionOp.ArgMinimum or ExpressionOp.ArgMaximum);
+        var choosing = m_choosing;
         var chosen = false;
         var best = 0L;
 
@@ -865,7 +869,7 @@ internal sealed class FoldNode(CompiledFold fold, ProgramNode body) : ProgramNod
         }
 
         return ((choosing && !chosen)
-            ? Stop(context: ref context, halt: Halt.Absent)
+            ? Stop(context: ref context, halt: Halt.Marked)
             : accumulator);
     }
 }

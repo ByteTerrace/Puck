@@ -65,6 +65,32 @@ public static class WorldRuleFacts {
     /// a state cell for. <c>music</c> must name the document's declared music row (the only clock a world may
     /// author); a world with none has no clock to read and the operand refuses at compile time.</summary>
     public const string ClockPrefix = "$clock:";
+    /// <summary>The prefix; <c>$curvePoint:&lt;curve&gt;:x|y|z:&lt;distance&gt;</c> (<c>curvePoint(road, y, d)</c> in
+    /// <c>.puck</c>) reads one world axis of the point a <c>curves</c> row reaches at an arc distance along it, in metres,
+    /// sampled through the row's one compiled form (<see cref="WorldCurveRow.Compiled"/>) — the same sampler the camera
+    /// <c>path</c> op and the producer's <c>curve</c> target read. The distance is a fixed-point expression evaluated per
+    /// read, measured along the three-dimensional curve; outside <c>[0, curveLength]</c> it clamps to the ends of an open
+    /// curve and wraps round a closed one. The read is exact in Q48.16 and allocates nothing. The distance comes last
+    /// because the colon spelling carries an expression only as a channel's final argument. The curve is named by its
+    /// row name and resolved when the rule compiles; an unknown name, an axis other than <c>x</c>, <c>y</c> or
+    /// <c>z</c>, or a missing distance is refused by name (<see cref="WorldRuleRefusal.CurveMalformed"/>).</summary>
+    public const string CurvePointPrefix = "$curvePoint:";
+    /// <summary>The prefix; <c>$curveDirection:&lt;curve&gt;:x|y|z:&lt;distance&gt;</c> (<c>curveDirection(road, x, d)</c>
+    /// in <c>.puck</c>) reads one world axis of the unit tangent at an arc distance along a <c>curves</c> row, pointing the
+    /// way the distance grows — <see cref="CurvePointPrefix"/>'s reading of direction rather than place, with its
+    /// distance, clamping and refusals.</summary>
+    public const string CurveDirectionPrefix = "$curveDirection:";
+    /// <summary>The prefix; <c>$curveLength:&lt;curve&gt;</c> (<c>curveLength(road)</c> in <c>.puck</c>) reads a
+    /// <c>curves</c> row's whole arc length along the three-dimensional curve, in metres: the distance at which
+    /// <see cref="CurvePointPrefix"/> reaches an open curve's end or a closed curve's start again.</summary>
+    public const string CurveLengthPrefix = "$curveLength:";
+    /// <summary>The prefix; <c>$curveStation:&lt;curve&gt;:&lt;point&gt;</c> (<c>curveStation(path, 3)</c> in <c>.puck</c>)
+    /// reads the arc distance, in metres, at which a <c>curves</c> row passes its authored point or knot number
+    /// <c>&lt;point&gt;</c> (a whole number from 0), measured as <see cref="CurvePointPrefix"/> measures, so a rule can
+    /// time what it does by where the curve meets the places its author named. A closed curve's point count reads its
+    /// whole length. The point is fixed when the rule compiles; one past the curve's last is refused by name
+    /// (<see cref="WorldRuleRefusal.CurveMalformed"/>).</summary>
+    public const string CurveStationPrefix = "$curveStation:";
     /// <summary>The prefix; <c>$distance:&lt;bodyRefA&gt;:&lt;bodyRefB&gt;</c> reads the live straight-line distance
     /// between two named bodies — each a <c>body:&lt;n&gt;</c> literal 0-based index (the floor) or an
     /// <c>argmax:&lt;row&gt;</c>/<c>argmin:&lt;row&gt;</c> body reference (the entity-addressable widening — see

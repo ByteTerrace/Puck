@@ -1,0 +1,21 @@
+{
+  "schema": "puck.motion.scenarios.v1",
+  "layout": "play",
+  "scenarios": [
+    {
+      "name": "introduction",
+      "note": "The companion's introduction of the hall, seen as the player sees it: the hand-over from the player's shoulder into the companion's eye, then the tour. Look for a hand-over that keeps the companion centred and dissolves it rather than slicing it; a gaze that rests only on the forms-station plinth and otherwise leads along the flight; the eggs peeking into frame as it passes over the nest, the climbing wall caught only in the passing sweep; a confident curve through the nets; the machines, boards and tree read through the flight itself; and the portals as the arrival. Nothing should clip, snap or stare at a ceiling.",
+      "spawn": "intro-threshold",
+      "settle": 60,
+      "track": true,
+      "subjects": {
+        "plinth": [34.5, 1.6, 47.25],
+        "portal": [49.5, 15.0, 58.6]
+      },
+      "steps": [
+        { "at": 0, "run": "gallery.intro" }
+      ],
+      "capture": [{ "from": 0, "to": 2160, "step": 30 }]
+    }
+  ]
+}

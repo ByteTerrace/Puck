@@ -123,7 +123,7 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         if (presented.CameraName is { } name) {
             Add(key: "camera", value: $"{name}");
         }
-        var fov = (presented.Present ? 2f * MathF.Atan(x: presented.Camera.TanHalfFieldOfView) : (state?.FieldOfView ?? 0f));
+        var fov = (presented.Present ? presented.VerticalFieldOfView : (state?.FieldOfView ?? 0f));
         Add(key: "fov", value: $"{float.RadiansToDegrees(radians: fov):0.##}");
         Add(key: "player", value: $"{PlayerRoster.DisplayNumber(slot: slot)}");
         Add(key: "authority", value: $"{route.Endpoint.Identity}");

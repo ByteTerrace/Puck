@@ -777,6 +777,9 @@ public static partial class WorldDefinitionValidator {
             if (!float.IsFinite(f: row.Near) || (row.Near < 0f)) {
                 errors.Add(item: $"{path}.near {row.Near} must be finite and non-negative.");
             }
+            if (!float.IsFinite(f: row.HideRadius) || (row.HideRadius < 0f)) {
+                errors.Add(item: $"{path}.hideRadius {row.HideRadius} must be finite and non-negative.");
+            }
         }
     }
     // Cross-program blend and select references: every program WorldCameraPrograms.Declared lists shares one name

@@ -148,7 +148,7 @@ Puck.World extends the rule compiler the way any host does (see
   roster or a replay scope's stable bodies), `$region:`, `$influence:`, `$machine:`,
   `$argmax:`, `$argmin:`, `$distance:`, `$los:`, `$upright:`, `$fact:`,
   `$bodyPosition:`, `$kinematics:`, `$engaged:`, `$bodyState:`, `$identity:`, `$record:`, `$recordFind:`, `$recordCount:`, `$recordFree:`, `$inGroup:`, `$bodyIndex:`, `$nav:`, `$producer:`, `$parked:`, `$link:`, `$channel:`, `$pointer:`, `$nearest:`,
-  `$clock:`, `$board:cellOf:`, and the seated-seat reads `$board:engaged:`,
+  `$clock:`, `$curvePoint:`, `$curveDirection:`, `$curveLength:`, `$curveStation:`, `$board:cellOf:`, and the seated-seat reads `$board:engaged:`,
   `$board:pointer:` and `$board:side:` (a seat at an engageable tabletop, the
   [Schema README](../../../src/Puck.World.Schema/README.md#discrete-boards-cards-and-turns)).
   `bodyState(each, fuel)` reads one of a
@@ -165,6 +165,21 @@ Puck.World extends the rule compiler the way any host does (see
   effect recovers a body that falls out of the world, as the debug valley's
   `fall-recovery` rule does over the standard's depths
   (`worlds/standard/recovery.puck`), choosing the spawn by where the body fell.
+  `curvePoint(road, y, d)` reads one world axis of the point a `curves` row
+  reaches `d` metres along it, `curveDirection(road, x, d)` one axis of the
+  unit tangent there, `curveLength(road)` the row's whole length, and
+  `curveStation(road, 3)` the distance at which it passes its authored point or
+  knot number 3 (counted from 0, fixed when the rule compiles), so a rule can
+  time what it does by the places the curve was authored through, each in
+  fixed point through the row's one compiled form, the sampler the camera
+  `path` op and the producer's `curve` target read. The distance is any
+  fixed-point expression, measured along the three-dimensional curve, and comes
+  last because only a channel's final argument may be an expression; outside
+  `[0, curveLength(road)]` it clamps to an open curve's ends and wraps round a
+  closed one. The curve is named by its row name and resolved when the rule
+  compiles; an unknown row, a row that does not compile, an axis other than
+  `x`, `y` or `z`, or a missing distance is refused with
+  `WorldRuleRefusal.CurveMalformed`.
   `kinematics(each, stepUps)` reads one of the witnesses the body's own
   contact phase keeps (`WorldKinematicsWitness`, named as
   `WorldKinematicsVocabulary` spells them): a count as an integer, a time in
