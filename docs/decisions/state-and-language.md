@@ -645,9 +645,16 @@ work and its order are [S9](../plans/state-and-language.md#s9--the-authoring-con
 - **Names, not numbers.** Bodies, spawns, kits, cameras, machines and screens
   are named by the feature that declares them and allocated by the compiler;
   built-in reads become dot reads on named subjects (`liftCar.y`).
-- **One composition construct.** `template` folds into `module`; `use`
+- **One composition construct (owner).** `template` folds into `module`; `use`
   instantiates and `import` brings declarations only. A feature is one module,
-  owning its sections and identities, and can be instantiated twice.
+  owning its sections and identities, and can be instantiated twice. The owner
+  confirmed it ("Template folds into module."): the corpus's templates become
+  modules and the `template` keyword goes.
+- **A compile-time `if` is decided by what it reads (owner).** An `if` in a rule
+  body whose condition reads only compile-time names expands at compile time,
+  as `for` does, and may hold locals and nested rule statements; one whose
+  condition reads state stays a runtime conditional. No keyword marks the
+  difference ("Allowed implicitly.").
 - **Tests say what a player does and when a claim holds.** Steps are typed
   calls on the existing verbs, checked against their signatures; a bare
   expectation holds at the end and `eventually` marks one that holds on some

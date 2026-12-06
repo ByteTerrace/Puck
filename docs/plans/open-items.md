@@ -37,7 +37,7 @@ How the file stays usable:
 
 ## Hand-off
 
-The lead orchestrates on the integration branch `lead/winter`, and every lane
+The lead orchestrates on the integration branch `pair-integration`, and every lane
 lands there. The next lead rewrites this section when it hands off. A new lead
 can act from this section and [Next](#next) alone.
 
@@ -107,8 +107,8 @@ lead or partner, may be fresh and on a new account, with nothing carried
 over but this repository:
 
 1. Fetch, check that the main checkout holds no unpushed work, and detach
-   it at `origin/lead/winter`, so the session reads the current rules; work
-   from a worktree on `lead/winter` (a partner works on its own branch).
+   it at `origin/pair-integration`, so the session reads the current rules; work
+   from a worktree on `pair-integration` (a partner works on its own branch).
    Then read AGENTS.md, load the orchestration skill and read its
    [work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team),
    the process this team runs by. Find your machine in
@@ -155,7 +155,7 @@ alternate between Codex and Antigravity, and orchestration holds the
 launches and [the main checkout](../../.claude/skills/orchestration/SKILL.md#the-main-checkout)'s
 fast-forward before each fan-out.
 
-**Where things stand.** `lead/winter` is pushed with every finished lane merged.
+**Where things stand.** `pair-integration` is pushed with every finished lane merged.
 The gallery root, `worlds/gallery/gallery.puck`, reads as follows. These
 readings are this hand-off's baseline, so the next lead has a starting point
 to measure against; one machine's readings belong in commits otherwise
@@ -270,7 +270,7 @@ the full text):
   tooling branch built on the arrivals branch).
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
-  `lead/winter` checked out and builds its own work on `p2060/*` or
+  `pair-integration` checked out and builds its own work on `p2060/*` or
   `steam/*` branches, which it pushes only when the lead asks.
 
 **Where each partner stands:**
@@ -411,7 +411,7 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 ### The release
 
 The Azure release is part of networking, and a red run is fixed as ordinary
-work; until Puck leaves greenfield the lead deploys from `lead/winter`
+work; until Puck leaves greenfield the lead deploys from `pair-integration`
 whenever that helps, without asking ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
 and hosts the official world, `worlds/official` (the deployment's `worldName`
 and `CliPaths.OfficialWorld`), which composes the gallery package's
@@ -429,12 +429,12 @@ To run a release:
    commands). Without new sets the `player` job holds its publish and names
    what to run.
 2. Start a validation run on the head:
-   `gh workflow run azure.yml --ref lead/winter -f deploy=false`.
-3. When that run is green, push `lead/winter` to `main` and
+   `gh workflow run azure.yml --ref pair-integration -f deploy=false`.
+3. When that run is green, push `pair-integration` to `main` and
    watch the release to its end. It should deploy, pass the public probe
    (`puck azure test-production` reads the worker's `/healthz` first, so a
    withheld readiness names its reason) and publish the player channel. A red
-   step is fixed on `lead/winter` as ordinary work. The hosted dev store is
+   step is fixed on `pair-integration` as ordinary work. The hosted dev store is
    scratch and resets at this deploy.
 4. Tell the consumer-class partner session to install the release through the
    launcher from the player channel and to run its two legs at its device's
