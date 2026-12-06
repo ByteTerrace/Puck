@@ -507,7 +507,7 @@ public sealed partial class SdfMeshPathBake {
 
                 // Counted whether or not the group has waited its hold: what every spare tier would give back.
                 spareSaving = spareSaving.AddSaturating(right: saving);
-                if (group.SpareFrames < SdfMeshTier.HoldFrames) {
+                if (!StoodHold(frames: group.SpareFrames, elapsed: elapsed)) {
                     sparesWaiting++;
                     return;
                 }
@@ -533,7 +533,7 @@ public sealed partial class SdfMeshPathBake {
             // A group that meshed nothing owes its finer tier like any other: a finer lattice may find the surface its
             // cells stepped over, and one that finds none takes its place and owes nothing more.
             if (!group.Done || group.Failed || group.ProductRefused || group.ShapeRefused || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
-            if (group.OwedFrames < SdfMeshTier.HoldFrames) {
+            if (!StoodHold(frames: group.OwedFrames, elapsed: elapsed)) {
                 owedWaiting++;
                 return;
             }
@@ -656,7 +656,8 @@ public sealed partial class SdfMeshPathBake {
                 CanLower: (!over && (firstsInFlight == 0) && (firstsOwed == 0) && ((bias == 0) || (FinerBytes(bias: bias).AddSaturating(right: (filled - named)) <= target))),
                 Elapsed: elapsed,
                 Floored: floored,
-                Over: over
+                Over: over,
+                DemandRevision: Demand.Revision
             )));
         }
         // A ladder bake's detail is settled once every drawn geometry's other rungs stand in the store too.
@@ -676,17 +677,52 @@ public sealed partial class SdfMeshPathBake {
             Over: over,
             Spares: (spare.Count + sparesWaiting + coarsening),
             Bias: bias,
-            Ladders: ladders
+            Ladders: ladders,
+            BiasFalls: ((m_detail?.Selector.FallPending ?? false) && FallReplans(bias: Volatile.Read(location: ref m_bias)))
         );
         var quiet = (hold.Holds ? 0 : Math.Min(val1: (m_detailQuiet + elapsed), val2: SdfMeshTier.SettleFrames));
 
         // The decision that would settle the detail first proves the attention list held every group it had to read.
-        if ((quiet >= SdfMeshTier.SettleFrames) && (m_detailQuiet < SdfMeshTier.SettleFrames) && (AuditUnattended() is var missed and > 0)) {
-            hold = hold with { Missed = missed };
-            quiet = 0;
+        if ((quiet >= SdfMeshTier.SettleFrames) && (m_detailQuiet < SdfMeshTier.SettleFrames)) {
+            if (AuditUnattended() is var missed and > 0) {
+                hold = hold with { Missed = missed };
+                quiet = 0;
+            } else {
+                m_settledRevision = Demand.Revision;
+                m_settledBias = Volatile.Read(location: ref m_bias);
+            }
         }
         m_detailHold = hold;
         Volatile.Write(location: ref m_detailQuiet, value: quiet);
+    }
+    // Whether a demand counted `frames` up to this decision has stood for the hold (SdfMeshTier.HoldFrames). A decision
+    // runs once every SdfMeshTier.MeasureFrames frames and adds the frames since the one before, but the decision that first
+    // sees a demand has no reading of it over those frames: the hold is counted from that decision, so a demanded tier must
+    // be read at two decisions, a hold apart, before a group is planned again at it, and a demand that flips between two
+    // rungs from one decision to the next re-plans nothing.
+    private static bool StoodHold(int frames, int elapsed) => ((frames - elapsed) >= SdfMeshTier.HoldFrames);
+
+    // Where the detail last settled: the demand points' revision (SdfMeshDemand.Revision) and the bias, or -1 before the
+    // first settle; and the tiers started since, by what moved after it. A start with the demand and the bias where the
+    // settle left them is a re-plan no reader asked for (still, split finer and coarser); a start after a bias step names
+    // the budget (bias), and one after a reader moved names the demand (moved). world.residency reads them as
+    // retiers-after-settle.
+    private long m_settledRevision = -1L;
+    private int m_settledBias;
+    private (long Moved, long Bias, long StillFiner, long StillCoarser) m_retiersAfterSettle;
+
+    // Counts a tier started (Retier) against the latest settle.
+    private void NoteRetierAfterSettle(int tier, int from) {
+        if (m_settledRevision < 0L) { return; }
+        if (Demand.Revision != m_settledRevision) {
+            m_retiersAfterSettle.Moved++;
+        } else if (Volatile.Read(location: ref m_bias) != m_settledBias) {
+            m_retiersAfterSettle.Bias++;
+        } else if (tier < from) {
+            m_retiersAfterSettle.StillFiner++;
+        } else {
+            m_retiersAfterSettle.StillCoarser++;
+        }
     }
     // The groups the latest settle audits found the attention list missed (AuditUnattended), since the bake began.
     private long m_watchMissed;
@@ -727,7 +763,14 @@ public sealed partial class SdfMeshPathBake {
     // waits on (held back). A demand that moves on a group drawing nothing (an arrival whose floor has not landed, a world
     // whose bake has not sampled) frees no byte, and neither does one that moves between two tiers both finer than the
     // drawn one: the bias stops where no rise moves a drawn tier (SdfMeshTier.Demanded never coarsens past the floor).
-    private bool BiasRelieves(int bias) {
+    private bool BiasRelieves(int bias) => BiasMovesDrawn(bias: bias, rise: true);
+    // Whether the bias falling half a rung from `bias` would re-plan a tier this bake draws: some group drawing a mesh would
+    // then demand a finer tier than both its present demand and the tier it draws. A pending fall holds the settle only
+    // here, so a residency the fall leaves alone (one with no groups, or every group at its finest) settles.
+    private bool FallReplans(int bias) => ((bias > 0) && BiasMovesDrawn(bias: bias, rise: false));
+    // The one walk both read: whether a half rung of bias up (rise) or down from `bias` moves some drawn group's demand past
+    // the tier it draws, in that direction.
+    private bool BiasMovesDrawn(int bias, bool rise) {
         foreach (var group in m_groups) {
             if (group.Retired || !group.Listed || !group.HasDemandBox || float.IsNaN(f: group.DemandPixel)) { continue; }
 
@@ -737,19 +780,18 @@ public sealed partial class SdfMeshPathBake {
 
             var finest = FinestTierNow(group: group);
             var now = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: bias, pixel: group.DemandPixel);
-            var risen = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (bias + 1), pixel: group.DemandPixel);
+            var moved = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (rise ? (bias + 1) : (bias - 1)), pixel: group.DemandPixel);
 
-            if ((risen > now) && (risen >= drawn.Tier)) { return true; }
+            if (rise ? ((moved > now) && (moved >= drawn.Tier)) : ((moved < now) && (moved < drawn.Tier))) { return true; }
         }
         return false;
     }
-
     // What the latest tier decision found keeping the detail from settled (DetailSettled), one count or flag a reason: a
     // tier started this decision, replacements still baking or landing ahead of the draws, owed finer tiers waiting their
     // hold, first details in flight or owed, a budget that presses on something it can still coarsen (over its budget,
     // with spare groups or the bias short of its most), and a ladder still being filled.
-    private readonly record struct DetailHold(bool Replaced, int InFlight, int Landing, int OwedWaiting, int FirstsInFlight, int FirstsOwed, bool Pressing, bool Over, int Spares, int Bias, LadderHold Ladders, int Missed = 0) {
-        public bool Holds => (Replaced || (InFlight > 0) || (Landing > 0) || (OwedWaiting > 0) || (FirstsInFlight > 0) || (FirstsOwed > 0) || Pressing || Ladders.Holds || (Missed > 0));
+    private readonly record struct DetailHold(bool Replaced, int InFlight, int Landing, int OwedWaiting, int FirstsInFlight, int FirstsOwed, bool Pressing, bool Over, int Spares, int Bias, LadderHold Ladders, int Missed = 0, bool BiasFalls = false) {
+        public bool Holds => (Replaced || (InFlight > 0) || (Landing > 0) || (OwedWaiting > 0) || (FirstsInFlight > 0) || (FirstsOwed > 0) || Pressing || Ladders.Holds || (Missed > 0) || BiasFalls);
 
         public override string ToString() {
             var parts = new List<string>();
@@ -763,6 +805,7 @@ public sealed partial class SdfMeshPathBake {
             if (Pressing) { parts.Add(item: $"the budget presses (over={(Over ? 1 : 0)} spares={Spares} bias={Bias}/{SdfMeshTier.MaxBias})"); }
             if (Ladders.Holds) { parts.Add(item: $"a ladder is still filling ({Ladders})"); }
             if (Missed > 0) { parts.Add(item: $"{Missed} group(s) owing a finer tier the demand watch missed"); }
+            if (BiasFalls) { parts.Add(item: $"the bias falls from {Bias} once its quiet wait passes"); }
             return string.Join(separator: ", ", values: parts);
         }
     }
@@ -868,7 +911,11 @@ public sealed partial class SdfMeshPathBake {
         group.OwedFrames = old.OwedFrames;
         group.DemandedTier = old.DemandedTier;
         group.DemandPixel = old.DemandPixel;
-        return StartReplacement(group: group, index: index, old: old, pressed: pressed);
+
+        var started = StartReplacement(group: group, index: index, old: old, pressed: pressed);
+
+        if (started != TierStart.None) { NoteRetierAfterSettle(from: old.Tier, tier: tier); }
+        return started;
     }
     // Starts a replacement planned for a landed group in that group's place: the library's mesh of its geometry is its
     // product at once, and otherwise it bakes (or loads from the store); the mesh it replaces keeps drawing until the

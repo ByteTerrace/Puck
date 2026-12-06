@@ -23,7 +23,10 @@ namespace Puck.SdfVm;
 /// the drawn one; a group that draws nothing yet relieves nothing. The bias rises only while some fresh report is not
 /// floored, so a demand past the budget at every floor rests over it rather than raising a bias that coarsens nothing.
 /// <see langword="false"/> where the residency does not know.</param>
-public readonly record struct SdfDetailReport(bool Over, bool AnySpare, bool CanLower, int Elapsed, bool Floored = false);
+/// <param name="DemandRevision">The revision of the demand points the residency's tiers were decided against
+/// (<see cref="SdfMeshDemand.Revision"/>), which stands while no reader moves: a bias step that bounced keeps the bias
+/// from that step again until some fresh report's demand has moved.</param>
+public readonly record struct SdfDetailReport(bool Over, bool AnySpare, bool CanLower, int Elapsed, bool Floored = false, long DemandRevision = 0L);
 /// <summary>
 /// A presentation's selector: the one place the residencies of a device share its memory and its background GPU time,
 /// in place of a share each. It holds the one detail bias every residency's bake coarsens its demand by
@@ -98,6 +101,18 @@ public sealed class SdfResidencySelector {
 
     private int m_biasWait = SdfMeshTier.BiasQuietFrames;
     private int m_biasSinceLowered = int.MaxValue;
+    // What the latest bounce proved: the bias it fell to and had to rise from again, and the fresh reports' demand it was
+    // proved under (DemandKey). Invariant: while every fresh report's demand stands where the bounce left it, the bias never
+    // falls to that level again, since the same demand at the same bias names the same bytes and would press again. A still
+    // view therefore re-plans no tier for the budget; any reader that moves (a fresh report's DemandRevision) reopens it.
+    // Enforced in Decide, the only place the bias falls. The withheld falls are counted.
+    private int m_bounceLevel = -1;
+    private int m_bounceKey;
+    private long m_fallsWithheld;
+    // Whether the latest decision left a fall of the bias pending: some bias, nothing pressing, every fresh residency able
+    // to lower, and no bounce withholding it, so the bias falls once its quiet wait has passed. Read by the bakes' settle
+    // (SdfResidencyGrant.FallPending), which a pending fall holds, since it re-plans every tier it reaches.
+    private volatile bool m_fallPending;
 
     private long m_growthRefusals;
     // The device bytes held for mapped chunks that no chunk is mapped to, as a mapped region last reported them.
@@ -259,7 +274,7 @@ public sealed class SdfResidencySelector {
 
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" {MemoryClasses.NameOf(memoryClass: ((MemoryClass)index))}={bytes}B");
             }
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" elastic-budget={Bytes(bytes: usable)} detail-bias={m_bias} bias-raised={m_biasRaised} bias-lowered={m_biasLowered} growth-refusals={m_growthRefusals}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" elastic-budget={Bytes(bytes: usable)} detail-bias={m_bias} bias-raised={m_biasRaised} bias-lowered={m_biasLowered} bias-falls-withheld={m_fallsWithheld} bias-fall-pending={(m_fallPending ? 1 : 0)} growth-refusals={m_growthRefusals}");
 
             var granted = 0L;
 
@@ -444,10 +459,14 @@ public sealed class SdfResidencySelector {
             var canLower = true;
             var coarsens = false;
             var named = 0L;
+            // The fresh reports' demand, residency by residency: it moves when any reader of any of them moves.
+            var demand = new HashCode();
 
             foreach (var other in m_grants) {
                 named += other.Named;
                 if ((other.ReportedAt == 0) || ((now - other.ReportedAt) > fresh)) { continue; }
+                demand.Add(value: RuntimeHelpers.GetHashCode(o: other));
+                demand.Add(value: other.Report.DemandRevision);
                 if (other.Named > primary.Named) { primary = other; }
                 if ((other.ReportSerial > m_decidedSerial) && (other.ReportLimit >= limitNow)) { over |= other.Report.Over; }
                 anySpare |= other.Report.AnySpare;
@@ -462,6 +481,8 @@ public sealed class SdfResidencySelector {
 
             var elapsed = report.Elapsed;
             var bias = m_bias;
+            var demandKey = demand.ToHashCode();
+            var fallPending = false;
 
             if (over) {
                 m_biasQuiet = 0;
@@ -473,14 +494,24 @@ public sealed class SdfResidencySelector {
                     Volatile.Write(location: ref m_bias, value: (bias + 1));
                     m_biasRaised++;
                     m_biasPressed = 0;
-                    // A step up soon after a step down is a bounce: the next step down waits twice as long.
-                    if (m_biasSinceLowered < m_biasWait) { m_biasWait = ((int)Math.Min(val1: (2L * m_biasWait), val2: (1L << 20))); }
+                    // A step up soon after a step down is a bounce: the next step down waits twice as long, and none falls
+                    // to the level that bounced while the demand it bounced under stands.
+                    if (m_biasSinceLowered < m_biasWait) {
+                        m_biasWait = ((int)Math.Min(val1: (2L * m_biasWait), val2: (1L << 20)));
+                        m_bounceLevel = bias;
+                        m_bounceKey = demandKey;
+                    }
                     m_biasSinceLowered = int.MaxValue;
                 }
             } else {
                 m_biasPressed = 0;
-                if ((bias > 0) && canLower) {
+                var withheld = ((bias - 1) == m_bounceLevel) && (demandKey == m_bounceKey);
+
+                if (withheld && (bias > 0) && canLower) { m_fallsWithheld++; }
+                if ((bias > 0) && canLower && !withheld) {
+                    fallPending = true;
                     if ((m_biasQuiet += elapsed) >= m_biasWait) {
+                        fallPending = false;
                         Volatile.Write(location: ref m_bias, value: (bias - 1));
                         m_biasLowered++;
                         m_biasQuiet = 0;
@@ -494,6 +525,7 @@ public sealed class SdfResidencySelector {
                 }
             }
             if (m_biasSinceLowered < int.MaxValue) { m_biasSinceLowered = ((int)Math.Min(val1: (((long)m_biasSinceLowered) + elapsed), val2: (int.MaxValue - 1L))); }
+            m_fallPending = fallPending;
 
             return m_bias;
         }
@@ -505,6 +537,9 @@ public sealed class SdfResidencySelector {
             lock (m_gate) { return (m_biasRaised, m_biasLowered); }
         }
     }
+    /// <summary>Gets whether the latest decision left a fall of the bias pending, which re-plans every tier it reaches
+    /// once the quiet wait has passed: no residency's detail is settled meanwhile.</summary>
+    internal bool FallPending => m_fallPending;
 }
 /// <summary>
 /// One residency's part of its presentation's selector (<see cref="SdfResidencySelector.Register"/>): the reservation

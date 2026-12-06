@@ -688,11 +688,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_begun && !m_captured) {
             m_skippedSeconds += m_frameSeconds;
             // A frame nothing read shows the player nothing of the residency: its background work takes the least weight.
+            // Its demand stands: a view read on a cadence (a rated window, a held glass, a sky at its tier's refresh) still
+            // shows the image it last rendered, so its readers still count. The demand leaves with its views or a park
+            // (ParkDemand); dropping it on every unread frame would list each reader as gone and back again, and its tiers
+            // would be planned again with nothing moving.
             m_tables?.GpuWork.Weigh(share: 0d);
-            if (!DisplayDemand.Observers.IsEmpty) {
-                DisplayDemand = SdfDisplayDemand.Empty;
-                MeshDemand.Observe(demand: DisplayDemand);
-            }
         }
         m_begun = true;
         m_tables?.ForgetViewInputs();

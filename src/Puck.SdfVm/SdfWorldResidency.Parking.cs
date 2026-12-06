@@ -222,8 +222,17 @@ public sealed partial class SdfWorldResidency {
         m_lightingForgotten = false;
         m_parks++;
         GiveBack(tables: tables, device: device);
+        ParkDemand();
 
         return true;
+    }
+    // A parked residency shows nothing, so its readers leave its mesh demand; the capture that wakes it publishes them
+    // again (PublishCaptured). The snapshot it held stays the base the next one is captured against, so the woken readers
+    // keep their camera revisions.
+    private void ParkDemand() {
+        if (DisplayDemand.Observers.IsEmpty) { return; }
+        DisplayDemand = SdfDisplayDemand.Empty;
+        MeshDemand.Observe(demand: DisplayDemand);
     }
     // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
     // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next

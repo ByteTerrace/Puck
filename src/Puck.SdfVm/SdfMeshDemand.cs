@@ -118,6 +118,11 @@ public sealed class SdfMeshDemand {
 
     /// <summary>Gets how many demand points the latest frame named.</summary>
     public int Count { get; private set; }
+    /// <summary>Gets the points' revision, which advances each time they change: an observation applied or a point
+    /// placed. A residency observes only a display demand snapshot that differs from the one it holds
+    /// (<see cref="SdfDisplayDemand"/>), so the revision stands while no reader camera moves, comes or leaves and no
+    /// reader's display scale changes: a still view's revision never moves. Safe to read from any thread.</summary>
+    public long Revision => Volatile.Read(location: ref m_version);
 
     /// <summary>Gets the demand points' travel, in metres a display pixel covers: each observation adds the most any point
     /// it matched moved over that point's pixels a metre. A box's <see cref="PixelAt(Vector3, Vector3)"/> answer moves
