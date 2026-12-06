@@ -150,6 +150,12 @@ lift it:
    bake (about 26 million triangles, near four minutes on a six-core machine,
    the far product's derivation included) is bound by the bake's CPU stages
    (collapse, crossings and contour), the bake's work to make cheaper. A
+   sampled profile of that bake puts the CPU at the collapse 18% (a quarter
+   of it the error measures, `SdfMeshCollapse`'s `Measure` and
+   `MeasureReverse`, which run about 28 times per collapse taken), the
+   lattice's surface rows 16% (mostly its fine-sample lookups, `FineValue`
+   and `FineSlot`), contour 10%, refinement planning 10% and the CPU mesh
+   irradiance 10%, which retraces the probes each landing changes. A
    smaller fixed edge is no answer: at half the edge (about 120 m, about 620
    tiles) a cold bake had landed fewer meshes after three and a half minutes
    with more triangles, because a large tile's fine tier is held by one
