@@ -23,6 +23,9 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
     private static readonly object HashReferencePosition = new();
     // The position of a root `cartridge { }` block, which is not a member on WorldDefinition.
     internal static readonly object CartridgePosition = new();
+    // The position a member naming a whole row or pool fills: it takes no field of a pool, so a dotted pool-field read
+    // there is refused where it is lowered.
+    internal static readonly object CellNamePosition = new();
 
     // A model position whose schema supplies units, hash/shade contracts and child positions without enforcing
     // bare-word spelling on legacy quoted-string blocks (placements, prototypes, shapes, views).
@@ -308,6 +311,9 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             ((Nullable.GetUnderlyingType(memberType) ?? memberType) == typeof(Puck.State.StateChannelRef))
         ) {
             return memberType;
+        }
+        if ((Nullable.GetUnderlyingType(memberType) ?? memberType) == typeof(Puck.State.CellName)) {
+            return CellNamePosition;
         }
         if (!WorldCallArguments.HasStructure(owner: memberType)) {
             return null;

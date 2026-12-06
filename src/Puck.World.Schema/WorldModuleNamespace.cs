@@ -34,6 +34,21 @@ public static class WorldModuleNamespace {
     /// <returns><see langword="false"/> for <see cref="WorldNameKind.Camera"/> and
     /// <see cref="WorldNameKind.SpawnPoint"/>; otherwise <see langword="true"/>.</returns>
     internal static bool IsModuleScoped(WorldNameKind kind) => (kind is not (WorldNameKind.Camera or WorldNameKind.SpawnPoint));
+    /// <summary>Reads the name a field declares, when it is a module-scoped declaration holding a non-empty string.</summary>
+    /// <param name="field">The visited field.</param>
+    /// <param name="value">The field's value.</param>
+    /// <param name="name">The declared name.</param>
+    /// <returns><see langword="true"/> when the field declares <paramref name="name"/> to its module.</returns>
+    internal static bool TryDeclaredName(WorldNameField field, JsonNode? value, [NotNullWhen(true)] out string? name) {
+        name = null;
+
+        return (
+            (field.Role == WorldNameRole.Declares) && IsModuleScoped(kind: field.Kind) &&
+            (value is JsonValue leaf) &&
+            leaf.TryGetValue<string>(value: out name) &&
+            (name.Length > 0)
+        );
+    }
     private static DeclaredNames CollectDeclaredNames(JsonObject module, string alias) {
         var declared = new DeclaredNames();
 
@@ -41,12 +56,7 @@ public static class WorldModuleNamespace {
             node: module,
             type: typeof(WorldDefinition),
             visitor: (parent, name, value, field, _) => {
-                if (
-                    (field.Role == WorldNameRole.Declares) && IsModuleScoped(kind: field.Kind) &&
-                    (value is JsonValue leaf) &&
-                    leaf.TryGetValue<string>(value: out var textValue) &&
-                    (textValue.Length > 0)
-                ) {
+                if (TryDeclaredName(field: field, value: value, name: out var textValue)) {
                     declared.Declare(
                         kind: field.Kind,
                         name: textValue,
