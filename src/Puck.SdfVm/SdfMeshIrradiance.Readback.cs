@@ -33,8 +33,10 @@ public sealed partial class SdfMeshIrradiance {
             if (references && GeometrySettling) { return true; }
             references &= !m_owed && !Dirty;
             var key = (point, normal, m_geometry, m_windowVersion, m_generation);
+            // An incomplete reading (generation -1, ReadCpuQuery) answers nothing: a cell it lost would select a coarser
+            // level than the volume shows.
             var ready = m_queryReady && ReferenceEquals(m_queryReadingClient, gpu) && (m_queryReadingPublication == m_publication) && m_queryReadingKey.Point == point && m_queryReadingKey.Normal == normal &&
-                m_queryReadingKey.Geometry == m_geometry && m_queryReadingKey.Window == m_windowVersion;
+                m_queryReadingKey.Geometry == m_geometry && m_queryReadingKey.Window == m_windowVersion && (m_queryReadingKey.Generation >= 0L);
             if (ready && m_queryReadingKey.Generation == m_generation && (!references || m_queryReferencesReady)) { return true; }
             if (m_disposed || !WindowsStand || m_scene is null || m_lighting is null || !DeviceShows || m_queryTask is { IsCompleted: false }) { return ready; }
             var layout = m_layout;
@@ -82,8 +84,8 @@ public sealed partial class SdfMeshIrradiance {
             // One hold of the gate judges every cell and installs the reading, so nothing accepted between the two can make a
             // judged cell stale; and a reading of a publication since forgotten or replaced lands nothing. A cell whose words
             // lost a race to a later acceptance (a retrace published between the hit slots' capture and the copy) leaves the
-            // reading incomplete: it lands under no generation (-1), so it answers only until a fresh read replaces it,
-            // never as current once the volume rests.
+            // reading incomplete: it lands under no generation (-1), which answers no query (CpuQueryReady) and asks for a
+            // fresh read, so it never stands as current once the volume rests.
             var incomplete = false;
 
             using (var hold = m_blocks.Enter()) {
