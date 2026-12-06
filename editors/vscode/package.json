@@ -273,7 +273,7 @@
     "main": "./dist/extension.js",
     "name": "vscode-puck",
     "overrides": {
-        "minimatch": "^11.0.9"
+        "minimatch": "^11.0.10"
     },
     "publisher": "ByteTerrace",
     "repository": {
