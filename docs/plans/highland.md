@@ -68,7 +68,9 @@ retired.
      cover's edge itself now fades (each copy shrinks into the ground over its last share of the band).
    - The cliff reads as stacked boxes: long continuous flows of varied thickness, columnar jointing within each face
      instead of block cells, partings that follow each flow and stay off the pinnacles, teal in the slate, tapered
-     jagged pinnacles, and a talus apron at every foot. Black slots show between some blocks.
+     jagged pinnacles, and a talus apron at every foot. The black slots between some blocks are the shade-side walls
+     of the faces' narrow notches (the shadow view shows them turned from the sun, with the notch's own cast shadow),
+     not gaps in the bake: the rebuild's continuous flows remove them.
    - The treatment barely showed because the lab's own style was nearly continuous (a 0.1 threshold, 0.2 softness and
      half the cosine's form kept); the engine's band is sound (an extreme style bands every face). The style now bands
      at 0.3 over 0.05 with a teal shade, which reads on faces turned from the sun; under the low south-west sun on
@@ -90,5 +92,5 @@ retired.
 
 ## Engine gaps it meets
 
-- The terrain pass's own gaps (aerial perspective tied to draw distance, steep-face contact) show at the far rim
-  and the cliff ([the terrain pass](terrain-pass.md)).
+- Aerial perspective is tied to the draw distance ([the terrain pass](terrain-pass.md)'s step 6), which shows at the
+  far rim.
