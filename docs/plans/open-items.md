@@ -1991,6 +1991,15 @@ Next: fill the engine gaps first:
    [rendering](rendering.md#a-true-distance-under-a-non-uniform-scale)). Then
    the three kinds of triangle the lattice's facing does not judge (below).
 
+- [medium] A group's tier follows only its screen demand, never what its
+  geometry needs: the moth lab's stairs boards (`moth-terrain-boards-stairs`,
+  boxes and posts across a 17 m box) bake at about a centimetre a cell, a
+  120x120x38 lattice whose crossings take 2 to 4.8 s a stage, so a warm boot's
+  detail tiers take minutes to land behind it, though dual contouring draws a
+  box's flat faces and sharp edges exactly at any cell that holds its thinnest
+  wall. Bound a group's finest useful tier by its finest feature (a box's
+  thinnest dimension, a declared detail, a glyph's stroke) and partition a
+  sparse union's box, then time the moth lab's warm boot to settled detail.
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre axis
   at 0.1 mm (the count saturates and the endpoint wraps). Check dimensions and
   their product before indexing, and coarsen or partition a box past the
@@ -2885,14 +2894,16 @@ look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
 steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
 caldera water's first proof, then the per-milestone review across every place.
 
-- [medium] Lettering drawn at a tier its strokes cannot resolve reads as a dark
-  slab standing half a metre proud of its board: the stroke rule (`sdfGlyph`)
-  bakes each glyph as its ink box with its relief raised to the cell, so no
-  stroke vanishes between samples. It shows on every board and sign of
-  `worlds/debug/labs/moth.puck` while a cold bake brings their detail, and on
-  any lettering demanded at a coarse tier. Draw a lettering group below its
-  legible tier as nothing, or as an ink stripe flush with its face, and judge it
-  on the moth lab's boards and the gallery's plaques.
+- [medium] The motion studio's metric grid (`motion-studio-grid` in
+  `worlds/debug/labs/motion-studio.puck`) is geometry: strips a few
+  centimetres wide and proud of the floor, whose edges the bake facets, so the
+  cells between them read as lumpy tiles (thinner strips broke into shards).
+  Draw it as the floor's paint (`faceFill`-style rectangles on a palette slot
+  only the grid's floor wears) and judge it from the grid lane's start.
+- [medium] Judge the gallery's plaques under the lettering stroke rule's blank
+  tiers (`sdfGlyph`: a tier whose cell cannot hold a glyph's strokes leaves it
+  out): a plaque read from far off now shows its face blank until its finer
+  tier lands, where it showed dark bars.
 The bar and its judging are in
 [the art README](../game/art/README.md#the-visual-bar).
 
@@ -4887,10 +4898,6 @@ reversal brake, then a sitting.
   walk of 5 (the mech suit's, 4.88). Find the flight a step ahead of contact,
   then hold `pilot-stair-up-line`'s drawn path to the stair's other claims in
   `moth-motion-tests.puck`.
-- [low] The slope-refusal witness counts the round of the collider meeting the
-  next nosing's edge after a step-up as a slope (`WorldBody.WitnessKinematics`
-  reads only the obstruction's facing): the mech suit's climb of the moth lab's
-  stair counts one at its fourth riser. Count only a face.
 - [medium] `WorldBody.RideAttachedSupport` (`WorldBody.Contacts.cs`) applies
   only linear translation from `WorldColliderSet.TryRideDisplacement` and never
   a rotating support's delta yaw: `moth.turntable` in

@@ -103,7 +103,7 @@ let mothFrames = [
   { id: "jump", eye [89, 8, 3], target [86, 1.5, -30], fov: 0.85 }
   { id: "climb", eye [118, 3, 2], target [114, 1.8, -14], fov: 0.9 }
   { id: "flight", eye [143, 11, 27], target [130, 15, -14], fov: 0.95 }
-  { id: "camera", eye [153, 4, 4], target [148, 1.5, -20], fov: 1 }
+  { id: "camera", eye [155, 10, 2], target [148, 1, -22], fov: 0.9 }
   { id: "suits", eye [27, 4.5, 47], target [20, 1.2, 32], fov: 0.9 }
 ]
 
@@ -346,7 +346,8 @@ let mothSigns = [
     note: "A closed grey room: a key, a fill and two back lights. Type moth.look front, side or back; moth.turntable 0.03 turns her slowly."
   }
   {
-    id: "locomotion", at [-27.5, 0, 45.5], yaw: 0, title: "RUNNING LANE"
+    // East of the lane (x -33 to -27), never on the track she runs.
+    id: "locomotion", at [-24.5, 0, 45.5], yaw: 0, title: "RUNNING LANE"
     note: "A mark every metre, a long one every 5 and 10 m. Walk, run, turn on the spot, stop and start."
   }
   {
@@ -1120,7 +1121,7 @@ prototypes {
         line: [0, 0.0075, 2.6],
         half: 1,
         runs: [
-          floorText("TIGHT\n2 m", [0, 0.012, -2], 0.6, 1.9)
+          floorText("TIGHT\n2 m", [0, 0.012, -2], 0.5, 1.9)
           floorText("LOW CEILING\n2.4 m", [0, 0.012, -16], 0.42, 3)
           floorText("PILLARS", [0, 0.012, -28], 0.8, 3.5)
         ]
