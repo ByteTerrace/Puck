@@ -105,7 +105,8 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 public sealed class HostStartTracker {
     // Owned: a start with no process of its own to wait for (a World booted inside the asking process) reserves until its holder
     // gives the reservation back (OwnedReservation), never by a hold passing or another process of its kind appearing.
-    private sealed record Reservation(HostStartKind Kind, long At, double Gb, double ResidentGb, HashSet<(int Id, long StartTicks)> Known, bool Owned = false);
+    // Within: the standing process an owned start runs in, whose own growth the reservation stands for while it lasts.
+    private sealed record Reservation(HostStartKind Kind, long At, double Gb, double ResidentGb, HashSet<(int Id, long StartTicks)> Known, bool Owned = false, int? Within = null);
     // What the holder of an owned reservation disposes: it ends the reservation, once.
     private sealed class OwnedReservation(HostStartTracker tracker, Reservation reservation) : IDisposable {
         public void Dispose() => tracker.Release(reservation: reservation);
@@ -359,11 +360,14 @@ public sealed class HostStartTracker {
     /// <param name="thresholds">The thresholds that judge the commit headroom (with its reserve) and free physical memory.</param>
     /// <param name="clock">The clock a reservation's hold is measured on.</param>
     /// <param name="reserve">Whether a covered start is admitted by this call and so reserves its peak.</param>
-    /// <param name="owned">Whether the start runs inside the asking process, which shows no process of its own to end the
-    /// reservation: the reservation then lasts until <see cref="HostStartDemand.Held"/> is disposed, not for
-    /// <see cref="ReservationHold"/>.</param>
+    /// <param name="owned">Whether the start runs in a process that already stands (the asking process, or
+    /// <paramref name="within"/>), which shows no new process to end the reservation: the reservation then lasts until
+    /// <see cref="HostStartDemand.Held"/> is disposed, not for <see cref="ReservationHold"/>.</param>
+    /// <param name="within">The id of the standing process an owned start runs in when it is not the asking process, or
+    /// <see langword="null"/>. That process's own growth is not counted beside the start, now or while its reservation
+    /// stands: the start's peak is that growth.</param>
     /// <returns>The start's demand.</returns>
-    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, bool owned = false) {
+    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, bool owned = false, int? within = null) {
         lock (m_gate) {
             var live = (reading.Starts ?? []);
             HostStartProfile[] asked = [kind, .. live.Select(static start => start.Profile), .. (reading.Holds ?? []).Select(static hold => hold.Profile)];
@@ -452,7 +456,11 @@ public sealed class HostStartTracker {
             // appears: the tree still has to grow toward the hold's expected peak, or the tracked starts inside it still have
             // to grow, whichever is more, so a start inside a hold is never counted twice. It tapers and goes idle as a start
             // does, by the tree's private bytes and CPU time.
-            HashSet<int> covered = [];
+            // A standing process an owned start runs in grows by that start's reservation, which is counted below; its own
+            // growth would count the same bytes twice.
+            HashSet<int> covered = [.. m_reservations.Where(predicate: static held => held.Within is not null).Select(selector: static held => held.Within!.Value)];
+
+            if (within is { } host) { _ = covered.Add(item: host); }
             HashSet<(int Id, long StartTicks)> holdIds = [];
 
             foreach (var hold in (reading.Holds ?? [])) {
@@ -517,7 +525,7 @@ public sealed class HostStartTracker {
             IDisposable? held = null;
 
             if (reserve && commitCovered && physicalCovered && (kind.Kind != HostStartKind.Step)) {
-                var reservation = new Reservation(Kind: kind.Kind, At: clock.GetTimestamp(), Gb: Math.Max(own, learned.PrivateGb), ResidentGb: Math.Max(residentOwn, learned.ResidentGb), Known: liveIds, Owned: owned);
+                var reservation = new Reservation(Kind: kind.Kind, At: clock.GetTimestamp(), Gb: Math.Max(own, learned.PrivateGb), ResidentGb: Math.Max(residentOwn, learned.ResidentGb), Known: liveIds, Owned: owned, Within: (owned ? within : null));
 
                 m_reservations.Add(item: reservation);
                 if (owned) { held = new OwnedReservation(reservation: reservation, tracker: this); }

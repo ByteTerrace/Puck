@@ -1,15 +1,33 @@
 namespace Puck.Mcp;
 
-/// <summary>The checkout's language services the local Operator offers (<c>puck_compile</c>, <c>puck_library</c>),
-/// run by the checkout's own compiler. The CLI that hosts the adapter supplies them, as it supplies
-/// <see cref="OperatorWorldLaunch"/>: Puck.Mcp references no compiler, and the compile session they reach lives as
-/// long as the adapter's worker, so a source checked again reuses every parse, composition and evaluation that still
-/// stands.</summary>
+/// <summary>The checkout's language services the local Operator offers (<c>puck_compile</c>, <c>puck_library</c>,
+/// <c>puck_test</c>), run by the checkout's own compiler and World. The CLI that hosts the adapter supplies them, as it
+/// supplies <see cref="OperatorWorldLaunch"/>: Puck.Mcp references no compiler, and the compile session and test
+/// workers they reach live as long as the adapter's worker, so a source checked or tested again reuses every parse,
+/// composition and evaluation that still stands.</summary>
 /// <param name="Check">Checks the world source the first argument names (relative to the adapter's checkout, or a full
 /// path), validating every root it emits when the second is <see langword="true"/>. Calls arrive one at a time.</param>
 /// <param name="Search">Finds the standard library's declarations every term of the first argument names, at most the
 /// second argument's count of them, best first.</param>
-public sealed record OperatorLanguage(Func<string, bool, OperatorCompileAnswer> Check, Func<string, int, OperatorLibraryAnswer> Search);
+/// <param name="Test">Runs <c>puck test</c> over the request's test worlds in warm workers. Calls arrive one at a
+/// time.</param>
+public sealed record OperatorLanguage(Func<string, bool, OperatorCompileAnswer> Check, Func<string, int, OperatorLibraryAnswer> Search, Func<OperatorTestRequest, OperatorTestAnswer> Test);
+
+/// <summary>One <c>puck_test</c> request.</summary>
+/// <param name="Source">The test world, or the directory holding test worlds, relative to the adapter's checkout or a
+/// full path inside it.</param>
+/// <param name="Filters">The <c>--filter</c> globs over world names; empty for every world.</param>
+/// <param name="Reproduce">Whether recorded input must reproduce every authority (<c>--reproduce</c>).</param>
+/// <param name="Jobs">The most workers run at once.</param>
+public sealed record OperatorTestRequest(string Source, IReadOnlyList<string> Filters, bool Reproduce, int Jobs);
+
+/// <summary>One <c>puck_test</c> answer.</summary>
+/// <param name="ExitCode">The verb's exit code: 0 pass, 1 fail, 2 refused.</param>
+/// <param name="Transcript">What the verb printed, its verdict lines and refusals included.</param>
+/// <param name="WarmWorkers">How many serving workers waited idle when the run began, which it ran on before starting
+/// any.</param>
+/// <param name="Refusal">Why the request was not run at all, or <see langword="null"/> when it was.</param>
+public sealed record OperatorTestAnswer(int ExitCode, string Transcript, int WarmWorkers, string? Refusal);
 
 /// <summary>One <c>puck_compile</c> answer.</summary>
 /// <param name="Success">Whether the source compiled and every root it emits validated with no error.</param>
