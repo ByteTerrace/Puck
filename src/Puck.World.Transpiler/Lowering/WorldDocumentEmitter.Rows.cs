@@ -41,8 +41,12 @@ public static partial class WorldDocumentEmitter {
         var oldPointer = scope.CurrentPointer;
 
         scope.CurrentPointer = shapePointer;
-        var shapeObj = LowerBlockToObject(
-            block: block,
+        var shapeObj = DocumentLowering.At(
+            context: WorldDocumentVocabulary.Relaxed(modelType: typeof(Puck.World.Authoring.ShapeDocument)),
+            lower: () => LowerBlockToObject(
+                block: block,
+                scope: scope
+            ),
             scope: scope
         );
 
@@ -178,8 +182,12 @@ public static partial class WorldDocumentEmitter {
                     scope: rowScope,
                     span: nested.Span,
                     target: placementsObj,
-                    value: LowerBlockToObject(
-                        block: nested,
+                    value: DocumentLowering.At(
+                        context: rowScope.Vocabulary.MemberContext(context: typeof(WorldPlacementsSection), memberName: nested.Identifier),
+                        lower: () => LowerBlockToObject(
+                            block: nested,
+                            scope: rowScope
+                        ),
                         scope: rowScope
                     )
                 );
@@ -311,8 +319,12 @@ public static partial class WorldDocumentEmitter {
         JsonObject rowObj;
 
         try {
-            rowObj = LowerBlockToObject(
-                block: row,
+            rowObj = DocumentLowering.At(
+                context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldPlacement)),
+                lower: () => LowerBlockToObject(
+                    block: row,
+                    scope: scope
+                ),
                 scope: scope
             );
         } finally {
@@ -427,8 +439,12 @@ public static partial class WorldDocumentEmitter {
         JsonObject rowObj;
 
         try {
-            rowObj = LowerBlockToObject(
-                block: row,
+            rowObj = DocumentLowering.At(
+                context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldPrototype)),
+                lower: () => LowerBlockToObject(
+                    block: row,
+                    scope: scope
+                ),
                 scope: scope
             );
         } finally {

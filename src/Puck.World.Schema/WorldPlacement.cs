@@ -474,9 +474,9 @@ public sealed record WorldPlacementFace(
 /// (<see cref="WorldRuleWorkBudget.RegionSweepCapacity"/>). It prices and nothing else: the region senses and counts
 /// every body inside it, and a sweep binds every one.</param>
 public sealed record WorldPlacementRegion(
-    float Radius = 0f,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Vector3? HalfExtents = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Vector3 Center = default,
+    [property: DocumentUnit("m")] float Radius = 0f,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Vector3? HalfExtents = null,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Vector3 Center = default,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float YawDegrees = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Capacity = null
 ) {
@@ -582,12 +582,12 @@ public sealed record WorldPlacementBoard(
 /// <param name="Interaction">Optional input edges for composing and releasing this route.</param>
 /// <param name="Distance">Metric for measuring the route's reach.</param>
 public sealed record WorldTabletopEngage(
-    double Radius,
+    [property: DocumentUnit("m")] double Radius,
     WorldRouteInteraction? Interaction = null,
     WorldRouteDistance? Distance = null,
-    double? Pitch = null,
-    double Margin = 0,
-    double Surface = 0,
+    [property: DocumentUnit("deg")] double? Pitch = null,
+    [property: DocumentUnit("m")] double Margin = 0,
+    [property: DocumentUnit("m")] double Surface = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldTabletopSeat>? Seats = null
 );
 /// <summary>One chair at a tabletop: the edge of the board a seat sits at, given as the way it faces.</summary>
@@ -602,8 +602,8 @@ public sealed record WorldTabletopEngage(
 /// body keeps the height it stands at.</param>
 public sealed record WorldTabletopSeat(
     double YawDegrees,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Setback = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Height = null
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Setback = null,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Height = null
 );
 /// <summary>A placement's grip facet — overrides the world's <see cref="WorldCollision.DefaultHold"/> hold
 /// policy for every collider this row compiles, composing as the tighter authoring layer: present, it decides;
@@ -855,9 +855,9 @@ public interface IWorldCarriers {
 public sealed record WorldPlacement(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Declares)] string Id,
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)] string PrototypeId,
-    WorldPlacementTranslation Position,
-    float YawDegrees,
-    DocumentScalar Scale,
+    [property: DocumentUnit("m")] WorldPlacementTranslation Position,
+    [property: DocumentUnit("deg")] float YawDegrees,
+    [property: DocumentUnit("%")] DocumentScalar Scale,
     WorldDistribution? Distribution = null,
     WorldPlacementMirror? Mirror = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldEmission? Emission = null,

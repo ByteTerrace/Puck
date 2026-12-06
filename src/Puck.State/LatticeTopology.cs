@@ -74,7 +74,7 @@ public interface IDiscreteLatticeTopology {
 [JsonDerivedType(typeof(Graph), typeDiscriminator: "graph")]
 [JsonDerivedType(typeof(Tiling), typeDiscriminator: "tiling")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public abstract record LatticeTopology([property: DocumentName(WorldNameKind.Topology, WorldNameRole.Declares)] string Name, DocumentVector3 Origin, float CellSize) {
+public abstract record LatticeTopology([property: DocumentName(WorldNameKind.Topology, WorldNameRole.Declares)] string Name, [property: DocumentUnit("m")] DocumentVector3 Origin, [property: DocumentUnit("m")] float CellSize) {
     /// <summary>A dense field or a discrete grid, ring, hex, or box — the case's own kind, never authored.</summary>
     [JsonIgnore]
     public abstract TopologyKind Kind { get; }
@@ -109,7 +109,7 @@ public abstract record LatticeTopology([property: DocumentName(WorldNameKind.Top
         int Width,
         int Depth,
         TopologyWrap Wrap = TopologyWrap.None,
-        float Band = 0f,
+        [property: DocumentUnit("m")] float Band = 0f,
         IReadOnlyList<TopologyDirection>? Directions = null,
         IReadOnlyList<TopologyElementAlias>? ElementAliases = null
     ) : LatticeTopology(

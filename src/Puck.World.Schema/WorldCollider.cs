@@ -23,7 +23,7 @@ namespace Puck.World;
 /// sweep leave it out; rigid bodies, navigation and the presentation query field do not read passes (the presentation
 /// field leaves a passable row out, so a camera never stops in front of a body that crossed it).</remarks>
 public sealed record WorldSolid(
-    float Margin = 0f,
+    [property: DocumentUnit("m")] float Margin = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), DocumentText("a per-body slot name")] IReadOnlyList<string>? Passes = null
 ) {
     /// <summary>The most distinct pass registers one document's solid rows may name together: contact holds a body's
@@ -50,15 +50,15 @@ public abstract record WorldCollider {
 
     /// <summary>A sphere resting on the body root.</summary>
     /// <param name="Radius">The sphere radius.</param>
-    public sealed record Sphere(float Radius) : WorldCollider;
+    public sealed record Sphere([property: DocumentUnit("m")] float Radius) : WorldCollider;
     /// <summary>A capsule whose lower sphere rests on the body root.</summary>
     /// <param name="Endpoint">The body-local vector from the lower sphere center to the upper sphere center.</param>
     /// <param name="Radius">The capsule radius.</param>
-    public sealed record Capsule(DocumentVector3 Endpoint, float Radius) : WorldCollider;
+    public sealed record Capsule([property: DocumentUnit("m")] DocumentVector3 Endpoint, [property: DocumentUnit("m")] float Radius) : WorldCollider;
     /// <summary>An oriented box resting on the body root before its local rotation is applied.</summary>
     /// <param name="HalfExtents">The positive half-extents.</param>
     /// <param name="Rotation">The body-local orientation.</param>
-    public sealed record Box(DocumentVector3 HalfExtents, DocumentQuaternion Rotation) : WorldCollider;
+    public sealed record Box([property: DocumentUnit("m")] DocumentVector3 HalfExtents, DocumentQuaternion Rotation) : WorldCollider;
     /// <summary>The finite primitives emitted by a creation, composed into one compound body collider. Spheres
     /// and ellipsoids retain their exact surfaces; other primitives currently use their local boxes.</summary>
     /// <param name="PrototypeId">The referenced <see cref="WorldPrototype.Id"/>.</param>

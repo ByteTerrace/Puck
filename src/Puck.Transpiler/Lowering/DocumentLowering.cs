@@ -54,21 +54,69 @@ public static partial class DocumentLowering {
     private static bool EvaluatingField;
     [ThreadStatic]
     private static string? EvaluatedField;
+    [ThreadStatic]
+    private static FieldUnit? EvaluatedDestination;
+    [ThreadStatic]
+    private static FieldUnit? ActiveDestination;
 
-    // Whether a value evaluated now for `fieldKey` is entered within the evaluation of that same field, which checks its
-    // dimension once (Evaluate): part of what a kept evaluation is keyed by.
-    internal static bool EntersOwnField(string? fieldKey) => (EvaluatingField && string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal));
+    /// <summary>Gets the physical unit contract of the destination currently being lowered, or <see langword="null"/>
+    /// when no schema destination governs the current expression.</summary>
+    /// <param name="scope">The lowering scope.</param>
+    /// <returns>The active destination contract, or <see langword="null"/>.</returns>
+    public static FieldUnit? DestinationUnit(DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(argument: scope);
+
+        return ActiveDestination;
+    }
+    /// <summary>Runs <paramref name="lower"/> with <paramref name="destination"/> as the active physical unit contract.</summary>
+    /// <typeparam name="T">What <paramref name="lower"/> returns.</typeparam>
+    /// <param name="destination">The destination contract, or <see langword="null"/>.</param>
+    /// <param name="lower">The lowering to run.</param>
+    /// <returns>What <paramref name="lower"/> returned.</returns>
+    public static T AtDestination<T>(FieldUnit? destination, Func<T> lower) {
+        ArgumentNullException.ThrowIfNull(argument: lower);
+
+        return AtDestination(destination: destination, lower: static run => run(), state: lower);
+    }
+    /// <summary>Runs <paramref name="lower"/> over <paramref name="state"/> with <paramref name="destination"/> as the
+    /// active physical unit contract.</summary>
+    /// <typeparam name="TState">What <paramref name="lower"/> reads.</typeparam>
+    /// <typeparam name="T">What <paramref name="lower"/> returns.</typeparam>
+    /// <param name="destination">The destination contract, or <see langword="null"/>.</param>
+    /// <param name="state">The state handed to <paramref name="lower"/>.</param>
+    /// <param name="lower">The lowering to run.</param>
+    /// <returns>What <paramref name="lower"/> returned.</returns>
+    public static T AtDestination<TState, T>(FieldUnit? destination, TState state, Func<TState, T> lower) {
+        ArgumentNullException.ThrowIfNull(argument: lower);
+
+        var outer = ActiveDestination;
+
+        ActiveDestination = destination;
+        try {
+            return lower(arg: state);
+        } finally {
+            ActiveDestination = outer;
+        }
+    }
+
+    // Whether a value evaluated now for `fieldKey` is entered within the evaluation of that same field and destination,
+    // which checks its dimension once (Evaluate): part of what a kept evaluation is keyed by.
+    internal static bool EntersOwnField(string? fieldKey) => (
+        EvaluatingField &&
+        string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal) &&
+        (EvaluatedDestination == ((fieldKey is null) ? null : ActiveDestination))
+    );
     // The field being evaluated on this thread, for a kept evaluation's record of a read, and the scope that reads again
     // as it was read.
-    internal static (bool Evaluating, string? Field) FieldState => (EvaluatingField, EvaluatedField);
-    internal static FieldStateScope InFieldState((bool Evaluating, string? Field) state) {
-        var outer = (EvaluatingField, EvaluatedField);
+    internal static (bool Evaluating, string? Field, FieldUnit? Destination) FieldState => (EvaluatingField, EvaluatedField, EvaluatedDestination);
+    internal static FieldStateScope InFieldState((bool Evaluating, string? Field, FieldUnit? Destination) state) {
+        var outer = (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
 
-        (EvaluatingField, EvaluatedField) = state;
+        (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = (state.Evaluating, state.Field, state.Destination, state.Destination);
         return new FieldStateScope(outer: outer);
     }
-    internal readonly struct FieldStateScope((bool Evaluating, string? Field) outer) : IDisposable {
-        public void Dispose() => (EvaluatingField, EvaluatedField) = outer;
+    internal readonly struct FieldStateScope((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) outer) : IDisposable {
+        public void Dispose() => (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = outer;
     }
 
     /// <summary>Evaluates an expression and says whether the result is owned: a value this evaluation built from
@@ -87,13 +135,14 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(scope);
 
-        var (outerInField, outerField) = (EvaluatingField, EvaluatedField);
+        var currentDestination = ((fieldKey is null) ? null : ActiveDestination);
+        var (outerInField, outerField, outerDestination) = (EvaluatingField, EvaluatedField, EvaluatedDestination);
 
-        if (!outerInField || !string.Equals(a: outerField, b: fieldKey, comparisonType: StringComparison.Ordinal)) {
+        if (!outerInField || !string.Equals(a: outerField, b: fieldKey, comparisonType: StringComparison.Ordinal) || (outerDestination != currentDestination)) {
             DocumentDimensions.CheckField(expression: expr, fieldKey: fieldKey, scope: scope);
         }
 
-        (EvaluatingField, EvaluatedField) = (true, fieldKey);
+        (EvaluatingField, EvaluatedField, EvaluatedDestination) = (true, fieldKey, currentDestination);
 
         try {
             var value = EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope);
@@ -103,7 +152,7 @@ public static partial class DocumentLowering {
             if (IsRefusedRead(value: value)) { scope.Diagnostics.MarkRefused(span: expr.Span); }
             return value;
         } finally {
-            (EvaluatingField, EvaluatedField) = (outerInField, outerField);
+            (EvaluatingField, EvaluatedField, EvaluatedDestination) = (outerInField, outerField, outerDestination);
         }
     }
 
@@ -204,8 +253,9 @@ public static partial class DocumentLowering {
                 }
                 // A let holding a record lands where it is read as the record written there: its members take a row's
                 // spelling and lower at their own positions.
-                if (!scope.Locals.ContainsKey(key: ident.Name) && scope.Constants.TryGetValue(key: ident.Name, value: out var declared) &&
-                    (declared is ObjectExpressionNode or ArrayExpressionNode or WithExpressionNode) && (MemberContext(scope: scope) is { } position)) {
+                if ((fieldKey is not null and not DocumentDimensions.ArgumentPosition) && !scope.Locals.ContainsKey(key: ident.Name) && scope.Constants.TryGetValue(key: ident.Name, value: out var declared) &&
+                    (declared is not (LiteralExpressionNode or ColorExpressionNode or UnitAnnotationNode or InterpolatedStringNode or FunctionExpressionNode)) &&
+                    (MemberContext(scope: scope) is { } position)) {
                     if (scope.TryLowerBindingAt(fieldKey: fieldKey, name: ident.Name, position: position, value: out var placed)) {
                         return placed;
                     }
@@ -387,10 +437,32 @@ public static partial class DocumentLowering {
                         if (name is not null) { holder = (scope.Vocabulary.CallContext(callName: name, context: holder) ?? holder); }
                     }
 
-                    foreach (var prop in obj.Properties) {
-                        var pointer = ValueChild(scope: scope, member: prop.Name);
+                    // Lower `clock` first when present alongside other properties so a keyed object's `keys` know
+                    // which clock governs `at` regardless of property order.
+                    var clockProperty = ((holder is not null) ? obj.Properties.FirstOrDefault(predicate: static property => (property.Name == "clock")) : null);
 
-                        jsonObj[prop.Name] = LowerMember(
+                    if (clockProperty is not null) {
+                        var clockPointer = ValueChild(scope: scope, member: clockProperty.Name);
+                        var clockValue = LowerMember(
+                            fieldKey: clockProperty.Name,
+                            holder: holder,
+                            holderName: null,
+                            memberName: clockProperty.Name,
+                            scope: scope,
+                            value: clockProperty.Value,
+                            sourcePointer: clockPointer
+                        );
+
+                        jsonObj[clockProperty.Name] = clockValue;
+                        holder = scope.Vocabulary.RefineContext(context: holder, memberName: clockProperty.Name, scope: scope, value: clockValue);
+                    }
+
+                    foreach (var prop in obj.Properties) {
+                        if (ReferenceEquals(objA: prop, objB: clockProperty)) {
+                            continue;
+                        }
+                        var pointer = ValueChild(scope: scope, member: prop.Name);
+                        var lowered = LowerMember(
                             fieldKey: prop.Name,
                             holder: holder,
                             holderName: null,
@@ -399,6 +471,9 @@ public static partial class DocumentLowering {
                             value: prop.Value,
                             sourcePointer: pointer
                         );
+
+                        jsonObj[prop.Name] = lowered;
+                        holder = scope.Vocabulary.RefineContext(context: holder, memberName: prop.Name, scope: scope, value: lowered);
                     }
 
                     return jsonObj;
@@ -852,22 +927,28 @@ public static partial class DocumentLowering {
             return JsonValue.Create(value: word.Name);
         }
 
+        var destination = scope.Vocabulary.ClassifyDestination(context: holder, memberName: memberName, scope: scope);
+
         // Static lambdas over the member's state, so lowering a member builds no closure.
         return AtValuePointer(
             indexOffset: sourceIndexOffset,
             lower: static member => At(
                 context: member.Scope.Vocabulary.MemberContext(context: member.Holder, memberName: member.MemberName),
-                lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
-                    form: member.Form,
-                    scope: member.Scope,
-                    value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                lower: static member => AtDestination(
+                    destination: member.Destination,
+                    lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
+                        form: member.Form,
+                        scope: member.Scope,
+                        value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                    ),
+                    state: member
                 ),
                 scope: member.Scope,
                 state: member
             ),
             pointer: sourcePointer,
             scope: scope,
-            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey, Holder: holder, MemberName: memberName)
+            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey, Holder: holder, MemberName: memberName, Destination: destination)
         );
     }
     /// <summary>Runs <paramref name="lower"/> with <paramref name="context"/> as the position its values fill.</summary>
@@ -1729,7 +1810,7 @@ public static partial class DocumentLowering {
     // unit here only converts; a unit no suffix spells is refused.
     private static JsonNode LowerUnitLiteral(double numVal, decimal? authored, string unit, string? fieldKey, SourceSpan span, DocumentScope scope) {
         if (!UnitConversion.TryRead(
-            degrees: (DocumentDimensions.Classify(fieldKey: fieldKey, scope: scope) == UnitDimension.Degrees),
+            degrees: (DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: scope)?.Degrees == true),
             unit: unit,
             value: out var read
         )) {
@@ -2328,7 +2409,7 @@ public static partial class DocumentLowering {
             annotations: (annotations ?? scope.Annotations),
             invocationConstants: definitionScope.Constants.Derive(),
             sourcePath: template.DefinitionPath
-        );
+        ).WithActiveTemplateParameters(names: template.Parameters.Select(selector: static parameter => parameter.Name));
         var consumed = new HashSet<int>();
         var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");
