@@ -77,10 +77,27 @@ public static partial class WorldDefinitionFileSource {
     /// <param name="origins">Optional authored scalar origins. A flat root returns its tracked tree when supplied;
     /// reused images must carry origins so every retained scalar identifies the document and value that authored it.</param>
     /// <param name="retainRoot">Whether to retain the root image after composition. Imported documents are retained either way.</param>
-    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
+    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) =>
+        TryComposeChainWithImports(catalog: catalog, catalogFingerprint: catalogFingerprint, chain: out _, composed: out composed, origins: origins, reason: out reason, retainRoot: retainRoot,
+            rootBytes: rootBytes, rootResolvedName: rootResolvedName, source: source);
+    /// <summary>Composes <paramref name="rootBytes"/>' whole imports graph exactly as the overload without a chain
+    /// does, and hands back every document the composition read.</summary>
+    /// <param name="source">The document byte source import references resolve against.</param>
+    /// <param name="rootResolvedName">The root's own canonical resolved name — seeds cycle detection.</param>
+    /// <param name="rootBytes">The root document's own already-read raw bytes.</param>
+    /// <param name="composed">The composed tree, as the overload without a chain hands it back.</param>
+    /// <param name="chain">Every document the composition read, each once, the root first, or <see langword="null"/>
+    /// when nothing composed (the root names no imports, or does not parse).</param>
+    /// <param name="reason">The one-line refusal reason, or empty on success.</param>
+    /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
+    /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/>.</param>
+    /// <param name="origins">Optional authored scalar origins, as the overload without a chain takes them.</param>
+    /// <param name="retainRoot">Whether to retain the root image after composition.</param>
+    /// <returns><see langword="true"/> when the graph composed (or the root names no imports).</returns>
+    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out IReadOnlyList<WorldComposedLink>? chain, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
         catalog: catalog,
         catalogFingerprint: catalogFingerprint,
-        chain: out _,
+        chain: out chain,
         composed: out composed,
         composedJson: out _,
         origins: origins,
@@ -92,14 +109,17 @@ public static partial class WorldDefinitionFileSource {
         source: source
     );
     /// <summary>Composes <paramref name="rootBytes"/>' whole imports graph exactly as
-    /// <see cref="TryComposeChainWithImports"/> does, and hands back the composed document as its compact UTF-8 JSON:
+    /// <see cref="TryComposeChainWithImports(IWorldDocumentSource, string, byte[], out JsonObject, out string, string, IMachineValidationCatalog, WorldDocumentOrigins, bool)"/>
+    /// does, and hands back the composed document as its compact UTF-8 JSON:
     /// the held image's own bytes when one answers, never parsed into a tree, and otherwise the composed tree written
     /// once. A loader reads the document from these bytes.</summary>
     /// <param name="source">The document byte source import references resolve against.</param>
     /// <param name="rootResolvedName">The root's own canonical resolved name — seeds cycle detection.</param>
     /// <param name="rootBytes">The root document's own already-read raw bytes.</param>
     /// <param name="composedJson">The composed document's compact UTF-8 JSON when the root names imports and every
-    /// reference composed; <see langword="null"/> exactly where <see cref="TryComposeChainWithImports"/>'s tree is. A
+    /// reference composed; <see langword="null"/> exactly where the composed tree of
+    /// <see cref="TryComposeChainWithImports(IWorldDocumentSource, string, byte[], out JsonObject, out string, string, IMachineValidationCatalog, WorldDocumentOrigins, bool)"/>
+    /// is. A
     /// held image's array is shared and is never to be written.</param>
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
