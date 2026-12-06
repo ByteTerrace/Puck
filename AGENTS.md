@@ -12,6 +12,8 @@ A rule marked **(owner)** is the owner's ruling: agents may reword, condense or 
 
 **(owner)** Puck exists to make it possible to build an MMO at the scale of World of Warcraft that redefines the genre. Every zone, character and server is a world with its authority placed per world, and every design question is weighed at that scale. The emulators, screens within screens, card and board tables and portals are seamless parts of that MMO. Design is sized to the build: settle a feature's questions in a short design section and build it through to working.
 
+**Long-term quality is always worth the investment (owner).** Every decision promotes the engine's long-term quality, performance and health. Never hedge on effort, time or any other cost, and never on backwards compatibility: doing it right is always worth it, and size and timeline are not the owner's concerns.
+
 **Cross-world interaction is the flagship (owner):** seeing, crossing, reading and acting across worlds (a portal, a seam, a moon in the sky, one world's clock read by another, a body carried between authorities), built out fully and proven in play, never plumbing only a test reaches.
 
 **The worlds that prove the engine (owner):**
@@ -26,7 +28,7 @@ A rule marked **(owner)** is the owner's ruling: agents may reword, condense or 
 
 ## How the engine is built
 
-**(owner) for this section.** Nothing has shipped and nothing outside this repository depends on Puck; work in that mode without asking. Do things right: size and timeline are not the owner's concerns.
+**(owner) for this section.** Nothing has shipped and nothing outside this repository depends on Puck; work in that mode without asking.
 
 - **Structural change is the aim.** A system whose shape limits the engine is replaced, not tuned around: propose the replacement, then build it through to its payoff in one push. A frame thread doing more than a few milliseconds, or a few-object world missing the frame bar, is an architecture defect.
 - **Systems that answer the same question become one.** When two systems each work out the same thing (what changed, what is near, what work costs, whether something is settled), one mechanism answers it and every consumer reads that answer ([the system map](docs/plans/system-map.md)). Search before writing, by technique as well as name, starting in the shared homes (`Puck.Maths` for numerics and hashing); a general technique goes there when first written.
@@ -55,24 +57,28 @@ A rule marked **(owner)** is the owner's ruling: agents may reword, condense or 
 
 ## How work is done
 
+**(owner) for this section.**
+
 - **Change is the default.** Delete, rename, move or rewrite code, worlds, tests, formats, CI, tools and documents whenever the work is better for it, fixing every caller in the same change.
-- **Fix at the cause.** "Pre-existing" excuses nothing: fix a defect you meet, or hand it back with file, line and failing case. Optimizations are fixed when found. Never put a choice between stopgaps to the owner.
+- **Fix at the cause.** "Pre-existing" excuses nothing: fix a defect you meet, or hand it back with file, line and failing case. Optimizations are fixed when found. The proper fix is always chosen over a cheaper patch, and a choice between stopgaps is never put to the owner.
 - **Code first, verification after.** A lane builds what it changed and runs the checks that read its tree; runs, looks and timings go to the lead's batched passes.
-- **The code outranks its tests (owner).** No test, gate or landing check is required: verify by running or measuring. A red test is a question settled by reading the code; fix wrong code at its cause and fix or delete a wrong test. Add a test only where running cannot show the behaviour and it will outlive the next rewrite (determinism hashes, exact fixed-point results, render floors over committed test ROMs); delete tests that pin structure. Tests use committed sources; a commercial ROM is never committed.
-- **Gates and recorded values are tools (owner):** one that pins greenfield work is deleted, one that speeds work up (a learned cost model, a trend of readings) is kept, and none is ever a precondition. A red gate or CI run mid-campaign is information, not a stop.
+- **The code outranks its tests.** No test, gate or landing check is required: verify by running or measuring. A red test is a question settled by reading the code; fix wrong code at its cause and fix or delete a wrong test. Add a test only where running cannot show the behaviour and it will outlive the next rewrite (determinism hashes, exact fixed-point results, render floors over committed test ROMs); delete tests that pin structure. Tests use committed sources; a commercial ROM is never committed.
+- **Gates and recorded values are tools:** one that pins greenfield work is deleted, one that speeds work up (a learned cost model, a trend of readings) is kept, and none is ever a precondition. A red gate or CI run mid-campaign is information, not a stop.
 - **Changes pay dividends.** A small gain is kept when it simplifies, unifies or opens the next step; preference alone is not a dividend.
 - **Evidence is taken as a player takes it,** with every instrument (profilers, Puck's counters and memory reports, the code); a timing alone never describes a problem. Frame verdicts come from the world's own [benchmark](docs/plans/benchmark.md) route. Equality with an old build only proves a change that claims to change nothing.
-- **Measurement is enforced by the tools.** A reading names its window and settledness and is never compared across windows. A timing counts only under the quiet lease (`puck lease quiet`, `puck measure run`, a World started with `measure`). **(owner)** The lead never measures while a lane on its machine runs. An instrument that misleads is fixed before anything is judged by it.
-- **Documents stay lean:** one home per fact; built or superseded plans deleted with their evidence in the commit; a ruling replaces the text it changes; an unresolved idea is never lost in a reorganization. **(owner)** Anything a person reads is written so a capable engineer new to the code follows it on one plain reading ([write for a person](docs/development/documentation.md#write-for-a-person-not-for-an-agent)).
+- **Measurement is enforced by the tools.** A reading names its window and settledness and is never compared across windows. A timing counts only under the quiet lease (`puck lease quiet`, `puck measure run`, a World started with `measure`). The lead never measures while a lane on its machine runs. An instrument that misleads is fixed before anything is judged by it.
+- **Documents stay lean:** one home per fact; built or superseded plans deleted with their evidence in the commit; a ruling replaces the text it changes; an unresolved idea is never lost in a reorganization. Anything a person reads is written so a capable engineer new to the code follows it on one plain reading ([write for a person](docs/development/documentation.md#write-for-a-person-not-for-an-agent)).
 - **No spirals:** when work stops converging, change the approach, the model or the work ([no bad loops](.claude/skills/orchestration/SKILL.md#no-bad-loops)). Research a major area across model families before building it.
 - **Self-modification is approved:** agents edit this file and the skills as ordinary work, changing a process in the session it fails.
 
 ## How the team works
 
-- **The owner decides what the engine should do (owner)** and takes the owner-only actions: pushing `main`, force-pushing, deleting a remote branch with unmerged work, publishing a package, and changing anything outside this repository. Until Puck leaves greenfield the lead may, without asking: deploy to Azure from the integration branch and change the deployment as remote testing needs; push the integration branch to `main` when a bulk window and the Azure validation run are green, then watch the release; publish the Azure Template Specs; and write the mesh cache sets to the deployment's storage. Every push to `main` deploys; deploys are development until the owner says otherwise, and production runs the official world.
-- **Few lanes, one judge per machine (owner):** at most three lanes on the lead machine and two on a partner, unless the owner lifts the cap; coding work on the lead machine runs Codex and Antigravity lanes beside Claude's. Only each machine's lead runs heavy builds, uses the GPU, or judges a run, look or timing.
-- **Partners are peer leads (owner),** working on their own branches, measuring and judging on their own hardware. A consumer device's verdicts come from a clean player install, never a source build ([machines](docs/plans/open-items.md#hand-off)).
-- **Models are chosen for the work (owner):** by difficulty and the cost of an undetected error ([routing](.claude/skills/orchestration/SKILL.md#select-models-and-route-findings)), never by usage. Fable and Astra are escalations.
+**(owner) for this section.**
+
+- **The owner decides what the engine should do** and takes the owner-only actions: pushing `main`, force-pushing, deleting a remote branch with unmerged work, publishing a package, and changing anything outside this repository. Until Puck leaves greenfield the lead may, without asking: deploy to Azure from the integration branch and change the deployment as remote testing needs; push the integration branch to `main` when a bulk window and the Azure validation run are green, then watch the release; publish the Azure Template Specs; and write the mesh cache sets to the deployment's storage. Every push to `main` deploys; deploys are development until the owner says otherwise, and production runs the official world.
+- **Few lanes, one judge per machine:** at most three lanes on the lead machine and two on a partner, unless the owner lifts the cap; coding work on the lead machine runs Codex and Antigravity lanes beside Claude's. Only each machine's lead runs heavy builds, uses the GPU, or judges a run, look or timing.
+- **Partners are peer leads,** working on their own branches, measuring and judging on their own hardware. A consumer device's verdicts come from a clean player install, never a source build ([machines](docs/plans/open-items.md#hand-off)).
+- **Models are chosen for the work:** by difficulty and the cost of an undetected error ([routing](.claude/skills/orchestration/SKILL.md#select-models-and-route-findings)), never by usage. Fable and Astra are escalations.
 - **Review by reading the code.** Every lane improves what it reads; adversarial review by another family is required only for [hazards](docs/development/hazards.md#silent-invariants)' silent-invariant classes, and no review blocks landing.
 
 ## Core rules
@@ -85,7 +91,7 @@ A rule marked **(owner)** is the owner's ruling: agents may reword, condense or 
 6. **Merges follow the branch's owner.** Only the lead merges into the integration branch; a lane merges the tip into its own branch. Merge, never rebase.
 7. **Find the system before building one, and act on the code (owner).** Load the owning skill, read the area's decisions and search by capability (`puck references`, `puck declarations`, `puck search -M 0`); a second implementation is a defect in a plan as in code, and a lane that builds a mechanism hands back the systems it considered. Read the source or measurement before stating how something works and paste citations; a summary or report is a lead to check, and an unchecked premise is marked unverified. A skill wrong about its area is fixed in the same change.
 8. **Line endings are LF and never a topic.**
-9. **Durable knowledge lives in the repository, once (owner):** rules every agent follows here, an area's procedures in its skill, settled design in `docs/decisions/`, toolchain hazards in [contributing](docs/development/contributing.md), third-party defects in [upstream bugs](docs/upstream/README.md), open work in `docs/plans/`. One machine's readings go in commit messages. Never keep knowledge in agent-local memory.
+9. **Durable knowledge lives in the repository, once:** rules every agent follows here, an area's procedures in its skill, settled design in `docs/decisions/`, toolchain hazards in [contributing](docs/development/contributing.md), third-party defects in [upstream bugs](docs/upstream/README.md), open work in `docs/plans/`. One machine's readings go in commit messages. Never keep knowledge in agent-local memory.
 
 ## Working rules
 
