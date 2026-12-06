@@ -4641,10 +4641,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <returns><see langword="false"/> while the volume's published geometry is changing or its receiver readback is pending.</returns>
     public bool TryGather(Vector3 point, Vector3 normal, Span<(int X, int Y, int Z)> cells, Span<float> weights, Span<SdfMeshProbeReport> reports, out SdfMeshProbeSelection selection) {
         selection = default;
-        if (!CpuQueryReady(point, normal)) { return false; }
+        // The reading is judged in the hold that gathers from it, so a publication that ends between the two cannot leave
+        // the gather reading what it read.
         lock (m_gate) {
-            selection = default;
-            if ((m_lighting is null) || !WindowsStand || GeometrySettling || Dirty) { return false; }
+            if ((m_lighting is null) || !WindowsStand || GeometrySettling || Dirty || !CpuQueryReady(point, normal)) { return false; }
             var probes = new Corners();
             using var hold = m_blocks.Enter();
 
@@ -4665,8 +4665,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <returns>The weighted visible share, or zero while the receiver's bounded readback is pending.</returns>
     public float LightVisibility(Vector3 point, Vector3 normal, int lightIndex) {
         if (lightIndex < 0) { return 1f; }
-        if (!CpuQueryReady(point, normal)) { return 0f; }
+        // Judged in the hold that gathers, as TryGather judges it.
         lock (m_gate) {
+            if (!CpuQueryReady(point, normal)) { return 0f; }
             Span<(int X, int Y, int Z)> cells = stackalloc (int, int, int)[GatherSlots];
             Span<float> weights = stackalloc float[GatherSlots];
             var probes = new Corners();
@@ -4694,10 +4695,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public bool TryPickProbe(Vector3 point, Vector3 normal, out SdfMeshProbeReport picked, out SdfMeshProbeSelection selection) {
         picked = default;
         selection = default;
-        if (!CpuQueryReady(point, normal)) { return false; }
-
+        // Judged in the hold that gathers, as TryGather judges it.
         lock (m_gate) {
-            if ((m_lighting is null) || !WindowsStand || GeometrySettling || Dirty) { return false; }
+            if ((m_lighting is null) || !WindowsStand || GeometrySettling || Dirty || !CpuQueryReady(point, normal)) { return false; }
 
             Span<(int X, int Y, int Z)> cells = stackalloc (int, int, int)[GatherSlots];
             Span<float> weights = stackalloc float[GatherSlots];

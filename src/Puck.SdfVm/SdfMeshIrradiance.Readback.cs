@@ -80,7 +80,12 @@ public sealed partial class SdfMeshIrradiance {
             lights.Charge(this);
             var probes = new Dictionary<(int Level, (int X, int Y, int Z) Cell), ProbeData>(count);
             // One hold of the gate judges every cell and installs the reading, so nothing accepted between the two can make a
-            // judged cell stale; and a reading of a publication since forgotten or replaced lands nothing.
+            // judged cell stale; and a reading of a publication since forgotten or replaced lands nothing. A cell whose words
+            // lost a race to a later acceptance (a retrace published between the hit slots' capture and the copy) leaves the
+            // reading incomplete: it lands under no generation (-1), so it answers only until a fresh read replaces it,
+            // never as current once the volume rests.
+            var incomplete = false;
+
             using (var hold = m_blocks.Enter()) {
                 lock (m_gate) {
                     if (m_disposed || !ReferenceEquals(GpuTrace, gpu) || (m_publication != publication) || m_geometry != key.Geometry || m_windowVersion != key.Window) { return; }
@@ -99,13 +104,19 @@ public sealed partial class SdfMeshIrradiance {
                         // not in them), and relit by the batch whose revision the output carries, into the hit slot it
                         // was read from (the slot may since have passed to another cell). A cell with no hit slot has no
                         // output to pair, and is left out.
-                        if ((cacheSlots[i] == uint.MaxValue) || !m_levels[cells[i].Level].Cache.TryGetValue(cells[i].Cell, out var current, in hold) ||
-                            (current.Generation > generation) || (current.GpuSlot != cacheSlots[i]) || (current.RelightRevision != output[SdfMeshProbeRelight.KeptRevisionWord])) { continue; }
+                        if ((cacheSlots[i] == uint.MaxValue) || !m_levels[cells[i].Level].Cache.TryGetValue(cells[i].Cell, out var current, in hold)) { continue; }
+                        // An invalid probe takes no relight (sdf-probe-combine leaves its output unstamped), so its record
+                        // alone describes it.
+                        if ((current.Generation > generation) || (current.GpuSlot != cacheSlots[i]) || (!current.Invalid && (current.RelightRevision != output[SdfMeshProbeRelight.KeptRevisionWord]))) {
+                            incomplete = true;
+                            continue;
+                        }
                         DecodeRecord(result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeGpuWork.ReadRecordWords), hits, lights, i);
                         MemoryMarshal.Cast<uint, Vector3>(output.Slice(18, 18)).CopyTo(lights.Local(i));
                         probes.Add(cells[i], current with { HitsBlock = hits.Index, HitIndex = i, ShadingBlock = lights.Index, LightIndex = i,
                             Offset = new Vector3(xy, zi.X), Inside = zi.Y, Epoch = epoch, Invalid = (record[0] & SdfMeshIrradianceProbe.InvalidFlag) != 0 });
                     }
+                    if (incomplete) { reading = (reading with { Generation = -1L }); }
                     ReleaseCpuQuery();
                     foreach (var (cell, probe) in probes) { m_queryProbes.Add(cell, probe); }
                     m_queryHits = hits; hits = null;

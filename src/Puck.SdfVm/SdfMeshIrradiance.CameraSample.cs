@@ -15,10 +15,13 @@ public sealed partial class SdfMeshIrradiance {
     private GpuCameraSampleReading? m_gpuCameraSample;
     private uint[] m_gpuCameraSampleWritable = [];
     // What the last scheduled camera sample asked: its distinct positions, the volume key and scene, and each view's cut.
+    // The key names the light the sample reads, which is what the device shows: the publication and its shown generation
+    // (m_shown), never what the host has accepted and not yet published, so a sample begun before a publish step runs is
+    // asked again once it has.
     private Vector3[] m_gpuCameraSampleAsked = [];
     private int[] m_gpuCameraSampleAskedRows = [];
     private ReferenceRevision[] m_gpuCameraSampleAskedCuts = [];
-    private (int Geometry, int Window, int Lighting, long Relit) m_gpuCameraSampleKey;
+    private (int Geometry, int Window, int Lighting, int Publication, long Shown) m_gpuCameraSampleKey;
     private SdfMeshIrradianceScene? m_gpuCameraSampleScene;
     private SdfMeshProbeGpuWork? m_gpuCameraSampleAskedOf;
     private long m_gpuCameraSampleAt;
@@ -31,7 +34,9 @@ public sealed partial class SdfMeshIrradiance {
 
     // One completed reading: SdfMeshProbeRelight.CameraSampleOutputWords words a distinct position, and for each view its row
     // (or -1) and its cut revision.
-    private sealed record GpuCameraSampleReading(SdfMeshProbeGpuWork Client, uint[] Words, Vector3[] Positions, int[] Rows, ReferenceRevision[] Cuts);
+    // A camera sample the device answered, with the publication whose records it read: it answers only while that
+    // publication stands (TryGpuCameraSample), since nothing accepted under an ended one may reach a reader.
+    private sealed record GpuCameraSampleReading(SdfMeshProbeGpuWork Client, uint[] Words, Vector3[] Positions, int[] Rows, ReferenceRevision[] Cuts, int Publication);
 
     // Enqueue after dropping the volume gate: service admission takes its own gate before reading this volume.
     // A converged frame also awaits its final camera sample, so its lighting never depends on asynchronous progress.
@@ -83,7 +88,7 @@ public sealed partial class SdfMeshIrradiance {
                 if (frame.Volumes[volume].PosedBy(transforms: frame.DynamicTransforms) is not { } posed) { continue; }
                 if (Array.IndexOf(array: scratchPositions, value: posed.Center, startIndex: 0, count: distinct) < 0) { scratchPositions[distinct++] = posed.Center; }
             }
-            var key = (m_geometry, m_windowVersion, m_lightingVersion, m_relit);
+            var key = (m_geometry, m_windowVersion, m_lightingVersion, m_publication, m_shown);
             var sameClient = ReferenceEquals(m_gpuCameraSampleAskedOf, client);
             var sameScene = SdfMeshIrradianceScene.SameGpuContent(m_gpuCameraSampleScene, m_scene);
             var cut = !m_gpuCameraSampleViewCuts.AsSpan().SequenceEqual(m_gpuCameraSampleAskedCuts) ||
@@ -155,7 +160,7 @@ public sealed partial class SdfMeshIrradiance {
                 }
                 // Every camera reader holds this gate. After the exchange, no reader can reach the former answer.
                 m_gpuCameraSampleWritable = m_gpuCameraSample?.Words ?? [];
-                m_gpuCameraSample = new GpuCameraSampleReading(gpu, result, positions, rows, cuts);
+                m_gpuCameraSample = new GpuCameraSampleReading(gpu, result, positions, rows, cuts, snapshot.Publication);
             }
         } catch (OperationCanceledException) {
             // Admission saw an obsolete window or a stopping device; the next Stage asks again.
@@ -208,7 +213,7 @@ public sealed partial class SdfMeshIrradiance {
     private bool TryGpuCameraSample(Vector3 position, Span<Vector3> light, out float skyVisibility, out SdfCameraSampleSource source) {
         skyVisibility = 1;
         source = SdfCameraSampleSource.None;
-        if (m_gpuCameraSample is not { } reading || !ReferenceEquals(reading.Client, GpuTrace)) { return false; }
+        if (m_gpuCameraSample is not { } reading || !ReferenceEquals(reading.Client, GpuTrace) || (reading.Publication != m_publication)) { return false; }
         var row = -1;
         var viewed = false;
         // The read names a position, not a view, so where several views share an eye each must have its own cut answered:

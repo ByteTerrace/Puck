@@ -21,6 +21,10 @@ internal sealed partial class SdfMeshProbeGpuWork {
         var listPlane = SdfMeshIrradianceProbe.ListPlaneWord(slots: (query.VolumeWords / SdfMeshIrradianceProbe.ProbeWords));
         recorder.TransitionBuffer(command, result.BufferHandle, GpuAccess.None, GpuAccess.CopyWrite, GpuStage.TopOfPipe, GpuStage.Transfer);
         recorder.ClearStorageBuffer(command, result.BufferHandle, bytes);
+        // The copies below write the words the clear wrote: on Vulkan the fill's own barrier hands its writes only to
+        // compute, and on Direct3D 12 a buffer clear is ordered by the transition after it, so the clear and the copies
+        // are ordered here.
+        recorder.TransitionBuffer(command, result.BufferHandle, GpuAccess.TransferWrite, GpuAccess.CopyWrite, GpuStage.Transfer, GpuStage.Transfer);
         recorder.TransitionBuffer(command, feedback.BufferHandle, GpuAccess.ShaderRead, GpuAccess.TransferRead, SdfWorldTables.TableReaders, GpuStage.Transfer);
         recorder.TransitionBuffer(command, cache.BufferHandle, GpuAccess.ShaderRead, GpuAccess.TransferRead, GpuStage.ComputeShader, GpuStage.Transfer);
         for (var i = 0; i < slots.Length; i++) {

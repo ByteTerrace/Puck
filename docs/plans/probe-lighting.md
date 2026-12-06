@@ -401,6 +401,7 @@ joins the local key, since the masks read it.
 | Retained cache tables | Two: writes and drains never grow the chain, and the upkeep publishes a growth or a retention only while no drain stands. A drain never waits for room: the head keeps a place for every entry its older table may still move in. Nothing is allocated under the gate: tables are made outside it, and the unlinked tables and the reader epochs' retired storage are lists threaded through their items |
 | A hold of the gate by the cache's upkeep | `ProbeCache.StepSlots` slots; what a round retired is reclaimed outside the gate |
 | Retired cache storage | Unbounded: reader epochs retire tables and blocks with no byte limit or backpressure (open) |
+| A publish step the device refuses room for | Unbounded: the service hands the step back and offers it again each deferral interval with no expiry, and the worker waits for it as it leaves a listing (`FinishPublishing`). A refusal that persists should end the publication (`LosePublication`) after a bound; it changes memory admission, so it waits for [bake memory](bake-memory.md)'s single owner (open) |
 | A light rank change | Rekeys the slots of each level whose table changed, priced a unit a slot; masks take the volume's slots times `MostMaskWords` |
 | A level's light table | `MostLights` lights, nearest the window first |
 | Scene snapshot on the frame thread | One copy of the static rows a build, and builds are paced by `PendingSceneInterval` and the trace's progress |

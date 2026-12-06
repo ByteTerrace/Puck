@@ -53,6 +53,10 @@ public sealed partial class SdfMeshIrradiance {
             centres[i] = new Vector3(candidate.Cell.X + 0.5f, candidate.Cell.Y + 0.5f, candidate.Cell.Z + 0.5f) * spacings[i];
             indices.Add(i);
         }
+        // Allocated before the first slot is taken: past the catch below nothing may fail, since the slots it frees would
+        // then be freed by no one (the caller frees only what its fresh array names once this returns).
+        var result = new ProbeData[count];
+
         try {
             TraceFirst();
             Place();
@@ -67,7 +71,6 @@ public sealed partial class SdfMeshIrradiance {
             }
             throw;
         }
-        var result = new ProbeData[count];
         for (var i = 0; i < count; i++) {
             if (!candidates[first + i].Trace) { continue; }
             if (!valid[i]) {
