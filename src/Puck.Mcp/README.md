@@ -174,7 +174,7 @@ own:
   whether it is the `current` World, which unnamed calls run on, and whether
   this adapter `started` it. It takes no arguments and never waits behind a
   call in flight.
-- `puck_exec`, `puck_capture_frame` and `puck_state_vector_write` take an
+- `puck_exec` and `puck_capture_frame` take an
   optional `world`: an `attachmentId` or a `processId` from that list. The call
   attaches to exactly that World, with an attachment of its own that the adapter
   keeps for the next call naming it, or is refused by name with nothing
@@ -182,7 +182,7 @@ own:
   attachment id), a World that does not accept the attachment, or a name other
   than the pinned World's on an adapter started with `--attach`. It never falls
   back to another World, and naming one does not move the current World.
-- A result of these three tools carries a `world` member (`attachmentId` and
+- A result of these two tools carries a `world` member (`attachmentId` and
   `processId`) naming the World the call reached only when the call named none,
   so a caller that named nothing can see it landed on a wrong one; a call that
   named its World gets no member, and `puck_worlds` reports the document and
@@ -444,7 +444,6 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 | `puck_world_stop` | Required `world`: the `processId` or `attachmentId` the start returned. Optional `timeoutMs` before the kill, same range/default, and `pins` (run `world.pins save` before `quit`). Local stdio only. | The same shape with `status` `stopped` or `refused`, plus `exitCode`, the save's answer in `output` when `pins` was set and, when true, `killed` and `leaseReleased`. |
 | `puck_exec` | Required `command`: a console line or newline-separated script, at most 8192 characters total and 64 nonblank, noncomment lines. Optional integer `timeoutMs`: 1–120000 for the whole script, default 30000. Optional output filters, applied to each line's answer and never changing what the command does: `lines` (one-based ranges such as `1-20,40,60-`), `match` (keep lines containing any of the case-insensitive literal terms separated by `|`, for example `wall|cpu`), `fields` (array of names: the keys of a `key=value` answer, or property names anywhere in a JSON answer) and integer `maxBytes` (256–1048576; a cut ends in an explicit mark and sets `truncated`). Optional `world` (local stdio only): an attachment id or process id from `puck_worlds`. | Structured decimal-string `requestId`, `status`, `world`, and `output` (single-line text), `data` (single-line JSON) or `commands` (multi-line script), plus `isError`, `clearTranscript` and `truncated` when true. Empty output is `submitted`, not authoritative application. |
 | `puck_capture_frame` | Optional `timeoutMs`, same range/default, and `world`. Optional `mode`: `settled` (default) or `presented`. Optional `tick` (settled): the simulation tick the still shows. Optional `frames` (presented, 1–120, default 1) and `region` (presented: `{x, y, width, height}` in fractions of the frame, origin top-left). No path. | Settled: completed PNG image content, up to 16 MiB, plus completion metadata; the capture holds presentation from the frame it is armed in until it is served, temporal views converge over the held frame, and the PNG is a render of it. The World steps no tick past the one the still is armed at until it is served, and `output` names that tick, its settled-state stamp (`settled` or `partial(<what is still moving>)`), and its state hashes (`Settled still (<stamp>) held at tick=<T> hash=<world.state.hash at T> pose=<pose hash>; the frame shows tick <T>.`). With `tick`, the call holds its session (`world.wait until <tick>`) and arms the still right after that tick completes, so the still is exactly that tick; a tick the World has already completed is refused. Without it, the still is of whichever tick was last completed when the call reached the World. Presented: nothing is held or settled; each frame is read back as the display presented it. One frame returns its PNG inline with a one-frame report in `output`; a burst writes its PNGs to a private temporary directory on the World's machine, kept for the caller, and returns no image: `output` is the report, a line per frame (path, presentation index, the presentation its image was rendered on, tick, and changed pixels and mean and largest absolute Rec. 709 luma change against the frame before, over the region or whole frame) and a summary line. Both include the composed view and overlays and require an initialized renderer. |
-| `puck_state_vector_write` | Required `row` and `vector`; optional `key` (defaults to `$value`), `timeoutMs`, same range/default, and `world`. | Writes the admitted unit vector into that state cell through `world.state.cell.set`, returning the same structured result shape as `puck_exec`. |
 
 Mutation commands that provide an authority settlement wait for its applied or
 refused verdict. This is console output, not a durable persistence receipt.

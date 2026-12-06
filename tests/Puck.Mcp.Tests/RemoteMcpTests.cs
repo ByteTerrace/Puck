@@ -41,6 +41,12 @@ public sealed class RemoteMcpTests {
         mediaType: "application/json"
     );
     private static string? Output(CallToolResult result) => result.StructuredContent!.Value.GetProperty(propertyName: "output").GetString();
+    // Writes one state cell through `puck_exec`, the one console tool every caller holds.
+    private static async Task<CallToolResult> SetCell(McpClient client, string attachmentId, string row, string key, string value) => await client.CallToolAsync(
+        "puck_exec",
+        new Dictionary<string, object?> { ["attachmentId"] = attachmentId, ["command"] = $"world.state.cell.set {row} {key} {value}" },
+        cancellationToken: Token
+    );
     private static bool SupportedPlatform() { if ((OperatingSystem.IsWindows() || (OperatingSystem.IsLinux() && (System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64)))) { return true; } Assert.Skip(reason: "Local capability checks support Windows and Linux x64."); return false; }
 
     [Fact]
@@ -470,10 +476,10 @@ public sealed class RemoteMcpTests {
         Assert.Throws<ArgumentException>(testCode: () => RemoteMcpServer.Build(options with { AllowedOrigins = ["*"] }));
     }
     // The attached session runs the real `world.state.cell.set` handler against a real WorldServer that the fixture's
-    // pump ticks: `alice` holds Mutate+Edit grants on both rows and `bob` holds none. The tool call answers with the
+    // pump ticks: `alice` holds Mutate+Edit grants on both rows and `bob` holds none. Each `puck_exec` answers with the
     // settled receipt, and the grant verdict is read back from the server's own state afterward.
     [Fact]
-    public async Task StateVectorWrite_GrantedPrincipalSucceedsAndUngrantedIsRefused() {
+    public async Task StateCellSet_GrantedPrincipalSucceedsAndUngrantedIsRefused() {
         if (!SupportedPlatform()) { return; }
         await using var fixture = new RemoteMcpFixture();
 
@@ -496,7 +502,7 @@ public sealed class RemoteMcpTests {
 
         var tools = await alice.ListToolsAsync(cancellationToken: Token);
 
-        Assert.Contains("puck_state_vector_write", tools.Select(selector: tool => tool.Name));
+        Assert.Contains("puck_exec", tools.Select(selector: tool => tool.Name));
 
         var aliceAttachment = await Attach(client: alice);
         var bobAttachment = await Attach(client: bob);
@@ -504,41 +510,15 @@ public sealed class RemoteMcpTests {
         Assert.True(condition: StateVector.TryCreate(components: [127, 0, 0, 0, 0, 0, 0, 0], error: out var err, vector: out var sampleVector), userMessage: err);
         var validVector = sampleVector!.ToBase64Url();
 
-        var aliceResult = await alice.CallToolAsync(
-            "puck_state_vector_write",
-            new Dictionary<string, object?> {
-                ["attachmentId"] = aliceAttachment,
-                ["row"] = "embedding",
-                ["key"] = "g1",
-                ["vector"] = validVector,
-            },
-            cancellationToken: Token
-        );
+        var aliceResult = await SetCell(attachmentId: aliceAttachment, client: alice, key: "g1", row: "embedding", value: validVector);
 
         Assert.False(condition: aliceResult.IsError, userMessage: aliceResult.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
 
-        var aliceSlotResult = await alice.CallToolAsync(
-            "puck_state_vector_write",
-            new Dictionary<string, object?> {
-                ["attachmentId"] = aliceAttachment,
-                ["row"] = "slot_embedding",
-                ["vector"] = validVector,
-            },
-            cancellationToken: Token
-        );
+        var aliceSlotResult = await SetCell(attachmentId: aliceAttachment, client: alice, key: "$value", row: "slot_embedding", value: validVector);
 
         Assert.False(condition: aliceSlotResult.IsError, userMessage: Output(result: aliceSlotResult));
 
-        var bobResult = await bob.CallToolAsync(
-            "puck_state_vector_write",
-            new Dictionary<string, object?> {
-                ["attachmentId"] = bobAttachment,
-                ["row"] = "embedding",
-                ["key"] = "u1",
-                ["vector"] = validVector,
-            },
-            cancellationToken: Token
-        );
+        var bobResult = await SetCell(attachmentId: bobAttachment, client: bob, key: "u1", row: "embedding", value: validVector);
 
         // The tool answers with the settled receipt, so bob's write is refused at the tick boundary by the grant gate: he
         // is a live peer holding no grant on the row.
@@ -564,29 +544,11 @@ public sealed class RemoteMcpTests {
 
         Assert.True(condition: slotCell.Value.AsVector.Span.SequenceEqual(other: sampleVector.Components));
 
-        var crossResult = await bob.CallToolAsync(
-            "puck_state_vector_write",
-            new Dictionary<string, object?> {
-                ["attachmentId"] = aliceAttachment,
-                ["row"] = "embedding",
-                ["key"] = "cell1",
-                ["vector"] = validVector,
-            },
-            cancellationToken: Token
-        );
+        var crossResult = await SetCell(attachmentId: aliceAttachment, client: bob, key: "cell1", row: "embedding", value: validVector);
 
         Assert.True(condition: crossResult.IsError);
 
-        var invalidVectorResult = await alice.CallToolAsync(
-            "puck_state_vector_write",
-            new Dictionary<string, object?> {
-                ["attachmentId"] = aliceAttachment,
-                ["row"] = "embedding",
-                ["key"] = "cell1",
-                ["vector"] = "b64u:AQID",
-            },
-            cancellationToken: Token
-        );
+        var invalidVectorResult = await SetCell(attachmentId: aliceAttachment, client: alice, key: "cell1", row: "embedding", value: "b64u:AQID");
 
         // The write parses against the row's kind at the tick boundary, so the refusal is the settled mutation's.
         Assert.True(condition: invalidVectorResult.IsError);

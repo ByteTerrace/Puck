@@ -29,8 +29,8 @@ public static class OperatorMcpServer {
     private static readonly JsonElement StopInput = JsonElement.Parse("""{"type":"object","properties":{"world":{"type":"string","minLength":1,"description":"The started World's processId or attachmentId."},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000,"default":30000,"description":"Grace period in milliseconds before killing the process tree."},"pins":{"type":"boolean","default":false,"description":"Run world.pins save before quit, into the file the World keys by its document, so a later puck_world_start with pins restores them; its answer is the result's output."}},"required":["world"],"additionalProperties":false}""");
     private static readonly JsonElement RunOutput = JsonElement.Parse($$$$$"""{"type":"object","properties":{"startId":{"type":"string"},"status":{"type":"string","enum":["pending","started","stopped","refused"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"world":{{{{{WorldProperty}}}}},"processId":{"type":"integer"},"stage":{"type":"string","description":"While pending: building (resolving the World build of the checkout's sources), gpu-lease, host-admission (or the phrase naming what holds the start back, such as waiting for memory headroom: commit 82% of limit) or booting."},"elapsedSeconds":{"type":"integer","description":"While pending: seconds since the start was admitted."},"checkout":{"type":"string"},"build":{"type":"string"},"stateDirectory":{"type":"string"},"stdoutLog":{"type":"string"},"stderrLog":{"type":"string"},"exitCode":{"type":"integer"},"killed":{"type":"boolean","default":false},"leaseReleased":{"type":"boolean","default":false}},"required":["status"],"additionalProperties":false}""");
 
-    /// <summary>The output schema every console-backed tool's structured result satisfies: <c>puck_exec</c>,
-    /// <c>puck_capture_frame</c>, and <c>puck_state_vector_write</c>, locally and over HTTP.</summary>
+    /// <summary>The output schema every console-backed tool's structured result satisfies: <c>puck_exec</c> and
+    /// <c>puck_capture_frame</c>, locally and over HTTP.</summary>
     internal static readonly JsonElement ResultSchema = JsonElement.Parse($$$$$"""{"type":"object","properties":{"requestId":{"type":"string"},"status":{"type":"string","enum":["completed","submitted","refused","unknown"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"world":{{{{{WorldRefProperty}}}}},"data":{"type":["object","array"]},"commands":{"type":"array","items":{"type":"object","properties":{"line":{"type":"integer","description":"One-based line of the submitted script."},"status":{"type":"string","enum":["completed","submitted","refused"]},"output":{"type":"string"},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"data":{"type":["object","array"]}},"required":["line","status"],"additionalProperties":false}}},"required":["status"],"additionalProperties":false}""");
 
     /// <summary>Runs one tool call on an attachment.</summary>
@@ -48,7 +48,7 @@ public static class OperatorMcpServer {
 
         if (
             (parameters is null) ||
-            (parameters.Name is not ("puck_exec" or "puck_capture_frame" or "puck_state_vector_write"))
+            (parameters.Name is not ("puck_exec" or "puck_capture_frame"))
         ) {
             throw new McpProtocolException(
             errorCode: McpErrorCode.InvalidParams,
@@ -56,13 +56,9 @@ public static class OperatorMcpServer {
         );
         }
         var exec = (parameters.Name == "puck_exec");
-        var vectorWrite = (parameters.Name == "puck_state_vector_write");
         var capture = (parameters.Name == "puck_capture_frame");
         var timeout = 30_000;
         string? command = null;
-        string? row = null;
-        string? key = null;
-        string? vector = null;
         string? mode = null;
         int? frames = null;
         double[]? region = null;
@@ -88,18 +84,6 @@ public static class OperatorMcpServer {
                     exec &&
                     (value.ValueKind == JsonValueKind.String)
                 ) { command = value.GetString(); } else if (
-                    (argumentKey == "row") &&
-                    vectorWrite &&
-                    (value.ValueKind == JsonValueKind.String)
-                ) { row = value.GetString(); } else if (
-                    (argumentKey == "key") &&
-                    vectorWrite &&
-                    (value.ValueKind is (JsonValueKind.String or JsonValueKind.Null))
-                ) { key = ((value.ValueKind == JsonValueKind.Null) ? null : value.GetString()); } else if (
-                    (argumentKey == "vector") &&
-                    vectorWrite &&
-                    (value.ValueKind == JsonValueKind.String)
-                ) { vector = value.GetString(); } else if (
                     (argumentKey == "mode") &&
                     capture &&
                     (value.ValueKind == JsonValueKind.String)
@@ -150,24 +134,6 @@ public static class OperatorMcpServer {
                 unknown: false
             );
         }
-        if (vectorWrite) {
-            if (string.IsNullOrWhiteSpace(value: row)) {
-                return Fail(
-                    "Invalid argument: row.",
-                    unknown: false
-                );
-            }
-            if (string.IsNullOrWhiteSpace(value: vector)) {
-                return Fail(
-                    "Invalid argument: vector.",
-                    unknown: false
-                );
-            }
-            var cellKey = (string.IsNullOrEmpty(value: key) ? "$value" : key);
-
-            command = $"world.state.cell.set {row} {cellKey} {vector}";
-        }
-
         var captureOptions = (((mode ?? (((frames is not null) || (region is not null)) ? ControlCapture.Presented : ((tick is not null) ? ControlCapture.Settled : null))) is { } named)
             ? new ControlCapture(Frames: (frames ?? 1), Mode: named, Region: region, Tick: tick)
             : null);
@@ -176,7 +142,7 @@ public static class OperatorMcpServer {
             Capture: captureOptions,
             Command: command,
             Id: 1,
-            Operation: ((exec || vectorWrite)
+            Operation: (exec
             ? "exec"
             : "capture"),
             TimeoutMilliseconds: timeout
@@ -191,7 +157,7 @@ public static class OperatorMcpServer {
                 Capture: captureOptions,
                 Command: command,
                 Id: requestId,
-                Operation: ((exec || vectorWrite)
+                Operation: (exec
                 ? "exec"
                 : "capture"),
                 TimeoutMilliseconds: timeout
@@ -547,7 +513,7 @@ public static class OperatorMcpServer {
                     },
                 },
                 Handlers = new() {
-                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { Name = "puck_adapter", Description = "Report the serving adapter process, moduleId, directory, live owned Worlds and pending starts.", Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true }, InputSchema = EmptyInput, OutputSchema = JsonElement.Parse("""{"type":"object","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"ownedWorlds":{"type":"array","items":{"type":"object","properties":{"processId":{"type":"integer"},"attachmentId":{"type":["string","null"]}},"required":["processId","attachmentId"],"additionalProperties":false}},"pendingStarts":{"type":"array","items":{"type":"string"}}},"required":["processId","moduleId","directory","ownedWorlds","pendingStarts"],"additionalProperties":false}""") }, WorldsTool(), StartTool(), StartWaitTool(), StopTool(), WithWorldSelector(source: ExecTool()), WithWorldSelector(source: CaptureTool()), WithWorldSelector(source: RemoteMcpHost.StateVectorWriteTool)] }),
+                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { Name = "puck_adapter", Description = "Report the serving adapter process, moduleId, directory, live owned Worlds and pending starts.", Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true }, InputSchema = EmptyInput, OutputSchema = JsonElement.Parse("""{"type":"object","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"ownedWorlds":{"type":"array","items":{"type":"object","properties":{"processId":{"type":"integer"},"attachmentId":{"type":["string","null"]}},"required":["processId","attachmentId"],"additionalProperties":false}},"pendingStarts":{"type":"array","items":{"type":"string"}}},"required":["processId","moduleId","directory","ownedWorlds","pendingStarts"],"additionalProperties":false}""") }, WorldsTool(), StartTool(), StartWaitTool(), StopTool(), WithWorldSelector(source: ExecTool()), WithWorldSelector(source: CaptureTool())] }),
                     CallToolHandler = async (context, token) => {
                         if (context.Params?.Name == "puck_adapter") {
                             if (context.Params.Arguments is { Count: > 0 }) { return Error("puck_adapter takes no arguments.", false); }
