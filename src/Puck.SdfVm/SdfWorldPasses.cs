@@ -121,41 +121,37 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         return null;
     }
 
-    /// <summary>Enumerates the active residencies reached by the latest render schedule, including retained images.</summary>
+    /// <summary>Enumerates active residencies shown by the schedule or served in the background before a view reads them.</summary>
     public IReadOnlyList<SdfWorldResidency> ReadResidencies(RenderGraphRuntime runtime) {
         ArgumentNullException.ThrowIfNull(runtime);
-        if (runtime.Latest is not { } schedule) { return []; }
-        var readers = new List<SdfWorldResidency>();
+        var readers = new HashSet<SdfWorldResidency>(comparer: ReferenceEqualityComparer.Instance);
         lock (m_gate) {
-            foreach (var row in schedule.Instances) {
-                if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
-                if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { IsReleased: false, StandsParked: false } residency) {
-                    readers.Add(residency);
+            if (runtime.Latest is { } schedule) {
+                foreach (var row in schedule.Instances) {
+                    if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
+                    if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { IsReleased: false, StandsParked: false } residency) {
+                        readers.Add(residency);
+                    }
                 }
             }
+            foreach (var residency in m_residencies.Keys) {
+                if (residency.IsReleased || residency.StandsParked || residency.SightLetGo) { continue; }
+                if (residency.OwesPreparation || residency.SourceWaiting is not null) { readers.Add(residency); }
+            }
         }
-        return readers;
+        return [.. readers];
     }
 
-    /// <summary>Names geometry still owed by a displayed contributor. A newly scheduled render owes its geometry
-    /// before its first submission; a waiting view with no produced image contributes nothing yet. Read on the host pump.</summary>
-    /// <param name="runtime">The render graph, including standing and deferred contributors.</param>
+    /// <summary>Names geometry still owed by a scheduled or preparing residency. Read on the host pump.</summary>
+    /// <param name="runtime">The render graph with the latest schedule.</param>
     /// <returns>A pending residency's reason, or null when all required geometry is resident.</returns>
     public string? PendingMeshesIn(RenderGraphRuntime runtime) {
         ArgumentNullException.ThrowIfNull(runtime);
-        if (runtime.Latest is not { } schedule) { return "the render graph has no schedule"; }
-        lock (m_gate) {
-            foreach (var row in schedule.Instances) {
-                if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
-                if (!row.IsRoot && row.LatestFrame < 0 && row.Status is RenderGraphInstanceStatus.Waiting) { continue; }
-                if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { } residency) {
-                    if (residency.StandsParked && row.LatestFrame >= 0) { continue; }
-                    if (residency.MeshResidencyPending is not { } pending) { continue; }
-                    return $"residency '{residency.Name}' through '{row.Instance}': {pending}";
-                }
-            }
-            return null;
+        if (runtime.Latest is null) { return "the render graph has no schedule"; }
+        foreach (var residency in ReadResidencies(runtime)) {
+            if (residency.MeshResidencyPending is { } pending) { return $"residency '{residency.Name}': {pending}"; }
         }
+        return null;
     }
 
     /// <inheritdoc/>

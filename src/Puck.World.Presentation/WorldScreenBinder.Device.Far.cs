@@ -240,7 +240,7 @@ public sealed partial class WorldScreenBinder {
         if (currentIdentity is { } current && bake.Identity.Value != current) { return; }
         var readiness = bake.FarReadiness();
 
-        if (readiness is SdfProductOutcome.Failed or SdfProductOutcome.Refused) {
+        if (readiness is SdfProductOutcome.Failed or SdfProductOutcome.ShapeRefused) {
             state.Fault = readiness == SdfProductOutcome.Failed ? "a required far mesh failed" : "a required far mesh was refused";
             state.BuiltFor = version;
             HoldFarTier(options: null, residency: null, state: state);

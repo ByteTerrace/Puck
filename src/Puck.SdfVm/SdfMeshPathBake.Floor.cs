@@ -113,8 +113,6 @@ public sealed partial class SdfMeshPathBake {
             floor.RetierRefused = true;
             floor.DemandedTier = group.DemandedTier;
             floor.DemandPixel = group.DemandPixel;
-            m_evicted++;
-            m_evictedBytes += bytes;
             floor.RetierDeltaBytes = -bytes;
             _ = StartReplacement(group: floor, index: index, old: group);
         }
@@ -282,7 +280,7 @@ public sealed partial class SdfMeshPathBake {
                     switch (group.CpuOutcome) {
                         case SdfProductOutcome.Pending: pending++; break;
                         case SdfProductOutcome.Failed: failed++; break;
-                        case SdfProductOutcome.Refused: refused++; break;
+                        case SdfProductOutcome.ShapeRefused: refused++; break;
                         case SdfProductOutcome.Empty: empty++; break;
                     }
                 }

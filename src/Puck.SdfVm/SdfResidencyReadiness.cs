@@ -5,6 +5,7 @@ public enum SdfProductOutcome : byte {
     Pending,
     Ready,
     Empty,
+    ShapeRefused,
     Refused,
     Failed,
 }

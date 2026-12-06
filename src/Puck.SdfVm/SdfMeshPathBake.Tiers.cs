@@ -263,12 +263,14 @@ public sealed partial class SdfMeshPathBake {
                 FinishFill(fill: group, index: index, replaced: replaced);
                 continue;
             }
-            if (!group.Done || group.Ahead) { continue; }
+            if (!group.Done || group.RetryPending || group.Ahead) { continue; }
             m_replacing.RemoveAt(index: at);
             // A finer rung taken because the replaced one meshed nothing takes its place whatever it meshed, so the next
             // decision steps down from it (MeshedNothingPastFloor).
-            if (group.Failed || group.ProductRefused ||
-                (group.EmptyResult && (replaced.Shown is not null || group.Tier > replaced.Tier))) {
+            var placementGiveBack = group.PlacementRefused && replaced.Shown is { } prior &&
+                m_observedTables is { } tables && PlacementOf(tables, prior) == AheadState.Stands;
+            if (((group.Failed || group.ShapeRefused || placementGiveBack || group.EmptyResult) &&
+                replaced is { DrawsOwn: true, Shown: not null }) || (group.EmptyResult && group.Tier > replaced.Tier)) {
                 // The replaced group keeps drawing, and a finer tier is not tried until the demand asks another; the
                 // replacement retires, letting go of the floor it kept.
                 replaced.RetierRefused = true;
@@ -282,9 +284,16 @@ public sealed partial class SdfMeshPathBake {
             replaced.Retired = true;
             group.Replaces = null;
             Touch(group: group);
-            if (group.FirstDetail) { m_floorsRaised++; } else if (group.Tier > replaced.Tier) { m_coarsened++; } else { m_retiers++; }
+            if (group.Evicted) {
+                if (group.Shown is not null) {
+                    m_evicted++;
+                    m_evictedBytes -= group.RetierDeltaBytes;
+                }
+            } else {
+                if (group.FirstDetail) { m_floorsRaised++; } else if (group.Tier > replaced.Tier) { m_coarsened++; } else { m_retiers++; }
+                if (group.Stored) { m_retiersReused++; }
+            }
             group.FirstDetail = false;
-            if (group.Stored) { m_retiersReused++; }
             group.RetierDeltaBytes = 0L;
             NoteOwed(error: 0f, frames: group.OwedFrames);
             group.OwedFrames = 0;
@@ -444,6 +453,10 @@ public sealed partial class SdfMeshPathBake {
                 group.DemandedTier = demanded;
                 group.RetierRefused = false;
             }
+            if (group.RetryPending || group.Failed || group.ShapeRefused || group.PlacementRefused) {
+                if (!group.RetryPending) { group.FirstDetailOwed = false; }
+                return;
+            }
             // A floor planned on arrival starts its demanded tier once it has landed, with no hold, whatever the budget:
             // the arrival's detail is what a first plan at the demanded tier would have baked.
             if (group.FirstDetailOwed) {
@@ -509,7 +522,7 @@ public sealed partial class SdfMeshPathBake {
             }
             // A group that meshed nothing owes its finer tier like any other: a finer lattice may find the surface its
             // cells stepped over, and one that finds none takes its place and owes nothing more.
-            if (!group.Done || group.Failed || group.ProductRefused || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
+            if (!group.Done || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
             if (!StoodHold(frames: group.OwedFrames, elapsed: elapsed)) {
                 owedWaiting++;
                 return;
@@ -718,7 +731,7 @@ public sealed partial class SdfMeshPathBake {
 
             var drawing = (group.Replaces ?? group);
 
-            if (!drawing.Done || drawing.Failed || (drawing.Mesh is null)) { continue; }
+            if (!drawing.Done || drawing.Failed || drawing.PlacementRefused || (drawing.Mesh is null)) { continue; }
 
             var stored = group.DemandPixel;
             var pixel = MeasurePixel(group: group, point: out _);
@@ -753,7 +766,7 @@ public sealed partial class SdfMeshPathBake {
 
             var drawn = (group.Replaces ?? group);
 
-            if (!drawn.Done || (drawn.Mesh is null)) { continue; }
+            if (!drawn.Done || drawn.PlacementRefused || (drawn.Mesh is null)) { continue; }
 
             var finest = FinestTierNow(group: group);
             var now = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: bias, pixel: group.DemandPixel);
@@ -833,7 +846,8 @@ public sealed partial class SdfMeshPathBake {
             // The floor's place is the list's record of it, which a restart since the decision may have moved.
             var index = floor.Index;
 
-            if (!GroupList.Holds(group: floor) || !floor.FirstDetailOwed || floor.Retired || !floor.Done || (floor.Replaces is not null) || floor.Ahead) { continue; }
+            if (!GroupList.Holds(group: floor) || !floor.FirstDetailOwed || floor.Retired || !floor.Done || (floor.Replaces is not null) ||
+                floor.Ahead || floor.RetryPending || floor.Failed || floor.ShapeRefused || floor.PlacementRefused) { continue; }
             floor.FirstDetailOwed = false;
             m_firstDetailsOwed--;
 
@@ -883,7 +897,10 @@ public sealed partial class SdfMeshPathBake {
             old.RetierRefused = true;
             return TierStart.None;
         }
-        group.FirstDetail = first;
+        group.FirstDetail = first || (retry && old.FirstDetail);
+        group.FailureRetried = retry && old.Failed;
+        group.FirstDetailOwed = group.FailureRetried && old.FirstDetailOwed;
+        group.RetierRefused = retry && !old.Failed;
         group.RetierDeltaBytes = delta;
         group.OwedFrames = old.OwedFrames;
         group.DemandedTier = old.DemandedTier;
@@ -891,7 +908,7 @@ public sealed partial class SdfMeshPathBake {
 
         var started = StartReplacement(group: group, index: index, old: old, pressed: pressed, retry: retry);
 
-        if (started != TierStart.None) { NoteRetierAfterSettle(from: old.Tier, tier: tier); }
+        if (started != TierStart.None && tier != old.Tier) { NoteRetierAfterSettle(from: old.Tier, tier: tier); }
         return started;
     }
     // Starts a replacement planned for a landed group in that group's place: the library's mesh of its geometry is its
@@ -905,19 +922,19 @@ public sealed partial class SdfMeshPathBake {
         group.InheritLive(from: old);
         // A bake that starts from a shipped cache counts each rung asked that the cache did not carry, before the stored
         // rung below or a bake answers it.
-        if ((Library.Policy == SdfMeshCachePolicy.Stored) && !group.Live && !Stores(group: group, identity: Identity.Value)) {
+        if (!eviction && !retry && (Library.Policy == SdfMeshCachePolicy.Stored) && !group.Live && !Stores(group: group, identity: Identity.Value)) {
             CountRungMissed(asked: group, drawn: old.Tier, why: (group.FirstDetail ? "first-detail" : ((group.Tier < old.Tier) ? "finer" : "coarser")));
         }
         // A bake takes a stored rung that answers the tier asked before it bakes one the store lacks.
         var floor = old.AcquireFloorFor(planned: group);
-        if (floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group, pressed: pressed) is { } rung) {
+        if (!retry && !eviction && floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group, pressed: pressed) is { } rung) {
             rung.FirstDetail = group.FirstDetail;
             rung.RetierDeltaBytes = group.RetierDeltaBytes;
             rung.OwedFrames = group.OwedFrames;
             rung.InheritLive(from: old);
             group.Retired = true;
             group = rung;
-        } else if (floor is null && group.FirstDetail && old.Stored && !group.Live && !Stores(group: group, identity: Identity.Value)) {
+        } else if (!retry && floor is null && group.FirstDetail && old.Stored && !group.Live && !Stores(group: group, identity: Identity.Value)) {
             // A first detail raising a floor the store brought, whose tier no stored rung answers, is no arrival's own
             // bake: the run that stored the floor held that tier back or never asked it. It is left to the tier
             // decisions as an owed finer tier, under the hold and the budget, rather than baked outside them.
@@ -936,25 +953,24 @@ public sealed partial class SdfMeshPathBake {
             group.Retired = true;
             return TierStart.None;
         }
-        SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStarts);
-        if (outside) {
-            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand);
+        if (!eviction && group.Tier != old.Tier) {
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStarts);
+            if (outside) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand); }
         }
         group.TakeDemandBox();
-        var replaces = !retry || old.Shown is not null;
-        group.Replaces = replaces ? old : null;
+        group.Replaces = retry ? old.Replaces : old;
+        if (retry) { old.Replaces = null; }
         Replace(group: group, index: index);
-        if (replaces) {
-            m_replacing.Add(item: group);
-            ShowReplaced(group: group, old: old);
-        } else {
+        if (group.Replaces is not null) { m_replacing.Add(item: group); }
+        ShowReplaced(group: group, old: old);
+        if (retry) {
             m_retiredGroups.Add(old);
             old.Retired = true;
         }
         // The mesh of the geometry, or for a dynamic group the latest of its form, baked at another pose, as an
         // arriving group takes one (Place).
         if (resident) {
-            CompleteDraw(group, SdfProductOutcome.Ready, baked);
+            CompleteDraw(group, SdfProductOutcome.Ready, baked, tables: eviction ? m_observedTables : null);
             group.Stored = true;
             group.Took = true;
             return TierStart.Landed;

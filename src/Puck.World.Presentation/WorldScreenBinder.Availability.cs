@@ -478,12 +478,14 @@ public sealed partial class WorldScreenBinder {
         _ = route.SettleAccess(access: AccessOf(observation: observation), admission: observation?.Token);
         return route;
     }
-    private static WorldViewerAccess SettledAccess(WorldObservedSession? hosted) {
+    private static WorldViewerAccess SettledAccess(WorldObservedSession? hosted, WorldSessionAccess ownerAccess) {
         var access = new WorldViewerAccess();
 
-        _ = access.Settle(admission: hosted?.Observation?.Token, level: LayerAccessOf(hosted: hosted));
+        _ = access.Settle(admission: hosted?.Observation?.Token, level: InheritedAccess(hosted, ownerAccess));
         return access;
     }
+    private static WorldSessionAccess InheritedAccess(WorldObservedSession? hosted, WorldSessionAccess ownerAccess) =>
+        LayerAccessOf(hosted) is var access && access < ownerAccess ? access : ownerAccess;
     // An infinity layer with no hosted session shows its own world's sky, which no session gates.
     private static WorldSessionAccess LayerAccessOf(WorldObservedSession? hosted) => ((hosted is null)
         ? WorldSessionAccess.Everything

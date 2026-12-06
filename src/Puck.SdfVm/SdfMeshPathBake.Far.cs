@@ -68,7 +68,7 @@ public sealed partial class SdfMeshPathBake {
                 if (group.Retired || !group.Listed || group.RefusedBox || (FarTierOf(group: group) is not { } far)) { continue; }
                 var ready = FarCpuProduct(group: group, far: far);
                 if (ready is null) {
-                    if (group.CpuOutcome is SdfProductOutcome.Failed or SdfProductOutcome.Refused) { return group.CpuOutcome; }
+                    if (!group.RetryPending && group.CpuOutcome is SdfProductOutcome.Failed or SdfProductOutcome.ShapeRefused) { return group.CpuOutcome; }
                     outcome = SdfProductOutcome.Pending;
                 } else if (outcome == SdfProductOutcome.Empty && ready.Mesh is not null) {
                     outcome = SdfProductOutcome.Ready;
@@ -82,7 +82,7 @@ public sealed partial class SdfMeshPathBake {
         var identity = Identity.Value;
         if (!group.Fill && Uses(group, withinFarTier: true)) { return group; }
         var previous = group.Replaces;
-        var terminal = group.CpuOutcome is SdfProductOutcome.Refused or SdfProductOutcome.Failed;
+        var terminal = group.CpuOutcome is SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed;
         if (previous is not null && previous.Shape == group.Shape && Uses(previous, withinFarTier: !terminal)) { return previous; }
 
         // A completed budget decision or a rung that meshed nothing settles at the best available result.

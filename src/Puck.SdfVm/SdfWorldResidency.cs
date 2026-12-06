@@ -190,6 +190,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             Demand = MeshDemand,
             Emitting = static (program, material) => SdfMeshIrradianceScene.Emits(appearance: program.Appearance, material: material),
             Identity = SdfMeshStore.IdentityOf(kernels: kernels),
+            LandsAhead = true,
             Library = (meshLibrary ?? m_ownedLibrary!),
             Residency = name,
         };

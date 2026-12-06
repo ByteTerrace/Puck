@@ -96,7 +96,7 @@ public sealed partial class WorldScreenBinder {
             }
         }
         foreach (var entry in InfinityEntries()) {
-            var access = LayerAccessOf(hosted: entry.Hosted);
+            var access = entry.AccessLevel;
 
             _ = entry.Access.Settle(admission: entry.Hosted?.Observation?.Token, level: access);
             if (entry.Content.Settle(access: access, delivered: entry.Mirror, holdsSource: (entry.Residency is not null))) {

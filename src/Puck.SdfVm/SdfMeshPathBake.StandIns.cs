@@ -122,37 +122,22 @@ public sealed partial class SdfMeshPathBake {
     // A template can hold a copy while it has a surface. A successor takes the copy when every group has settled
     // and its surfaces stand in the region.
     private bool RangeShown(SdfMeshTemplateRange range, bool settled) {
-        var hasSurface = false;
         for (var key = range.FirstInstance; key < range.FirstInstance + range.InstanceCount; key++) {
             for (var at = m_groups.FirstOf(dynamic: false, key: key); at >= 0; at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
                 if (group.Retired) { continue; }
                 if (!settled) {
-                    if (group.Shown is { Lost: false }) { hasSurface = true; }
+                    if (group.Shown is { Lost: false }) { return true; }
                     continue;
                 }
                 var outcome = DrawOutcome(group, m_observedTables);
-                if (outcome == SdfProductOutcome.Refused && group.CpuOutcome == SdfProductOutcome.Ready && group.Replaces is null) {
-                    RetryCoarser(group);
-                }
                 if (outcome != SdfProductOutcome.Ready && outcome != SdfProductOutcome.Empty) { return false; }
-                hasSurface |= outcome == SdfProductOutcome.Ready;
             }
         }
-        return hasSurface;
+        return settled;
     }
 
-    private void NameStandInSuccessors(List<SdfMesh> meshes) {
-        m_standInsNamed = m_copyLayoutRevision;
-        foreach (var instance in m_awaitedInstances) {
-            for (var at = m_groups.FirstOf(dynamic: false, key: instance); at >= 0; at = m_groups.NextOf(at)) {
-                var group = m_groups[at];
-                if (group.Retired || group.Shown is not { } mesh) { continue; }
-                for (var piece = 0; piece < mesh.PieceCount; piece++) { meshes.Add(mesh.Piece(piece)); }
-            }
-        }
-    }
     // The copies at a static template's instance: those the dresser draws there, or those demand reads there (the copies
     // naming it and those standing in on it). Null where the instance is no template's.
     private IReadOnlyList<int>? StandInCopiesOf(int instance, bool drawn) =>

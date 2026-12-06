@@ -181,6 +181,19 @@ public sealed partial class SdfMeshRegionStore {
         lock (m_gate) { AbandonExchange(new(client, previous, next)); }
     }
 
+    internal void CancelFormExchanges(SdfWorldTables client, SdfMeshForm form) =>
+        PruneFormExchanges(client, (before, after) => !ReferenceEquals(before, form) && !ReferenceEquals(after, form));
+
+    internal void PruneFormExchanges(SdfWorldTables client, Func<SdfMeshForm, SdfMeshForm, bool> holds) {
+        lock (m_gate) {
+            foreach (var key in m_exchanges.Keys) {
+                if (ReferenceEquals(key.Client, client) && key.Previous is SdfMeshForm before && key.Next is SdfMeshForm after &&
+                    !holds(before, after)) { m_finishedExchanges.Add(key); }
+            }
+            FinishExchanges();
+        }
+    }
+
     private void AbandonExchange(ExchangeKey key) {
         if (!m_exchanges.Remove(key, out var upload)) { return; }
         if (upload.Pack is { IsCompleted: true }) { ReleaseExchange(upload); }
@@ -201,6 +214,10 @@ public sealed partial class SdfMeshRegionStore {
                 m_finishedExchanges.Add(key);
             }
         }
+        FinishExchanges();
+    }
+
+    private void FinishExchanges() {
         foreach (var key in m_finishedExchanges) { AbandonExchange(key); }
         m_finishedExchanges.Clear();
     }

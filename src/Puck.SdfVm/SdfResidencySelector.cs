@@ -100,9 +100,9 @@ public sealed class SdfResidencySelector {
     private int m_biasQuiet;
 
     private long m_bounceLimit;
-    private int m_biasSinceLowered = int.MaxValue;
-    // What the latest bounce proved: the bias it fell to and had to rise from again, with each residency's demand revision
-    // then (SdfResidencyGrant.BounceRevision). Invariant: while every residency's demand stands where the bounce left it, the
+    private int m_fallLevel = -1;
+    // The bias a fall reached and pressure subsequently raised, under each residency's demand revision at the fall.
+    // While every residency's demand stands, the
     // bias never falls to that level again, since the same demand at the same bias names the same bytes and would press
     // again. Report age changes how much budget a view can ask for. Its demand stands until a new report, a park, or
     // release changes it. Enforced in Decide, the only place the bias falls
@@ -319,14 +319,17 @@ public sealed class SdfResidencySelector {
     internal void Release(SdfResidencyGrant grant) {
         lock (m_gate) {
             _ = m_grants.Remove(item: grant);
-            if (grant.BounceRevision >= 0) { m_bounceLevel = -1; }
+            if (grant.BounceRevision >= 0) { m_fallLevel = m_bounceLevel = -1; }
             if (ReferenceEquals(objA: m_region, objB: grant)) { m_region = null; m_regionNamed = 0L; }
         }
         PublishFloors();
     }
 
     internal void ForgetDemand(SdfResidencyGrant grant) {
-        lock (m_gate) { grant.ReportedAt = 0; }
+        lock (m_gate) {
+            grant.ReportedAt = 0;
+            if (grant.BounceRevision >= 0) { m_fallLevel = m_bounceLevel = -1; }
+        }
     }
     internal void NoteRegionNamed(SdfResidencyGrant grant, long bytes) {
         lock (m_gate) { if (ReferenceEquals(objA: m_region, objB: grant)) { m_regionNamed = bytes; } }
@@ -481,6 +484,8 @@ public sealed class SdfResidencySelector {
             var elapsed = report.Elapsed;
             var bias = m_bias;
             var fallPending = false;
+            if ((m_fallLevel >= 0 || m_bounceLevel >= 0) && !DemandStands()) { m_fallLevel = m_bounceLevel = -1; }
+            if (limitNow > m_bounceLimit) { m_bounceLevel = -1; }
 
             if (over) {
                 m_biasQuiet = 0;
@@ -492,19 +497,18 @@ public sealed class SdfResidencySelector {
                     Volatile.Write(location: ref m_bias, value: (bias + 1));
                     m_biasRaised++;
                     m_biasPressed = 0;
-                    // A step up soon after a step down records the demand and limit it bounced under.
-                    if (m_biasSinceLowered < SdfMeshTier.BiasQuietFrames) {
+                    // Pressure can arrive long after the fall, while the meshes it asked for bake and land.
+                    if (bias == m_fallLevel) {
                         m_bounceLevel = bias;
                         m_bounceLimit = limitNow;
-                        foreach (var other in m_grants) { other.BounceRevision = DemandRevisionOf(other); }
+                        m_fallLevel = -1;
                     }
-                    m_biasSinceLowered = int.MaxValue;
                 } else {
                     m_biasPressed = Math.Min(SdfMeshTier.HoldFrames, m_biasPressed + elapsed);
                 }
             } else {
                 m_biasPressed = 0;
-                var withheld = ((bias - 1) == m_bounceLevel) && limitNow <= m_bounceLimit && DemandStands();
+                var withheld = bias > 0 && (bias - 1) <= m_bounceLevel;
 
                 if (withheld && (bias > 0) && canLower) { m_fallsWithheld++; }
                 if ((bias > 0) && canLower && !withheld) {
@@ -514,13 +518,13 @@ public sealed class SdfResidencySelector {
                         Volatile.Write(location: ref m_bias, value: (bias - 1));
                         m_biasLowered++;
                         m_biasQuiet = 0;
-                        m_biasSinceLowered = 0;
+                        m_fallLevel = bias - 1;
+                        foreach (var other in m_grants) { other.BounceRevision = DemandRevisionOf(other); }
                     }
                 } else {
                     m_biasQuiet = 0;
                 }
             }
-            if (m_biasSinceLowered < int.MaxValue) { m_biasSinceLowered = ((int)Math.Min(val1: (((long)m_biasSinceLowered) + elapsed), val2: (int.MaxValue - 1L))); }
             m_fallPending = fallPending;
 
             return m_bias;
