@@ -589,6 +589,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     // The worker's candidates, kept across batches: one worker runs at a time.
     private readonly List<Candidate> m_candidates = [];
+    // A drain's probes with no front hit, which its bounce passes skip and its fill passes take (Drain); the drain's alone.
+    private readonly List<Candidate> m_restingCandidates = [];
     // The worker's batches whose relight is on the device and whose landing waits, oldest first (Batch, LandAhead), and the
     // batches' storage not in use, kept across batches; the worker's alone. At most RelightsAhead batches wait, so with the
     // one the worker builds, the probe service holds a batch's relight in each of its stages
@@ -1295,7 +1297,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (!converging || (stage == SdfMeshConvergenceStage.None)) {
                 if (drain && !m_draining) { m_yield = true; }
                 // Once arrived and owed nothing else, the worker fills the young correction histories at the background share.
-                var fill = (!m_owed && !drain && m_historyOwed && !m_arriving);
+                // A lighting-converged frame's light is its drain's alone, histories included: a fill's acceptance would end
+                // the drain's key (AcceptRows), and the next converging frame would drain again from no history.
+                var fill = (!converging && !m_owed && !drain && m_historyOwed && !m_arriving);
 
                 if ((m_owed || drain || fill) && (m_scene is not null) && (m_lighting is not null) && (m_worker is null or { IsCompleted: true }) && (Granted || drain) && !RecoveringFromFault && !m_sceneUnplaced) {
                     m_yield = false;
@@ -3290,6 +3294,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             AwaitRoom();
             return;
         }
+        // The probes with no front hit, set aside after the first pass for the fill passes (m_restingCandidates), and
+        // whether the last pass left a correction history young.
+        var resting = m_restingCandidates;
+        var young = true;
+
+        resting.Clear();
         for (var pass = 0; (filling ? (fillPasses < SdfMeshProbeRelight.HistoryLimit) : (pass < MaxSweeps)); pass++) {
             bool moved;
 
@@ -3325,7 +3335,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 AwaitRoom();
                 return;
             }
-            // A probe with no front hit reads no neighbour. Its first pass already computed its final light.
+            // A probe with no front hit reads no neighbour, so its first pass already computed its bounce: the bounce passes
+            // skip it, and the fill passes take it with the rest (resting) where its history is young. An invalid probe
+            // takes no relight.
             if (pass == 0) {
                 var hold = m_blocks.Enter();
 
@@ -3333,26 +3345,32 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     var kept = 0;
 
                     for (var index = 0; (index < candidates.Count); index++) {
-                        var candidate = candidates[index];
+                        var candidate = (candidates[index] with { Trace = false });
 
-                        if (m_levels[candidate.Level].Cache.TryGetValue(candidate.Cell, out var probe, hold: in hold) && probe.ReceivesSurface) { candidates[kept++] = candidate; }
+                        if (!m_levels[candidate.Level].Cache.TryGetValue(candidate.Cell, out var probe, hold: in hold)) { continue; }
+                        if (probe.ReceivesSurface) {
+                            candidates[kept++] = candidate;
+                        } else if (Young(probe: in probe)) {
+                            resting.Add(item: candidate);
+                        }
                     }
                     candidates.RemoveRange(index: kept, count: (candidates.Count - kept));
                 } finally {
                     hold.Dispose();
                 }
-                for (var index = 0; index < candidates.Count; index++) { candidates[index] = candidates[index] with { Trace = false }; }
             }
-            bool young;
-
             lock (m_gate) { (moved, young) = (m_sweepMoved, m_sweepYoung); }
             if (filling) { fillPasses++; }
-            if (candidates.Count == 0) { break; }
             // A drained frame's light carries full correction histories: once the bounce has converged without sampling
-            // (or reached MaxSweeps), the drain's further passes fill them, and a fill pass's corrections never restart
-            // the bounce.
-            if (filling || !(snapshot.Lighting.Feedback && snapshot.Layout.Bounce) || ((pass > 0) && !moved) || (pass == (MaxSweeps - 1))) {
-                if (!young) { break; }
+            // (or reached MaxSweeps, or holds no probe to move), the drain's further passes fill them, the resting probes'
+            // included, and a fill pass's corrections never restart the bounce.
+            if (filling || (candidates.Count == 0) || !(snapshot.Lighting.Feedback && snapshot.Layout.Bounce) || ((pass > 0) && !moved) || (pass == (MaxSweeps - 1))) {
+                if (!filling) {
+                    young |= (resting.Count > 0);
+                    candidates.AddRange(collection: resting);
+                    resting.Clear();
+                }
+                if (!young || (candidates.Count == 0)) { break; }
                 filling = true;
             }
         }
@@ -3360,6 +3378,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_sweepMoved = false;
             if (!DrainStands(snapshot: in snapshot)) { return; }
             m_drained = DrainKey();
+            // The drain lit every probe of the windows and filled every history its passes could: what the last pass left
+            // young is all the fill owes.
+            m_historyOwed = young;
             m_nextLightCheck = 0;
             m_owed = false;
             m_traceOwed = false;
