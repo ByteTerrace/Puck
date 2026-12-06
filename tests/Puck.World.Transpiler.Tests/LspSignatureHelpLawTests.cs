@@ -50,6 +50,60 @@ public sealed class LspSignatureHelpLawTests {
     }
 
     [Fact]
+    public async Task AComputedLetShowsTheValueItFoldsTo() {
+        const string Source = """
+            let side = 3
+            let area = side * 4
+            let corners = map(range(0, 4), i => i * 90)
+            function twice(x) = x * 2
+            """;
+        var transcript = await LanguageServerClient.SessionAsync(text: Source, requests: [
+            LanguageServerClient.Request(id: 2, method: "textDocument/inlayHint", @params: new JsonObject {
+                ["textDocument"] = new JsonObject { ["uri"] = LanguageServerClient.DefaultUri },
+                ["range"] = new JsonObject {
+                    ["start"] = new JsonObject { ["line"] = 0, ["character"] = 0 },
+                    ["end"] = new JsonObject { ["line"] = 4, ["character"] = 0 },
+                },
+            }),
+        ]);
+        var hints = Assert.IsType<JsonArray>(@object: transcript.Result(id: 2))
+            .Select(selector: static hint => (Line: hint!["position"]!["line"]!.GetValue<int>(), Label: hint["label"]!.ToString()))
+            .ToArray();
+
+        // The literal and the function show nothing; each computed value shows at the end of its line.
+        Assert.Equal(expected: [(1, "= 12"), (2, "= [0, 90, 180, 270]")], actual: hints);
+    }
+
+    [Fact]
+    public async Task AStateRowWrittenWithoutAKindShowsTheKindItIsGiven() {
+        const string Source = """
+            schema: "puck.world.definition.v1"
+            state {
+              world {
+                slot hp = 10
+                slot speed = 1.5
+                slot alive: Bool = true
+              }
+            }
+            """;
+        var transcript = await LanguageServerClient.SessionAsync(text: Source, requests: [
+            LanguageServerClient.Request(id: 2, method: "textDocument/inlayHint", @params: new JsonObject {
+                ["textDocument"] = new JsonObject { ["uri"] = LanguageServerClient.DefaultUri },
+                ["range"] = new JsonObject {
+                    ["start"] = new JsonObject { ["line"] = 0, ["character"] = 0 },
+                    ["end"] = new JsonObject { ["line"] = 9, ["character"] = 0 },
+                },
+            }),
+        ]);
+        var hints = Assert.IsType<JsonArray>(@object: transcript.Result(id: 2))
+            .Select(selector: static hint => (Line: hint!["position"]!["line"]!.GetValue<int>(), Character: hint["position"]!["character"]!.GetValue<int>(), Label: hint["label"]!.ToString()))
+            .ToArray();
+
+        // Each hint follows the row's name; the row that writes its kind shows none.
+        Assert.Equal(expected: [(3, 11, ": Int"), (4, 14, ": Fixed")], actual: hints);
+    }
+
+    [Fact]
     public async Task AWorkspaceQueryFindsADeclarationByItsComment() {
         using var directory = new TemporaryDirectory(prefix: "puck-workspace-");
         var libraryPath = directory.WriteText(name: "timers.puck", text: """
