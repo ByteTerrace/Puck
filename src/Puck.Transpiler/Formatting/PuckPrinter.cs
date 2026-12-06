@@ -377,7 +377,7 @@ public static partial class PuckPrinter {
             Indent(level: level);
             switch (step) {
                 case TestTicksStepNode ticks:
-                    m_builder.Append(value: "ticks ").Append(value: ticks.Ticks.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+                    m_builder.Append(value: "ticks ").Append(value: Capture(expression: ticks.Ticks, level: level));
 
                     break;
                 case TestSeatStepNode seat:

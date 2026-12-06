@@ -184,6 +184,7 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
             Orientation: orientation, Position: position, Push: new FixedContactPush(Normal: contact.Normal, Penetration: -contact.Separation),
             Source: contact.Source, Volume: volume) {
             BodyPoint = (position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -contact.Normal)),
+            Skin = ContactSkin,
             Up = up,
             WalkableThreshold = GroundedThreshold,
         };
@@ -368,15 +369,6 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
                     up: in up,
                     velocity: ref velocity
                 );
-                var alignment = FixedVector3.Dot(left: push.Normal, right: up);
-                if ((alignment > FixedQ4816.Zero) && (alignment >= GroundedThreshold)) {
-                    support = new ContactSupportWitness(Collider: collider, ColliderIndex: index, Orientation: orientation,
-                        Position: position, Push: push, Source: source, Volume: volume) {
-                        BodyPoint = (position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal)),
-                        Up = up,
-                        WalkableThreshold = GroundedThreshold,
-                    };
-                }
                 if (displaces) {
                     pushed = true;
                     deepest = FixedQ4816.Max(x: deepest, y: push.Penetration);
@@ -385,6 +377,28 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
                         reach = bounds.Grow(margin: skin);
                         indexed &= candidates.Contains(box: in bounds);
                     }
+                }
+            }
+
+            // Walkable ground the body met is its support, by the verdict its push took: an edge the body climbs into is
+            // an obstruction a step-up clears, never support. Where it met none, an edge under the body that it is not
+            // walking into is, however steeply the round of its collider meets it and though the solve neither grounds
+            // nor pushes the body on it: a flat foot stands on it (FixedStepUp.TryFoot).
+            if (met) {
+                var alignment = FixedVector3.Dot(left: push.Normal, right: up);
+                var walkable = ((kind != FixedContactPushMath.ContactKind.None) && !blockClimb && (alignment > FixedQ4816.Zero) && (alignment >= GroundedThreshold));
+                var under = (!walkable && push.IsEdge && (alignment > FixedQ4816.Zero) && !blockClimb &&
+                    (FixedVector3.Dot(left: movement.RejectFrom(unitAxis: up), right: push.Normal) >= FixedQ4816.Zero) &&
+                    (support is not { Walkable: true }));
+
+                if (walkable || under) {
+                    support = new ContactSupportWitness(Collider: collider, ColliderIndex: index, Orientation: orientation,
+                        Position: position, Push: (push with { Penetration = depth }), Source: source, Volume: volume) {
+                        BodyPoint = (position + FixedRigidWitness.Anchor(volume, FixedVector3.Zero, orientation, -push.Normal)),
+                        Skin = ContactSkin,
+                        Up = up,
+                        WalkableThreshold = GroundedThreshold,
+                    };
                 }
             }
         }

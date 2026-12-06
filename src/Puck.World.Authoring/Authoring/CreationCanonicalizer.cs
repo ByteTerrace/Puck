@@ -854,6 +854,17 @@ public static partial class CreationCanonicalizer {
                             Path: $"{path}.standoff"
                         ));
                     }
+                    if (
+                        (target.Lift is { Reference: null } lift) &&
+                        (!float.IsFinite(f: lift.Value) ||
+                        (lift.Value < 0f) ||
+                        (lift.Value > CreationEffectorTargetDocument.MaxLift))
+                    ) {
+                        errors.Add(item: new(
+                            Message: $"lift {lift.Value} is outside [0, {CreationEffectorTargetDocument.MaxLift}] world units.",
+                            Path: $"{path}.lift"
+                        ));
+                    }
 
                     break;
                 }

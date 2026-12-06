@@ -44,6 +44,32 @@ public sealed partial class WorldBody {
                 return;
             }
 
+            // What the step's own sweep left unproved, which no later move of the step may widen.
+            var stepUncertainty = contactResolution.Uncertainty;
+            var ownsGround = (m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel);
+            var wasGrounded = m_grounded;
+            // The nosing the body stands level on and the riser under its axis, from whichever support it ends the
+            // phase on (FixedStepUpResult.Foothold): what the ground line descends from.
+            FixedVector3? foothold = null;
+            var drop = FixedQ4816.Zero;
+
+            // FLAT FOOT. A walking body whose collider rests on a step's edge stands level on the step's top, and one whose
+            // axis has passed a ledge leaves it (FixedStepUp.TryFoot); the snap below does the same for support it lowers
+            // onto.
+            if (m_grounded && ownsGround && contactResolution.Grounded && (contactResolution.Support is { Push.IsEdge: true })) {
+                var footed = new FixedStepUpResult(Position: scratch.NextPosition, Velocity: resolvedVelocity, Resolution: contactResolution);
+
+                if (FixedStepUp.TryFoot(landed: ref footed, reach: FootReach, step: ref step, up: in scratch.Up)) {
+                    scratch.NextPosition = footed.Position;
+                    resolvedVelocity = footed.Velocity;
+                    contactResolution = footed.Resolution;
+                    foothold = footed.Foothold;
+                    drop = footed.Drop;
+                } else {
+                    contactResolution = (contactResolution with { Grounded = false, GroundNormal = FixedVector3.Zero });
+                }
+            }
+
             // STEP-UP. A grounded body (m_grounded is still last tick's verdict here) whose step met a non-walkable
             // face retries it over the face, through the same sweep; FixedStepUp keeps the retry only when it lands
             // walkable within the kit's step height.
@@ -75,6 +101,8 @@ public sealed partial class WorldBody {
                     scratch.NextPosition = stepped.Position;
                     resolvedVelocity = stepped.Velocity;
                     contactResolution = stepped.Resolution;
+                    foothold = stepped.Foothold;
+                    drop = stepped.Drop;
                 }
             }
 
@@ -83,16 +111,40 @@ public sealed partial class WorldBody {
             // too, onto support the snap proves: a step that leaves its ground by less than a field's box bounds can
             // prove clear is unproved by construction, which is the pose a snap exists to settle, and its landing may
             // leave uncertain only the pairs the step already did.
+            // A snap counts only where it lowered the body: one that holds a body level on an edge it stands on
+            // (FixedStepUp.TryFoot) lands where it started. Down a flight the snap reaches as far again as the flight
+            // falls at its pitch over the step (PitchFall), as the walk down a ramp follows its slope.
             var snappedDown = false;
 
-            if (m_grounded && m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel && !HoldIsMedium &&
+            if (m_grounded && ownsGround && !HoldIsMedium &&
                 (scratch.DirectVerticalVelocity <= FixedQ4816.Zero) && !contactResolution.Grounded &&
                 FixedStepUp.TrySnap(step: ref step, start: in scratch.NextPosition, velocity: in resolvedVelocity,
-                    up: in scratch.Up, distance: GroundSnap, result: out var snapped, uncertain: contactResolution.Uncertainty)) {
+                    up: in scratch.Up, distance: (GroundSnap + PitchFall(next: in scratch.NextPosition, up: in scratch.Up)), result: out var snapped,
+                    uncertain: contactResolution.Uncertainty,
+                    footReach: FootReach)) {
+                snappedDown = (FixedVector3.Dot(left: (scratch.NextPosition - snapped.Position), right: scratch.Up) > FixedContactPushMath.RestingBand);
                 scratch.NextPosition = snapped.Position;
                 resolvedVelocity = snapped.Velocity;
                 contactResolution = snapped.Resolution with { ObstructionNormal = contactResolution.ObstructionNormal };
-                snappedDown = true;
+                foothold = snapped.Foothold;
+                drop = snapped.Drop;
+            }
+
+            // A falling body lands on an edge only where ground lies under its axis (FixedStepUp.Stands), and a rising one
+            // on none: one whose axis has passed the edge, or whose launch still carries it up (a jump up a stair meeting
+            // the next nosing), is held off it as a wall holds a body, across up, so it keeps its flight and slides past.
+            if (!m_grounded && ownsGround && contactResolution.Grounded && (contactResolution.Support is { Push.IsEdge: true } edge) &&
+                ((FixedVector3.Dot(left: scratch.Velocity, right: scratch.Up) > FixedQ4816.Zero) ||
+                    !FixedStepUp.Stands(field: field, groundNormal: contactResolution.GroundNormal, orientation: scratch.Orientation,
+                        position: scratch.NextPosition, up: scratch.Up, volumes: ScaledColliderVolumes()))) {
+                var lift = FixedQ4816.Max(x: FixedQ4816.Zero, y: FixedVector3.Dot(left: (scratch.NextPosition - intended), right: scratch.Up));
+                var falling = (resolvedVelocity.RejectFrom(unitAxis: scratch.Up) + (scratch.Up * FixedVector3.Dot(left: scratch.Velocity, right: scratch.Up)));
+                var held = FixedContactPushMath.ComputeOrdinary(blockClimb: true, groundedThreshold: edge.WalkableThreshold, normal: edge.Push.Normal,
+                    penetration: (lift * FixedVector3.Dot(left: edge.Push.Normal, right: scratch.Up)), up: scratch.Up, velocity: in falling);
+
+                scratch.NextPosition = ((scratch.NextPosition - (scratch.Up * lift)) + held.PositionDelta);
+                resolvedVelocity = (falling + held.VelocityDelta);
+                contactResolution = (contactResolution with { Grounded = false, GroundNormal = FixedVector3.Zero });
             }
 
             // The contact measured walkability against the body's own up; ground is also what the field presses the
@@ -101,7 +153,23 @@ public sealed partial class WorldBody {
                 contactResolution.Grounded &&
                 ((contactResolution.GroundNormal == FixedVector3.Zero) || FieldHoldsOn(normal: contactResolution.GroundNormal))
             );
-            DiagnosticSupport = contactResolution.Support;
+            // The line runs through every edge the body stands on, level on its top or over it. A walk from one ground
+            // onto another, a stair's line among them, keeps each ground's own pace; where that moves the body, the line
+            // is followed again from where the step began.
+            var lineBefore = m_groundLine;
+
+            FollowGroundLine(field: field, drop: drop, nosing: StoodNosing(foothold: foothold, resolution: in contactResolution), scratch: in scratch,
+                startNormal: in m_groundNormal, wasGrounded: (wasGrounded && ownsGround));
+            if (wasGrounded && m_grounded && ownsGround &&
+                WalkPastFold(drop: ref drop, foothold: ref foothold, intended: in intended, lineBefore: in lineBefore, resolution: ref contactResolution,
+                    scratch: ref scratch, step: ref step, uncertain: in stepUncertainty)) {
+                m_groundLine = lineBefore;
+                FollowGroundLine(field: field, drop: drop, nosing: StoodNosing(foothold: foothold, resolution: in contactResolution), scratch: in scratch,
+                    startNormal: in m_groundNormal, wasGrounded: true);
+            }
+            // An edge only a flat foot stands on is support only where the body stands on it.
+            DiagnosticSupport =((m_grounded || (contactResolution.Support is { Walkable: true })) ? contactResolution.Support : null);
+            m_groundNormal = (m_grounded ? contactResolution.GroundNormal : FixedVector3.Zero);
             // Ground holds a standing body along its up, as the contact's own push does, so the planar motion it drives
             // stays as it drives it, down a slope as up one; only its rise or fall follows the ground.
             if (m_grounded && m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel) {
@@ -237,6 +305,8 @@ public sealed partial class WorldBody {
             }
         } else {
             m_grounded = false;
+            m_groundNormal = FixedVector3.Zero;
+            m_groundLine = default;
             m_lastContactCount = 0;
             m_obstructionWitness = FixedVector3.Zero;
             m_obstructionWitnessGraceTicks = 0;
@@ -467,6 +537,8 @@ public sealed partial class WorldBody {
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) =>
             m_memo.Query(descent: out descent, field: m_field, orientation: in m_orientation, position: in start, reach: reach,
                 up: in m_axis, volumes: m_volumes, volumesRevision: m_volumesRevision);
+        public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
+            FixedStepUp.TryAxisGround(field: m_field, ground: out ground, reach: reach, start: in start, up: in m_axis);
         public ContactResolution Sweep(in FixedVector3 previousPosition, ref FixedVector3 position, ref FixedVector3 velocity) =>
             m_body.SweepContact(field: m_field, orientation: in m_orientation, position: ref position,
                 previousPosition: in previousPosition, up: in m_axis, velocity: ref velocity, volumes: m_volumes);

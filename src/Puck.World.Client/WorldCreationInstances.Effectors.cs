@@ -423,8 +423,8 @@ public sealed partial class WorldCreationInstances {
                 answer: ref live.EffectorProbe[index],
                 distance: distance,
                 latch: (latch - (latchNormal * MathF.Max(x: 0f, y: ((goal.Standoff?.Value ?? 0f) * scale)))),
-                origin: tipWorld,
-                reach: ((goal.Reach?.Value ?? 0f) * scale),
+                origin: ProbeOrigin(goal: goal, rootRotation: rootRotation, scale: scale, tipWorld: tipWorld),
+                reach: ProbeReach(goal: goal, scale: scale),
                 read: read,
                 rootRotation: rootRotation,
                 towards: (goal.Direction?.Value ?? Vector3.Zero)
@@ -735,6 +735,18 @@ public sealed partial class WorldCreationInstances {
         rotation: rotation,
         value: point
     ) + translation);
+    // Where a surface target's probe starts: its lift back against the probe direction from the tip, at the body's
+    // scale. The direction is unit length from canonicalization.
+    private static Vector3 ProbeOrigin(CreationEffectorTargetDocument goal, Vector3 tipWorld, Quaternion rootRotation, float scale) {
+        var lift = ((goal.Lift?.Value ?? 0f) * scale);
+
+        return ((lift > 0f)
+            ? (tipWorld - (Vector3.Transform(rotation: rootRotation, value: (goal.Direction?.Value ?? Vector3.Zero)) * lift))
+            : tipWorld);
+    }
+    // How far a surface target's probe searches from where it starts: its lift back to the tip, then its reach past it.
+    private static float ProbeReach(CreationEffectorTargetDocument goal, float scale) =>
+        (((goal.Reach?.Value ?? 0f) + MathF.Max(x: 0f, y: (goal.Lift?.Value ?? 0f))) * scale);
     // The effector's world-space goal this frame, or false when nothing answers — a probe that finds no surface, a
     // body target that is not live, a state cell that holds no point. The normal is the probed surface's, or for a
     // target on one of the creation's shapes the reverse of its approach direction as the shape carries it; a body or
@@ -790,8 +802,8 @@ public sealed partial class WorldCreationInstances {
                     return reads.TryProbe(
                         answer: ref answer,
                         read: read,
-                        origin: tipWorld,
-                        reach: ((goal.Reach?.Value ?? 0f) * scale),
+                        origin: ProbeOrigin(goal: goal, rootRotation: rootRotation, scale: scale, tipWorld: tipWorld),
+                        reach: ProbeReach(goal: goal, scale: scale),
                         rootRotation: rootRotation,
                         normal: out normal,
                         standoff: ((goal.Standoff?.Value ?? 0f) * scale),

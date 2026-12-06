@@ -97,13 +97,14 @@ public abstract record TestStepNode(int Offset = 0, int Length = 0, int Line = 1
 );
 /// <summary><c>ticks N</c> — carries the tick cursor forward, which is how later steps and the expectation's own
 /// firing tick are placed.</summary>
-/// <param name="Ticks">How many simulation ticks to advance.</param>
+/// <param name="Ticks">How many simulation ticks to advance: a whole positive number known at compile time, read with
+/// the enclosing loops' names bound.</param>
 /// <param name="Offset">The character offset within the source text.</param>
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record TestTicksStepNode(
-    long Ticks,
+    ExpressionNode Ticks,
     int Offset = 0,
     int Length = 0,
     int Line = 1,

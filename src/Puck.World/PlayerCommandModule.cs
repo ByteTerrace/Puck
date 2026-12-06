@@ -172,6 +172,14 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
             handler: BonesHandler
         );
         yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Local,
+            bindability: CommandBindability.Unbindable,
+            name: "body.trace",
+            description: "Reads a body's simulated motion from the boot world's authority as one puck.body.trace.v1 JSON line: the tick, its foot point and up, its yaw in radians, the planar and vertical velocity its drive holds, its facts, whether it stands and the normal of the ground it stands on, its contact phase's witnesses by the names a rule reads them (counts that only rise, so difference two lines for a window), every timer in seconds, whether a timed move runs, its hold, and its kit's speed, step height, ground snap and slope shares. " + BodyTraceForms.Spelling + " (optional body index 0..4095, default 0). Without a file it echoes the line; with a file (a path with no space), on the World's machine and so only for a local principal, it appends it. With a tick count after the file (1..3600) it arms one such read for each of the boot world's next ticks, a trace.",
+            forms: BodyTraceForms,
+            handler: TraceHandler
+        );
+        yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: "body.channels",
@@ -485,7 +493,7 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     // Text mutations enter the same tick snapshots as physical input. Read-only inspection stays immediate so an
     // operator can inspect the last completed tick even while no simulation step is currently due.
     private static CommandDefinition Route(CommandDefinition command) =>
-        ((command.Name is "body.where" or "body.place" or "body.rig" or "body.bones" or "player.sticks" or "body.channels" or "body.state" or "body.tether")
+        ((command.Name is "body.where" or "body.place" or "body.rig" or "body.bones" or "body.trace" or "player.sticks" or "body.channels" or "body.state" or "body.tether")
             ? command
             : command with { Routing = CommandRouting.Simulation }
         );

@@ -4811,6 +4811,29 @@ reversal brake, then a sitting.
   other view, camera screen or session window) waits on the lead's batch. No
   motion operation turns a body through an angle or moves it along an eased
   path over a duration (`BodyMotionOp`, `WorldEffect.PlanarImpulse`).
+- [high] On a slope the round collider rides `r·(sec θ − 1)` above the ground
+  under the body's axis (0.33 m at 58° for the mech suit), and the drawn body
+  rides with it: the ground line takes the float's onset at a ramp's foot as a
+  riser and eases it in, so the drawn body lags and then catches up (drawn path
+  5.86 m/s against a walk of 5 at the 58° ramp's foot in
+  `worlds/debug/labs/moth.puck`, 5.3 on its back faces). Stand the drawn foot
+  point on the ground under the axis on slopes, as the stair's line stands it on
+  the flight's line (`FixedStepUp.TryAxisGround` probed only where the support
+  is not level), then add `motionShownPathMin/Max` claims to the ramp test in
+  `moth-motion-tests.puck` beside the stair's. Judge it on the gallery's slopes
+  from every side before keeping it.
+- [low] A stair's line is found only when the body's collider meets the first
+  riser (`WorldBody.FollowGroundLine`), and a collider narrower than the tread
+  meets it with its axis already past where the line meets the floor; the fold
+  walk cannot take the walk back without lifting the body off the riser it
+  stepped onto, so the pilot's first riser draws one tick at 5.59 m/s against a
+  walk of 5 (the mech suit's, 4.88). Find the flight a step ahead of contact,
+  then hold `pilot-stair-up-line`'s drawn path to the stair's other claims in
+  `moth-motion-tests.puck`.
+- [low] The slope-refusal witness counts the round of the collider meeting the
+  next nosing's edge after a step-up as a slope (`WorldBody.WitnessKinematics`
+  reads only the obstruction's facing): the mech suit's climb of the moth lab's
+  stair counts one at its fourth riser. Count only a face.
 - [medium] `WorldBody.RideAttachedSupport` (`WorldBody.Contacts.cs`) applies
   only linear translation from `WorldColliderSet.TryRideDisplacement` and never
   a rotating support's delta yaw: `moth.turntable` in

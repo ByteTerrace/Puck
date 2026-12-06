@@ -189,7 +189,9 @@ public enum ContactRefusal {
 public readonly record struct ContactResolution(bool Grounded, FixedVector3 ObstructionNormal, FixedVector3 GroundNormal = default, ContactRefusal Refusal = ContactRefusal.None, ContactUncertainty Uncertainty = default, FixedQ4816 RequiredStepHeight = default, FixedQ4816 Residual = default) {
     /// <summary>Gets whether the solve left any pair uncertain (<see cref="Uncertainty"/>).</summary>
     public bool Unproved => !Uncertainty.IsEmpty;
-    /// <summary>The actual walkable analytic solve, retained for diagnostics only; absent for providers that do not publish it.</summary>
+    /// <summary>The walkable analytic solve the body stands on or, where it met no walkable surface, an edge under it
+    /// that it was not walking into (<see cref="ContactSupportWitness.Walkable"/> false), which only a flat foot stands
+    /// on (<see cref="FixedStepUp.TryFoot{TStep}"/>); absent for providers that do not publish it.</summary>
     public ContactSupportWitness? Support { get; init; }
 }
 
@@ -299,4 +301,17 @@ public readonly record struct ContactSupportWitness(FixedStaticCollider Collider
     public FixedVector3 Up { get; init; }
     /// <summary>The solve's exact walkability cosine.</summary>
     public FixedQ4816 WalkableThreshold { get; init; }
+    /// <summary>The contact skin, in metres, the solve keeps between the body's volume and every surface, which the
+    /// push's penetration is measured against.</summary>
+    public FixedQ4816 Skin { get; init; }
+    /// <summary>Gets the point of the surface the push met: the body point less the separation the skin leaves along the
+    /// push's normal; an edge's own point where the push met an edge.</summary>
+    public FixedVector3 SurfacePoint => (BodyPoint - (Push.Normal * (Skin - Push.Penetration)));
+    /// <summary>Gets where a body's foot point stands level on the surface the push met, as it rests on a level face: the
+    /// surface point raised by the skin along up, whatever the angle the round of its volume meets an edge at.</summary>
+    public FixedVector3 StandPoint => (SurfacePoint + (Up * Skin));
+    /// <summary>Gets whether the push's normal is walkable against the solve's up (<see cref="WalkableThreshold"/>);
+    /// otherwise the witness is an edge under the body that only a flat foot stands on.</summary>
+    public bool Walkable => (FixedVector3.Dot(left: Push.Normal, right: Up) is var alignment && (alignment > FixedQ4816.Zero) &&
+        (alignment >= WalkableThreshold));
 }
