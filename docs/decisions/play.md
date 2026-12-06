@@ -239,12 +239,25 @@ The camera frames the locked target, movement strafes around it, the player can
 cycle targets, and the target's information is shown diegetically. The
 mechanism is the engine's: camera ops, input patterns and a target query. What
 can be targeted, how the camera frames it and what is shown are authored in
-the standard package.
+the standard package. The companion is the diegetic sign that a lock, or an
+interaction, is available (the owner's ruling): before the press it flies to
+the candidate the target query picks and marks it, so the press takes exactly
+what the companion shows, and cycling moves it to the next.
 
 **The companion is a diegetic marker (the owner's ruling).** Among its other
 roles, the companion marks what matters, as Navi did. It flies to and
 highlights points of interest, quest objectives and the locked target, so
 guidance comes from a character in the world rather than from HUD arrows.
+
+**The companion sees with its own eye, and introduces new places (the owner's
+ruling).** A camera that shows the companion's perspective is the companion's
+own eye, first person, and nothing is drawn for it: no camera carried, no
+camera seen. The companion can introduce a player to a new area: it flies a
+tour of the place's points of interest, a smooth and confident flight whose gaze
+eases onto each subject and holds it while the flight carries on, and the
+player sees that tour through the companion's eye before the view returns to
+them, as the classic guiding-fairy introductions do. The tour is a real flight
+of the companion's body, never a camera on rails.
 
 **Players mark the world (the owner's ruling).** A player can mark targets
 and points of interest, temporarily (a ping, the current lock, a short-lived

@@ -84,9 +84,10 @@ pinned driver ([addons/companion.wat](addons/companion.wat)) flies the body.
 `companionUnlock` and `companionSight` keep what it learns on its owner's
 identity. It carries gadgets as placements attached to its own:
 `companionGadgets` once, then `companionTorch(owner, slot)` (the hand torch of
-[flashlight.puck](flashlight.puck), faced ahead of its owner while lit) and
-`companionCamera(owner, slot)` (a camera that rides it and films its owner, for a
-screen or a HUD frame). The debug world's faerie is one
+[flashlight.puck](flashlight.puck), faced ahead of its owner while lit).
+`companionEye(owner, slot)` is the companion's own eye: a camera on its body
+looking the way it faces, nothing carried, for a screen, a HUD frame or a seat
+framing. The debug world's faerie is one
 (`../debug/companion.puck`), and its lab is `../debug/labs/companion.puck`.
 
 [player-rows.puck](player-rows.puck) holds the one convention every per-player row follows: a row keyed by body declares

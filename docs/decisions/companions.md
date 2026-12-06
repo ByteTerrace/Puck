@@ -193,10 +193,11 @@ wherever the driver flies it and the driver never learns of it. A gadget that
 needs the companion to behave differently says so through the body's own
 registers: the torch turns the companion to face ahead of its owner through the
 walk program's facing counters, which outrank the driver's own facing along its
-flight, and its flight goes on unchanged. A filming
-companion is the standard's riding camera (`ridingCamera`) mounted on it, never a
-camera mechanism of its own. The [companion lab](../../worlds/debug/labs/README.md#companion)
-proves each of these.
+flight, and its flight goes on unchanged. The companion's camera is not a gadget: it is the
+companion's own eye (`companionEye`), the standard's riding camera
+(`ridingCamera`) on its body looking the way it faces, with nothing carried or
+drawn ([play](play.md#the-game)), never a camera mechanism of its own. The
+[companion lab](../../worlds/debug/labs/README.md#companion) proves each of these.
 
 Each companion's body holds the `companion` role and follows its owner's seat,
 so the custody path above carries it with its owner. What the standard does not
