@@ -33,7 +33,8 @@ public sealed class SessionLeverLawTests {
                 Bounces: null,
                 Apply: SdfIndirectApplication.Default,
                 Budget: SdfIndirectBudget.Unbounded,
-                LightingGrid: default
+                LightingGrid: default,
+                Window: default
             ),
             Exposure: SdfExposure.Default
         );

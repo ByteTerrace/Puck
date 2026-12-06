@@ -162,13 +162,20 @@ list what looked like a duplicate and is not worth merging.
   the static draws, the lights and the budget's age bound.
 - **Derives:**
   - **Windows.** A window of probes a level, kept about the first view's camera
-    and its anchor (`WindowAnchor`, `WindowLow`).
+    and its anchor (`WindowAnchor`, `WindowLow`), placed and spaced by the
+    world's authored policy (`SdfIndirectWindow`).
+  - **Owed work.** One walk of the windows (`List`), each cell classified once
+    (`ClassifyHits`): a trace, a relight, or a check that the CPU answers
+    (`Affected`) and the device's selection answers on the GPU.
+  - **Admission.** Two doors for the probe service's jobs: the scene
+    (`KeepsGpuScene`), and the scene with the publication serial
+    (`KeepsGpuCommit`) for every job that reads or writes the published volume.
   - **A trace scene.** The trace scene of the standing static draws, with
     floors where the judge admits them (`TraceDraws`).
   - **What changed.** A change hierarchy over the static draws that changed
     between two trace snapshots (`ChangedBoxes`).
-  - **Settledness.** One test of being at rest, `AtRestUnder`, read by
-    `Converged` and by `MeasurementPending`.
+  - **Settledness.** One verdict, `Readiness` (`ReadinessOf`), whose lit and
+    settled parts the iteration clock and measurement read.
 - **Keeps it in:** one volume a residency (`SdfWorldResidency.MeshIrradiance`).
 - **Answers:** where light is owed, whether the volume is at rest, and what
   changed in what the light sees.
@@ -603,10 +610,12 @@ spellings, so the test and both reasons cannot disagree while a bake moves.
 `PendingMeshResidencyReason`, and adds shader status, each driven residency's
 lighting and the clock. The benchmark stamps the same answer.
 
-**The lighting's settledness: agree, already one door.** The iteration clock's
-lit stage reads `SdfMeshIrradiance.Converged`, and measurement reads
-`MeasurementPending`. Both go through `AtRestUnder`; measurement also waits for
-the history fill while nothing moves. `Settling` is a different question, whether
+**The lighting's settledness: agree, one verdict.** The iteration clock's lit
+stage and measurement both read `SdfMeshIrradiance.Readiness`: the clock its
+`Lit`, measurement its `Settled`, which also waits for the history fill while
+nothing moves. The relight's half of the verdict reads each owed probe's
+deadline live ([probe lighting](probe-lighting.md#one-readiness-published-through-residencys-record)),
+and the verdict moves onto residency's readiness record once that lands. `Settling` is a different question, whether
 any work is in flight now (`SdfWorldResidency.OwesPreparation`, a frame's
 `LightingPending`).
 

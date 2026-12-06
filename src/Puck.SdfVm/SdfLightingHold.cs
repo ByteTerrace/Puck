@@ -5,7 +5,8 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// One residency's reservation of the lighting's device storage (<see cref="SdfResidencySelector.ReserveLighting"/>),
-/// under <see cref="SdfResidencySelector.LightingOwner"/>: its irradiance table, its hit, camera-sample and batch caches,
+/// under <see cref="SdfResidencySelector.LightingOwner"/>: its irradiance table, its hit, camera-sample and batch caches
+/// and its occluded-light masks at their bound,
 /// and the trace words its standing static meshes need in the probe scenes.
 /// <para>
 /// Invariant: the pool counts the lighting's storage from the frame its volume first stages, not from the frames that
@@ -35,7 +36,7 @@ public sealed class SdfLightingHold : IDisposable {
 
     /// <summary>Gets the bytes reserved for the irradiance table.</summary>
     public long TableBytes { get; private set; }
-    /// <summary>Gets the bytes reserved for the hit, camera-sample and batch caches.</summary>
+    /// <summary>Gets the bytes reserved for the hit, camera-sample and batch caches and the occluded-light masks.</summary>
     public long CacheBytes { get; private set; }
     /// <summary>Gets the bytes reserved for the trace words the standing static meshes need.</summary>
     public long TraceBytes { get; private set; }

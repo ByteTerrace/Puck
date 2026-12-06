@@ -3,10 +3,14 @@ using Puck.Abstractions.Gpu;
 namespace Puck.SdfVm;
 
 internal sealed partial class SdfMeshProbeGpuWork {
-    // An exclusive query copies at most ReadRecordLimit records under the same scene/window admission as a relight.
+    // An exclusive query copies at most ReadRecordLimit records under the same scene and publication admission as a relight.
     // CopyToReadback orders both device sources and the slot scratch; completion owns and releases the readback.
+    // Every copy reads one generation: the read runs alone, after the last publish step recorded (m_feedbackGeneration) and
+    // before the next, and a step is the only writer of either source's words a read copies (RecordPublish).
     private void RecordRead(Job query, in SdfGpuWorkRecording recording) {
         var slots = query.RecordSlots!;
+
+        query.Generation = m_feedbackGeneration;
         var bytes = (ulong)(slots.Length * ReadRecordWords + 1) * sizeof(uint);
         var result = recording.DeviceBuffer("records", bytes, GpuBufferUsage.Storage, GpuBufferSizing.Exact);
         recording.ReserveReadback(bytes);

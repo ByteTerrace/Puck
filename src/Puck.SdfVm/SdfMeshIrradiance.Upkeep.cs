@@ -8,7 +8,7 @@ namespace Puck.SdfVm;
 //
 // Invariant: no hold of the gate either task takes spans a scan of a window or a table, so a frame's staging, which
 // takes the same gate, never waits on one. Enforced here and in ProbeCache: a refill lists its cells outside the gate,
-// reading the volume's words under a hold of the reader epochs as the worker's listing does (ListGpu), and writes what
+// reading the volume's words under a hold of the reader epochs as the worker's listing does (List), and writes what
 // it composed RefillStepCells cells a hold; a cache's upkeep visits ProbeCache.StepSlots slots a hold and allocates its
 // tables outside the gate (ProbeCache.Upkeep).
 public sealed partial class SdfMeshIrradiance {
@@ -28,6 +28,18 @@ public sealed partial class SdfMeshIrradiance {
         if (m_refillRunning || m_disposed) { return; }
         m_refillRunning = true;
         m_refill = Task.Run(action: (m_refillLoop ??= Refill));
+    }
+    // The window slots' unwritten count (Level.Unwritten) has one door each way. A refill round's scan reads the slots
+    // outside the gate and sets the count at its commit; a landing that writes a slot its cell lacked (NoteLanded) takes one
+    // off, unless a scan runs, when it records the slot and the commit takes it off only if the scan counted it. So a
+    // landing is never counted twice. The scan's bits (m_refillScan, by volume slot) are the refill's alone; the flag and
+    // the landings it holds are under the gate.
+    private bool m_refillScanning;
+    private readonly List<(int Level, int Slot)> m_landedDuringScan = [];
+    private ulong[] m_refillScan = [];
+    // Counts a landing into a slot its cell lacked; under the gate.
+    private void NoteLanded(int level, int slot) {
+        if (m_refillScanning) { m_landedDuringScan.Add(item: (level, slot)); } else { m_levels[level].Unwritten--; }
     }
     // Starts the caches' upkeep unless it runs, nothing is owed or the volume is released. Under the gate.
     private void OweUpkeep() {
@@ -90,7 +102,6 @@ public sealed partial class SdfMeshIrradiance {
         VolumeWords volume;
         bool device;
         Span<int> unwritten = stackalloc int[SdfMeshIrradianceProbe.Levels];
-        Span<int> before = stackalloc int[SdfMeshIrradianceProbe.Levels];
 
         using (var hold = m_blocks.Enter()) {
             lock (m_gate) {
@@ -100,12 +111,15 @@ public sealed partial class SdfMeshIrradiance {
                 lows = Lows();
                 volume = m_volume;
                 device = (GpuTrace is not null);
-                for (var level = 0; (level < m_levels.Length); level++) { before[level] = m_levels[level].Unwritten; }
+                m_refillScanning = true;
+                m_landedDuringScan.Clear();
             }
 
             var cells = 0L;
 
             m_refillCells.Clear();
+            ArrayCapacity.EnsureScratch(ref m_refillScan, ((layout.TotalCount + 63) >> 6));
+            Array.Clear(array: m_refillScan);
             for (var level = 0; (level < m_levels.Length); level++) {
                 unwritten[level] = 0;
                 if (!layout.Measures(level: level)) { continue; }
@@ -123,6 +137,7 @@ public sealed partial class SdfMeshIrradiance {
                             cells++;
                             if (volume.Holds(slot, (x, y, z))) { continue; }
                             unwritten[level]++;
+                            m_refillScan[slot >> 6] |= (1UL << (slot & 63));
                             // GPU records are restored by a selected relight and its guarded device commit.
                             if (!device && cache.ContainsKey(key: (x, y, z))) { m_refillCells.Add(item: (level, (x, y, z))); }
                         }
@@ -143,9 +158,14 @@ public sealed partial class SdfMeshIrradiance {
             lock (m_gate) {
                 if (version != m_windowVersion) { return; }
                 if (first) {
-                    // Within one window version a slot only comes to hold its cell, and only a landing's store (StoreLanded)
-                    // and this refill count one off: each landing since the listing wrote a slot the listing counted.
-                    for (var level = 0; (level < m_levels.Length); level++) { m_levels[level].Unwritten = (unwritten[level] - (before[level] - m_levels[level].Unwritten)); }
+                    // Within one window version a slot only comes to hold its cell. A landing while the scan ran recorded
+                    // its slot rather than counting it (NoteLanded), and only one the scan counted unwritten is taken off.
+                    foreach (var (level, slot) in m_landedDuringScan) {
+                        if ((m_refillScan[slot >> 6] & (1UL << (slot & 63))) != 0UL) { unwritten[level]--; }
+                    }
+                    for (var level = 0; (level < m_levels.Length); level++) { m_levels[level].Unwritten = unwritten[level]; }
+                    m_refillScanning = false;
+                    m_landedDuringScan.Clear();
                     first = false;
                 }
 

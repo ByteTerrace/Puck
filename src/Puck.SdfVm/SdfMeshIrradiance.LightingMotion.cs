@@ -16,8 +16,7 @@ namespace Puck.SdfVm;
 // clock) is a jump the volume settles at rest. The local lighting (point and spot lights, materials, emitters, openings,
 // the exposure's range) is not read here: a change there is a jump (Lighting.Jumps), and a playing opening is held still
 // by its grid. The views move too: a camera that carries the probe windows across cells owes the probes each window takes
-// in. While either moves the volume settles as a steady state, its owed work within its bound (MeasurementPending,
-// Converged).
+// in. While either moves the volume settles as a steady state, its owed work within its bound (ReadinessOf).
 //
 // Invariant: MovingLighting reads only what ObserveMotion records, and ObserveMotion runs once for each staged frame's
 // lighting, in RefreshLighting before any capture decision returns; MovingWindows reads only what NoteWindowsMoved records
@@ -39,9 +38,6 @@ public sealed partial class SdfMeshIrradiance {
     // them (NoteWindowsMoved) as it moves the windows.
     private long m_windowsMovedAt;
     private long m_windowsMovedBefore;
-    // When a staged frame last found the published geometry settled (no GeometryTerms), as a timestamp of Time: the
-    // geometry work owed since is that old. Stage stamps it every frame (NoteGeometry); zero before the first frame.
-    private long m_geometryClearAt;
 
     // Whether the lighting moves: it moved at two frames no further apart than MotionSpan, the later within it of now.
     private bool MovingLighting => Recurs(before: m_movedBefore, at: m_movedAt);
@@ -61,18 +57,6 @@ public sealed partial class SdfMeshIrradiance {
         m_windowsMovedBefore = m_windowsMovedAt;
         m_windowsMovedAt = Time.GetTimestamp();
     }
-    // Stamps a staged frame that finds the geometry settled, and the first frame, from which owed work is aged. Under the
-    // gate, once a staged frame.
-    private void NoteGeometry() {
-        if ((m_geometryClearAt == 0L) || !GeometrySettling) { m_geometryClearAt = Time.GetTimestamp(); }
-    }
-    // Whether the geometry work owed (a scene build, a trace, a window's refill, probes unwritten) is older than the finest
-    // level's age bound: the budget's age target (SdfIndirectBudget.Age, authored in the device's table), how stale the
-    // light may grow before the volume is behind. The finest level is the one around the cameras, whose probes a moved
-    // window leaves without light until they are traced, refilled and relit. No age target bounds nothing. Under the gate.
-    private bool GeometryBehind =>
-        ((m_budget.Age > 0f) && (m_geometryClearAt != 0L) && GeometrySettling &&
-            (Time.GetElapsedTime(startingTimestamp: m_geometryClearAt).TotalSeconds > SdfMeshProbeRelight.AgeBoundOf(level: 0, target: m_budget.Age)));
     // The span within which a lighting moves again to count as moving: the budget's age target, how far its light may trail
     // it before the volume is behind, and at least the interval a moving lighting's captures are paced at.
     private TimeSpan MotionSpan => TimeSpan.FromSeconds(value: Math.Max(val1: m_budget.Age, val2: LightingInterval.TotalSeconds));

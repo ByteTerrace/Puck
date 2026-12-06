@@ -8,8 +8,14 @@ public sealed partial class SdfMeshIrradiance {
     // One receiver's three cages, replaced as a unit. A read never grows with the volume or with the camera's route.
     private readonly Dictionary<(int Level, (int X, int Y, int Z) Cell), ProbeData> m_queryProbes = [];
     private Task? m_queryTask;
-    private (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Relit) m_queryKey;
-    private (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Relit) m_queryReadingKey;
+    // The key a reading is asked under, and the installed reading's: its point and normal, the geometry and windows it
+    // was located under, and a generation of the publication (m_generation): the one the volume had accepted as the
+    // reading was asked, and for the installed reading the one the device showed as it read. A generation never repeats
+    // within a publication, so a reading is current exactly while its generation is the volume's.
+    private (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Generation) m_queryKey;
+    private (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Generation) m_queryReadingKey;
+    // The publication the installed reading was read from (m_publication): a reading of another is never ready.
+    private int m_queryReadingPublication;
     private (Vector3 Point, Vector3 Normal) m_queryWanted;
     private bool m_queryReady;
     private SdfMeshProbeGpuWork? m_queryReadingClient;
@@ -26,24 +32,25 @@ public sealed partial class SdfMeshIrradiance {
             m_queryWanted = (point, normal);
             if (references && GeometrySettling) { return true; }
             references &= !m_owed && !Dirty;
-            var key = (point, normal, m_geometry, m_windowVersion, m_relit);
-            var ready = m_queryReady && ReferenceEquals(m_queryReadingClient, gpu) && m_queryReadingKey.Point == point && m_queryReadingKey.Normal == normal &&
+            var key = (point, normal, m_geometry, m_windowVersion, m_generation);
+            var ready = m_queryReady && ReferenceEquals(m_queryReadingClient, gpu) && (m_queryReadingPublication == m_publication) && m_queryReadingKey.Point == point && m_queryReadingKey.Normal == normal &&
                 m_queryReadingKey.Geometry == m_geometry && m_queryReadingKey.Window == m_windowVersion;
-            if (ready && m_queryReadingKey.Relit == m_relit && (!references || m_queryReferencesReady)) { return true; }
-            if (m_disposed || !WindowsStand || m_scene is null || m_lighting is null || m_gpuVolume is null || m_queryTask is { IsCompleted: false }) { return ready; }
+            if (ready && m_queryReadingKey.Generation == m_generation && (!references || m_queryReferencesReady)) { return true; }
+            if (m_disposed || !WindowsStand || m_scene is null || m_lighting is null || !DeviceShows || m_queryTask is { IsCompleted: false }) { return ready; }
             var layout = m_layout;
             var lows = Lows();
             var scene = m_scene.Acquire();
             var lighting = m_lighting;
             m_queryKey = key;
-            m_queryTask = Task.Run(() => ReadCpuQuery(gpu, scene, layout, lows, lighting, point, normal, key, references));
+            var publication = m_publication;
+            m_queryTask = Task.Run(() => ReadCpuQuery(gpu, scene, layout, lows, lighting, point, normal, key, publication, references));
             return ready;
         }
     }
 
     private async Task ReadCpuQuery(SdfMeshProbeGpuWork gpu, SdfMeshIrradianceScene scene, Layout layout,
         (int X, int Y, int Z)[] lows, Lighting lighting, Vector3 point, Vector3 normal,
-        (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Relit) key, bool references) {
+        (Vector3 Point, Vector3 Normal, int Geometry, int Window, long Generation) key, int publication, bool references) {
         ProbeBlock? hits = null;
         LightBlock? lights = null;
         try {
@@ -65,40 +72,54 @@ public sealed partial class SdfMeshIrradiance {
                     }
                 }
             }
-            var result = await gpu.ReadRecords(scene, slots, cacheSlots, layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords, key.Geometry, key.Window, EraOf(epoch: lighting.Epoch)).ConfigureAwait(false);
+            var (result, generation) = await gpu.ReadRecords(scene, slots, cacheSlots, layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords, publication).ConfigureAwait(false);
+            var reading = (key with { Generation = generation });
             hits = new ProbeBlock(count, m_allocator, payloadHits: false);
             lights = new LightBlock(count, lighting.Inputs, m_allocator);
             hits.Charge(this);
             lights.Charge(this);
             var probes = new Dictionary<(int Level, (int X, int Y, int Z) Cell), ProbeData>(count);
-            for (var i = 0; i < count; i++) {
-                if (slots[i] < 0) { continue; }
-                var output = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeRelight.OutputWords);
-                var record = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords + SdfMeshProbeRelight.OutputWords, SdfMeshIrradianceProbe.ProbeWords);
-                if (!Holds(record, cells[i].Cell)) { continue; }
-                DecodeRecord(result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeGpuWork.ReadRecordWords), hits, lights, i);
-                MemoryMarshal.Cast<uint, Vector3>(output.Slice(18, 18)).CopyTo(lights.Local(i));
-                var xy = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord]);
-                var zi = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord + 1]);
-                var probe = metadata[i] with { HitsBlock = hits.Index, HitIndex = i, ShadingBlock = lights.Index, LightIndex = i,
-                    Offset = new Vector3(xy, zi.X), Inside = zi.Y, Epoch = (int)(record[0] & SdfMeshIrradianceProbe.EpochMask),
-                    Invalid = (record[0] & SdfMeshIrradianceProbe.InvalidFlag) != 0 };
-                probes.Add(cells[i], probe);
-            }
-            lock (m_gate) {
-                if (m_disposed || !ReferenceEquals(GpuTrace, gpu) || m_geometry != key.Geometry || m_windowVersion != key.Window) { return; }
-                ReleaseCpuQuery();
-                foreach (var (cell, probe) in probes) { m_queryProbes.Add(cell, probe); }
-                m_queryHits = hits; hits = null;
-                m_queryLights = lights; lights = null;
-                m_queryReadingKey = key;
-                m_queryReadingClient = gpu;
-                m_queryReady = true;
+            // One hold of the gate judges every cell and installs the reading, so nothing accepted between the two can make a
+            // judged cell stale; and a reading of a publication since forgotten or replaced lands nothing.
+            using (var hold = m_blocks.Enter()) {
+                lock (m_gate) {
+                    if (m_disposed || !ReferenceEquals(GpuTrace, gpu) || (m_publication != publication) || m_geometry != key.Geometry || m_windowVersion != key.Window) { return; }
+                    for (var i = 0; i < count; i++) {
+                        if (slots[i] < 0) { continue; }
+                        var output = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeRelight.OutputWords);
+                        var record = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords + SdfMeshProbeRelight.OutputWords, SdfMeshIrradianceProbe.ProbeWords);
+                        if (!Holds(record, cells[i].Cell)) { continue; }
+                        var xy = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord]);
+                        var zi = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord + 1]);
+                        var epoch = (int)(record[0] & SdfMeshIrradianceProbe.EpochMask);
+                        // The copy read one generation of the device (`generation`): both the slot's record and the hit
+                        // slot's output are as its publish steps left them, and a step writes a row's record and output
+                        // together. A cell is described only when the entry the volume holds for it now is the one those
+                        // words belong to: accepted at or before the generation read (a later acceptance of the cell is
+                        // not in them), and relit by the batch whose revision the output carries, into the hit slot it
+                        // was read from (the slot may since have passed to another cell). A cell with no hit slot has no
+                        // output to pair, and is left out.
+                        if ((cacheSlots[i] == uint.MaxValue) || !m_levels[cells[i].Level].Cache.TryGetValue(cells[i].Cell, out var current, in hold) ||
+                            (current.Generation > generation) || (current.GpuSlot != cacheSlots[i]) || (current.RelightRevision != output[SdfMeshProbeRelight.KeptRevisionWord])) { continue; }
+                        DecodeRecord(result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeGpuWork.ReadRecordWords), hits, lights, i);
+                        MemoryMarshal.Cast<uint, Vector3>(output.Slice(18, 18)).CopyTo(lights.Local(i));
+                        probes.Add(cells[i], current with { HitsBlock = hits.Index, HitIndex = i, ShadingBlock = lights.Index, LightIndex = i,
+                            Offset = new Vector3(xy, zi.X), Inside = zi.Y, Epoch = epoch, Invalid = (record[0] & SdfMeshIrradianceProbe.InvalidFlag) != 0 });
+                    }
+                    ReleaseCpuQuery();
+                    foreach (var (cell, probe) in probes) { m_queryProbes.Add(cell, probe); }
+                    m_queryHits = hits; hits = null;
+                    m_queryLights = lights; lights = null;
+                    m_queryReadingKey = reading;
+                    m_queryReadingPublication = publication;
+                    m_queryReadingClient = gpu;
+                    m_queryReady = true;
+                }
             }
             if (references) {
-                var descriptions = await ReadReferences(gpu, scene, layout, lows, lighting, probes, key).ConfigureAwait(false);
+                var descriptions = await ReadReferences(gpu, scene, layout, lows, lighting, probes, reading, publication).ConfigureAwait(false);
                 lock (m_gate) {
-                    if (m_disposed || m_queryReadingKey != key || m_relit != key.Relit) { return; }
+                    if (m_disposed || m_queryReadingKey != reading || (m_queryReadingPublication != m_publication) || m_generation != reading.Generation) { return; }
                     foreach (var (cell, description) in descriptions) { m_queryReferences.Add(cell, description); }
                     m_queryReferencesReady = true;
                 }

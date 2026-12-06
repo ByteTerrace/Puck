@@ -12,8 +12,10 @@ bool probeMeets(float3 origin, float3 direction, float3 low, float3 high, float 
 float probeExtended(float reach) {
     return reach + max(SDF_MESH_IRRADIANCE_BOX_MARGIN, reach * SDF_MESH_IRRADIANCE_BOX_MARGIN_SHARE) + SDF_MESH_IRRADIANCE_DEPTH_SHEET_THICKNESS;
 }
-// The coordinator already proved the placement clear of every changed box. One group now checks
-// its recorded rays. Each lane skips complete subtrees that its bounded ray cannot touch.
+// The coordinator already proved the placement clear of every changed box, and sends only a probe whose geometry the
+// remembered changes cover, none of which reaches every probe (SdfMeshIrradiance.ClassifyHits through MeetsChange): such
+// a probe is a trace before it is listed. One group now checks its recorded rays. Each lane skips complete subtrees that
+// its bounded ray cannot touch.
 bool rayChanged(uint geometry, float3 origin, uint ray, uint hits) {
     float4 limits = sdfProbeLighting[1];
     float3 direction = sdfProbeDirections[ray].xyz;
@@ -21,7 +23,6 @@ bool rayChanged(uint geometry, float3 origin, uint ray, uint hits) {
     for (uint change = 0; change < (uint)limits.x; change++) {
         float4 head = sdfProbeLighting[SDF_PROBE_SELECT_HEADER_ROWS + change];
         if (asuint(head.x) <= geometry) { continue; }
-        if ((asuint(head.w) & 1u) != 0) { return true; }
         uint first = asuint(head.y);
         uint nodes = asuint(head.z);
         for (uint node = 0; node < nodes;) {
@@ -42,8 +43,9 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint2 token = uint2(sdfProbeInput[at + 6], sdfProbeInput[at + 7]);
     uint geometry = sdfProbeInput[at];
     if (lane == 0) {
-        bool present = any(token != 0) && all(token == uint2(sdfProbeCache[cache], sdfProbeCache[cache + 1]));
-        needsTrace = (!present || sdfProbeLighting[1].x == 0 || geometry + 1 < asuint(sdfProbeLighting[1].z)) ? 1u : 0u;
+        // The slot's stamped token still names the probe's hits: another trace may have taken the slot since.
+        bool present = all(token == uint2(sdfProbeCache[cache], sdfProbeCache[cache + 1]));
+        needsTrace = present ? 0u : 1u;
     }
     GroupMemoryBarrierWithGroupSync();
     float3 origin = sdfProbeOrigins[group.x].xyz + asfloat(uint3(sdfProbeInput[at + 2], sdfProbeInput[at + 3], sdfProbeInput[at + 4]));

@@ -10,11 +10,12 @@ namespace Puck.SdfVm;
 //
 // A change is a box hierarchy over the world boxes of the static draws it added or removed (ChangeTree), or none for a
 // change that reaches every probe (a layout or reach change, or a draw with no box). A wave of thousands of changed
-// draws stays a hierarchy of their own boxes, so a local swap only reaches probes near the changed geometry.
-// past MaxChangeLeaves its deepest subtrees stand as their bounds, which name more probes but never fewer, and keep a
-// selection's walk bounded.
+// draws stays a hierarchy of their own boxes, so a local swap only reaches probes near the changed geometry. Below
+// CutDepth its subtrees stand as their bounds, which name more probes but never fewer, and keep a selection's walk
+// bounded.
 public sealed partial class SdfMeshIrradiance {
-    // The most leaves one change's hierarchy keeps: a subtree below CutDepth stands as one leaf of its bounds.
+    // The deepest a change's hierarchy is kept: an inner node at this depth stands as one leaf of its bounds, so a change
+    // keeps at most 4,096 leaves and a ray's walk of it descends at most twelve levels (SelectTestsOf counts them).
     private const int CutDepth = 12;
 
     // A change's hierarchy in depth-first order: a node's subtree is the nodes from it to its Escape, an inner node's
@@ -69,32 +70,25 @@ public sealed partial class SdfMeshIrradiance {
     }
     private readonly record struct ChangeNode(Vector3 Low, Vector3 High, int Escape, bool Leaf);
 
-    // Whether a probe traced against an earlier geometry may have other hits or another placement under the current
-    // one: some draw a change since added or removed lies in the region its placement searches, or meets one of its
-    // rays before the hit the ray recorded. A probe no change can reach keeps its hits, which a trace would reproduce.
+    // Answers a listing's check (ClassifyHits) on the CPU: whether a change since the probe's geometry meets one of its
+    // rays before the hit the ray recorded, so the probe may have other hits under the current geometry. The check comes
+    // only after ClassifyHits proved its placement clear of every change and found its geometry within the remembered
+    // ones, none of which reaches every probe. A probe no change's leaf meets keeps its hits, which a trace would reproduce.
     // KEEP IN SYNC with sdf-probe-select, which answers the same on the GPU from the rows SelectionRows packs.
     private static bool Affected(in ProbeData probe, (int X, int Y, int Z) cell, Vector3 spacing, Layout layout, in Snapshot snapshot) {
-        var changes = snapshot.Changes;
-
-        if ((changes.Length == 0) || (probe.Geometry < (changes[0].Geometry - 1))) { return true; }
-
-        var centre = (new Vector3(x: (cell.X + 0.5f), y: (cell.Y + 0.5f), z: (cell.Z + 0.5f)) * spacing);
-        var placement = ((1.5f * spacing) + new Vector3(value: SdfMeshIrradianceProbe.Clearance));
-        var origin = (centre + probe.Offset);
+        var origin = ((new Vector3(x: (cell.X + 0.5f), y: (cell.Y + 0.5f), z: (cell.Z + 0.5f)) * spacing) + probe.Offset);
         var hits = probe.HitWords;
         var reach = Extended(probe.Reach);
 
-        foreach (var (geometry, tree) in changes) {
+        foreach (var (geometry, tree) in snapshot.Changes) {
             if (geometry <= probe.Geometry) { continue; }
-            if (tree is null) { return true; }
 
-            var nodes = tree.Nodes;
+            var nodes = tree!.Nodes;
 
             for (var at = 0; (at < nodes.Length);) {
                 ref readonly var node = ref nodes[at];
-                var placed = SdfBoundAlgebra.BoxesMeet(high: node.High, low: node.Low, otherHigh: (centre + placement), otherLow: (centre - placement));
 
-                if (!placed && !Near(high: node.High, low: node.Low, origin: origin, radius: reach)) {
+                if (!Near(high: node.High, low: node.Low, origin: origin, radius: reach)) {
                     at = node.Escape;
                     continue;
                 }
@@ -102,7 +96,7 @@ public sealed partial class SdfMeshIrradiance {
                     at++;
                     continue;
                 }
-                if (placed || RaysMeet(high: node.High, hits: hits, limit: layout.Reach, low: node.Low, origin: origin)) { return true; }
+                if (RaysMeet(high: node.High, hits: hits, limit: layout.Reach, low: node.Low, origin: origin)) { return true; }
                 at = node.Escape;
             }
         }
