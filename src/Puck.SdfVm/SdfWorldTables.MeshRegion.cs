@@ -422,6 +422,7 @@ public sealed partial class SdfWorldTables {
     private void StageMeshRegion(SdfFrame frame) {
         var draws = frame.DrawRows;
         Span<long> marks = stackalloc long[MeshStagingSteps.Length + 1];
+        var changed = 0;
 
         marks[0] = Stopwatch.GetTimestamp();
 
@@ -486,7 +487,7 @@ public sealed partial class SdfWorldTables {
             ArrayCapacity.EnsureLength(ref m_meshDrawWords, words);
             m_stagingCause = (((draws.Serial != m_meshSourceSerial) || !ReferenceEquals(objA: m_meshCauseSource, objB: draws.Roster))
                 ? draws.Cause : null);
-            _ = StageChangedDraws(candidates: m_owedDraws, count: count, draws: draws);
+            changed = StageChangedDraws(candidates: m_owedDraws, count: count, draws: draws);
             marks[5] = Stopwatch.GetTimestamp();
             if (m_meshDrawCount != ((uint)count)) { m_meshRevision++; }
             m_meshDrawCount = ((uint)count);
@@ -503,7 +504,7 @@ public sealed partial class SdfWorldTables {
             LayPosedVertices(frame: frame);
             marks[8] = Stopwatch.GetTimestamp();
         }
-        NoteLongSteps(marks: marks, steps: MeshStagingSteps, tag: "[sdf.pack] long meshes");
+        SdfLongSteps.Note(marks: marks, steps: MeshStagingSteps, tag: "[sdf.pack] long meshes", countName: "records-changed", count: changed);
     }
     // The parts of a mesh staging its diagnostic line names, in the order StageMeshRegion runs them: before the store's
     // gate, waiting for it, naming the changed rows, the store's plan, the changed records, ranking the landing, finishing

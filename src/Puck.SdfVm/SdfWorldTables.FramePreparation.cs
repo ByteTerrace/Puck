@@ -1,9 +1,6 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
-using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.SignedDistance;
 
@@ -402,24 +399,8 @@ public sealed partial class SdfWorldTables {
         marks[5] = Stopwatch.GetTimestamp();
         PackFormBandRows();
         marks[6] = Stopwatch.GetTimestamp();
-        NoteLongSteps(marks: marks, steps: PackSteps, tag: "[sdf.pack] long");
+        SdfLongSteps.Note(marks: marks, steps: PackSteps, tag: "[sdf.pack] long");
     }
     // The steps a pack's diagnostic line names, in the order Pack runs them.
     private static readonly string[] PackSteps = ["screens", "transforms", "lights", "sampled", "meshes", "forms"];
-    // A pack (or a part of one) this long names its steps' times: a frame thread holding the frame that long is a defect
-    // to find, and the line says where.
-    private static readonly long LongStepsTicks = (Stopwatch.Frequency / 50L);
-
-    // Writes one diagnostic line naming each step's milliseconds when the marks (one before the first step and one after
-    // each) span LongStepsTicks or more; nothing otherwise, so the frame pays only the marks.
-    private static void NoteLongSteps(ReadOnlySpan<long> marks, ReadOnlySpan<string> steps, string tag) {
-        if ((marks[^1] - marks[0]) < LongStepsTicks) { return; }
-
-        var line = new StringBuilder(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{tag} {Stopwatch.GetElapsedTime(startingTimestamp: marks[0], endingTimestamp: marks[^1]).TotalMilliseconds:0.0}ms"));
-
-        for (var step = 0; (step < steps.Length); step++) {
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" {steps[step]}={Stopwatch.GetElapsedTime(startingTimestamp: marks[step], endingTimestamp: marks[(step + 1)]).TotalMilliseconds:0.0}");
-        }
-        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: line.ToString());
-    }
 }

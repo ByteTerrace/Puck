@@ -134,14 +134,13 @@ seam, which starts the planet as any arrival does.
   ([open items](../../docs/plans/open-items.md), relieved ground).
 - Walking on the RTX 2060 under Direct3D 12, the probe lighting falls behind
   the moving windows (`moving-geometry-behind:` with `scene-build`,
-  `trace-owed` and `unwritten`). The worst frames wait up to 35 ms on the
-  device's fences, against about 12 ms of steady frame work, and no frame
-  pass `world.gpu-timing` lists takes more than 6.5 ms. Background work is
-  not the cause: the work budget's judge (`world.residency`, `frames-behind`)
-  found one refresh missed behind it in about 1,400 walking frames. What the
-  device waits on is open until a capture shows it. The same state
-  on other worlds is tracked in the [wave](../../docs/plans/wave.md)'s
-  lighting row.
+  `trace-owed` and `unwritten`); the same state on other worlds is tracked in
+  the [wave](../../docs/plans/wave.md)'s lighting row. Walking over meshes
+  that have landed misses no refresh. The moon's missed refreshes come
+  while meshes land, in the first seconds after a boot or a teleport: the
+  frame thread stalls on the mesh staging, the store's plan and the upload's
+  fence ([open items](../../docs/plans/open-items.md), an arrival stalls the
+  frame thread).
 
 - The ship, its launch pad and the round trip by flight live only in the prior
   art (`experimental/debug-world/launch.puck` and `moon-route.puck`). The seam

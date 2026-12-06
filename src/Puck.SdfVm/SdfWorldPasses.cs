@@ -823,11 +823,23 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// whose retirement waits on an upload (<see cref="StageOwedRetirements"/>), and one
     /// residency while the shared mesh region owes copies only an upload carries (<see cref="StageOwedCopies"/>).</remarks>
     public void ReadsPrepared(in FrameContext context, JobPool? jobs) {
-        if (m_packsPending.Count > 0) { PackPending(context: in context, jobs: jobs); }
+        Span<long> marks = stackalloc long[ReadsPreparedSteps.Length + 1];
+        var packs = m_packsPending.Count;
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (packs > 0) { PackPending(context: in context, jobs: jobs); }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageMinimum(context: in context);
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageOwedRetirements(context: in context);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageOwedCopies(context: in context);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        SdfLongSteps.Note(marks: marks, steps: ReadsPreparedSteps, tag: "[sdf.pack] long frame", countName: "packs", count: packs);
     }
+    // The parts of the frame's pack its diagnostic line names: the residencies' packs, staging the minimum's residencies,
+    // their owed retirements and the region's owed copies.
+    private static readonly string[] ReadsPreparedSteps = ["packs", "minimum", "retirements", "copies"];
 
     // The residencies BeginFrame's minimum served this frame (SdfWorldResidency.OwesPreparation), staged once the packs
     // are done (StageMinimum).

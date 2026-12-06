@@ -1095,13 +1095,25 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // frame's upload is submitted, which only the frame thread may reach. A recording forked onto the job pool finds it
     // done (SdfWorldPasses.PrepareResidency) and refuses rather than submit from another thread.
     private void SubmitOnce(SdfWorldTables tables) {
+        Span<long> marks = stackalloc long[SubmitSteps.Length + 1];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!OpenSubmit(tables: tables)) { return; }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         tables.RecordUpload();
-        CloseSubmit(tables: tables);
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        tables.CloseUpload();
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
+        ServeSubmitted(tables: tables);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        SdfLongSteps.Note(marks: marks, steps: SubmitSteps, tag: "[sdf.pack] long submit");
     }
+    // The parts of a residency's frame submission its diagnostic line names: opening the upload, recording it, closing
+    // (submitting) it and pumping the background work against it.
+    private static readonly string[] SubmitSteps = ["open", "record", "close", "serve"];
     // Opens the frame's one submission on the frame thread (SdfWorldTables.OpenUpload); false when the frame's upload is
     // already submitted. The upload's recording then runs on whichever thread holds the tables
-    // (SdfWorldTables.RecordUpload), and CloseSubmit ends it on the frame thread.
+    // (SdfWorldTables.RecordUpload), and SubmitOnce closes it on the frame thread.
     private bool OpenSubmit(SdfWorldTables tables) {
         if (m_submitted) { return false; }
         if (JobPool.InPartition || PackingAhead) {
@@ -1111,10 +1123,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         tables.HoldsFrame = HoldsFrame;
         tables.OpenUpload();
         return true;
-    }
-    private void CloseSubmit(SdfWorldTables tables) {
-        tables.CloseUpload();
-        ServeSubmitted(tables: tables);
     }
     // Pumps the tables' background work against the upload just published. A withheld frame presents nothing, so the work
     // it waits on, its meshes or its lighting, is driven at the GPU's pace.

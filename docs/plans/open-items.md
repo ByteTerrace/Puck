@@ -1767,6 +1767,24 @@ What an arrival and a hand-over cost:
 
 The frame thread's CPU work, largest first:
 
+- [high] An arrival stalls the frame thread while its meshes land: teleporting
+  a quarter of the way round the moon (RTX 2060, D3D12, warm cache, no
+  verdict) gave 15 to 16 missed refreshes in 1,200 frames. Three causes,
+  each named by the `[sdf.pack] long` lines (any frame-thread routine of
+  10 ms or more names its steps there, `SdfLongSteps`):
+  - the mesh staging repacks thousands of draw records in one frame, about
+    2 µs a record, for 6 to 16 ms a frame while the landing lasts
+    (`StageChangedDraws`; `sdf.instances.peak.rows.packed`: hand-over 5,804,
+    rebuild 5,057, pose 2,056 rows in one frame, and every record compared
+    was changed);
+  - the store's plan applies its placements on the frame thread, 25 to 60 ms
+    (`SdfMeshRegionStore.Apply`, the region's fit and growth among it);
+  - opening a residency's upload waits 15 to 24 ms for the upload two frames
+    back (`SdfWorldTables.OpenUpload`), the device behind.
+
+  A world crossing lands the same way, so this is the crossing's hitch too.
+  The repack wants the rows a landing changes, not the roster; the plan's
+  apply wants its growth off the frame thread.
 - [high] During a cold bake the frame thread waits on the bake's gate
   (`ObserveResidency` about 1.7 ms a frame, `TryTake` 0.65 ms). Attribute the
   gate's holds by site (`gate=[...]` in the done line), shorten the workers'

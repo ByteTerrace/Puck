@@ -395,11 +395,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     /// naming it, and measures the planner's own rows again for the meshes it ranks; any other plan ranks by what each
     /// residency last measured.</param>
     internal void Plan(SdfWorldTables? planner, bool measures = false) {
+        Span<long> marks = stackalloc long[PlanSteps.Length + 1];
+        var measured = 0;
+
         lock (m_gate) {
             if (m_disposed) { return; }
+            marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
             PrepareLimit();
             m_measurer = null;
-            if (measures && (planner is not null)) { BeginMeasures(planner: planner); }
+            measured = ((measures && (planner is not null)) ? BeginMeasures(planner: planner) : 0);
+            marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
             try {
                 m_arena.Plan(priorityOf: (m_priorityOf ??= PriorityOf));
             } finally {
@@ -407,10 +412,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 // ranks measure through m_measurer.
                 m_measurer = null;
             }
+            marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
             Apply(planner: planner);
             m_grant.RegionNamed(bytes: NamedBytes);
+            marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         }
+        SdfLongSteps.Note(marks: marks, steps: PlanSteps, tag: "[sdf.pack] long plan", countName: "rows-measured", count: measured);
     }
+    // The parts of a plan its diagnostic line names: the limit and the staging's new measures, the arena's placing (each
+    // placed mesh's priority measured), and applying the placements to the region and the residencies.
+    private static readonly string[] PlanSteps = ["measure", "place", "apply"];
     // The residency whose own staging runs the plan in progress, or null; the epoch the latest measuring plan began,
     // which every measure in that staging is stamped with; the residencies' uses named since their staging last
     // measured; and the arena's rank of a mesh, made once.
@@ -424,19 +435,21 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     // (SdfWorldTables.StageMeshRegion), and that staging holds the gate from its names through this, its plan's first
     // step, so no plan in between can rank the use. A use another residency created stays listed until that residency's
     // staging measures it.
-    private void BeginMeasures(SdfWorldTables planner) {
+    private int BeginMeasures(SdfWorldTables planner) {
         m_measureEpoch++;
         m_measurer = planner;
 
         var kept = 0;
+        var rows = 0;
 
         for (var index = 0; (index < m_unmeasured.Count); index++) {
             var (mesh, client) = m_unmeasured[index];
 
             if (!ReferenceEquals(objA: client, objB: planner)) { m_unmeasured[kept++] = m_unmeasured[index]; continue; }
-            if (m_uses.TryGetValue(key: mesh, value: out var use)) { _ = MeasureUse(best: out _, client: planner, first: out _, mesh: mesh, use: use); }
+            if (m_uses.TryGetValue(key: mesh, value: out var use)) { rows += MeasureUse(best: out _, client: planner, first: out _, mesh: mesh, use: use); }
         }
         m_unmeasured.RemoveRange(count: (m_unmeasured.Count - kept), index: kept);
+        return rows;
     }
     // A named mesh's priority among those a plan places (MeasureUse): the planning residency measures its own rows now
     // where the plan runs in its staging. Under the gate, inside a plan.
