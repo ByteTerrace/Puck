@@ -72,22 +72,36 @@ public sealed partial class SdfWorldTables {
     public bool MeshesPacking => m_meshStore.LandingPacks;
     /// <summary>Gets whether a producer row is staged absent because its mesh is owed or refused. Read on the frame thread.</summary>
     public bool DrawsAwaitMeshes => (m_absentRows.Count > 0);
-    /// <summary>Gets whether the staged draws' meshes all stand: the store owes none of their words, refuses none of
-    /// them, and every copy it owed has completed. Pose, draw-record and irradiance uploads do not delay it. Read on the
-    /// frame thread; never waits.</summary>
-    public bool MeshesResident => (MeshResidencyPending() is null);
-    /// <summary>Gets whether the staged draws' meshes are still on their way to the store: words it owes, which land
-    /// through background GPU work, or a copy not yet submitted or complete. Unlike <see cref="MeshesResident"/> it
-    /// ignores the meshes the store refuses under its limit, which no frame brings. Read on the frame thread; never
-    /// waits.</summary>
-    public bool MeshesArriving => (!m_disposed && ((Volatile.Read(location: ref m_owedWords) != 0) || !m_meshStore.CopiesComplete));
+    /// <summary>Gets whether staged mesh rows have been published and every named mesh stands.</summary>
+    public bool MeshesResident => MeshReadiness.Ready;
+    /// <summary>Gets whether placement, landing or the row publication fence still owes work.</summary>
+    public bool MeshesArriving => !m_disposed && MeshReadiness.Outcome == SdfProductOutcome.Pending;
+
+    private bool m_meshPublicationOwed;
+    private ulong m_meshPublicationUpload;
+    private bool MeshPublicationComplete => m_meshPublicationUpload <= m_completedUploads ||
+        m_frameFences[(int)((m_meshPublicationUpload - 1UL) % FrameRingSize)].IsSignaled;
+
+    /// <summary>Reads placement and publication for this table's geometry.</summary>
+    public SdfProductReadiness MeshReadiness {
+        get {
+            if (m_disposed) { return new(SdfProductMilestone.Requested, SdfProductOutcome.Failed); }
+            if (MeshesLanding || m_meshLandedSinceStaging) { return new(SdfProductMilestone.DevicePlacement, SdfProductOutcome.Pending); }
+            if (m_meshPublicationOwed || m_uploads == 0 || !MeshPublicationComplete) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
+            if (m_drawsShed > 0 || MeshRegionRefused > 0) { return new(SdfProductMilestone.CpuResult, SdfProductOutcome.Refused); }
+            if (DrawsAwaitMeshes) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
+            return new(SdfProductMilestone.RowsPublished, m_meshDrawCount == 0 ? SdfProductOutcome.Empty : SdfProductOutcome.Ready);
+        }
+    }
 
     /// <summary>Names what keeps <see cref="MeshesResident"/> false: the owed words of the staged draws' meshes and the
     /// store's landing, the meshes the store refuses under its limit, or a copy the store still owes;
     /// <see langword="null"/> once resident. Read on the frame thread; never waits.</summary>
     /// <returns>The reason, or <see langword="null"/>.</returns>
     public string? MeshResidencyPending() {
-        if (m_disposed) { return "the tables are disposed"; }
+        var readiness = MeshReadiness;
+        if (readiness.Outcome != SdfProductOutcome.Pending) { return null; }
+        if (m_drawsShed > 0) { return $"the draw table refused {m_drawsShed} rows"; }
         var owed = Volatile.Read(location: ref m_owedWords);
 
         if (owed != 0) {
@@ -98,7 +112,7 @@ public sealed partial class SdfWorldTables {
             return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler:
                 $"the mesh region refuses {MeshRegionRefused} of the draws' meshes: the staged list names {MeshRegionNamedBytes}B, and the region is limited to {MeshRegionLimitBytes}B");
         }
-        return (m_meshStore.CopiesComplete ? null : "the mesh region owes a copy no upload has completed");
+        return "the tables owe publication of mesh draw rows";
     }
 
     // The draw list last planned and its revision, and whether its draws are all staged: a list whose meshes' words are
@@ -314,7 +328,7 @@ public sealed partial class SdfWorldTables {
     /// thread.</summary>
     public int MeshRegionRefused {
         get {
-            if (m_meshStore.RefusedCount == 0) { return 0; }
+            if (!m_meshStore.HasRefusals) { return 0; }
             var refused = 0;
 
             lock (m_meshStore.Gate) {
@@ -512,6 +526,7 @@ public sealed partial class SdfWorldTables {
     // and laying posed vertices.
     private static readonly string[] MeshStagingSteps = ["prepare", "gate", "name", "plan", "records", "rank", "finish", "posed"];
     private void Unname(int row) {
+        m_meshPublicationOwed |= m_stagedDraws[row].Mesh is not null;
         RowChanged(row: row);
         if (m_stagedDraws[row].IsStatic) { StaticCasterChanged(was: in m_stagedDraws[row], now: default); }
         NoteBentRow(was: in m_stagedDraws[row], now: default);
@@ -598,9 +613,12 @@ public sealed partial class SdfWorldTables {
                     }
 
                     var wasLive = ReadStagedSelection(row: index, record: record, box: out var before, glass: out var wasGlass);
+                    var wasAbsent = m_absentRows.Contains(index);
                     var wasCaster = SdfMeshRegion.CastsShadow(record: record);
                     var posed = (sameRoster && (difference == SdfMeshDrawDifference.Matrix) && (index < m_stagedCount));
                     var mask = StageMeshDraw(draw: in draw, index: index, posed: posed, record: record, tally: ref tally);
+                    m_meshPublicationOwed |= wasAbsent != m_absentRows.Contains(index) || !ReferenceEquals(previous.Mesh, draw.Mesh) ||
+                        (draw.Mesh is not null && MeshMoved(mesh: draw.Mesh));
 
                     NoteStagedRow(row: index, wasLive: wasLive, before: in before, wasGlass: wasGlass, wasCaster: wasCaster, draw: in draw, record: record);
                     NoteBentRow(was: in previous, now: in draw);
@@ -721,11 +739,22 @@ public sealed partial class SdfWorldTables {
     /// <returns><see langword="true"/> when a draw may name the mesh without waiting out of the frame.</returns>
     public bool MeshStands(SdfMesh mesh) => m_meshStore.Stands(mesh: mesh);
     /// <summary>Returns whether the store found no room for a mesh named ahead beside the meshes the draws read
-    /// (<see cref="SdfMeshRegionStore.RefusesAhead"/>): it can land only in the memory the mesh it replaces gives up, so
-    /// it takes the draws first. Read on the frame's thread.</summary>
+    /// (<see cref="SdfMeshRegionStore.RefusesAhead"/>). The predecessor keeps the draws until the handoff.</summary>
     /// <param name="mesh">The mesh.</param>
     /// <returns><see langword="true"/> when the mesh is named ahead and refused.</returns>
     public bool RefusesAhead(SdfMesh mesh) => m_meshStore.RefusesAhead(mesh: mesh);
+
+    internal bool ReplacesMeshRows(SdfMesh mesh, SdfMeshRows.Run owner, int named) {
+        var count = 0;
+        for (var row = m_rowsByMesh.First(mesh); row >= 0; row = m_rowsByMesh.Next(row)) {
+            if (row < owner.Start || row - owner.Start >= owner.Count) { return false; }
+            count++;
+        }
+        return count == named && count != 0;
+    }
+
+    internal bool TryExchangeMeshes(object previous, object next, IReadOnlyList<SdfMeshRegionStore.ExchangeRelease> releases,
+        IReadOnlyList<SdfMesh> successors) => m_meshStore.TryExchange(this, previous, next, releases, successors, m_meshesAhead);
     /// <summary>Describes the residency's landing: this residency's part of the bytes its draws name, the bytes of its
     /// draws' meshes the store still owes, the frames and seconds it spent owing them, the draw-record bytes the frame
     /// uploads staged (the latest, the most one staged and at which upload, and their sum), the uploads submitted and the

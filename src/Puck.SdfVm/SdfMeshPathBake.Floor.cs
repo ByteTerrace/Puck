@@ -262,7 +262,7 @@ public sealed partial class SdfMeshPathBake {
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public string DescribeFloors() {
         using (EnterGate(site: BakeGate.Read)) {
-            int shown = 0, owed = 0, pending = 0, empty = 0, failed = 0, kept = 0, none = 0;
+            int shown = 0, owed = 0, pending = 0, empty = 0, refused = 0, failed = 0, kept = 0, none = 0;
             var owedError = 0f;
             Span<long> bytes = stackalloc long[6];
             Span<int> floors = stackalloc int[6];
@@ -290,7 +290,12 @@ public sealed partial class SdfMeshPathBake {
                         none++;
                     }
                 } else if (atFloor) {
-                    if (!group.Done) { pending++; } else if (group.Failed) { failed++; } else if (group.Mesh is null) { empty++; }
+                    switch (group.CpuOutcome) {
+                        case SdfProductOutcome.Pending: pending++; break;
+                        case SdfProductOutcome.Failed: failed++; break;
+                        case SdfProductOutcome.Refused: refused++; break;
+                        case SdfProductOutcome.Empty: empty++; break;
+                    }
                 }
                 if ((group.Floor is not { } floor) || !counted.Add(item: floor)) { continue; }
 
@@ -309,7 +314,7 @@ public sealed partial class SdfMeshPathBake {
                 if (TraceOf(group: group) is null) { drawn++; } else { traced++; }
             }
             lock (m_judging) { judging = m_judging.Count; }
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"floor-shown={shown} floor-owed={owed} floor-owed-error={owedError:0.00}px floor-pending={pending} floor-empty={empty} floor-refused={refused} floor-failed={failed} floor-kept={kept} floorless={none} first-details-owed={m_firstDetailsOwed} floors-raised={m_floorsRaised} evicted={m_evicted} evicted-bytes={m_evictedBytes}B holes={m_holes} hole-frames={m_holeFrames}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" trace-floor={traced} trace-drawn={drawn} trace-admitted={Interlocked.Read(location: ref m_admittedFloors)} trace-declined={Interlocked.Read(location: ref m_declinedFloors)} trace-kept={Interlocked.Read(location: ref m_keptVerdicts)} trace-judging={judging}");
             for (var kind = 0; (kind < bytes.Length); kind++) {
                 var name = ((FloorClass)kind).ToString().ToLowerInvariant();

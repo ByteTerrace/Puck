@@ -52,7 +52,7 @@ public sealed partial class WorldCreationInstances {
     private readonly SdfUpdateRateReadings.Buffer m_bodyReadings = new();
 
     /// <summary>Gets each dynamic-transform slot's <see cref="SdfUpdateRateCode"/> as the latest
-    /// <see cref="PackTransforms"/> wrote it, indexed by slot, while <see cref="RateBy"/> asked for codes: a body-rooted
+    /// <see cref="PackTransforms"/> wrote it, indexed by slot, while <see cref="RateBy(WorkCounterSet, SdfUpdateRateIntervals, SdfDisplayDemand, SdfUpdateRateReadings, bool)"/> asked for codes: a body-rooted
     /// registration's slots carry its tier and whether it posed that frame, and every other slot
     /// <see cref="SdfUpdateRateCode.None"/>. The pool reuses the array on its next pack.</summary>
     public ReadOnlyMemory<byte> SlotRateCodes => m_slotRateCodes;
@@ -81,19 +81,23 @@ public sealed partial class WorldCreationInstances {
     /// <exception cref="ArgumentNullException"><paramref name="views"/> is <see langword="null"/>.</exception>
     public void RateBy(WorkCounterSet? counts, SdfUpdateRateIntervals? intervals, IReadOnlyList<SdfViewSnapshot> views, uint height, SdfUpdateRateReadings? readings = null, bool codes = false) {
         ArgumentNullException.ThrowIfNull(argument: views);
+        RateBy(counts, intervals, SdfDisplayDemand.Capture(views, height), readings, codes);
+    }
 
+    public void RateBy(WorkCounterSet? counts, SdfUpdateRateIntervals? intervals, SdfDisplayDemand demand,
+        SdfUpdateRateReadings? readings = null, bool codes = false) {
         m_rateCounts = counts;
         m_rateIntervals = intervals;
         m_rateReadings = readings;
         m_writesRateCodes = codes;
         m_rateViews.Clear();
 
-        for (var index = 0; (index < views.Count); index++) {
-            var view = views[index];
-            m_rateViews.Add(item: (view.Camera, view.HasDisplayDemand ? view.DetailHeight(height) : 0f));
+        foreach (var observer in demand.Observers) {
+            m_rateViews.Add((observer.Camera, observer.PixelHeight));
         }
+        if (m_rateViews.Count == 0) { m_rateViews.Add(default); }
     }
-    /// <summary>Records the shadow cascades of the views <see cref="RateBy"/> recorded, fitted on the frame just dressed
+    /// <summary>Records the shadow cascades of the views <see cref="RateBy(WorkCounterSet, SdfUpdateRateIntervals, SdfDisplayDemand, SdfUpdateRateReadings, bool)"/> recorded, fitted on the frame just dressed
     /// with its own lights, which the next <see cref="PackTransforms"/> reads: a body no view may see but one of these may
     /// draw takes the slowest tier rather than holding.</summary>
     /// <param name="shadows">Each cascade's caster cull with the index of the view whose receivers it shadows, or
@@ -118,9 +122,9 @@ public sealed partial class WorldCreationInstances {
         m_rateShadows.Clear();
         m_rateShadowsKnown = true;
 
-        for (var view = 0; view < frame.Views.Count; view++) {
-            var reader = frame.Views[view];
-            if (!reader.ReadsShadows) { continue; }
+        foreach (var reader in frame.DisplayDemand.Observers) {
+            if (reader.Kind != SdfDisplayDemandKind.Rendered || !reader.ReadsShadows) { continue; }
+            var view = reader.View;
             var cascades = SdfMeshShadowCascades.Fit(frame: frame, view: view);
             // The distant map draws the static scene alone.
             for (var cascade = 0; cascade < SdfMeshShadowCascades.DistantEntry; cascade++) {

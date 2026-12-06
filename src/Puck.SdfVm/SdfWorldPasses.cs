@@ -116,7 +116,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             foreach (var residency in m_residencies.Keys) {
                 if (ReferenceEquals(residency, m_host) || residency.IsReleased || residency.StandsParked) { continue; }
                 var bake = residency.MeshPathBake;
-                if (residency.SourceWaiting is not null || bake.Program is null || bake.StillPending || bake.Filling) {
+                if (residency.SourceWaiting is not null || residency.BakeUnsettled || bake.Filling) {
                     return residency;
                 }
             }
@@ -135,7 +135,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             foreach (var row in schedule.Instances) {
                 if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
                 if (!row.IsRoot && row.LatestFrame < 0 && row.Status is RenderGraphInstanceStatus.Waiting) { continue; }
-                if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { MeshResidencyPending: { } pending } residency) {
+                if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { } residency) {
+                    if (residency.StandsParked && row.LatestFrame >= 0) { continue; }
+                    if (residency.MeshResidencyPending is not { } pending) { continue; }
                     return $"residency '{residency.Name}' through '{row.Instance}': {pending}";
                 }
             }
@@ -675,17 +677,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         }
     }
 
-    /// <summary>The seconds a park's bytes count as given back before the device's retirement has disposed them, so one
-    /// pressing excess parks only as many residencies as it needs.</summary>
-    public const double ParkSettleSeconds = 1d;
-
-    // The device bytes parked residencies gave back within the last ParkSettleSeconds, with when, on the selector's clock.
-    private readonly Queue<(long At, long Bytes)> m_parkedRecently = new();
-
     // Parks at most one residency a frame (SdfWorldResidency.Park): of the residencies that hold tables, the host among
     // them, the one no reader has asked for longest, once that is SdfWorldResidency.PressedParkAfter while the
-    // device's pool stands past its limit (SdfResidencySelector.Excess, less what parks in the last ParkSettleSeconds gave
-    // back and the retirement has yet to dispose) or while the sight has let the world go (SdfWorldResidency.SightLetGo),
+    // device's pool stands past its limit after the bytes still retiring, or while the sight has let the world go,
     // and SdfWorldResidency.IdleParkSeconds otherwise, when its meshes are no longer making their arrival
     // (SdfWorldResidency.MeshesFirstArriving). The pool's limit follows
     // the system's budget for the process, so a world nobody looks at gives its fixed storage back before the system
@@ -695,26 +689,18 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // keep (SdfWorldResidency.Want) like any other world's. Runs after every residency began its frame and before
     // any is captured, so no residency it parks has begun a preparation.
     private void ParkUnobserved() {
-        SdfResidencySelector? selector = null;
+        SdfWorldTables? live = null;
 
         foreach (var residency in m_residencies.Keys) {
-            if (residency.Tables is { } tables) { selector = tables.Grant.Selector; break; }
+            if (residency.Tables is { } tables) { live = tables; break; }
         }
-        if (selector is null) { return; }
-
-        var now = selector.Time.GetTimestamp();
-        var settle = ((long)(ParkSettleSeconds * selector.Time.TimestampFrequency));
-        var pending = 0L;
-
-        while ((m_parkedRecently.Count > 0) && ((now - m_parkedRecently.Peek().At) > settle)) { _ = m_parkedRecently.Dequeue(); }
-        foreach (var (_, bytes) in m_parkedRecently) { pending += bytes; }
-
-        var pressed = (selector.Excess > pending);
+        if (live is null) { return; }
+        var pressed = live.Grant.Selector.Excess > live.PendingRetiredBytes;
         SdfWorldResidency? candidate = null;
         var longest = 0d;
 
         foreach (var residency in m_residencies.Keys) {
-            if (residency.IsReleased || (residency.Tables is null)) { continue; }
+            if (residency.IsReleased || residency.MeshPathBake.HasSharedDemand || (residency.Tables is null)) { continue; }
 
             // A world the sight has let go (SdfWorldResidency.SightLetGo) is behind glass no rendering view sees or is led
             // to: nothing will show it before a view's approach wants it again, which wakes it, so it parks on the pressed
@@ -741,7 +727,6 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         var parked = candidate.ParkableBytes;
 
         if (candidate.Park()) {
-            m_parkedRecently.Enqueue(item: (now, parked));
             // A park hands the residency's tables to the device's retirement: named on stderr, so a frame that pays for the
             // release can be read against it.
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,

@@ -1,3 +1,4 @@
+using Puck.SdfVm;
 using Puck.Hosting;
 
 namespace Puck.World.Client;
@@ -256,6 +257,22 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
         )
             ? camera
             : Mappings.InstanceOf(screen: screen)));
+    private ISdfViewScreens? m_captureBindings;
+
+    /// <summary>Gets the screen instances as the latest reconcile named them, for a frame to keep.</summary>
+    public ISdfViewScreens CaptureBindings() {
+        if (m_captureBindings is not null) { return m_captureBindings; }
+        var bindings = new Dictionary<int, string>();
+        foreach (var row in m_rows) {
+            if (InstanceOf(row.Index) is { } instance) { bindings[row.Index] = instance; }
+        }
+        return m_captureBindings = bindings.Count == 0 ? ISdfViewScreens.Empty : new CapturedBindings(bindings);
+    }
+
+    private sealed class CapturedBindings(Dictionary<int, string> bindings) : ISdfViewScreens {
+        public string? InstanceOf(int screen) => bindings.GetValueOrDefault(screen);
+    }
+
     /// <summary>Follows the presented world's definition and the sessions its screens show for this frame: rows and
     /// mappings move when the rows the definition derives, its cameras or the nesting depth do, and a definition that
     /// moved only its state moves nothing. Each session screen within the depth keeps its
@@ -387,6 +404,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
             return false;
         }
 
+        m_captureBindings = null;
         if (childrenMoved) {
             m_viewScreens.Clear();
             m_viewScreens.AddRange(collection: m_children.Keys.Order());
@@ -500,6 +518,7 @@ public sealed class WorldNestedScreens<TChild> where TChild : class {
             sessions.Close(child: child);
         }
 
+        m_captureBindings = null;
         m_children.Clear();
         m_childSources.Clear();
         m_views.Clear();

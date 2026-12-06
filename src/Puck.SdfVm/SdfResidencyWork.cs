@@ -28,14 +28,10 @@ public static class SdfResidencyWork {
     public static readonly WorkKind DemandDueTravel = new(name: "sdf.residency.demand.due.travel", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Counts the measures the points' change of scale made due (<see cref="SdfMeshDemand.Scale"/>).</summary>
     public static readonly WorkKind DemandDueScale = new(name: "sdf.residency.demand.due.scale", unit: "groups", workClass: WorkClass.Pacing);
-    /// <summary>Counts the groups the frustum watch read: each a frame whose tier a frustum bounded to its view could move
-    /// (<see cref="SdfMeshDemand.Moves"/>).</summary>
+    /// <summary>Counts group bounds compared with the scene's accumulated frustum motion.</summary>
     public static readonly WorkKind DemandWatched = new(name: "sdf.residency.demand.watched", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Counts the measures a watched frustum's move made, a part of <see cref="DemandDue"/>.</summary>
     public static readonly WorkKind DemandFramed = new(name: "sdf.residency.demand.framed", unit: "groups", workClass: WorkClass.Pacing);
-    /// <summary>Counts the groups whose moved frustums all still answered as they did, their watch renewed with no
-    /// measure (<see cref="SdfMeshDemand.Renew"/>).</summary>
-    public static readonly WorkKind DemandRenewed = new(name: "sdf.residency.demand.renewed", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Counts the moved slots the bakes looked up groups under, each a frame it moved.</summary>
     public static readonly WorkKind DemandSlots = new(name: "sdf.residency.demand.slots", unit: "slots", workClass: WorkClass.Pacing);
     /// <summary>Counts the groups whose slot moved by less than their tier band leaves, so the bakes measured nothing for
@@ -87,7 +83,6 @@ public static class SdfResidencyWork {
     /// <summary>Replacement jobs outside display demand that an explicit cache fill asked for.</summary>
     public static readonly WorkKind UnseenFillJobs = new(name: "sdf.residency.tiers.unseen-fill-jobs", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Counts staged mesh demand points from cameras occupying zero pixels in the last composed display.</summary>
-    public static readonly WorkKind UndisplayedDemandPoints = new(name: "sdf.residency.demand.undisplayed", unit: "views", workClass: WorkClass.Pacing);
     /// <summary>Counts the rows a staging judged because the slot they ride moved.</summary>
     public static readonly WorkKind MotionRows = new(name: "sdf.residency.motion.rows", unit: "rows", workClass: WorkClass.Pacing);
     /// <summary>Counts the moved rigid slots a staging left unplaced: every motion scope was met, and the pose change
@@ -113,6 +108,6 @@ public static class SdfResidencyWork {
     public static readonly WorkKind SightEmptyReadbackBytes = new(name: "sdf.residency.sight.empty-readback", unit: "bytes", workClass: WorkClass.Pacing);
 
     /// <summary>Gets the process's residency counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandRenewed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
-        TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, UndisplayedDemandPoints, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
+        TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
 }

@@ -1777,15 +1777,11 @@ make it so, each closing a way the same mesh could be held twice:
 - **One region.** Every residency on a device names its meshes in one mesh
   region (`SdfMeshRegionStore`) and keeps only its draw records, so a mesh
   several of them name is placed, landed and held once.
-- **One demand and one tier for one world.** A second scene of the world the
-  presentation's own frame draws (the debug world's own sessions are handed
-  a scene that differs from a whole reader's by one row a card game
-  withholds, `WorldSessionRoute`) carries that frame's views as demand points
-  (`SdfFrameContent.DemandViews`) and draws each group at the tier the
-  presentation's own residency draws it at (`SdfMeshLibrary.TiersOf`, by the
-  group's shape and where it stands), with no hold and whatever its own
-  budget says: the mesh is already placed, and a tier of its own choosing
-  would be placed beside it.
+- **One demand for a shared scene.** Each routed scene selects mesh detail
+  from its `SdfDisplayDemand`, which includes the fitted cameras of its seats,
+  windows, and sky layers. A scoped scene in the same coordinates can include
+  the host scene's cameras through `SdfFrameContent.BorrowedDemand`.
+  The mesh library shares each geometry and tier across scenes.
 - **A renumbered mesh is its materials.** A mesh taken into a program that
   numbers its materials otherwise shares the first mesh's geometry
   (`SdfMesh.GeometrySource`) and is placed as its triangle materials alone

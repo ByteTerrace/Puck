@@ -39,9 +39,10 @@ public sealed partial class SdfWorldPasses {
             return SdfMeshCull.None;
         }
 
-        var camera = frame.Views[view].Camera;
+        var snapshot = frame.Views[view];
+        var camera = snapshot.Camera;
 
-        return SdfMeshCull.Of(camera: in camera, far: frame.FarDistance, height: height, width: width);
+        return SdfMeshCull.Of(camera: in camera, far: snapshot.FarDistanceOf(frame.FarDistance), height: height, width: width);
     }
     /// <summary>Notes the extent a raster pass of an instance records its cull at, which its scope's cull is built from
     /// until it records again.</summary>

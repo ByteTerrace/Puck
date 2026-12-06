@@ -120,30 +120,6 @@ public sealed partial class SdfMeshPathBake {
     /// from any thread.</summary>
     public bool Filling => ((Volatile.Read(location: ref m_filling) != 0) && (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: Volatile.Read(location: ref m_decidedAt)) < FillingPatience));
 
-    // The takes asked of the bake as Driven last read them, and when they last moved. Read and written by Driven alone.
-    private long m_drivenAsks;
-    private long m_drivenAt;
-
-    /// <summary>The longest the bake may go unasked for a lattice and still count as driven
-    /// (<see cref="Driven"/>).</summary>
-    public static TimeSpan DrivenPatience { get; } = TimeSpan.FromSeconds(seconds: 1);
-
-    /// <summary>Gets whether the bake's residency is being drawn: its background GPU work asked the bake for a lattice
-    /// within <see cref="DrivenPatience"/>, as it does every frame a view renders the residency. A bake that is not
-    /// driven lands nothing, whatever it owes, so a wait on the bakes of a residency besides the world's own holds on
-    /// one only while this is true. Read by one thread at a time (the host's pump).</summary>
-    public bool Driven {
-        get {
-            var asks = Asks;
-            var now = System.Diagnostics.Stopwatch.GetTimestamp();
-
-            if (asks != m_drivenAsks) {
-                m_drivenAsks = asks;
-                m_drivenAt = now;
-            }
-            return ((m_drivenAt != 0L) && (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: m_drivenAt, endingTimestamp: now) < DrivenPatience));
-        }
-    }
 
     // The groups whose load the account had no room for, each with when it was declined, when its next read is due
     // whatever the account does, and the account's room epoch then (Reload). Under the gate.
@@ -171,23 +147,12 @@ public sealed partial class SdfMeshPathBake {
             m_reloads.Add(item: (group, now, (now + (seconds * System.Diagnostics.Stopwatch.Frequency)), HostAccount.RoomEpoch));
         }
     }
-    // Ends a tier's replacement whose stored mesh the account had no room to read: it is done with nothing of its own,
-    // still drawing the mesh of the group it replaces, and FinishReplacements gives that group its place back, not to
-    // be asked that tier again until its demand names another. False for a group that replaces none. On the pool.
-    private bool Decline(Group group) {
-        using (EnterGate(site: SdfMeshBakeReport.Gate.Load)) {
-            if (group.Retired || !GroupList.Holds(group: group) || (group.Replaces is null) || group.Fill) { return false; }
-            group.Declined = true;
-            group.Contouring = false;
-            m_loadsDone++;
-            group.Done = true;
-            return true;
-        }
-    }
     // Gives a replacement's place back to the group it stood in for, which drew throughout, and lets the replacement
     // go with the claims it took. Under the gate, on the frame's thread.
     private void GiveBack(Group replacement, Group replaced, int index) {
         Replace(group: replaced, index: index);
+        // A failed fallback can return to an earlier refusal whose draw was a stand-in from an edit.
+        if (replaced.ProductRefused && replaced.Shown is not null) { Draw(replaced, mesh: null); }
         // Cleared first: a retired group retires the group it replaces.
         replacement.Replaces = null;
         m_retiredGroups.Add(item: replacement);

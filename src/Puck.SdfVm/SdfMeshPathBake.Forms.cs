@@ -23,9 +23,7 @@ namespace Puck.SdfVm;
 // composition hands the bake the forms its held program was emitted with (SdfCompositionFrameSource keeps them while a
 // successor builds), so a form is never judged by another form's groups at the same slots. Where it stops: an owner whose drawn form leaves the frame (its producer
 // dropped it, or a recomposed program no longer holds it) draws its named form as it stands, since nothing is left to
-// hold; a named form with no group in the program yet is never handed the draws; and a piece the region refused beside
-// the meshes the draws read (SdfWorldTables.RefusesAhead) counts as standing, as a refused product takes its draws, so
-// under that pressure the piece lands out of the frame as a first mesh does. A form its producer marks lingering
+// hold. A named form needs at least one planned group. A form its producer marks lingering
 // (SdfMeshFormRange.Lingers, a form playing its transition out) is neither dormant nor held: it draws beside its owner's
 // drawn form until the producer publishes it without the mark, which re-places the forms (SameForms compares the mark).
 public sealed partial class SdfMeshPathBake {
@@ -103,7 +101,7 @@ public sealed partial class SdfMeshPathBake {
             // not held. Its groups already stood when it last held the draws.
             if (range.Shows) { continue; }
             for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) { _ = m_placedDormant.Add(item: slot); }
-            if (!range.Named) { continue; }
+            if (!range.Named) { range.Form.HeldFrames = 0; continue; }
             m_formsHeld++;
             for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
                 _ = m_placedHeld.Add(item: slot);
@@ -139,38 +137,92 @@ public sealed partial class SdfMeshPathBake {
             if (!range.Named || range.Form.Drawn || !m_formDrawn.TryGetValue(key: range.Form.Owner, value: out var drawn) || (drawn == index)) { continue; }
             if (!FormStands(range: range, tables: tables)) {
                 m_formHolds++;
-                continue;
+                if (tables is null || ++range.Form.HeldFrames < MostAheadFrames) { continue; }
             }
-            m_forms[drawn].Form.Drawn = false;
-            range.Form.Drawn = true;
-            m_formDrawn[range.Form.Owner] = index;
-            m_formsDecided = true;
-            m_formsHanded++;
+            HandForm(range, index, drawn);
         }
     }
+    private void HandForm(SdfMeshFormRange range, int index, int drawn) {
+        range.Form.HeldFrames = 0;
+        m_forms[drawn].Form.Drawn = false;
+        range.Form.Drawn = true;
+        m_formDrawn[range.Form.Owner] = index;
+        m_formsDecided = true;
+        m_formsHanded++;
+    }
+
+    // For a form with a complete CPU product, exchange all refused pieces together. A lingering previous form is
+    // still a reader and must stand beside its successor until the authored transition finishes.
+    private bool? ExchangeFormAhead(SdfWorldTables tables, SdfMeshDresser dresser) {
+        if (m_formsHeld == 0) { return null; }
+        for (var index = 0; index < m_forms.Count; index++) {
+            var after = m_forms[index];
+            if (!after.Named || after.Form.Drawn || !m_formDrawn.TryGetValue(after.Form.Owner, out var drawn)) { continue; }
+            var before = m_forms[drawn];
+            if (before.Lingers) { continue; }
+
+            var refused = false;
+            var ready = true;
+            for (var slot = after.FirstSlot; slot < after.FirstSlot + after.SlotCount; slot++) {
+                for (var at = m_groups.FirstOf(dynamic: true, key: slot); at >= 0; at = m_groups.NextOf(at)) {
+                    var group = m_groups[at];
+                    if (group.Retired || group.CpuOutcome is SdfProductOutcome.Failed or SdfProductOutcome.Refused) { continue; }
+                    if (!ShowsProduct(group)) { ready = false; continue; }
+                    if (group.Shown is not { } mesh) { continue; }
+                    m_exchangeSuccessors.Add(mesh);
+                    refused |= AnyPiece(mesh, tables, static (region, part) => region.RefusesAhead(part));
+                }
+            }
+            if (!ready || !refused) { m_exchangeSuccessors.Clear(); continue; }
+            for (var slot = before.FirstSlot; slot < before.FirstSlot + before.SlotCount; slot++) {
+                for (var at = m_groups.FirstOf(dynamic: true, key: slot); at >= 0; at = m_groups.NextOf(at)) {
+                    var group = m_groups[at];
+                    if (group.Retired || group.Shown is not { } mesh) { continue; }
+                    var rows = dresser.RowsFor(group, mesh);
+                    if (rows.Count > 0) {
+                        m_exchangeReleases.Add(new(mesh, rows, GivesFloor: false));
+                    }
+                }
+            }
+            tables.MeshStore.CancelExchange(tables, before.Form, after.Form);
+            if (!TryExchange(tables, before.Form, after.Form)) { return false; }
+            HandForm(after, index, drawn);
+            return true;
+        }
+        return null;
+    }
+
     // Whether every group riding a form's slots shows what a settled bake of it shows and every piece of what it shows
-    // stands in the mesh region (or was refused there, see the invariant; an offline bake has no region), and the program
+    // stands in the mesh region (an offline bake has no region), and the program
     // holds at least one such group.
     private bool FormStands(SdfMeshFormRange range, SdfWorldTables? tables) {
         var groups = 0;
+        var waiting = false;
 
         for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
             for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
                 if (group.Retired) { continue; }
-                if (!ShowsProduct(group: group)) { return false; }
+                if (group.CpuOutcome is SdfProductOutcome.Failed or SdfProductOutcome.Refused) { groups++; continue; }
+                if (!ShowsProduct(group: group)) { waiting = true; continue; }
                 if ((tables is not null) && (group.Shown is { } shown)) {
                     for (var piece = 0; (piece < shown.PieceCount); piece++) {
                         var part = shown.Piece(index: piece);
 
-                        if (!tables.MeshStands(mesh: part) && !tables.RefusesAhead(mesh: part)) { return false; }
+                        if (tables.MeshStands(mesh: part)) { continue; }
+                        waiting = true;
+                        if (range.Form.HeldFrames == SdfMeshTier.HandFrames && group.Replaces is null &&
+                            group.Tier < group.CoarsestTier && tables.RefusesAhead(part)) {
+                            m_aheadFallbacks.Add(group);
+                        }
+                        break;
                     }
                 }
                 groups++;
             }
         }
-        return (groups > 0);
+        return groups > 0 && !waiting;
     }
     // Whether a group rides a form no row of its owner draws.
     private bool Dormant(SdfMeshBakeGroup group) => (group.Dynamic && (m_dormantSlots.Count > 0) && m_dormantSlots.Contains(item: group.Slot));
@@ -235,7 +287,7 @@ public sealed partial class SdfMeshPathBake {
             var range = m_forms[index];
 
             if (!range.Named || range.Form.Drawn) { continue; }
-            if (FirstUnshown(range: range) is not { } group) {
+            if (FirstUnshown(first: range.FirstSlot, count: range.SlotCount, dynamic: true, settled: true) is not { } group) {
                 // Every group shows its product, so a piece of some shown mesh has not landed in the region yet.
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((listed == 0) ? " forms-held-on=[" : ",")}slots{range.FirstSlot}+{range.SlotCount}/landing");
                 listed++;
@@ -252,14 +304,4 @@ public sealed partial class SdfMeshPathBake {
         if (listed > 0) { _ = line.Append(value: ']'); }
     }
     // The first group riding a form's slots that does not show what a settled bake of it shows, or null.
-    private Group? FirstUnshown(SdfMeshFormRange range) {
-        for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
-            for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
-                var group = m_groups[at];
-
-                if (!group.Retired && !ShowsProduct(group: group)) { return group; }
-            }
-        }
-        return null;
-    }
 }

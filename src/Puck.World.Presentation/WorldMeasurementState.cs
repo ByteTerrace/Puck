@@ -86,7 +86,7 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
             var isHost = ReferenceEquals(objA: node, objB: host);
             // The world's own residency owes nothing while it stands aside (WorldScreenBinder.HostStandsAside): parked, with
             // no seat presented in it.
-            if (isHost ? binder.HostStandsAside : !node.MeshPathBake.Driven) { continue; }
+            if (isHost ? binder.HostStandsAside : node.StandsParked || node.DisplayDemand.Observers.IsEmpty) { continue; }
 
             var prefix = (isHost ? string.Empty : $"{node.Name} ");
 
@@ -96,8 +96,9 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
             if (node.ShadePendingSummary is { } shade) {
                 settling.Add(item: $"shaders: {prefix}{shade}");
             }
-            if (node.MeshIrradiance.MeasurementPending(behind: out var behind) is { } lighting) {
-                (behind ? device : settling).Add(item: $"lighting: {prefix}{lighting}");
+            var lighting = node.Readiness.Lighting;
+            if (!lighting.Settled) {
+                (lighting.Behind ? device : settling).Add(item: $"lighting: {prefix}{lighting.Pending}");
             }
         }
         return new WorldMeasurementReasons(Clock: gpuTiming.LowClockReason(), Device: Joined(parts: device), Settling: Joined(parts: settling));

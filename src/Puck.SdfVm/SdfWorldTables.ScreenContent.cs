@@ -8,6 +8,17 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfWorldTables {
+    private SdfGlyphAtlas? m_boundGlyphAtlas;
+
+    // Binds the frame source's atlas to these tables once per atlas: the tables own their binding, so tables built anew
+    // (a park's wake, a release) bind it again although the source supplies the same atlas, and a world load that
+    // replaces or removes the atlas reaches each table that draws it.
+    internal void ReconcileGlyphAtlas(SdfGlyphAtlas? atlas) {
+        if (ReferenceEquals(m_boundGlyphAtlas, atlas)) { return; }
+        SetGlyphAtlas(atlas: atlas);
+        m_boundGlyphAtlas = atlas;
+    }
+
     /// <summary>Reverts screen slot <paramref name="screenIndex"/> to the image or unbound-glass path (clears its decal
     /// descriptor's gridCols to 0 — the shader's "no decal" gate). A no-op if the slot carried no decal.</summary>
     /// <param name="screenIndex">The screen's identity, a program's declared <see cref="SdfScreenSurface.ScreenIndex"/>; a

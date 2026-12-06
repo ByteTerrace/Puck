@@ -120,23 +120,26 @@ public sealed partial class SdfMeshPathBake {
     }
     // Whether every listed group of a template's instances shows what a settled bake of it shows (ShowsProduct), or,
     // unsettled, draws anything at all or found no surface: what a copy may stand in on.
-    private bool RangeShown(SdfMeshTemplateRange range, bool settled) {
-        for (var instance = range.FirstInstance; (instance < (range.FirstInstance + range.InstanceCount)); instance++) {
-            for (var at = m_groups.FirstOf(dynamic: false, key: instance); (at >= 0); at = m_groups.NextOf(index: at)) {
+    private bool RangeShown(SdfMeshTemplateRange range, bool settled) =>
+        FirstUnshown(first: range.FirstInstance, count: range.InstanceCount, dynamic: false, settled: settled) is null;
+
+    private Group? FirstUnshown(int first, int count, bool dynamic, bool settled) {
+        for (var key = first; (key < (first + count)); key++) {
+            for (var at = m_groups.FirstOf(dynamic: dynamic, key: key); (at >= 0); at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
-                if (group.Retired || (settled ? ShowsProduct(group: group) : ((group.Shown is not null) || (group.Done && (group.Mesh is null))))) { continue; }
-                return false;
+                if (group.Retired || (settled ? ShowsProduct(group: group) : ((group.Shown is not null) || group.SettledAbsent))) { continue; }
+                return group;
             }
         }
-        return true;
+        return null;
     }
     // Whether a group draws its own product, the tier its demand asks or one a retier since chose, or finished with no
     // surface: not nothing, not a replaced group's mesh it draws while its own bakes or waits ahead (DrawsOwn), and not
     // the floor an arrival plans first while it still owes its first detail (FirstDetailOwed). A floor's coarse lattice
     // can sit off a thin face's plane, where the face's paints and lettering do not reach it.
     private static bool ShowsProduct(Group group) =>
-        ((group.Shown is null) ? (group.Done && (group.Mesh is null)) : (group.DrawsOwn && !group.FirstDetailOwed));
+        group.SettledAbsent || (group.Shown is not null && group.DrawsOwn && !group.FirstDetailOwed);
     // The copies at a static template's instance: those the dresser draws there, or those demand reads there (the copies
     // naming it and those standing in on it). Null where the instance is no template's.
     private IReadOnlyList<int>? StandInCopiesOf(int instance, bool drawn) =>

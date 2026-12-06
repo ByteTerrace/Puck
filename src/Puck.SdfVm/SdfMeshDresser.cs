@@ -52,6 +52,9 @@ public sealed class SdfMeshDresser : IDisposable {
     private int[] m_copyFrames = [];
     private long[] m_copyRevisions = [];
 
+    internal SdfMeshRows.Run RowsFor(SdfMeshBakeGroup group, SdfMesh previous) =>
+        m_groups.TryGetValue(group, out var state) && ReferenceEquals(state.Mesh, previous) ? state.Run : default;
+
     private SdfProgram? m_program;
 
     // The bake's copy layout revision and product revision the last dress reconciled every group at. The group walk

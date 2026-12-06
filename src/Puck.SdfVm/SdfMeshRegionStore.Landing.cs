@@ -138,7 +138,7 @@ public sealed partial class SdfMeshRegionStore {
     // names joins and is measured, one measured already in this pass is not measured again, and one no row names or no
     // longer owed leaves. The rows it measured.
     private int SettleLanding(SdfMesh mesh, SdfWorldTables? client) {
-        var staged = (m_owed.Contains(mesh: mesh) && m_uses.ContainsKey(key: mesh));
+        var staged = LandsOne(mesh) && !HasNoBacking(mesh) && m_uses.ContainsKey(mesh);
 
         if (!m_landingRanks.TryGetValue(key: mesh, value: out var rank)) {
             if (!staged) { return 0; }
@@ -558,6 +558,7 @@ public sealed partial class SdfMeshRegionStore {
             if (m_owed.IsSetAside(mesh: mesh)) { continue; }
 
             var setAside = m_owed.SetAside(mesh: mesh);
+            if (setAside) { _ = LeaveLanding(mesh); }
 
             if (setAside) { m_landingSetAside++; }
             diagnostics?.WriteFailure(failure: failure, line: string.Create(provider: CultureInfo.InvariantCulture,
@@ -605,6 +606,7 @@ public sealed partial class SdfMeshRegionStore {
         public IReadOnlySet<SdfMesh> Set => m_set;
 
         public bool Contains(SdfMesh mesh) => m_set.Contains(item: mesh);
+        public bool HasSetAside => m_setAside.Count != 0;
         public bool IsSetAside(SdfMesh mesh) => m_setAside.Contains(item: mesh);
         // Sets an owed mesh aside; false for a mesh not owed, or set aside already.
         public bool SetAside(SdfMesh mesh) => (m_set.Contains(item: mesh) && m_setAside.Add(item: mesh));

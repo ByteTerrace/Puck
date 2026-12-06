@@ -277,6 +277,7 @@ public static partial class SdfFrameBlock {
 
         var snapshot = frame.Views[view];
         var camera = snapshot.Camera;
+        var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
         var quality = snapshot.Quality;
         var rate = frame.Settings.ViewsRate ?? SdfViewsRate.Full;
 
@@ -301,7 +302,7 @@ public static partial class SdfFrameBlock {
         WriteVector4(block: block, offset: ViewClip, value: ((snapshot.Clip.Depth > 0f)
             ? new Vector4(x: snapshot.Clip.Depth, y: MathF.Max(x: 0f, y: snapshot.Clip.Radius), z: snapshot.Clip.Spread, w: 0f)
             : Vector4.Zero));
-        WriteSingle(block: block, offset: FarDistance, value: frame.FarDistance);
+        WriteSingle(block: block, offset: FarDistance, value: far);
         WriteUInt32(block: block, offset: DebugMode, value: ((uint)tables.DebugMode));
         WriteVector4(block: block, offset: DebugOptions, value: new Vector4(x: tables.DebugOptions.Tolerance, y: (tables.DebugOptions.Bodies ? 1f : 0f), z: tables.DebugOptions.Band, w: 0f));
         WriteIndirectControls(block: block, frame: frame);
@@ -321,9 +322,9 @@ public static partial class SdfFrameBlock {
             var selected = ((lights.Count <= 256) ? stackalloc int[lights.Count] : new int[lights.Count]);
 
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            var selectedCount = SdfLightSelection.Select(camera: in camera, destination: selected, exposure: viewExposure, far: frame.FarDistance, lights: lights);
+            var selectedCount = SdfLightSelection.Select(camera: in camera, destination: selected, exposure: viewExposure, far: far, lights: lights);
 
-            occluding = SdfLightSelection.SelectOccluders(camera: in camera, exposure: viewExposure, far: frame.FarDistance, selectedLights: selected[..selectedCount], lights: lights, occluders: occluders);
+            occluding = SdfLightSelection.SelectOccluders(camera: in camera, exposure: viewExposure, far: far, selectedLights: selected[..selectedCount], lights: lights, occluders: occluders);
         }
 
         WriteUInt32(block: block, offset: OccluderCount, value: ((uint)occluders.Count));
