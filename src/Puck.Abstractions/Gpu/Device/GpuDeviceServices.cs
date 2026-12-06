@@ -6,7 +6,9 @@ namespace Puck.Abstractions.Gpu;
 /// and the naming their objects are created with.
 /// A backend creates the set with its device context and hands it out as <see cref="IGpuDeviceContext.Services"/>, the
 /// one way a consumer reaches a device-bound service; no member takes a device argument. The set is bound to the
-/// context rather than to one native device, so it survives a device recreated in place after a loss.
+/// context rather than to one native device, so it survives a device recreated in place after a loss. A backend builds it
+/// through <see cref="GpuCreationDoor.Wrap"/>, so every creation and descriptor write through it holds the device for
+/// its call, on any thread, and a device being released is never reached.
 /// <para>
 /// A property set rather than one interface inheriting every service, because several services declare a
 /// <c>Create</c> method: <c>services.ImageFactory.Create(...)</c> stays unambiguous at the call site.
@@ -36,7 +38,7 @@ public sealed class GpuDeviceServices {
     public required IGpuRenderPassFactory RenderPassFactory { get; init; }
     /// <summary>Gets the shader-module factory.</summary>
     public required IGpuShaderModuleFactory ShaderModuleFactory { get; init; }
-    /// <summary>Gets the operator's faults this set's creations pass through (<see cref="GpuCreationFaults.Wrap"/>), or
+    /// <summary>Gets the operator's faults this set's creations pass through (<see cref="GpuCreationDoor.Wrap"/>), or
     /// <see langword="null"/> when the host arms none. A holder that retries a refused build only when a recorded input
     /// changes records <see cref="GpuCreationFaults.Revision"/> as one of them, so arming or clearing a fault retries it.
     /// Every wrap carries it over unchanged.</summary>

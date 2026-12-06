@@ -60,6 +60,25 @@ public static class PortablePath {
         newChar: '/',
         oldChar: '\\'
     );
+    /// <summary>Spells text as one portable file or directory name made of lowercase ASCII letters, digits and
+    /// <c>-</c>, and of <c>_</c> when asked: every uppercase letter is lowered and every other character becomes
+    /// <c>-</c>, so a version (<c>os 10.0.26100.7019</c>) or a path (<c>games/klondike</c>) stays one name on every file
+    /// system. Distinct texts can spell one name; the name is a label, never an identity.</summary>
+    /// <param name="text">The text to spell.</param>
+    /// <param name="keepUnderscore"><see langword="true"/> when <c>_</c> stays itself rather than becoming <c>-</c>.</param>
+    /// <returns>A name as long as <paramref name="text"/>.</returns>
+    public static string NameOf(string text, bool keepUnderscore = false) =>
+        string.Create(
+            length: text.Length,
+            state: (text, keepUnderscore),
+            action: static (span, state) => {
+                for (var index = 0; (index < span.Length); index++) {
+                    var character = char.ToLowerInvariant(c: state.text[index]);
+
+                    span[index] = ((char.IsAsciiLetterLower(c: character) || char.IsAsciiDigit(c: character) || (state.keepUnderscore && (character == '_'))) ? character : '-');
+                }
+            }
+        );
     /// <summary>Returns the name before its first dot, so <c>paddleball.world.puck</c> has the stem <c>paddleball</c>; a
     /// name with no dot is its own stem, and one that begins with a dot has the empty stem. Every compound extension is
     /// dropped, which <see cref="System.IO.Path.GetFileNameWithoutExtension(string)"/> (the last extension only) does not.</summary>

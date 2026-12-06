@@ -49,8 +49,9 @@ public sealed class GpuObjectNamingLawTests {
                 framesInFlight: 2,
                 name: "gpu.test"
             ),
-            services: GpuCreationFaults.Wrap(
+            services: GpuCreationDoor.Wrap(
                 faults: new GpuCreationFaults(),
+                hold: static () => default,
                 services: gpu.Services
             )
         );

@@ -32,8 +32,8 @@
       "Microsoft.Graph": {
         "type": "Direct",
         "requested": "[6.*, 7.0.0)",
-        "resolved": "6.11.1",
-        "contentHash": "CptS36T3Ci/xQTJ1aH7BCoyW3ZudRwJE7eDj4w25A+MWrIEZJdQSsg0+EbdjXQxKwfVuDAReWhJ84dW64jBoYQ==",
+        "resolved": "6.12.0",
+        "contentHash": "zyUHvEGB+igX8V2iyPg2UGbQ1ZMOAm/R5lmzC3PKUftDbJdvoPgmX0NxolN9eRQs/5isTR/kSPvitkzbfN2uhw==",
         "dependencies": {
           "Microsoft.Graph.Core": "4.0.1"
         }

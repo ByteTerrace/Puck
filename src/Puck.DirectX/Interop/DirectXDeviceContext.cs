@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interfaces;
 using Windows.Win32;
@@ -26,6 +27,7 @@ namespace Puck.DirectX.Interop;
 /// </summary>
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDeviceContext, IGpuDeviceRemoval, IDisposable {
+    // The current device's heaps, made by its bring-up and freed with it; reached only through a hold (HoldDevice).
     private DirectXHeapArena? m_heapArena;
 
     private readonly long m_adapterLuid;
@@ -65,6 +67,16 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     // gate.
     private volatile bool m_created;
     private readonly Lock m_createGate = new();
+    // The creations that hold the current device (HoldDevice): every call through Services (GpuCreationDoor) and every
+    // creation the backend makes off the services. Invariant: the device, its heaps, its descriptor heaps and its pipeline
+    // library stand for as long as any creation holds them. Enforced here: the gate opens only after a bring-up sets
+    // m_created, under m_createGate, and ReleaseDeviceObjects, the one release every path shares, closes it and waits for
+    // the holders before it clears m_created or releases anything. Holders never take m_createGate while holding, since
+    // m_created stays set until they have left, so the release's wait under that gate cannot deadlock against them.
+    // The current device's pipeline library, created and released with it; reached only through a hold (HoldDevice), which
+    // every compute and graphics pipeline creation asks first. Null when the context was created without pipeline counts.
+    private DirectXPipelineLibrary? m_pipelineLibrary;
+    private readonly ReleaseGate m_creations = new(open: false, reason: new WaitReason(Subsystem: "directx", WaitsFor: "the creations holding the device"));
 
     /// <summary>Initializes a new instance that creates its device on the first hardware adapter at feature level
     /// 11.0.</summary>
@@ -86,7 +98,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// <param name="pipelineCacheStore">Where the library lives on disk, or <see langword="null"/> to keep it in
     /// memory only.</param>
     /// <param name="creationFaults">The host's operator-armed creation faults its services pass through
-    /// (<see cref="GpuCreationFaults.Wrap"/>), or <see langword="null"/> for none.</param>
+    /// (<see cref="GpuCreationDoor.Wrap"/>), or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="deviceApi"/> is <see langword="null"/>.</exception>
     public DirectXDeviceContext(long adapterLuid, IDirectXDeviceApi deviceApi, DirectXFeatureLevel minimumFeatureLevel, GpuPipelineCacheWork? pipelineCacheWork = null, GpuPipelineCacheStore? pipelineCacheStore = null, GpuCreationFaults? creationFaults = null) {
         ArgumentNullException.ThrowIfNull(deviceApi);
@@ -110,7 +122,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// <param name="pipelineCacheStore">Where the library lives on disk, or <see langword="null"/> to keep it in
     /// memory only.</param>
     /// <param name="creationFaults">The host's operator-armed creation faults its services pass through
-    /// (<see cref="GpuCreationFaults.Wrap"/>), or <see langword="null"/> for none.</param>
+    /// (<see cref="GpuCreationDoor.Wrap"/>), or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="adapterLuidProvider"/> or <paramref name="deviceApi"/> is <see langword="null"/>.</exception>
     public DirectXDeviceContext(Func<long> adapterLuidProvider, IDirectXDeviceApi deviceApi, DirectXFeatureLevel minimumFeatureLevel, GpuPipelineCacheWork? pipelineCacheWork = null, GpuPipelineCacheStore? pipelineCacheStore = null, GpuCreationFaults? creationFaults = null) {
         ArgumentNullException.ThrowIfNull(adapterLuidProvider);
@@ -135,16 +147,27 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
     /// <summary>Gets the one-argument <c>DISPATCH</c> command signature <c>ExecuteIndirect</c> uses on this context's
-    /// device, created on first use. It binds nothing, so it needs no root signature. It is a device child: released
-    /// with the device on <see cref="Recreate"/> and <see cref="Dispose"/>, before the live-object report.</summary>
+    /// device, created on first use under a hold (<see cref="HoldDevice"/>), since a recording may read it first on any
+    /// thread. It binds nothing, so it needs no root signature. It is a device child: released with the device on
+    /// <see cref="Recreate"/> and <see cref="Dispose"/>, before the live-object report.</summary>
+    /// <exception cref="DeviceLostException">The device is being released for a recreation.</exception>
     public nint DispatchSignature {
         get {
+            var created = Volatile.Read(location: ref m_dispatchSignature);
+
+            if (0 != created) {
+                return created;
+            }
+
+            // The hold is taken before the lock, and the release takes the lock only once every hold has left.
+            using var hold = HoldDevice();
+
             lock (m_dispatchSignatureLock) {
                 if (0 != m_dispatchSignature) {
                     return m_dispatchSignature;
                 }
 
-                var device = ((ID3D12Device*)Device.Handle);
+                var device = hold.Device;
                 var argumentDesc = new D3D12_INDIRECT_ARGUMENT_DESC {
                     Type = D3D12_INDIRECT_ARGUMENT_TYPE.D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH,
                 };
@@ -251,6 +274,9 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// counts the handles its pools and sets hold (<see cref="DirectXGpuBindings.LiveHandles"/>).</summary>
     public DirectXGpuBindings DescriptorBindings => m_bindings;
     /// <inheritdoc />
+    /// <remarks>Read bare only by the thread that recreates and disposes the context (the host's frame thread: its
+    /// presentation, recording and queue work), or under a hold; a creation reaches the device through
+    /// <see cref="HoldDevice"/>, never through this.</remarks>
     public DirectXDevice Device {
         get {
             EnsureCreated();
@@ -302,14 +328,14 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// <inheritdoc />
     public bool IsInitialized => (!m_disposed && m_created);
     /// <inheritdoc />
-    public DirectXPipelineLibrary? PipelineLibrary { get; private set; }
-    /// <inheritdoc />
     /// <remarks>Created with the context, before its device; each service creates the device on its first call that
     /// needs it, and a device recreated after a loss is reached through the same services.</remarks>
     public GpuDeviceServices Services { get; }
 
-    private GpuDeviceServices CreateServices(GpuCreationFaults? creationFaults) => GpuCreationFaults.Wrap(
+    // Every call through the services that reaches the device holds it (GpuCreationDoor), whichever thread makes it.
+    private GpuDeviceServices CreateServices(GpuCreationFaults? creationFaults) => GpuCreationDoor.Wrap(
         faults: creationFaults,
+        hold: EnterCreation,
         services: new() {
             AccelerationStructures = new DirectXGpuAccelerationStructures(deviceContext: this),
             Bindings = m_bindings,
@@ -353,8 +379,46 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             );
             BringUpOnce();
             m_created = true;
+            m_creations.Open();
             return true;
         }
+    }
+    /// <summary>Holds the current device, its heaps and its pipeline library, for one creation on any thread, bringing the
+    /// device up first when it is not up. The device is not released while the hold stands: a recreation or a disposal
+    /// refuses holds once it begins releasing the device, and waits for every standing hold to be disposed before it
+    /// releases anything. A hold must not be kept across a wait for the thread that recreates or disposes the context. A
+    /// hold may be taken inside another, and is refused at once when the release has begun.</summary>
+    /// <returns>The hold, which the creation disposes once, after its last call into the device.</returns>
+    /// <exception cref="ObjectDisposedException">The context is disposed or being disposed.</exception>
+    /// <exception cref="DeviceLostException">The device is being released for a recreation, or its recreation has not
+    /// brought a device back yet; the creation was for a device that is gone.</exception>
+    /// <exception cref="GpuDeviceUnavailableException">No device could be created.</exception>
+    public DirectXDeviceHold HoldDevice() {
+        var hold = EnterCreation();
+
+        return new DirectXDeviceHold(
+            device: ((ID3D12Device*)m_device!.Handle),
+            heapArena: m_heapArena!,
+            hold: hold,
+            pipelineLibrary: m_pipelineLibrary
+        );
+    }
+    // Enters the creations' gate (m_creations) for one creation, bringing the device up first; the door every hold passes,
+    // the services' own (GpuCreationDoor) included. Once it returns, the device and every object its bring-up made stand
+    // until the hold is left.
+    private ReleaseGate.Hold EnterCreation() {
+        _ = EnsureCreated();
+
+        if (!m_creations.TryEnter(hold: out var hold)) {
+            ObjectDisposedException.ThrowIf(
+                condition: m_disposed,
+                instance: this
+            );
+
+            throw new DeviceLostException(message: "The Direct3D 12 device is being released for a recreation; a creation for it is refused.");
+        }
+
+        return hold;
     }
     // One bring-up, under m_createGate.
     private void BringUpOnce() {
@@ -418,6 +482,14 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         m_capabilities = reported.WithOptional(reported: reported.Optional, withheld: Withheld);
         EngineDiagnostics.For(source: "Puck.DirectX")?.WriteLine(value: $"[gpu-optional] {GpuOptionalCapabilitiesSpelling.Of(capabilities: m_capabilities.Optional)} withheld={GpuOptionalCapabilitiesSpelling.Of(capabilities: m_capabilities.Withheld)} raytracing-tier={m_capabilities.RaytracingTier}");
         EnsureShaderModelFloor(deviceHandle: m_device.Handle);
+        // Made here, under the creation gate, so every hold finds the one arena its device has; it creates no heap yet.
+        m_heapArena = new DirectXHeapArena(
+            calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device.Handle)),
+            creations: m_creations,
+            device: m_device.Handle,
+            memory: Memory,
+            prioritized: m_capabilities.HasBacking(required: GpuBackingSupport.MemoryPriority)
+        );
         var barriers = default(D3D12_FEATURE_DATA_D3D12_OPTIONS12);
 
         ((ID3D12Device*)m_device.Handle)->CheckFeatureSupport(
@@ -484,7 +556,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         if (m_pipelineCacheWork is not null) {
             // The file is named from the identity read above, the one read of the adapter and driver: a driver version
             // CheckInterfaceSupport would not report is zero there, and still names a file on disk.
-            PipelineLibrary = DirectXPipelineLibrary.Create(
+            m_pipelineLibrary = DirectXPipelineLibrary.Create(
                 deviceHandle: m_device.Handle,
                 file: GpuPipelineCacheFile.Open(
                     identity: m_identity,
@@ -495,9 +567,11 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
     // Enables the debug layer and, at the full level, GPU-based validation (state tracking stays on, its default) and
-    // synchronized command-queue validation. A runtime without the layer leaves it off, and the live line says so.
+    // synchronized command-queue validation, in the runtime the device is created from (DirectXRuntime): the Agility
+    // runtime loads the SDK layers shipped beside its core. A runtime without the layer leaves it off, and the live line
+    // says so.
     private static void EnableDebugLayer(bool full) {
-        if (PInvoke.D3D12GetDebugInterface(ppvDebug: out ID3D12Debug* debug).Failed) {
+        if (!DirectXRuntime.Current.TryGetConfiguration(clsid: PInvoke.CLSID_D3D12Debug, configuration: out ID3D12Debug* debug)) {
             return;
         }
 
@@ -511,17 +585,12 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
 
         _ = ((IUnknown*)debug)->Release();
     }
-    // Turns on DRED's auto-breadcrumbs, their PIX-event contexts and page-fault reporting for every device created from
-    // here on. A runtime without DRED settings, or a host with no Direct3D 12 runtime at all, records nothing, and a
-    // removal then reports only its reason; the missing runtime itself is the bring-up's to report as unavailable.
+    // Turns on DRED's auto-breadcrumbs, their PIX-event contexts and page-fault reporting for every device the runtime
+    // creates from here on. A runtime without DRED settings, or a host with no Direct3D 12 runtime at all, records
+    // nothing, and a removal then reports only its reason; the missing runtime itself is the bring-up's to report as
+    // unavailable.
     private static void EnableRemovalRecord() {
-        ID3D12DeviceRemovedExtendedDataSettings1* dred;
-
-        try {
-            if (PInvoke.D3D12GetDebugInterface(ppvDebug: out dred).Failed) {
-                return;
-            }
-        } catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException) {
+        if (!DirectXRuntime.Current.TryGetConfiguration(clsid: PInvoke.CLSID_D3D12DeviceRemovedExtendedData, configuration: out ID3D12DeviceRemovedExtendedDataSettings1* dred)) {
             return;
         }
 
@@ -589,8 +658,10 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     // Releases the fence, its event, the queue, the dispatch signature, the budget reading, the pipeline library, the
     // descriptor heaps, the info queue and the device, without a GPU drain, leaving the context with no device; the one
     // release a failed bring-up, a recreation and a disposal share. A disposal first reports every object the device
-    // still holds once the context's own are gone (reportLive), while the info queue that reports them stands.
+    // still holds once the context's own are gone (reportLive), while the info queue that reports them stands. A creation
+    // holding the device finishes first (m_creations).
     private void ReleaseDeviceObjects(bool reportLive = false) {
+        m_creations.Close();
         m_created = false;
         // The breadcrumbs' buffer is the device's, so it goes with it, and their report with it.
         Interlocked.Exchange(location1: ref m_breadcrumbs, value: null)?.Dispose();
@@ -598,8 +669,8 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         ReleaseDispatchSignature();
         ReleaseVideoMemory();
         // Serializing a removed device's library can fail; that is reported, and the file already on disk stays.
-        PipelineLibrary?.Dispose();
-        PipelineLibrary = null;
+        m_pipelineLibrary?.Dispose();
+        m_pipelineLibrary = null;
         m_bindings.ReleaseDeviceHeaps();
         if (reportLive) {
             // The arena's heaps go before the live objects are reported; a placed resource still alive keeps its own.
@@ -689,10 +760,6 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             "(Turing), RTX 4070 (Ada), Steam Machine (AMD RDNA3), and Steam Deck (AMD RDNA2 Van Gogh) — all of which ") +
             "clear Shader Model 6.6 on current drivers; update your GPU driver or run on supported hardware."));
     }
-
-    /// <summary>Gets the heaps this device places its buffers and images in (<see cref="DirectXHeapArena"/>), released with
-    /// the device.</summary>
-    public DirectXHeapArena HeapArena => (m_heapArena ??= new DirectXHeapArena(calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)Device.Handle)), device: Device.Handle, memory: Memory, prioritized: (m_capabilities?.HasBacking(required: GpuBackingSupport.MemoryPriority) ?? false)));
 
     /// <inheritdoc/>
     public void WaitIdle() {
@@ -842,7 +909,9 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
     /// layer and DRED settings are applied again by the same creation path, and are process-wide, so they cannot change
     /// between devices. A device that cannot be created yet is
     /// still the loss being recovered from: a real removal leaves no capable adapter for seconds, so the host's recovery
-    /// waits and calls again.
+    /// waits and calls again. Nothing is released while a creation holds the device (<see cref="HoldDevice"/>): the
+    /// recreation refuses new holds and waits for those standing, and holds are taken again only once the new device is
+    /// up.
     /// <para>The one retry rule every Direct3D 12 host follows: a rebuild that fails in Direct3D 12 itself, whether the
     /// device's creation or the <paramref name="reinitialize"/> that rebinds the host's own objects to it (a windowed
     /// host's swap chain), has not got its device back yet, and answers <see cref="DeviceLostException"/> so the host's
@@ -887,7 +956,8 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
     /// <summary>Drains the queue, a removed device counting as drained (<see cref="DirectXCommandCalls.Drain"/>), then
-    /// releases the command queue and the owned device. With the debug layer on, every object the device still
+    /// releases the command queue and the owned device, once every creation holding it (<see cref="HoldDevice"/>) has
+    /// finished; a hold asked for after the drain is refused. With the debug layer on, every object the device still
     /// holds once the context has released its own is written as a <c>[d3d12-debug] live</c> line before the device is
     /// released. Safe to call more than once.</summary>
     /// <exception cref="InvalidOperationException">An allocation counted in <see cref="Memory"/>, device-local or host-visible, was still held on

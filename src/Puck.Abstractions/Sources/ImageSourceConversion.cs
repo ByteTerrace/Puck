@@ -70,20 +70,6 @@ public static class ImageSourceConversion {
         }
     }
 
-    /// <summary>Answers a reference read of an uploaded feed whose CPU pixels are B8G8R8A8 and change as it writes them:
-    /// the pixels as R8G8B8A8 and the stamp of the write that made them, or nothing before its first write.</summary>
-    /// <param name="bgra">The feed's last written pixels.</param>
-    /// <param name="written">The stamp of that write; a sequence of zero is no write yet.</param>
-    /// <param name="rgba">The destination; at least as long as <paramref name="bgra"/>.</param>
-    /// <param name="stamp">The stamp the destination's pixels carry.</param>
-    /// <returns><see langword="true"/> when the feed has written pixels.</returns>
-    public static bool TryWriteStampedBgra(ReadOnlySpan<byte> bgra, ImageSourceStamp written, Span<byte> rgba, out ImageSourceStamp stamp) {
-        stamp = written;
-        if (written.Sequence == 0UL) { return false; }
-        BgraToRgba(bgra: bgra, rgba: rgba);
-
-        return true;
-    }
     /// <summary>Copies tightly packed B8G8R8A8 pixels as R8G8B8A8, swapping red and blue: what <see cref="RgbaPass"/>
     /// writes for a BGRA8 source.</summary>
     /// <param name="bgra">The source pixels, four bytes each.</param>

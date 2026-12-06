@@ -21,6 +21,13 @@ public sealed record ExpressionProgram(IReadOnlyList<Instruction> Instructions) 
     /// most that many deep at evaluation.</summary>
     public IReadOnlyList<Subprogram> Subprograms { get; init; } = [];
 
+    /// <inheritdoc/>
+    public bool Equals(ExpressionProgram? other) => other is not null &&
+        Instructions.SequenceEqual(other.Instructions) && Subprograms.SequenceEqual(other.Subprograms);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(SequenceHash.Of(Instructions), SequenceHash.Of(Subprograms));
+
     /// <summary>Parses an infix spelling.</summary>
     /// <param name="text">The spelling.</param>
     /// <returns>The program.</returns>
@@ -44,7 +51,14 @@ public sealed record ExpressionProgram(IReadOnlyList<Instruction> Instructions) 
 /// <param name="Name">The authored name, for a refusal that quotes what the author wrote.</param>
 /// <param name="Arity">How many operands a call consumes; zero for a fold body.</param>
 /// <param name="Instructions">The postfix instructions, in evaluation order.</param>
-public sealed record Subprogram(string Name, int Arity, IReadOnlyList<Instruction> Instructions);
+public sealed record Subprogram(string Name, int Arity, IReadOnlyList<Instruction> Instructions) {
+    /// <inheritdoc/>
+    public bool Equals(Subprogram? other) => other is not null && Name == other.Name && Arity == other.Arity &&
+        Instructions.SequenceEqual(other.Instructions);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(Name, Arity, SequenceHash.Of(Instructions));
+}
 /// <summary>Converts an exact authored decimal literal into the Q48.16 fixed-point carrier a state cell holds — the
 /// one conversion every constant, table value, and authored fixed literal crosses, so the rounding is decided in
 /// exactly one place.</summary>

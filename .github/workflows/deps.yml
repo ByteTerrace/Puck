@@ -52,6 +52,9 @@ jobs:
           cache: "true"
       - name: Install WebAssembly tools
         run: dotnet workload install wasm-tools
+      # The locked restores and builds `puck deps update` judges a move by compile the shader projects.
+      - name: Install pinned DXC
+        uses: ./.github/actions/setup-dxc
       - name: Install the pinned Node.js and npm
         uses: ./.github/actions/setup-node
       - name: Install the candidate CLI

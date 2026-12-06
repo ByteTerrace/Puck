@@ -1581,6 +1581,7 @@ public static partial class WorldDefinitionSerialization {
         if (!WorldDefinitionFileSource.TryComposeChainWithImports(
             catalog: catalog,
             catalogFingerprint: catalogFingerprint,
+            chain: out _,
             composed: out var composed,
             reason: out reason,
             rootBytes: written,

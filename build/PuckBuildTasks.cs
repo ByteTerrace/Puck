@@ -81,6 +81,8 @@ public sealed class PuckBuildTask : Task, ICancelableTask {
     public string Host { get; set; } = "";
     /// <summary>See <see cref="PuckShaderBuild.SpirvOptimization"/>.</summary>
     public string SpirvOptimization { get; set; } = "";
+    /// <summary>See <see cref="PuckShaderBuild.DxilOptimization"/>.</summary>
+    public string DxilOptimization { get; set; } = "";
     /// <summary>See <see cref="PuckShaderBuild.IncludeDirectory"/>.</summary>
     public string IncludeDirectory { get; set; } = "";
     /// <summary>See <see cref="PuckShaderBuild.InputsFile"/>.</summary>
@@ -161,6 +163,7 @@ public sealed class PuckBuildTask : Task, ICancelableTask {
                     ProjectDirectory = ProjectDirectory,
                     RequestFile = RequestFile,
                     SpirvOptimization = SpirvOptimization,
+                    DxilOptimization = DxilOptimization,
                     Tool = Tool,
                 };
 
@@ -890,6 +893,9 @@ public sealed class PuckShaderBuild : Task, ICancelableTask {
     /// <summary>The DXC optimization level, 0 to 3, SPIR-V compiles at (<c>$(PuckSpirvOptimization)</c>), or empty for
     /// the compiler's default.</summary>
     public string SpirvOptimization { get; set; } = "";
+    /// <summary>The DXC optimization level, 0 to 3, DXIL compiles at (<c>$(PuckDxilOptimization)</c>), or empty for the
+    /// compiler's default.</summary>
+    public string DxilOptimization { get; set; } = "";
 
     /// <inheritdoc/>
     public override bool Execute() {
@@ -953,6 +959,10 @@ public sealed class PuckShaderBuild : Task, ICancelableTask {
         if (!string.IsNullOrEmpty(value: SpirvOptimization)) {
             argumentList.Add(item: "--spirv-optimization");
             argumentList.Add(item: SpirvOptimization);
+        }
+        if (!string.IsNullOrEmpty(value: DxilOptimization)) {
+            argumentList.Add(item: "--dxil-optimization");
+            argumentList.Add(item: DxilOptimization);
         }
         foreach (var argument in argumentList) {
             arguments.Append(value: ((arguments.Length == 0) ? "" : " ")).Append(value: Quote(argument: argument));

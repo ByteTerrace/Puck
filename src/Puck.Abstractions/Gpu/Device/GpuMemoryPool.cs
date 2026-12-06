@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Abstractions.Gpu;
 
@@ -37,7 +38,12 @@ namespace Puck.Abstractions.Gpu;
 /// back into it, and no resource is bound into a block that <see cref="FreeAll"/> released. <c>admit</c> runs on the
 /// placing thread, under the lock when a placement is deferred, so it must not call back into the pool. <c>allocate</c>
 /// runs with no lock of the pool's held, on the placing thread or the provisioning thread, so it must be safe to call
-/// from any thread; a block it makes after the pool retired is freed at once.</para>
+/// from any thread.</para>
+/// <para>A block is made only on a device that stands. A placing thread holds the device already, as every creation
+/// through the device's services does (<see cref="GpuCreationDoor"/>). The provisioning thread holds the device's
+/// creations gate (the <see cref="ReleaseGate"/> the pool is given) across a block's whole making, from finding the pool
+/// unretired to holding or freeing the block, so the device's release, which closes that gate before it frees the pool,
+/// waits for it; a provision the closed gate refuses hands its grant back unmade.</para>
 /// </summary>
 /// <typeparam name="TKey">The key of a pool of blocks: what keeps resources apart, such as memory type and role.</typeparam>
 /// <typeparam name="TBlock">A block's native memory, as the backend's calls name it.</typeparam>
@@ -49,19 +55,15 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
 
     private static readonly long IdleTicks = (long)(IdleSeconds * Stopwatch.Frequency);
 
-    // How long FreeAll waits for a native allocation running off the lock before it gives up and lets the device go.
-    private static readonly TimeSpan MakingPatience = TimeSpan.FromSeconds(value: 10d);
-
     private readonly Func<GpuMemoryBlockRequest<TKey>, GpuMemoryGrant?> m_admit;
     private readonly Func<GpuMemoryBlockRequest<TKey>, GpuMemoryGrant?, TBlock> m_allocate;
     private readonly Action<TBlock, bool> m_free;
+    // The device's creations gate, which the provisioning thread holds across a block's making; null for a pool whose
+    // owner frees it only once no provision can run.
+    private readonly ReleaseGate? m_device;
 
     private readonly Lock m_gate = new();
     private readonly Dictionary<TKey, Shelf> m_shelves = [];
-    // The native allocations running off the lock, and a signal set while none runs, so FreeAll returns only once none
-    // can still reach the device it is torn down with.
-    private readonly ManualResetEventSlim m_noneMaking = new(initialState: true);
-    private int m_making;
 
     private bool m_retired;
     // The trims so far: a provision begun before a trim frees the block it lands with, since the account asked for memory
@@ -92,10 +94,13 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
     /// throws when the device refuses (<see cref="GpuMemoryRefusedException"/>), the pool then holding nothing new.</param>
     /// <param name="free">The call that releases a block's memory; its flag is <see langword="true"/> when
     /// <see cref="FreeAll"/> frees the block as it retires the pool.</param>
+    /// <param name="device">The device's creations gate, which its release closes before it frees the pool; the
+    /// provisioning thread holds it while it makes a block. <see langword="null"/> for a pool its owner frees only once no
+    /// provision can run.</param>
     /// <exception cref="ArgumentNullException"><paramref name="admit"/>, <paramref name="allocate"/> or
     /// <paramref name="free"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="blockBytes"/> is under two.</exception>
-    public GpuMemoryPool(ulong blockBytes, Func<GpuMemoryBlockRequest<TKey>, GpuMemoryGrant?> admit, Func<GpuMemoryBlockRequest<TKey>, GpuMemoryGrant?, TBlock> allocate, Action<TBlock, bool> free) {
+    public GpuMemoryPool(ulong blockBytes, Func<GpuMemoryBlockRequest<TKey>, GpuMemoryGrant?> admit, Func<GpuMemoryBlockRequest<TKey>, GpuMemoryGrant?, TBlock> allocate, Action<TBlock, bool> free, ReleaseGate? device = null) {
         ArgumentNullException.ThrowIfNull(argument: admit);
         ArgumentNullException.ThrowIfNull(argument: allocate);
         ArgumentNullException.ThrowIfNull(argument: free);
@@ -104,6 +109,7 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
         BlockBytes = blockBytes;
         m_admit = admit;
         m_allocate = allocate;
+        m_device = device;
         m_free = free;
     }
 
@@ -185,40 +191,28 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
 
                 throw Defer(blocks: (pending ? 0 : 1), request: request, shelf: shelf);
             }
-            BeginMakingLocked();
         }
 
         // Made off the lock: placements into the blocks the pool holds go on meanwhile, and a block another thread made
-        // first leaves this one kept for reuse, as an emptied block is.
-        TBlock native;
+        // first leaves this one kept for reuse, as an emptied block is. The placing thread holds the device, so the pool
+        // is not freed under it.
+        var started = Stopwatch.GetTimestamp();
+        var native = m_allocate(arg1: request, arg2: m_admit(arg: request));
 
-        try {
-            var started = Stopwatch.GetTimestamp();
-
-            native = m_allocate(arg1: request, arg2: m_admit(arg: request));
-            GpuMemoryBlockWork.Process.Made(provisioned: false, ticks: (Stopwatch.GetTimestamp() - started));
-        } catch {
-            lock (m_gate) { EndMakingLocked(); }
-            throw;
-        }
+        GpuMemoryBlockWork.Process.Made(provisioned: false, ticks: (Stopwatch.GetTimestamp() - started));
         lock (m_gate) {
-            try {
-                if (m_retired) {
-                    m_free(arg1: native, arg2: true);
-                    throw new ObjectDisposedException(objectName: GetType().Name);
-                }
-
-                var shelf = ShelfOf(key: key);
-                var created = new GpuMemoryBlock<TBlock>(native: native, own: own, owner: this, pool: shelf.Blocks, ranges: new GpuRangeAllocator(size: request.Bytes));
-
-                shelf.Blocks.Add(item: created);
-
-                // An empty block holds any size up to its own at offset zero, which every alignment admits.
-                return Bind(bind: bind, placement: Taken(block: created, offset: created.Ranges.Allocate(count: size), size: size));
-            } finally {
-                // Only after the block is freed or held, so a FreeAll waiting on it finds it settled.
-                EndMakingLocked();
+            if (m_retired) {
+                m_free(arg1: native, arg2: true);
+                throw new ObjectDisposedException(objectName: GetType().Name);
             }
+
+            var shelf = ShelfOf(key: key);
+            var created = new GpuMemoryBlock<TBlock>(native: native, own: own, owner: this, pool: shelf.Blocks, ranges: new GpuRangeAllocator(size: request.Bytes));
+
+            shelf.Blocks.Add(item: created);
+
+            // An empty block holds any size up to its own at offset zero, which every alignment admits.
+            return Bind(bind: bind, placement: Taken(block: created, offset: created.Ranges.Allocate(count: size), size: size));
         }
     }
     /// <summary>Makes sure a key's shared blocks hold <paramref name="bytes"/> unplaced before a burst of placements
@@ -274,13 +268,11 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
         }
     }
     /// <summary>Frees every block once, as the device is torn down, whatever resources a device loss left in them, and
-    /// retires the pool, which then places nothing and takes nothing back. It returns only once no native allocation the
-    /// pool began off its lock is still running (each frees its block as it lands), so none reaches a device torn down
-    /// after it, unless one runs past ten seconds, which it names. A second call does nothing.</summary>
+    /// retires the pool, which then places nothing and takes nothing back; a provision still queued finds it retired and
+    /// hands its grant back unmade. The device's release calls it after closing the device's creations gate, which
+    /// waits for any block the provisioning thread is making. A second call does nothing.</summary>
     /// <returns>Whether this call retired the pool.</returns>
     public bool FreeAll() {
-        bool making;
-
         lock (m_gate) {
             if (m_retired) {
                 return false;
@@ -291,13 +283,9 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
                 foreach (var block in shelf.Blocks) { m_free(arg1: block.Native, arg2: true); }
             }
             m_shelves.Clear();
-            making = (m_making != 0);
         }
         // The provisioning thread forgets the pool at its next pass.
         GpuMemoryProvisioning.Wake();
-        if (making && !m_noneMaking.Wait(timeout: MakingPatience)) {
-            EngineDiagnostics.For(source: "Puck.Gpu")?.WriteLine(value: $"[gpu.memory] a pool retired with a block allocation still running after {MakingPatience.TotalSeconds:0} s; the device goes without it");
-        }
 
         return true;
     }
@@ -396,38 +384,46 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
         return GpuMemoryRefusedException.Provisioning(bytes: checked((long)request.PayerBytes), family: request.Payer);
     }
     // Makes one admitted block on the provisioning thread and keeps it as an emptied block is, until a placement takes it
-    // or it stands idle. A block the device refuses marks the key so its next deferred placement is refused; a provision
-    // that finds the pool retired hands its grant back unmade, one that lands after the pool retired is freed, and one
-    // that lands after a trim begun since the request is freed and marks the key alike.
+    // or it stands idle. The whole making holds the device's creations gate, so the device's release waits for it; a
+    // provision the closed gate refuses, or one that finds the pool retired, hands its grant back unmade. A block the
+    // device refuses marks the key so its next deferred placement is refused, and one that lands after a trim begun since
+    // the request is freed and marks the key alike.
     private void Provide(GpuMemoryBlockRequest<TKey> request, GpuMemoryGrant? grant, long trims) {
-        lock (m_gate) {
-            if (m_retired) {
-                grant?.Return();
-                return;
-            }
-            BeginMakingLocked();
-        }
+        var hold = default(ReleaseGate.Hold);
 
-        TBlock native;
-
-        try {
-            native = m_allocate(arg1: request, arg2: grant);
-        } catch {
+        if ((m_device is not null) && !m_device.TryEnter(hold: out hold)) {
             lock (m_gate) {
-                if (!m_retired) {
-                    var shelf = ShelfOf(key: request.Key);
-
-                    Landed(request: request, shelf: shelf);
-                    shelf.ProvisionRefused = true;
-                }
-                EndMakingLocked();
+                if (!m_retired) { Landed(request: request, shelf: ShelfOf(key: request.Key)); }
             }
-            GpuMemoryBlockWork.Process.ProvisionRefused();
-            throw;
+            grant?.Return();
+            return;
         }
-        GpuMemoryBlockWork.Process.Made(provisioned: true, ticks: 0L);
-        lock (m_gate) {
+        using (hold) {
+            lock (m_gate) {
+                if (m_retired) {
+                    grant?.Return();
+                    return;
+                }
+            }
+
+            TBlock native;
+
             try {
+                native = m_allocate(arg1: request, arg2: grant);
+            } catch {
+                lock (m_gate) {
+                    if (!m_retired) {
+                        var shelf = ShelfOf(key: request.Key);
+
+                        Landed(request: request, shelf: shelf);
+                        shelf.ProvisionRefused = true;
+                    }
+                }
+                GpuMemoryBlockWork.Process.ProvisionRefused();
+                throw;
+            }
+            GpuMemoryBlockWork.Process.Made(provisioned: true, ticks: 0L);
+            lock (m_gate) {
                 if (m_retired) {
                     m_free(arg1: native, arg2: true);
                     return;
@@ -444,8 +440,6 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
                 }
                 shelf.Blocks.Add(item: new GpuMemoryBlock<TBlock>(native: native, own: request.Own, owner: this, pool: shelf.Blocks, ranges: new GpuRangeAllocator(size: request.Bytes)) { EmptySince = Stopwatch.GetTimestamp() });
                 WatchLocked();
-            } finally {
-                EndMakingLocked();
             }
         }
     }
@@ -456,14 +450,6 @@ public sealed class GpuMemoryPool<TKey, TBlock> : IGpuMemoryProvisioned where TK
         } else {
             shelf.PendingBytes -= request.Bytes;
         }
-    }
-    // Counts a native allocation beginning off the lock, which FreeAll waits for. Under the lock.
-    private void BeginMakingLocked() {
-        if (m_making++ == 0) { m_noneMaking.Reset(); }
-    }
-    // Counts one ending, once its block is held or freed. Under the lock.
-    private void EndMakingLocked() {
-        if (--m_making == 0) { m_noneMaking.Set(); }
     }
     // Has the provisioning thread watch the pool for idle blocks, and wakes it, since a block just emptied or landed may
     // fall due before the deadline it waits for. Under the lock.

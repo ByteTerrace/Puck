@@ -196,10 +196,11 @@ attempts in one commit. The design and its failure schedules are in
 After recording health, `InstallPruner` deletes past versions. It keeps the
 record's current version, its rollback target, the version a pending
 `install-intent.json` names unless the record refuses it, every version a live
-process holds, every version whose install order cannot be read, and the
-`UpdateOptions.KeepVersions` others ranked proven first and then most recently
-installed; a version the record refuses (revoked, rejected or below the floor)
-takes none of those places. It then deletes the content-addressed objects
+process holds, and the `UpdateOptions.KeepVersions` others ranked proven first
+and then most recently installed. A version with no valid install record ranks
+after every recorded one: a pass never runs beside an install, so such a version
+is a crashed install or one an earlier layout wrote. A version the record
+refuses (revoked, rejected or below the floor) takes none of those places. It then deletes the content-addressed objects
 nothing kept references (a pending intent and a local release source's channel
 manifests count as references). Install order is the `sequence` the applier
 writes into `versions/<version>/install-record.json`, never version precedence;

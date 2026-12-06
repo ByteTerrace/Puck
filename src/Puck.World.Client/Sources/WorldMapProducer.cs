@@ -1,8 +1,6 @@
 using System.Numerics;
 
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Sources;
-using Puck.Hosting;
 
 namespace Puck.World.Client;
 
@@ -72,44 +70,24 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
     }
 
     // One minimap: its pixels, written for every tick its source instance converts.
-    private sealed class Feed : IWorldUploadFeed, IImageSourceReference {
-        private readonly WorldMapProducer m_owner;
-        private readonly WorldMapSettings m_settings;
-        private readonly byte[] m_pixels;
-        private ImageSourceStamp m_stamp;
+    private sealed class Feed(WorldMapProducer owner, WorldMapSettings settings) : WorldBgraUploadFeed(
+        content: ImageContentClass.Presentation,
+        cadence: ImageSourceCadence.Tick,
+        height: settings.Height,
+        producer: WorldImageProducerSettings.WorldMapId,
+        width: settings.Width
+    ) {
+        private readonly WorldMapProducer m_owner = owner;
+        private readonly WorldMapSettings m_settings = settings;
+        private string? m_fault;
 
-        public Feed(WorldMapProducer owner, WorldMapSettings settings) {
-            (m_owner, m_settings) = (owner, settings);
-            m_pixels = new byte[settings.Width * settings.Height * BytesPerPixel];
-            Descriptor = new ImageSourceDescriptor(
-                Cadence: ImageSourceCadence.Tick,
-                Color: ImageColorEncoding.Srgb,
-                Content: ImageContentClass.Presentation,
-                Format: ImagePixelFormat.B8G8R8A8Unorm,
-                Height: (uint)settings.Height,
-                Producer: WorldImageProducerSettings.WorldMapId,
-                Transport: ImageSourceTransport.Uploaded,
-                Width: (uint)settings.Width
-            );
-        }
+        public override string? Fault => m_fault;
 
-        public ImageSourceDescriptor Descriptor { get; }
-        public string? Fault { get; private set; }
-        public Vector3 Light { get; private set; }
-        public void Dispose() { }
-        public FrameRender Write(long tick, GpuRegion region) {
-            ArgumentNullException.ThrowIfNull(argument: region);
-            var map = m_owner.MapNow(fault: out var fault);
+        protected override void Paint(ulong tick) {
+            var map = m_owner.MapNow(fault: out m_fault);
 
-            Fault = fault;
             Draw(map: map);
-            _ = region.Write(bytes: m_pixels, offset: ImageSourceUploadLayout.HeaderBytes);
-            Light = WorldImageLight.Average(bgra: m_pixels);
-            m_stamp = new ImageSourceStamp(Sequence: (m_stamp.Sequence + 1UL), Tick: (ulong)Math.Max(val1: 0L, val2: tick));
-
-            return FrameRender.Rendered;
         }
-        public bool TryWriteReference(Span<byte> rgba, out ImageSourceStamp stamp) => ImageSourceConversion.TryWriteStampedBgra(bgra: m_pixels, rgba: rgba, stamp: out stamp, written: m_stamp);
 
         // The crop round the body, nearest map pixel to each image pixel, then each live body as a dot and the centred
         // body as a white-ringed arrow pointing the way it faces.
@@ -117,8 +95,10 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
             var (width, height) = (m_settings.Width, m_settings.Height);
             var client = m_owner.Client;
 
+            var pixels = Pixels;
+
             if (map is null) {
-                for (var at = 0; (at < m_pixels.Length); at += BytesPerPixel) { (m_pixels[at], m_pixels[at + 1], m_pixels[at + 2], m_pixels[at + 3]) = (0x20, 0x16, 0x1A, 0xFF); }
+                for (var at = 0; (at < pixels.Length); at += BytesPerPixel) { (pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]) = (0x20, 0x16, 0x1A, 0xFF); }
                 return;
             }
             var centre = client.Position(index: m_settings.Body);
@@ -135,9 +115,9 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
                     if (((uint)column < (uint)map.Width) && ((uint)row < (uint)map.Height)) {
                         var from = (((row * map.Width) + column) * BytesPerPixel);
 
-                        (m_pixels[to], m_pixels[to + 1], m_pixels[to + 2], m_pixels[to + 3]) = (source[from + 2], source[from + 1], source[from], 0xFF);
+                        (pixels[to], pixels[to + 1], pixels[to + 2], pixels[to + 3]) = (source[from + 2], source[from + 1], source[from], 0xFF);
                     } else {
-                        (m_pixels[to], m_pixels[to + 1], m_pixels[to + 2], m_pixels[to + 3]) = (0x20, 0x16, 0x1A, 0xFF);
+                        (pixels[to], pixels[to + 1], pixels[to + 2], pixels[to + 3]) = (0x20, 0x16, 0x1A, 0xFF);
                     }
                 }
             }
@@ -165,7 +145,7 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
                     if (((uint)column >= (uint)m_settings.Width) || ((uint)row >= (uint)m_settings.Height) || (((dx * dx) + (dy * dy)) > (radius * radius))) { continue; }
                     var to = (((row * m_settings.Width) + column) * BytesPerPixel);
 
-                    (m_pixels[to], m_pixels[to + 1], m_pixels[to + 2], m_pixels[to + 3]) = (bgr.B, bgr.G, bgr.R, 0xFF);
+                    (Pixels[to], Pixels[to + 1], Pixels[to + 2], Pixels[to + 3]) = (bgr.B, bgr.G, bgr.R, 0xFF);
                 }
             }
         }

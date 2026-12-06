@@ -1,6 +1,3 @@
-using System.Numerics;
-using Puck.Hosting;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Sources;
 using Puck.Assets.Qr;
 
@@ -45,7 +42,7 @@ public sealed class WorldQrProducer : IWorldImageProducer {
 /// <summary>One QR source: the rasterized B8G8R8A8 code its source instance's region holds, and the encoder's decisions
 /// (version and mask) <c>screen.source &lt;index&gt; qr</c> reads back. The code never changes, so its static source
 /// converts it once.</summary>
-public sealed class WorldQrFeed : IWorldUploadFeed, IImageSourceReference {
+public sealed class WorldQrFeed : WorldBgraUploadFeed {
     // The module pixel size lands the rendered image near this many pixels square whatever version the payload chose,
     // clamped so each module stays legibly crisp and even a version-10 grid with a generous quiet zone stays far under
     // the validator's surface-dimension ceiling.
@@ -53,36 +50,18 @@ public sealed class WorldQrFeed : IWorldUploadFeed, IImageSourceReference {
     private const int MinModulePixels = 4;
     private const int TargetPixelExtent = 640;
 
-    private readonly byte[] m_pixels;
-
-    private WorldQrFeed(byte[] pixels, uint width, uint height, string payload, QrErrorCorrectionLevel level, int version, int mask, int quietZoneModules) {
-        m_pixels = pixels;
-        Descriptor = new ImageSourceDescriptor(
-            Cadence: ImageSourceCadence.Static,
-            Color: ImageColorEncoding.Srgb,
-            Content: ImageContentClass.Deterministic,
-            Format: ImagePixelFormat.B8G8R8A8Unorm,
-            Height: height,
-            Producer: WorldImageProducerSettings.QrId,
-            Transport: ImageSourceTransport.Uploaded,
-            Width: width
-        );
+    private WorldQrFeed(byte[] pixels, uint width, uint height, string payload, QrErrorCorrectionLevel level, int version, int mask, int quietZoneModules)
+        : base(content: ImageContentClass.Deterministic, cadence: ImageSourceCadence.Static, height: ((int)height), pixels: pixels,
+            producer: WorldImageProducerSettings.QrId, width: ((int)width)) {
         Level = level;
-        Light = WorldImageLight.Average(bgra: pixels);
         Mask = mask;
         Payload = payload;
         QuietZoneModules = quietZoneModules;
         Version = version;
     }
 
-    /// <inheritdoc/>
-    public ImageSourceDescriptor Descriptor { get; }
-    /// <inheritdoc/>
-    public string? Fault => null;
     /// <summary>Gets the resolved error-correction level.</summary>
     public QrErrorCorrectionLevel Level { get; }
-    /// <inheritdoc/>
-    public Vector3 Light { get; }
     /// <summary>Gets the encoder-chosen mask pattern, 0 to 7: the lowest-penalty of the eight.</summary>
     public int Mask { get; }
     /// <summary>Gets the encoded payload.</summary>
@@ -155,36 +134,6 @@ public sealed class WorldQrFeed : IWorldUploadFeed, IImageSourceReference {
             width: ((uint)width)
         );
         fault = null;
-
-        return true;
-    }
-    /// <inheritdoc/>
-    /// <remarks>The code owns no resource.</remarks>
-    public void Dispose() { }
-    /// <inheritdoc/>
-    /// <remarks>The code never changes, so a region that already holds it owes nothing.</remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="region"/> is <see langword="null"/>.</exception>
-    public FrameRender Write(long tick, GpuRegion region) {
-        ArgumentNullException.ThrowIfNull(argument: region);
-
-        _ = region.Write(
-            bytes: m_pixels,
-            offset: ImageSourceUploadLayout.HeaderBytes
-        );
-
-        return FrameRender.Rendered;
-    }
-    /// <inheritdoc/>
-    public bool TryWriteReference(Span<byte> rgba, out ImageSourceStamp stamp) {
-        ImageSourceConversion.BgraToRgba(
-            bgra: m_pixels,
-            rgba: rgba
-        );
-
-        stamp = new ImageSourceStamp(
-            Sequence: 1UL,
-            Tick: 0UL
-        );
 
         return true;
     }

@@ -568,7 +568,7 @@ wherever such a seam met a third face (two treads against a wall, two slabs
 under a strip), and the contour drew holes, flipped slivers and turned normals
 there. The authoring rule says never to sculpt relief finer than the cell, and
 the standard is authored, never baked into a primitive
-([AGENTS.md](../../AGENTS.md#puck-is-pre-release)). A box an author wants soft
+([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)). A box an author wants soft
 takes `rounding`; touching boxes meet as one solid.
 
 ## A scaled primitive keeps its authored surface, at a true distance

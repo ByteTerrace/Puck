@@ -232,7 +232,8 @@ same trap with a private cache per run, in `.github/actions/setup-puck`.
 An installed tool keeps its revision while the checkout moves on. Run inside a
 Puck checkout, `puck --version` and `puck mcp --profile operator` print
 `puck: this CLI was built at <commit>, but the checkout at <root> is at <HEAD>`
-on stderr when the two differ; reinstall as above when the tool's behavior
+on stderr when the commits between the two change a build input (anything but
+Markdown, `docs/`, `worlds/` and `.claude/`); reinstall as above when the tool's behavior
 should match the checkout's. An MCP client launches the installed tool, so its
 server log carries that line. Outside a checkout, or without git, the check
 says nothing; the tool never needs a checkout to run.
@@ -317,7 +318,7 @@ puck bundle create <directory> <commit>
 puck bundle verify <directory> <commit>
 puck world prepare <primary-world> --output <directory>
 puck world federate <world>@<ip:port> <world>@<ip:port>... --output <directory>
-puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
+puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--direct3d-agility] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
 puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout-seconds <seconds>]
@@ -408,7 +409,9 @@ extensions, or the engine's own, provide that sign-in, selected as a booting Wor
 selects it. A player of the build then joins with
 `--connect <host:port> --authentication-config-file world-authentication.json`. The verb then builds `Puck.World` in Release
 with SPIR-V under the build lease and publishes it self-contained for this
-machine's runtime; publishes the stub and the installer (`Puck.Launcher.Setup`)
+machine's runtime, without the Direct3D 12 Agility SDK unless `--direct3d-agility`
+opts the build into it and its licence duties ([vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries));
+publishes the stub and the installer (`Puck.Launcher.Setup`)
 self-contained, one file each, into `launcher/`; and ships only the packages the entry
 reads. The argument is a package folder (its manifest names the entry) or a `.puck`
 source or `.world.json` document inside one. The verb composes the entry's worlds
@@ -885,6 +888,7 @@ puck shaders compare <expected> [<actual>] [--build [--cache <directory>]]
 puck shaders compile <source> --output <directory> [--name <name>] [--toolchain <directory>] [--stage compute|vertex|fragment] [--entry <name>]
 puck shaders generate [--check]
 puck shaders interface <source> [--write] [--echo]
+puck shaders loop-weight <file>... [--toolchain <directory>]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
 puck shaders pipeline <source> [--inspect] [--toolchain <directory>] [--cache <directory>]
 puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe]
@@ -900,6 +904,14 @@ plan returns exit code 1, and compilation errors identify the source location.
 A missing source, an unknown `--stage`, an unreadable file, a
 missing shader tool, or a source edited while it was read is a refusal: exit 2,
 reported as `puck shaders <verb>: <path>: <why>`.
+
+`loop-weight` prints, for each function a DXIL kernel defines, its instruction
+count, its deepest loop nesting, how many instructions sit at each loop depth,
+and the sum over its instructions of 2 raised to each one's depth. WARP's shader
+JIT does work that grows with that sum
+([WARP's quadratic JIT](../upstream/warp-jit-quadratic.md)). A `.dxil` file
+is disassembled with `dxc -dumpbin`; any other file is read as the disassembly
+`dxc -Fc` writes. A Windows build writes each kernel's DXIL beside its source.
 
 `specialize` composes one world's declared shade programs and plans the same
 per-program kernels as runtime specialization, without booting a World or opening a GPU
@@ -4210,7 +4222,7 @@ another line says how many groups the store holds at no tier.
 
 Its header also reads the rest scene's program as `mapCore` walks it: the
 segment directory's entries, how many a skip sphere bounds, how many carry a
-rigid-leaf plan and how many run the generic loop. It then counts the entries
+rigid-leaf plan and how many run the generic interpreter. It then counts the entries
 that hold only scope pushes and the entries that compose nothing (point ops
 with no shape), and lists the most common instruction patterns of the generic
 entries. Each count and pattern names its first instruction and the instance,

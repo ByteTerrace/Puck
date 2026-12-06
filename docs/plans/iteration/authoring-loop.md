@@ -77,8 +77,10 @@ same checkout. Shares and counts do not depend on machine load. Times do, so
 the memo gives them only as a scale; the commit that adds this memo carries
 the exact figures and commands. They are the profile the design answers, not
 the code's state today: since step 1 a warm compile of the debug world reads
-about 200 files where it read about 38,000 and allocates about 1 GB, and since
-step 3 a one-colour edit merges 2 compositions where it merged 59. The defects
+about 400 files where it read about 38,000, and since step 3 a one-colour edit
+merges 2 compositions where it merged 59. A warm compile's allocation follows
+what its root expands: the debug root now expands the whole gallery, so read
+it with `--measure` rather than from this page. The defects
 the table shows in `world.reload` (the full install, the reset deals, the
 refusal after a live edit) are fixed.
 
@@ -243,7 +245,7 @@ compile cache:
 
 | Copy | Who runs it | How it goes stale |
 |---|---|---|
-| The global tool on `PATH` | An editor's language server, a terminal | It keeps its revision while the checkout moves. `puck --version` warns when the commit differs, even for a commit that changed no code, and the cure is a manual pack and reinstall |
+| The global tool on `PATH` | An editor's language server, a terminal | It keeps its revision while the checkout moves. `puck --version` warns when the commits since its build change a build input, and the cure is a manual pack and reinstall |
 | The checkout's `src/Puck.Cli/bin/Release` | The MCP hook, by its `puck-build-ready` stamp | A running process holds the assemblies, so the next build cannot replace them |
 | `.claude/mcp-install` | The MCP adapter, through the launcher stub | The stub follows activated builds and rolls back a build that fails to prove itself |
 | A lane's private copy | A lane's verbs | Copied by hand after every merge, by a rule in the verification skill |

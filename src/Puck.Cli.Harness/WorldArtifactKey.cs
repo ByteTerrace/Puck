@@ -1,4 +1,3 @@
-using Puck.Hosting;
 using Puck.Maths;
 using System.Runtime.InteropServices;
 
@@ -17,13 +16,14 @@ namespace Puck.Cli;
 /// changes what the same sources build into.
 /// </para>
 /// <para>
-/// A checkout build also keys on the source stamp the executable must report. A frozen source tree with no required
-/// stamp can share its build with another frozen tree with the same closure content.
+/// Nothing outside the closure enters the key, the checkout's commit and its uncommitted edits elsewhere included: a
+/// commit or an edit that leaves the closure's content unchanged reuses the build, a frozen tree and a checkout with the
+/// same closure content share one, and the binary keeps the stamp of the tree it was built from as provenance.
 /// </para>
 /// </summary>
 public static class WorldArtifactKey {
     // The schema name distinguishes the keying rule, so a build keyed under another rule cannot name these inputs.
-    private const string Schema = "puck.world-artifact-key.v3";
+    private const string Schema = "puck.world-artifact-key.v4";
 
     /// <summary>Computes the key of the checkout's current World sources.</summary>
     /// <param name="repositoryRoot">The checkout, which must be a git working tree with a <c>HEAD</c> commit.</param>
@@ -31,9 +31,8 @@ public static class WorldArtifactKey {
     /// <param name="buildArguments">The build's command line, without its output directory.</param>
     /// <param name="key">The key: 32 lowercase hexadecimal digits, or empty on failure.</param>
     /// <param name="reason">Why no key could be computed, or empty on success.</param>
-    /// <param name="expected">The source stamp a checkout build must report, or <see langword="null"/> for a frozen tree.</param>
     /// <returns><see langword="true"/> when both git queries answered.</returns>
-    public static bool TryCompute(string repositoryRoot, IReadOnlyList<string> roots, IReadOnlyList<string> buildArguments, out string key, out string reason, BuildStamp? expected = null) {
+    public static bool TryCompute(string repositoryRoot, IReadOnlyList<string> roots, IReadOnlyList<string> buildArguments, out string key, out string reason) {
         key = string.Empty;
 
         if (!CheckoutContent.TryRead(
@@ -51,10 +50,6 @@ public static class WorldArtifactKey {
             hash.AppendFramed(text: text);
 
         Append(text: Schema);
-        if (expected is not null) {
-            Append(text: expected.Revision!);
-            Append(text: expected.Tree);
-        }
         Append(text: RuntimeInformation.RuntimeIdentifier);
         Append(text: $"CI={Environment.GetEnvironmentVariable(variable: "CI")}");
         Append(text: string.Join(

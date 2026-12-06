@@ -20,6 +20,9 @@ public sealed partial class WorldRigidAssets {
     private readonly List<int> m_offsets = [];
     private readonly List<int> m_materials = [];
     private readonly List<float> m_reaches = [];
+    // The largest scale any live body of each asset draws at, zero for an asset no body draws (PackTemplates writes it
+    // into the asset's template rows).
+    private readonly List<float> m_drawnScales = [];
     // Templates borrow the builder only during emission; retained instructions and profiles are immutable.
     private readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, TemplateScratch> m_templates = new();
 
@@ -195,6 +198,7 @@ public sealed partial class WorldRigidAssets {
         m_indices.Clear();
         m_offsets.Clear();
         m_reaches.Clear();
+        m_drawnScales.Clear();
         m_slotCount = 0;
         foreach (var creation in creations) {
             if (!used.Contains(item: creation.Id) || !IsRigid(creation)) { continue; }
@@ -203,6 +207,7 @@ public sealed partial class WorldRigidAssets {
             var metadata = Metadata(creation: creation);
 
             m_reaches.Add(item: metadata.Reach);
+            m_drawnScales.Add(item: 0f);
             m_offsets.Add(item: m_slotCount);
             m_slotCount += metadata.Slots;
         }
@@ -224,6 +229,7 @@ public sealed partial class WorldRigidAssets {
                 _ = m_bodyAt.TryAdd(key: body.BodyIndex, value: m_bodies.Count);
                 m_bodies.Add(item: body);
                 m_liveBodies.Add(item: body.BodyIndex);
+                if (float.IsFinite(f: body.Scale) && m_indices.TryGetValue(key: body.Creation.Id, value: out var drawn)) { m_drawnScales[drawn] = MathF.Max(x: m_drawnScales[drawn], y: body.Scale); }
                 if (body.Creation.EngineDocument.Volumes is { Count: > 0 }) {
                     hasBodyVolumes = true;
                 }

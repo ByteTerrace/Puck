@@ -1,6 +1,3 @@
-using System.Numerics;
-using Puck.Hosting;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Sources;
 
 namespace Puck.World.Client;
@@ -123,57 +120,13 @@ public sealed class WorldTestPatternProducer : IWorldImageProducer {
 
     // One test-pattern source: the pattern's pixels, rendered for every tick its source instance converts and written into
     // the instance's region.
-    private sealed class Feed : IWorldUploadFeed, IImageSourceReference {
-        private readonly byte[] m_pixels;
-
-        private ImageSourceStamp m_stamp;
-
-        public Feed(int width, int height) {
-            m_pixels = new byte[((width * height) * BytesPerPixel)];
-            Descriptor = new ImageSourceDescriptor(
-                Cadence: ImageSourceCadence.Tick,
-                Color: ImageColorEncoding.Srgb,
-                Content: ImageContentClass.Deterministic,
-                Format: ImagePixelFormat.B8G8R8A8Unorm,
-                Height: ((uint)height),
-                Producer: WorldImageProducerSettings.TestPatternId,
-                Transport: ImageSourceTransport.Uploaded,
-                Width: ((uint)width)
-            );
-        }
-
-        public ImageSourceDescriptor Descriptor { get; }
-        public string? Fault => null;
-        public Vector3 Light { get; private set; }
-
-        public void Dispose() { }
-        public FrameRender Write(long tick, GpuRegion region) {
-            ArgumentNullException.ThrowIfNull(argument: region);
-
-            Render(
-                bgra: m_pixels,
-                height: ((int)Descriptor.Height),
-                tick: ((ulong)Math.Max(
-                    val1: 0L,
-                    val2: tick
-                )),
-                width: ((int)Descriptor.Width)
-            );
-            _ = region.Write(
-                bytes: m_pixels,
-                offset: ImageSourceUploadLayout.HeaderBytes
-            );
-            Light = WorldImageLight.Average(bgra: m_pixels);
-            m_stamp = new ImageSourceStamp(
-                Sequence: (m_stamp.Sequence + 1UL),
-                Tick: ((ulong)Math.Max(
-                    val1: 0L,
-                    val2: tick
-                ))
-            );
-
-            return FrameRender.Rendered;
-        }
-        public bool TryWriteReference(Span<byte> rgba, out ImageSourceStamp stamp) => ImageSourceConversion.TryWriteStampedBgra(bgra: m_pixels, rgba: rgba, stamp: out stamp, written: m_stamp);
+    private sealed class Feed(int width, int height) : WorldBgraUploadFeed(
+        content: ImageContentClass.Deterministic,
+        cadence: ImageSourceCadence.Tick,
+        height: height,
+        producer: WorldImageProducerSettings.TestPatternId,
+        width: width
+    ) {
+        protected override void Paint(ulong tick) => Render(bgra: Pixels, height: ((int)Descriptor.Height), tick: tick, width: ((int)Descriptor.Width));
     }
 }

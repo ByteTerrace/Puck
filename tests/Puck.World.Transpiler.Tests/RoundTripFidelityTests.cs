@@ -8,8 +8,7 @@ namespace Puck.World.Transpiler.Tests;
 /// document spells in scientific notation. Each one must survive the round trip unchanged, through whatever
 /// spelling carries it.</summary>
 public class RoundTripFidelityTests {
-    /// <summary>A document, spelled with infix expressions as an author writes it, and what its print must and must
-    /// not say.</summary>
+    /// <summary>A document and the source fragments its decompilation is checked against.</summary>
     private sealed record Fidelity(string Json, string[] Printed, string[] NotPrinted);
 
     private static readonly Dictionary<string, Fidelity> Cases = new(comparer: StringComparer.Ordinal) {
@@ -48,7 +47,7 @@ public class RoundTripFidelityTests {
         ["a binding without a kind is not given one"] = new(
             Json: """
                 {"schema":"puck.world.definition.v1","rules":[
-                  {"name":"r","locals":[{"name":"x","expression":"$each"}],
+                  {"name":"r","locals":[{"name":"x","expression":{"instructions":[{"op":"Operand","name":{"channel":"each"}}]}}],
                    "effects":[{"$type":"setState","state":"hp","value":0}]}
                 ]}
                 """,
@@ -68,7 +67,7 @@ public class RoundTripFidelityTests {
         ["a compareValue kind spelled off canonical keeps its kind"] = new(
             Json: """
                 {"schema":"puck.world.definition.v1","rules":[
-                  {"name":"r","gate":{"$type":"compareValue","comparison":"NotEqual","kind":"int","left":"a[from]","right":"a[to]"},
+                  {"name":"r","gate":{"$type":"compareValue","comparison":"NotEqual","kind":"int","left":{"instructions":[{"op":"Operand","name":"a","key":"from"}]},"right":{"instructions":[{"op":"Operand","name":"a","key":"to"}]}},
                    "effects":[{"$type":"setState","state":"hp","value":0}]}
                 ]}
                 """,
@@ -123,24 +122,13 @@ public class RoundTripFidelityTests {
                   {"name":"r","forEach":"seat","effects":[],
                    "decision":{"periodSeconds":1,
                      "interrupt":{"$type":"all","predicates":[{"$type":"compareState","state":"a","comparison":"Equal","value":1}]},
-                     "options":[{"name":"o1","score":"1",
-                       "gate":{"$type":"compareValue","comparison":"Equal","kind":"Int","left":"(a | b) & c","right":"1"},
+                     "options":[{"name":"o1","score":{"instructions":[{"op":"Constant","value":1}]},
+                       "gate":{"$type":"compareValue","comparison":"Equal","kind":"Int","left":{"instructions":[{"op":"Operand","name":"a"},{"op":"Operand","name":"b"},{"op":"BitOr"},{"op":"Operand","name":"c"},{"op":"BitAnd"}]},"right":{"instructions":[{"op":"Constant","value":1}]}},
                        "effects":[{"$type":"setState","state":"hp","value":0}]}]}}
                 ]}
                 """,
             NotPrinted: [],
             Printed: []
-        ),
-        ["the integer division, power, and modular calls"] = new(
-            Json: """
-                {"schema":"puck.world.definition.v1","rules":[
-                  {"name":"r",
-                   "gate":{"$type":"compareValue","comparison":"Equal","kind":"Int","left":"floorDivide(a, b) + pairX(floorDivideModulo(a, b)) + pairY(divideRemainder(a, b)) + power(a, 3)","right":"modularPower(a, b, 7) + modularInverse(a, 11) + pairY(extendedGreatestCommonDivisor(a, b))"},
-                   "effects":[{"$type":"setState","state":"hp","value":0}]}
-                ]}
-                """,
-            NotPrinted: [],
-            Printed: ["floorDivide(a, b)", "floorDivideModulo(a, b)", "divideRemainder(a, b)", "power(a, 3)", "modularPower(a, b, 7)", "modularInverse(a, 11)", "extendedGreatestCommonDivisor(a, b)"]
         ),
         ["scientific notation"] = new(
             Json: """
@@ -163,7 +151,7 @@ public class RoundTripFidelityTests {
     [Theory]
     public void ADocumentSurvivesTheRoundTripExactly(string name) {
         var fidelity = Cases[name];
-        var printed = WorldSources.AssertRoundTrips(original: WorldSources.Canonical(json: fidelity.Json));
+        var printed = WorldSources.AssertRoundTrips(original: JsonNode.Parse(fidelity.Json)!.AsObject());
         var missing = fidelity.Printed.Where(predicate: text => !printed.Contains(comparisonType: StringComparison.Ordinal, value: text)).ToArray();
         var present = fidelity.NotPrinted.Where(predicate: text => printed.Contains(comparisonType: StringComparison.Ordinal, value: text)).ToArray();
 

@@ -25,7 +25,7 @@ void sdfViewsFilterStage(SdfPixel p) {
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool edgeSearch = sdfViewsSearchesEdges(p.viewMode);
     bool rate = sdfViewsRateOpens(p);
-    bool windowed = (ambientFilter || shadowFilter);
+    bool windowed = or(ambientFilter, shadowFilter);
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     bool first = all(lane == 0u);
     uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
@@ -38,7 +38,7 @@ void sdfViewsFilterStage(SdfPixel p) {
     }
     sdfViewsRateDecide(p, rate);
     // This barrier publishes the tile's rate, or a phase's barriers order the initializations before any lane's bin.
-    if (rate || !(windowed || edgeSearch)) {
+    if (or(rate, !or(windowed, edgeSearch))) {
         GroupMemoryBarrierWithGroupSync();
     }
 

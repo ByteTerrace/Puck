@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
 
@@ -49,7 +48,7 @@ public static partial class WorldDocumentEmitter {
 
         var combinedGate = (parentContext?.Gate?.DeepClone() as JsonObject);
 
-        using (ExpressionSpelling.WithLocals(locals: localNames)) {
+        using (BindRuleLocals(scope, localNames)) {
             foreach (var (stmt, stmtScope) in expanded) {
                 if (stmt is LocalStatementNode localStmt) {
                     using var origin = stmtScope.EnterOrigin();

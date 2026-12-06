@@ -27,10 +27,6 @@ float3 sdfPixelSurfacePoint(SdfPixel p, float t) {
 
     return surfacePoint;
 }
-// The view's mode (a debug view's, or final shading), which the view's row carries in its forward row's last component.
-int sdfViewMode(ViewportData view) {
-    return (int)round(view.forward.w);
-}
 // Gathers the pixel at `pixel` of the view the set renders, whose index is `viewIndex`.
 SdfPixel sdfPixelAt(ViewportData view, uint2 pixel, uint viewIndex) {
     uint2 rectDims = worldViewDims(view);

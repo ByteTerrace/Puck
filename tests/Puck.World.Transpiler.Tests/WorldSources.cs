@@ -159,21 +159,6 @@ internal static class WorldSources {
 
         return printed;
     }
-    /// <summary>Returns a document written as author-facing JSON in the form a compile produces: its infix
-    /// expressions and channel names lowered as the lowering lowers them.</summary>
-    /// <param name="json">The document as JSON text.</param>
-    /// <returns>The canonical document.</returns>
-    public static JsonObject Canonical(string json) {
-        var document = Assert.IsType<JsonObject>(@object: JsonNode.Parse(json: json));
-
-        WorldExpressionJson.Lower(node: document);
-        WorldChannelNodes.Lower(
-            document: document,
-            type: typeof(WorldDefinition)
-        );
-
-        return document;
-    }
     /// <summary>Compiles <paramref name="source"/>.</summary>
     /// <param name="source">The whole source.</param>
     /// <param name="embeddings">The embedding lock authored text resolves against; none when omitted.</param>

@@ -9,13 +9,22 @@
 [[vk::binding(7, 3)]] StructuredBuffer<uint> sdfFrameSampled : register(t7, space3);
 // The draw records sit in the region buffer at the words the cases name; binding 8 is that buffer again.
 [[vk::binding(8, 3)]] StructuredBuffer<uint> sdfMeshDraws : register(t8, space3);
-// The pose table: every case's draw is rigid, so each word is SDF_MESH_UNPOSED and the posed vertices (one stand-in
-// pair) are read by no draw.
+// The mesh module's own tables (MeshModuleStandIns): every case's draw is rigid and unbent, so each pose word is
+// SDF_MESH_UNPOSED, and the posed vertices and the program words (one zero word each) are read by no draw.
 [[vk::binding(9, 3)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t9, space3);
 [[vk::binding(10, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t10, space3);
-// The mesh hit door's bound admits every case's draw, a rejection counts nowhere, and the zero-initialized pose overlay
-// (a zero slot count) leaves every slot reading its own row.
-struct MotionPass { float4 previousView[6]; uint meshDraws; uint4 poseOverlay; };
+[[vk::binding(11, 3)]] StructuredBuffer<uint4> sdfWords : register(t11, space3);
+// The mesh hit door's bound admits every case's draw, a rejection counts nowhere, the zeroed pose overlay (a zero slot
+// count) leaves every slot reading its own row, and the zero flow clock and lanes are read by no draw. CSMain zeroes it
+// first: a static without an initializer is undefined in SPIR-V.
+struct MotionPass {
+    float4 previousView[6];
+    uint meshDraws;
+    uint4 poseOverlay;
+    float flowClock;
+    float4 previousFlowLanes;
+    float4 worldLanes;
+};
 static MotionPass passGroup;
 void puckCountRejectedHit() {
 }
@@ -23,6 +32,7 @@ void puckCountRejectedHit() {
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
+    passGroup = (MotionPass)0;
     uint first = (7u * id.x);
     float4 samplePoint = motionCases[first];
     if (samplePoint.w != 0.0) {

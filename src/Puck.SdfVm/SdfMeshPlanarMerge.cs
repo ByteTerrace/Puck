@@ -15,9 +15,15 @@ namespace Puck.SdfVm;
 /// and whose triangles close a ring about it, is removed, and the hole its ring leaves is triangulated again from the
 /// vertices about it. Every other vertex stays: one an unmerged neighbour names, one two regions share, one on the mesh's
 /// open edge. So every region keeps its outline edge for edge, no T-junction opens a crack, and the rasterizer covers each
-/// polygon's outline as it did. A straight run between two merged faces keeps its vertices too: dropped from both sides, the
-/// geometry holds but the rasterizer snaps the shared edge from other vertices, for one part in a hundred of the triangles
-/// left.</para>
+/// polygon's outline as it did.</para>
+/// <para>A straight crease between two regions keeps one vertex per contour cell along it, and those vertices fan slivers
+/// across both faces. Asked to (<c>creaseTolerance</c>), the merge also drops a crease vertex where exactly two regions
+/// meet at its place, each holding one copy of it on its outline, and both outlines run on to the same two places on
+/// either side of it, with it lying within the tolerance of the chord between them. Both copies go together, so the two
+/// regions keep one shared edge between the same two places and no crack opens. Each chord carries the most a dropped
+/// vertex it now spans lay off it, and a drop is refused once the chord's error would pass the tolerance, so a run of
+/// drops moves the surface by no more than the tolerance in all. A curved crease keeps its vertices. On a pane of glass,
+/// whose faces meet only at straight creases, this leaves a box's corners.</para>
 /// <para>A removal is taken only where exact orientation tests on the vertices' own float coordinates certify it: each new
 /// triangle faces as its region does and holds no other vertex of the hole, so together they cover the hole exactly. Each
 /// is then improved by flipping edges toward the Delaunay triangulation of the region's remaining vertices where the circle
@@ -39,7 +45,9 @@ public static class SdfMeshPlanarMerge {
     /// vertices it keeps; <paramref name="mesh"/> itself when nothing merges or it carries no vertex normals.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
     /// <param name="allocator">The native allocator the merge's lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> to rent them.</param>
-    public static SdfMesh Merge(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null) {
+    /// <param name="creaseTolerance">The farthest, in metres, the merge may move a straight crease between two regions to
+    /// drop its vertices; zero or less keeps every crease vertex, as the merge changes no pixel then.</param>
+    public static SdfMesh Merge(SdfMesh mesh, IAllocationObserver? owner = null, IAllocator? allocator = null, float creaseTolerance = 0f) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
         if (!mesh.HasNormals || (mesh.TriangleCount < 2)) { return mesh; }
 
@@ -47,14 +55,17 @@ public static class SdfMeshPlanarMerge {
         // The merger reads the mesh's planes throughout its run and builds a new mesh of them.
         using var held = mesh.Hold();
 
-        return new Merger(held: in held, scope: scope).Run();
+        return new Merger(held: in held, scope: scope, creaseTolerance: creaseTolerance).Run();
     }
     /// <summary>
     /// Makes a mesh's near-coplanar regions coplanar so <see cref="Merge"/> merges them: a region is a connected run of
     /// triangles, across edges two triangles share by index, of one material and one member, whose face normals and vertex
     /// normals turn by at most <paramref name="degrees"/> from its first triangle's face normal and whose vertices lie within
-    /// <paramref name="distance"/> of that triangle's plane. Each vertex of a region of two or more triangles moves onto
-    /// the region's plane and takes its normal; a vertex belongs to one region at most. Unlike <see cref="Merge"/> this
+    /// <paramref name="distance"/> of that triangle's plane. A grown region's plane is then refitted to its triangles by
+    /// area where every vertex stays within <paramref name="distance"/> of the fit. Each vertex of a region of two or more
+    /// triangles moves onto the region's plane and takes its normal; a vertex belongs to one region at most, and a
+    /// position to two, whose copies move onto the line the two planes meet on when it lies within twice
+    /// <paramref name="distance"/>, so a crease between two flattened faces runs straight. Unlike <see cref="Merge"/> this
     /// moves the surface and changes shading within the supplied bounds. Field levels and glass use it before merging
     /// because sampled gradients on one flat face can vary, which <see cref="Merge"/> reads as different faces.
     /// A pure function of the mesh, deterministic in triangle order.
@@ -93,35 +104,81 @@ public static class SdfMeshPlanarMerge {
             faces[triangle] = SdfMeshAudit.FaceNormal(a: positions.Span[((int)indices.Span[(3 * triangle)])], b: positions.Span[((int)indices.Span[((3 * triangle) + 1)])], c: positions.Span[((int)indices.Span[((3 * triangle) + 2)])]);
         }
 
-        // A position belongs to one region at most, all its vertices (a crease's copies) moving together, so no edge the
-        // vertices at one position share opens.
+        // A vertex belongs to one region at most, and a position to two at most: a crease's two copies each join the region
+        // on their side, and every copy at the position moves to the line where the two planes meet, so no edge the
+        // vertices at one position share opens and the crease between two flattened faces runs straight.
         var site = mesh.Sites();
 
         var regionOf = scope.Buffer<int>(length: triangles);
+        var vertexRegion = scope.Buffer<int>(length: positions.Length);
         var siteRegion = scope.Buffer<int>(length: positions.Length);
+        var siteOther = scope.Buffer<int>(length: positions.Length);
         var planes = new List<(Vector3 Normal, double Offset)>();
         var claimedSites = scope.RentList<int>();
+        var claimedVertices = scope.RentList<int>();
         // The region's breadth-first frontier: a triangle joins a region once, so it is queued once.
         var queue = scope.Buffer<int>(length: triangles);
 
         regionOf.GetSpan().Fill(value: -1);
+        vertexRegion.GetSpan().Fill(value: -1);
         siteRegion.GetSpan().Fill(value: -1);
+        siteOther.GetSpan().Fill(value: -1);
 
-        // A triangle joins a region when its face and each vertex face along the plane, each vertex lies near it, and no
-        // vertex's position belongs to another region.
+        // A triangle joins a region when its face and each vertex face along the plane, each vertex lies near it, no vertex
+        // belongs to another region, and each vertex's position belongs to no other region, or to one other whose plane
+        // meets this one on a line within twice the distance of the position.
         bool Fits(int triangle, int region, Vector3 normal, double offset, uint material, byte member) {
             if ((regionOf[triangle] >= 0) || (Vector3.Dot(vector1: faces[triangle], vector2: normal) < cosine) || (((materials.Length == 0) ? 0u : materials.Span[triangle]) != material)) { return false; }
             for (var corner = 0; (corner < 3); corner++) {
                 var vertex = ((int)indices.Span[((3 * triangle) + corner)]);
                 var point = positions.Span[vertex];
+                var place = site.Span[vertex];
 
-                if (((siteRegion[site.Span[vertex]] >= 0) && (siteRegion[site.Span[vertex]] != region)) ||
+                if (((vertexRegion[vertex] >= 0) && (vertexRegion[vertex] != region)) ||
                     ((members.Length != 0) && (members.Span[vertex] != member)) ||
                     (Vector3.Dot(vector1: normals.Span[vertex], vector2: normal) < cosine) ||
                     !(Math.Abs(value: (VectorFunctions.DotWide(first: normal, second: point) - offset)) <= distance)) { return false; }
+                if ((siteRegion[place] < 0) || (siteRegion[place] == region) || (siteOther[place] == region)) { continue; }
+                // A third region at a position, or one vertex on both sides of a crease, keeps the position as it is.
+                if ((siteOther[place] >= 0) || (vertexRegion[vertex] == region)) { return false; }
+                if (Crease(first: (normal, offset), second: planes[siteRegion[place]], point: point, parallel: cosine, reach: (2f * distance)) is null) { return false; }
             }
 
             return true;
+        }
+        // A grown region's plane: the least-squares plane of its triangles by area (their summed area vectors, through
+        // their area-weighted centroid), where every vertex lies within the distance of it; else the seed's, which the
+        // region grew against. The seed is one contour triangle whose facing carries the field's noise, which tilts a long
+        // face's plane enough to turn its slivers at a corner past the neighbouring face.
+        (Vector3 Normal, double Offset) Fitted(Vector3 normal, double offset, ReadOnlySpan<int> taken) {
+            var (sum, moment, area) = (Vector3.Zero, 0.0, 0.0);
+
+            foreach (var triangle in taken) {
+                var (a, b, c) = (positions.Span[((int)indices.Span[(3 * triangle)])], positions.Span[((int)indices.Span[((3 * triangle) + 1)])], positions.Span[((int)indices.Span[((3 * triangle) + 2)])]);
+                var cross = Vector3.Cross(vector1: (b - a), vector2: (c - a));
+
+                sum += cross;
+                area += cross.Length();
+            }
+            if (!(sum.LengthSquared() > 0f)) { return (normal, offset); }
+
+            var fitted = Vector3.Normalize(value: sum);
+
+            foreach (var triangle in taken) {
+                var (a, b, c) = (positions.Span[((int)indices.Span[(3 * triangle)])], positions.Span[((int)indices.Span[((3 * triangle) + 1)])], positions.Span[((int)indices.Span[((3 * triangle) + 2)])]);
+
+                moment += (Vector3.Cross(vector1: (b - a), vector2: (c - a)).Length() * ((VectorFunctions.DotWide(first: fitted, second: a) + VectorFunctions.DotWide(first: fitted, second: b) + VectorFunctions.DotWide(first: fitted, second: c)) / 3.0));
+            }
+
+            var through = (moment / area);
+
+            foreach (var triangle in taken) {
+                for (var corner = 0; (corner < 3); corner++) {
+                    if (!(Math.Abs(value: (VectorFunctions.DotWide(first: fitted, second: positions.Span[((int)indices.Span[((3 * triangle) + corner)])]) - through)) <= distance)) { return (normal, offset); }
+                }
+            }
+
+            return (fitted, through);
         }
 
         for (var seed = 0; (seed < triangles); seed++) {
@@ -138,17 +195,25 @@ public static class SdfMeshPlanarMerge {
             if (!Fits(material: material, member: member, normal: normal, offset: offset, region: region, triangle: seed)) { continue; }
 
             var (taken, read) = (0, 0);
-            var siteMark = claimedSites.Length;
+            var (siteMark, vertexMark) = (claimedSites.Length, claimedVertices.Length);
 
             void Take(int triangle) {
                 regionOf[triangle] = region;
                 queue[taken++] = triangle;
                 for (var corner = 0; (corner < 3); corner++) {
                     var vertex = ((int)indices.Span[((3 * triangle) + corner)]);
+                    var place = site.Span[vertex];
 
-                    if (siteRegion[site.Span[vertex]] < 0) {
-                        siteRegion[site.Span[vertex]] = region;
-                        claimedSites.Add(item: site.Span[vertex]);
+                    if (vertexRegion[vertex] < 0) {
+                        vertexRegion[vertex] = region;
+                        claimedVertices.Add(item: vertex);
+                    }
+                    if (siteRegion[place] < 0) {
+                        siteRegion[place] = region;
+                        claimedSites.Add(item: place);
+                    } else if ((siteRegion[place] != region) && (siteOther[place] < 0)) {
+                        siteOther[place] = region;
+                        claimedSites.Add(item: place);
                     }
                 }
             }
@@ -163,14 +228,21 @@ public static class SdfMeshPlanarMerge {
                     if ((other >= 0) && Fits(material: material, member: member, normal: normal, offset: offset, region: region, triangle: other)) { Take(triangle: other); }
                 }
             }
-            // A lone triangle merges with nothing: it keeps its own vertices and leaves them to another region.
+            // A lone triangle merges with nothing: it keeps its own vertices and leaves them to another region. Every claim
+            // since the marks is this region's.
             if (taken < 2) {
                 regionOf[seed] = -2;
-                for (var at = siteMark; (at < claimedSites.Length); at++) { siteRegion[claimedSites[at]] = -1; }
+                for (var at = siteMark; (at < claimedSites.Length); at++) {
+                    var place = claimedSites[at];
+
+                    if (siteOther[place] == region) { siteOther[place] = -1; } else { siteRegion[place] = -1; }
+                }
+                for (var at = vertexMark; (at < claimedVertices.Length); at++) { vertexRegion[claimedVertices[at]] = -1; }
                 claimedSites.Resize(length: siteMark, clear: false);
+                claimedVertices.Resize(length: vertexMark, clear: false);
                 continue;
             }
-            planes.Add(item: (normal, offset));
+            planes.Add(item: Fitted(normal: normal, offset: offset, taken: queue.GetSpan()[..taken]));
         }
         if (planes.Count == 0) { return mesh; }
 
@@ -178,10 +250,22 @@ public static class SdfMeshPlanarMerge {
         var turned = RentedScope.Copy<Vector3>(mesh.Products, normals.Span);
 
         for (var vertex = 0; (vertex < positions.Length); vertex++) {
-            if (siteRegion[site.Span[vertex]] < 0) { continue; }
+            var place = site.Span[vertex];
 
-            var (normal, offset) = planes[siteRegion[site.Span[vertex]]];
+            if (siteRegion[place] < 0) { continue; }
+
             var point = positions.Span[vertex];
+
+            if (siteOther[place] >= 0) {
+                // Fits took the second region where its seed plane met the first within reach. The fitted planes may
+                // meet farther off, and then the position takes the first plane alone; every copy at it moves alike.
+                if (Crease(first: planes[siteRegion[place]], second: planes[siteOther[place]], point: point, parallel: cosine, reach: (2f * distance)) is { } meet) {
+                    moved.Span[vertex] = meet;
+                    continue;
+                }
+            }
+
+            var (normal, offset) = planes[siteRegion[place]];
             var off = (VectorFunctions.DotWide(first: normal, second: point) - offset);
 
             moved.Span[vertex] = new Vector3(x: ((float)(point.X - (off * normal.X))), y: ((float)(point.Y - (off * normal.Y))), z: ((float)(point.Z - (off * normal.Z))));
@@ -222,6 +306,14 @@ public static class SdfMeshPlanarMerge {
         private readonly OwnedBuffer<int> m_leave;
 
         private int m_removedTriangles;
+        // How far a dropped crease vertex may lie off the chord that replaces it, in metres (Merge's creaseTolerance), and
+        // per chord between two sites (CreaseKey) the most a vertex dropped under it lies off it.
+        private readonly float m_creaseTolerance;
+        private readonly Dictionary<long, float> m_chordError = [];
+        private readonly List<(int A, int B, int C)> m_firstEars = [];
+        private readonly List<int> m_firstRing = [];
+        private readonly List<int> m_firstPolygon = [];
+        private readonly List<int> m_firstOuter = [];
 
         // Scratch every removal reuses.
         private readonly List<int> m_ring = [];
@@ -235,10 +327,11 @@ public static class SdfMeshPlanarMerge {
 
         // The tables are rented through the scope the caller disposes; a rented array can be longer than asked for, so each
         // read is bounded by the vertex or triangle count.
-        public Merger(in SdfMesh.Held held, RentedScope scope) {
+        public Merger(in SdfMesh.Held held, RentedScope scope, float creaseTolerance) {
             var mesh = held.Mesh;
 
             m_mesh = mesh;
+            m_creaseTolerance = creaseTolerance;
             m_positions = held.Positions;
             m_normals = held.Normals;
             m_indices = held.Indices;
@@ -286,8 +379,146 @@ public static class SdfMeshPlanarMerge {
             foreach (var (_, vertex) in candidates) {
                 Remove(vertex: vertex);
             }
+            if (m_creaseTolerance > 0f) { DropCreases(); }
 
             return ((m_removedTriangles == 0) ? m_mesh : Build());
+        }
+
+        // Drops the straight creases' vertices (Merge's creaseTolerance), in passes until one drops none: a drop moves its
+        // neighbours' chords, so a vertex refused beside one may be taken after it. Each pass takes the sites in the
+        // scattered order Candidates uses, so a run's drops alternate rather than sweep.
+        private void DropCreases() {
+            var vertices = m_vertices;
+            var first = m_scope.Buffer<int>(length: vertices);
+            var second = m_scope.Buffer<int>(length: vertices);
+            var order = m_scope.RentList<(uint Order, int Site)>(capacity: (vertices / 4));
+
+            first.GetSpan().Fill(value: -1);
+            second.GetSpan().Fill(value: -1);
+            for (var vertex = 0; (vertex < vertices); vertex++) {
+                if (m_degree[vertex] == 0) { continue; }
+
+                var site = m_site.Span[vertex];
+
+                if (first[site] < 0) {
+                    first[site] = vertex;
+                } else if (second[site] == -1) {
+                    second[site] = vertex;
+                    order.Add(item: (Scattered(index: site), site));
+                } else {
+                    // A third copy is a corner where more than two regions meet: it stays.
+                    second[site] = -2;
+                }
+            }
+
+            var sites = order.GetSpan();
+
+            sites.Sort();
+            for (var dropped = true; dropped;) {
+                dropped = false;
+                foreach (var (_, site) in sites) {
+                    if ((second[site] < 0) || (m_degree[first[site]] == 0) || (m_degree[second[site]] == 0)) { continue; }
+                    if (DropCrease(first: first[site], second: second[site])) {
+                        second[site] = -1;
+                        dropped = true;
+                    }
+                }
+            }
+        }
+        // Drops one crease place held by two vertex copies, each on its own region's outline, when both outlines run on to
+        // the same two places and the place lies within the tolerance of their chord (with what earlier drops under the two
+        // chords it joins already carry); false, changing nothing, otherwise.
+        private bool DropCrease(int first, int second) {
+            if (!OpenFan(vertex: first, fan: m_firstRing) || !OpenFan(vertex: second, fan: m_ring)) { return false; }
+
+            var region = m_regionOf[(m_firstRing[0] / 3)];
+            var other = m_regionOf[(m_ring[0] / 3)];
+
+            if ((region < 0) || (other < 0) || (region == other) || !InRegion(fan: m_firstRing, region: region) || !InRegion(fan: m_ring, region: other)) { return false; }
+
+            var (start, end) = Ends(fan: m_firstRing);
+            var (otherStart, otherEnd) = Ends(fan: m_ring);
+            var sites = m_site.Span;
+
+            // Across a crease the two regions run their outlines the opposite ways, so one's start is the other's end.
+            if ((sites[start] != sites[otherEnd]) || (sites[end] != sites[otherStart]) || (sites[start] == sites[end])) { return false; }
+
+            var positions = m_positions.Span;
+            var placeSite = sites[first];
+            var error = (Offset(a: positions[start], b: positions[end], point: positions[first]) +
+                MathF.Max(x: ChordError(a: sites[start], b: placeSite), y: ChordError(a: placeSite, b: sites[end])));
+
+            if (!(error <= m_creaseTolerance)) { return false; }
+
+            // Both fans must fill before either is replaced, so a refused one leaves the crease as it was.
+            FanPolygon(fan: m_firstRing, polygon: m_firstPolygon, outer: m_firstOuter);
+            if (!Triangulate(polygon: CollectionsMarshal.AsSpan(list: m_firstPolygon))) { return false; }
+            m_firstEars.Clear();
+            m_firstEars.AddRange(collection: m_ears);
+            FanPolygon(fan: m_ring, polygon: m_polygon, outer: m_outer);
+            if (!Triangulate(polygon: CollectionsMarshal.AsSpan(list: m_polygon))) { return false; }
+
+            Replace(ears: CollectionsMarshal.AsSpan(list: m_firstEars), outer: CollectionsMarshal.AsSpan(list: m_firstOuter), polygon: CollectionsMarshal.AsSpan(list: m_firstPolygon), ring: CollectionsMarshal.AsSpan(list: m_firstRing));
+            Replace(ears: CollectionsMarshal.AsSpan(list: m_ears), outer: CollectionsMarshal.AsSpan(list: m_outer), polygon: CollectionsMarshal.AsSpan(list: m_polygon), ring: CollectionsMarshal.AsSpan(list: m_ring));
+            Flip();
+            m_chordError[PackedIntPair.PackUnordered(a: sites[start], b: sites[end])] = error;
+
+            return true;
+        }
+        // The half-edges leaving a vertex whose triangles fan open about it, counter-clockwise from the one whose edge out
+        // of the vertex no triangle shares to the one whose edge into it no triangle shares; false for a closed ring or a
+        // vertex whose triangles do not make one fan.
+        private bool OpenFan(int vertex, List<int> fan) {
+            var start = m_leave[vertex];
+            var steps = 0;
+
+            fan.Clear();
+            if ((start < 0) || (m_corners[start] != vertex)) { return false; }
+            // Back to the fan's first triangle: the one whose edge out of the vertex has no twin.
+            while ((m_twins[start] >= 0) && (steps++ < m_degree[vertex])) { start = Next(half: m_twins[start]); }
+            if (m_twins[start] >= 0) { return false; }
+
+            var half = start;
+
+            do {
+                fan.Add(item: half);
+                half = m_twins[Previous(half: half)];
+            } while ((half >= 0) && (fan.Count < m_degree[vertex]));
+
+            return ((half < 0) && (fan.Count == m_degree[vertex]));
+        }
+        private bool InRegion(List<int> fan, int region) {
+            foreach (var half in fan) {
+                if (m_regionOf[(half / 3)] != region) { return false; }
+            }
+
+            return true;
+        }
+        // The outline places either side of an open fan's vertex: the far end of its first triangle's open edge, and the
+        // near end of its last triangle's.
+        private (int Start, int End) Ends(List<int> fan) => (m_corners[Next(half: fan[0])], m_corners[Previous(half: fan[^1])]);
+        // The polygon an open fan's removal leaves, from its first outline place round to its last, and the half-edge outside
+        // each of its edges: the fan's outer edges' twins, and none across the chord that closes it.
+        private void FanPolygon(List<int> fan, List<int> polygon, List<int> outer) {
+            polygon.Clear();
+            outer.Clear();
+            foreach (var half in fan) {
+                polygon.Add(item: m_corners[Next(half: half)]);
+                outer.Add(item: m_twins[Next(half: half)]);
+            }
+            polygon.Add(item: m_corners[Previous(half: fan[^1])]);
+            outer.Add(item: -1);
+        }
+        private float ChordError(int a, int b) => (m_chordError.TryGetValue(key: PackedIntPair.PackUnordered(a: a, b: b), value: out var error) ? error : 0f);
+        // A scattered order of indices (MultiplicativeHash), so a pass over a lattice's vertices visits neighbours far apart.
+        private static uint Scattered(int index) => MultiplicativeHash.Of(value: unchecked((uint)index));
+        // How far a point lies from the segment a, b, in metres.
+        private static float Offset(Vector3 a, Vector3 b, Vector3 point) {
+            var along = (b - a);
+            var length = along.LengthSquared();
+            var share = ((length > 0f) ? Math.Clamp(value: (Vector3.Dot(vector1: (point - a), vector2: along) / length), min: 0f, max: 1f) : 0f);
+
+            return Vector3.Distance(value1: point, value2: (a + (share * along)));
         }
 
         private static int Next(int half) => (((half % 3) == 2) ? (half - 2) : (half + 1));
@@ -436,7 +667,7 @@ public static class SdfMeshPlanarMerge {
                 }
             }
             for (var site = 0; (site < vertices); site++) {
-                if ((named[site] >= 0) && (m_mesh.Influences.IsEmpty || !m_mesh.Influences.Span[named[site]].Blended)) { candidates.Add(item: (unchecked((((uint)named[site]) * 2654435761u)), named[site])); }
+                if ((named[site] >= 0) && (m_mesh.Influences.IsEmpty || !m_mesh.Influences.Span[named[site]].Blended)) { candidates.Add(item: (Scattered(index: named[site]), named[site])); }
             }
 
             return candidates;
@@ -727,6 +958,25 @@ public static class SdfMeshPlanarMerge {
 
         return ((normal.Y >= 0f) ? (position.Z, position.X) : (position.X, position.Z));
     }
+    // The point nearest a point on the line two planes (unit normal, offset) meet on: the point less the combination of the
+    // two normals that cancels its offset from each. Null where the planes turn by less than the angle whose cosine is
+    // `parallel` (a small change to either moves their line far), or the line lies farther than `reach` from the point.
+    private static Vector3? Crease((Vector3 Normal, double Offset) first, (Vector3 Normal, double Offset) second, Vector3 point, float parallel, float reach) {
+        var cosine = VectorFunctions.DotWide(first: first.Normal, second: second.Normal);
+
+        if (!(Math.Abs(value: cosine) < parallel)) { return null; }
+
+        var determinant = (1.0 - (cosine * cosine));
+        var (a, b) = ((VectorFunctions.DotWide(first: first.Normal, second: point) - first.Offset), (VectorFunctions.DotWide(first: second.Normal, second: point) - second.Offset));
+        var (along, across) = (((a - (cosine * b)) / determinant), ((b - (cosine * a)) / determinant));
+        var meet = new Vector3(
+            x: ((float)((point.X - (along * first.Normal.X)) - (across * second.Normal.X))),
+            y: ((float)((point.Y - (along * first.Normal.Y)) - (across * second.Normal.Y))),
+            z: ((float)((point.Z - (along * first.Normal.Z)) - (across * second.Normal.Z)))
+        );
+
+        return ((Vector3.Distance(value1: meet, value2: point) <= reach) ? meet : null);
+    }
     private static double Largest(Vector3 point) => Math.Max(val1: Math.Abs(value: point.X), val2: Math.Max(val1: Math.Abs(value: point.Y), val2: Math.Abs(value: point.Z)));
     private static bool Same(Vector3 first, Vector3 second) =>
         ((BitConverter.SingleToUInt32Bits(value: first.X) == BitConverter.SingleToUInt32Bits(value: second.X)) &&
@@ -782,7 +1032,7 @@ public static class SdfMeshPlanarMerge {
             var from = indices[half];
             var to = indices[(((half % 3) == 2) ? (half - 2) : (half + 1))];
 
-            keys[half] = PackedIntPair.Pack(high: ((int)Math.Min(val1: from, val2: to)), low: ((int)Math.Max(val1: from, val2: to)));
+            keys[half] = PackedIntPair.PackUnordered(a: ((int)from), b: ((int)to));
             order[half] = half;
         }
         across.Fill(value: -1);

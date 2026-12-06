@@ -3,7 +3,7 @@
 Several of Puck's systems work out the same thing, each in its own way. The
 owner's rule is that one mechanism answers each such question in its home and
 every consumer reads that answer
-([AGENTS.md](../../AGENTS.md#how-code-is-written), "Systems that answer the
+([AGENTS.md](../../AGENTS.md#how-the-engine-is-built), "Systems that answer the
 same question become one"). This page finds the places where two CPU-side
 systems answer the same question and judges each from the code.
 

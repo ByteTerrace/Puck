@@ -25,10 +25,12 @@ public sealed record InstallPruneResult(
 /// <summary>
 /// Deletes past versions from an install root, keeping the release record's current version, its rollback target
 /// (<see cref="InstallTransaction.RollbackTarget"/>), the version a pending <c>install-intent.json</c> names unless the
-/// record refuses it, every version a live process holds (<see cref="InstallRegistration"/>), every version whose install
-/// order cannot be read, and the <c>keepVersions</c> others ranked proven first and then most recently installed (by
-/// <see cref="InstallRecord.Sequence"/>); a version the record refuses (revoked, rejected or below the state generation
-/// floor) takes none of those places. It then deletes the content-addressed objects nothing kept references.
+/// record refuses it, every version a live process holds (<see cref="InstallRegistration"/>), and the <c>keepVersions</c>
+/// others ranked proven first and then most recently installed (by <see cref="InstallRecord.Sequence"/>). A version with
+/// no valid install record ranks after every recorded one: a pass never interleaves with an install, so such a version
+/// is a crashed install or one an earlier layout wrote, and nothing can need it unless it is protected above. A version
+/// the record refuses (revoked, rejected or below the state generation floor) takes none of those places. It then
+/// deletes the content-addressed objects nothing kept references.
 /// <para>A pass first reads and validates everything it depends on, deleting nothing: the release record (its current
 /// version must be an existing version directory), the pending intent's manifest, every version's install record (valid,
 /// or absent and replaced by the content pins of the files the version holds), and every store's layout and channel
@@ -146,7 +148,7 @@ public static class InstallPruner {
                 if (entry.Kind != ConfinedEntryKind.Directory) { continue; }
                 using var version = (versions!.Child(name: entry.Name) ?? throw new IOException(message: $"{VersionsDirectoryName}/{entry.Name} vanished"));
                 // A record whose file pins are not all well formed names nothing reliable; its version then counts as one
-                // without a record: kept, with the content pins of the files it holds.
+                // without a record: ranked oldest, with the content pins of the files it holds if it is kept.
                 var record = ((InstallRecord.TryRead(version: version) is { } read) && read.Files.All(predicate: static file => ContentPin.TryParse(pin: out _, text: file))) ? read : null;
                 // A record past the release record's install order was left by an apply whose commit never happened: it
                 // names no install, so like a refused one it takes no allowance (a pending intent still protects it).
@@ -198,8 +200,8 @@ public static class InstallPruner {
             _ = Attempt(action: () => trash.DeleteChild(name: entry.Name), entry: $"{TrashDirectoryName}/{entry.Name}", refused: refused);
         }
         // Proven rollback targets first, then the most recent install; a version whose install order is unknown ranks
-        // nowhere and is kept. A version the release record refuses can never run again and takes no allowance.
-        var ordered = plan.Versions.OrderByDescending(keySelector: static version => version.Proven).ThenByDescending(keySelector: static version => (version.Sequence ?? 0L))
+        // after every recorded one. A version the release record refuses can never run again and takes no allowance.
+        var ordered = plan.Versions.OrderByDescending(keySelector: static version => version.Proven).ThenByDescending(keySelector: static version => (version.Sequence ?? long.MinValue))
             .ThenByDescending(keySelector: static version => version.Name, comparer: StringComparer.Ordinal).ToList();
         var kept = new List<Version>();
         var running = new List<string>();
@@ -207,7 +209,7 @@ public static class InstallPruner {
         var retained = 0;
 
         foreach (var version in ordered) {
-            if (plan.Protected.Contains(item: version.Name) || (version.Sequence is null) || (versions is null)) {
+            if (plan.Protected.Contains(item: version.Name) || (versions is null)) {
                 kept.Add(item: version);
                 continue;
             }

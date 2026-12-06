@@ -311,9 +311,10 @@ public sealed class VulkanGpuFramebuffer : IGpuFramebuffer {
 public sealed class VulkanGpuRenderPassFactory(IVulkanDeviceContext deviceContext, IVulkanRenderPassApi renderPassApi, IVulkanFramebufferSetApi framebufferSetApi, GpuObjectNaming naming) : IGpuRenderPassFactory {
     /// <inheritdoc/>
     public IGpuRenderPass Create(GpuRenderPassDescription description, in GpuObjectName name) {
+        var logicalDevice = deviceContext.LogicalDevice;
         var renderPass = VulkanGpuRenderPass.Create(
             description: description,
-            device: deviceContext.LogicalDevice.Commands,
+            device: logicalDevice.Commands,
             renderPassApi: renderPassApi
         );
 

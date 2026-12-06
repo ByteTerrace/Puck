@@ -150,8 +150,9 @@ public static partial class DocumentLowering {
     private static bool DecidedInEveryKind(Syntax.SyntaxNode program, out bool truth) {
         if (ResidualFold.Decides(node: program, truth: out truth)) { return true; }
         if (IsClosedArithmetic(node: program) &&
-            TryFold(kind: CellKind.Int, program: program, raw: out var whole, refusal: out _, text: out _) &&
-            TryFold(kind: CellKind.Fixed, program: program, raw: out var fraction, refusal: out _, text: out _) &&
+            Syntax.TryCompileSyntax(syntax: program, program: out var closed, error: out _) &&
+            RuleCompiler.TryFoldConstant(expression: closed, kind: CellKind.Int, raw: out var whole, refusal: out _) &&
+            RuleCompiler.TryFoldConstant(expression: closed, kind: CellKind.Fixed, raw: out var fraction, refusal: out _) &&
             ((whole != 0L) == (fraction != 0L))) {
             truth = (whole != 0L);
             return true;
@@ -334,7 +335,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: scope);
 
         return (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal) ||
-            (TryFold(kind: CellKind.Int, program: closed, raw: out var raw, refusal: out _, text: out _) && (raw == whole)));
+            (TryFold(kind: CellKind.Int, program: closed, raw: out var raw, refusal: out _) && (raw == whole)));
     }
     /// <summary>Folds a program of literals (<see cref="IsClosedArithmetic"/>) to its value in an Int or a Fixed
     /// place, through the rule compiler's constant folder.</summary>
@@ -347,12 +348,13 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        if (TryFold(kind: kind, program: program, raw: out var raw, refusal: out var refusal, text: out var text)) {
+        if (TryFold(kind: kind, program: program, raw: out var raw, refusal: out var refusal)) {
             return ((kind == CellKind.Fixed)
                 ? DocumentNumberSpelling.ExactNode(number: (raw / 65536m))
                 : JsonValue.Create(value: raw));
         }
         var place = ((kind == CellKind.Int) ? "an Int" : $"a {StateSpelling.Kind(kind: kind)}");
+        var text = Syntax.PrintSyntax(atom: static _ => "0", syntax: program);
 
         scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.InvalidValue,
@@ -365,11 +367,9 @@ public static partial class DocumentLowering {
         return null;
     }
     // The one door every kinded fold of a closed program goes through: the rule compiler's constant folder.
-    private static bool TryFold(Syntax.SyntaxNode program, CellKind kind, out long raw, out string refusal, out string text) {
-        text = Syntax.PrintSyntax(atom: static _ => "0", syntax: program);
-        raw = 0L;
-        if (!Syntax.TryParse(error: out var error, program: out var parsed, text: text)) {
-            refusal = error;
+    private static bool TryFold(Syntax.SyntaxNode program, CellKind kind, out long raw, out string refusal) {
+        if (!Syntax.TryCompileSyntax(syntax: program, program: out var parsed, error: out refusal)) {
+            raw = 0L;
             return false;
         }
         return RuleCompiler.TryFoldConstant(expression: parsed, kind: kind, raw: out raw, refusal: out refusal);

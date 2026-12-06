@@ -8,13 +8,11 @@ Nothing waits on the owner's decision.
 
 ## Review
 
-- **How your rulings are now kept** (AGENTS.md, the paragraph under the title).
-  - Everything under "Puck's purpose" and "Puck is pre-release" is your ruling, and so is any other rule marked "(owner)". Everything else is a process rule the agents wrote.
-  - An agent may reword, condense or move one of your rulings to wherever it works best, but never drops, weakens or contradicts it; only you change it.
-  - Process rules are the agents' to change whenever a process fails.
-  - The commit that records a new ruling says "Owner ruling:" with your words, so git keeps the original.
-
-  This is meant to stop rulings being lost in condensing, as happened in this session's first rewrite, and to stop agents' own inventions being labelled as yours.
+- **The rewritten `AGENTS.md`** (34 KB to under 20 KB, so Antigravity, which reads at most 24,000 bytes of it, sees all of it). You said almost nothing in it was sacred, so the lead kept what serves the engine's long-term goals and cut the rest.
+  - Your rulings are now marked "(owner)" rule by rule or section by section, rather than by which heading they sat under. Agents may reword, condense or move them; only you change their substance.
+  - Kept, condensed: the MMO purpose and the cross-world flagship, the worlds that prove the engine, the engine's principles (structural change, one system per question, performance first, authors rule, Puck code over engine code, ergonomic is optimal, determinism, zero legacy), the bars, the focus, the working method, the owner-only actions and the lead's standing exceptions, the lane caps, and the lane rules. Core rules keep their numbers 1–9 so the documents and code citing them stay right.
+  - Moved to the orchestration skill: the probe's two look-critic rounds, engine gaps going to the front of their area, the wave's deduplication sweep, and Fable's milestone look reviews.
+  - Dropped, restore any you want back: the small labs being made visually clean (the Moth lab's close views included) before the gallery is judged; a feature lane changing no gallery document (now implied by gallery integration waiting for your word); the debug world being booted only for composition, seams and the benchmark route; the Steam Deck and HDR frame verdicts waiting until the RTX 4070 meets both bars; Vulkan's full parity qualification waiting for your call; no standing review passes; "fundamentals, driven by features" as a separate rule; and the long lists of `Puck.Maths` techniques (the `maths-usage` skill holds them).
 - **The documentation clean-up.**
   - Totals:
     - `AGENTS.md`: 11,200 words to 4,700.
@@ -38,4 +36,4 @@ Nothing waits on the owner's decision.
     - A design for behaviour already built moves to its decision register.
     - Each of your rulings goes into its area's decision register, marked as yours.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
-  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave.
+  - **The branch cleanup.** Every branch merged into the integration branch is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave.
