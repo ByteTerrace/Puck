@@ -842,7 +842,10 @@ port from and are never booted.
   (`world.view.trace begin now`) as an engine `curves` points-form path walked
   by distance, eased gaze windows and pace changes, seen through the
   companion's eye as a seat framing the seat's camera flies into from the
-  player's shoulder (judged with `puck motion --trace`). Remaining, in order:
+  player's shoulder and cuts back from at the end (`cutBack`). It threads
+  level 1's nets through a mesh opening (`galleryNetOpening`, from the net's
+  own grid). Its shot is `worlds/gallery/introduction.scenarios.json`, judged
+  by `puck motion` (sheet, track and figures). Remaining, in order:
   - a `puck` verb that fits keys from a recorded camera track (smoothed path,
     gaze subjects found where the look converges), hosted by an existing
     authoring verb if one fits;
@@ -851,13 +854,15 @@ port from and are never booted.
     requests, rule effects and the console address bodies by slot today;
   - the guided flight has no navigation or avoidance: a companion left on the
     slab above the entrance cannot fly down to the tour's first key, so the
-    start poses it there, and it grazed bay 13's net on the way in until the
-    keys moved to bay 12's centre; the tour ends itself when the body is held
+    start poses it there; a key at a net's bay centre meets its middle strand
+    and stalls the body there, so crossings name a mesh opening; a loop 2.25 m
+    over level 2's south aisle near (34.6, 11.3, 17.4) struck something no
+    static placement holds (a game station's body is the suspect, unconfirmed),
+    so the loop flies 0.6 m higher; the tour ends itself when the body is held
     `follow.reach` behind for `stall`, a safety net rather than the fix;
-  - the hand-back: a return beat to the player's shoulder or a cut, instead of
-    the jump from the last key to the chase camera; hold the seat during the
-    tour (the skip press, the seat's `jump`, is not yet confirmed from a real
-    controller);
+  - hold the seat during the tour: the end poses the companion at the start's
+    shoulder, which is the seat's only while the seat stays there (the skip
+    press, the seat's `jump`, is not yet confirmed from a real controller);
   - once a seat framing's condition read its fallback while
     `introSeat[0]` was 1, after a series of live reloads, until a console
     write of the cell; not reproduced since;
@@ -1072,7 +1077,10 @@ measured.**
     ([the visual bar](#the-visual-bar)): glass washing out and stair-stepped
     reflection streaks across glass, floors and piers; coloured light through
     glass; emitters too weak at night; the haze, the black smudge and the pier
-    blotches. The gallery's visual pass waits on the current focus.
+    blotches; level 3's portal mirrors reading milky, with a wavy lower edge
+    and a sliver of colour beneath it, beside a jagged light seam in the wall
+    (the introduction's shot ends on one). The gallery's visual pass waits on
+    the current focus.
 23. [high] [The visual bar](#the-visual-bar)'s engine gaps, each ahead of any
     look lane that would sculpt around it, in this order (the lead's
     decision): the water's gap 5 ([water](#water)), the terrain
@@ -3575,6 +3583,12 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [medium] A ternary whose condition is constant at expansion still expands
+  its untaken arm: in a `first(range(0, n), …)` arm, where `k` is a literal,
+  `(k == 0) ? before : windows[k - 1].value` draws PUCK043 for index -1 at
+  `k == 0`. The untaken arm should fold away before it is evaluated;
+  `introduction.puck`'s `windowedValue` works around it with
+  `maximum(0, k - 1)`.
 - [medium] Cost pairs two documents cannot share (static placements against
   one creation, `wall - opening` against its box tiling, a mirrored pair
   against a `symmetry` fold, union shape order, `x += 3` against `x = x + 3`)
