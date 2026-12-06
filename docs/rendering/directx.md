@@ -467,11 +467,14 @@ first sees a removal carries the device's removal reason into the
 ## Pipeline library
 
 Every device a `DirectXDeviceContext` creates gets a `DirectXPipelineLibrary`,
-an `ID3D12PipelineLibrary` seeded from the file kept for that adapter and
-driver. The file is named from the device identity the context read when it
-created the device, so an adapter whose `CheckInterfaceSupport` will not report
-the user-mode driver version still keeps its library on disk, under a driver
-version of zero. Every compute and graphics pipeline creation asks the library first,
+an `ID3D12PipelineLibrary` seeded from the file kept for that adapter, driver
+and runtime. The file is named from the device identity the context read when it
+created the device, which carries the runtime the device was created from
+([the runtime](#the-runtime): `os <version>` or `agility <version>`), so the
+operating system's runtime and the Agility SDK each keep their own library
+rather than discarding each other's. An adapter whose `CheckInterfaceSupport`
+will not report the user-mode driver version still keeps its library on disk,
+under a driver version of zero. Every compute and graphics pipeline creation asks the library first,
 the presenter's display encode included, and stores what it had to create. A pipeline's
 name in the library is a hash of everything that defines it: its bytecode, its
 serialized root signature, and the fixed state the caller sets. A changed
@@ -588,7 +591,11 @@ created; the layer is process-wide and cannot be turned off once on.
 - `full`: `basic`, plus `ID3D12Debug1` GPU-based validation, with its resource
   state tracking left on, and synchronized command-queue validation. The layer
   patches every pipeline with validation code, so the debug world's bake and
-  every frame run an order of magnitude slower. It is a hunting level that no
+  every frame run an order of magnitude slower. The validator also compiles an
+  instrumented copy of each pipeline when it is first bound, and the largest
+  kernels (the sky kernel on an RTX 2060 under Agility 1.621) can take over 15
+  minutes to bind, with the frame thread waiting inside `SetPipelineState`.
+  That is the validator's cost, not a hang. It is a hunting level that no
   verb or gate uses.
 
 A device asked for either level writes `[d3d12] debug layer live: … (basic)` or
