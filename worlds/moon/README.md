@@ -136,8 +136,10 @@ seam, which starts the planet as any arrival does.
   the moving windows (`moving-geometry-behind:` with `scene-build`,
   `trace-owed` and `unwritten`). The worst frames wait up to 35 ms on the
   device's fences, against about 12 ms of steady frame work, and no frame
-  pass `world.gpu-timing` lists takes more than 6.5 ms. So the bursts are
-  background work on the queue, not yet attributed by a capture. The same state
+  pass `world.gpu-timing` lists takes more than 6.5 ms. Background work is
+  not the cause: the work budget's judge (`world.residency`, `frames-behind`)
+  found one refresh missed behind it in about 1,400 walking frames. What the
+  device waits on is open until a capture shows it. The same state
   on other worlds is tracked in the [wave](../../docs/plans/wave.md)'s
   lighting row.
 
