@@ -484,6 +484,8 @@ The two evaluators fold a name differently, on purpose:
   arithmetic has no value (a zero divisor, a whole result past signed 64 bits) is no error until something reads it:
   a rule faults on it as on the expression written there, a cell of a kind refuses it in that kind, and a place the
   document reads refuses it where it is read.
+- A cartridge evaluates unsigned operands. In cartridge rules and computed
+  indices, `floorModulo(value, modulus)` lowers to the cartridge's `%` operation.
 - A row that writes no kind takes it from its value, and holds the value it took it from. A whole value makes it `Int`
   only where `Int` arithmetic gives that value too: `slot n = floor(-7 / 2)` is a `Fixed` -4, since `Int` division
   truncates to -3 first, and `slot n = 6 / 2` is an `Int` 3.
@@ -698,7 +700,10 @@ parsers read, so `1 << 2 + 3` groups the same way in a `let` as in a rule. From 
 14. `*` `/` `%`
 15. prefix `-` and `~`
 
-Binary operators associate to the left. Bitwise operators bind tighter than comparisons:
+Binary operators associate to the left. Comparisons of the same precedence
+require parentheses when one operand is itself a comparison at that precedence.
+Write `a > b and b > c` to compare successive values, or `(a > b) > c` to compare
+the first comparison's numeric result. Bitwise operators bind tighter than comparisons:
 `x & 1 == 0` means `(x & 1) == 0`. They read signed 64-bit integers; a shift counts 0 to 63.
 `a ?? b` yields `a` when it is present, otherwise `b`.
 
@@ -901,6 +906,8 @@ The words that differ are the ones only one side has:
 A name bound to a value (a template parameter, a `let`, a loop variable) hides a `function` of the same name in its
 scope, as the innermost binding of a name wins everywhere else in the language; calling it is refused with the two
 names (PUCK041 in a value, PUCK126 in a shade program).
+To call a function, name it at the call site. A second argument list on a call
+result, as in `f(a)(b)`, is a syntax error.
 
 ## Composing document imports
 
@@ -950,6 +957,10 @@ parameter checks the module's expanded exports, including an
 `exports { reads [ score ] }` block and declarations expanded by `if`,
 `for` or a nested `use`. A module that requires arguments is checked when
 the parameter is used to instantiate it.
+The `use` consumes the module's exports as part of checking its contract. To
+expose a binding of a used module from the surrounding document or module,
+declare an export there. Give instances distinct aliases when they declare
+rows with the same name.
 
 In template and module calls, write positional arguments before named
 arguments, as in `place("chair", yaw: 30)`.
@@ -1113,7 +1124,9 @@ interpolated string contents survive formatting unchanged, including indentation
 layout, printed by `PuckPrinter`: `PuckPrinter.IndentWidth` (two) spaces per level, every block body on its own lines,
 every array or object keeping the line breaks its author wrote, and a line that would pass `PuckPrinter.LineWidth` (120)
 broken where the reader takes a line break as white space: inside a call's, array's or object's brackets, after an
-operator, including a gate's `and` or `or`. An expression continues across a newline after an operator or inside
+operator, including a gate's `and` or `or`. Call arguments and declaration parameters stay together on one line
+when they fit, including inline objects and arrays. If any item needs a line break or the list exceeds the width,
+each item starts on its own line. An expression continues across a newline after an operator or inside
 parentheses and brackets. The printer wraps a local's or an effect's long chain in parentheses. `puck format` and
 the language server's formatting request use this layout. `puck decompile` writes world source directly so large
 expanded documents can be written without a second parse.

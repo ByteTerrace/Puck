@@ -133,7 +133,10 @@ public static class CartridgeOperand {
                         break;
                     }
                 default:
-                    result.Add(item: token);
+                    // The cartridge evaluates unsigned operands, where floor modulo is the remainder.
+                    result.Add(item: token.Operation == ExpressionOp.FloorModulo
+                        ? Instruction.Of(ExpressionOp.Remainder)
+                        : token);
 
                     break;
             }

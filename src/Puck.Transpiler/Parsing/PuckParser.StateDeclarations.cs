@@ -288,7 +288,7 @@ public static partial class PuckParser {
             return ParseForStatement(body: Body, col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
         if (TryMatchStatementKeyword(context: context, keyword: "if")) {
-            return ParseConditionalStatement(body: Body, col: col, context: context, diagnostics: diagnostics, line: line, schema: null, startOffset: startOffset, vocabulary: vocabulary);
+            return ParseIfStatement(body: Body, col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
         return ParseStateCellEntry(context: context, diagnostics: diagnostics, keyword: keyword, vocabulary: vocabulary);

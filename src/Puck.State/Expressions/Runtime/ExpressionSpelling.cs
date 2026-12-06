@@ -1831,6 +1831,10 @@ public static partial class ExpressionSpelling {
 
                     return left;
                 }
+                if (sourceSyntax && left is Binary previous &&
+                    ExpressionOperators.ComparisonChain(previous.Operator, symbol) is { } comparisonError) {
+                    throw Fail(message: comparisonError);
+                }
                 Advance();
                 // Each operator of a run puts what came before it one level further down the left of the tree.
                 if (sourceSyntax) {

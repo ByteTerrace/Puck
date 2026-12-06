@@ -40,6 +40,10 @@ points at where the parser stopped. After an error the parser skips to the end o
 second error at a later line is a real one: the compiler drops the stray `}` that a failed block leaves behind rather
 than reporting it again.
 
+A second argument list on a call result, as in `f(a)(b)`, points to the second `(`.
+For a comparison chain such as `a > b > c`, write `a > b and b > c`. Parenthesize
+an inner comparison when you intend to use its numeric result.
+
 Example:
 
 ```puck
@@ -59,6 +63,8 @@ Cause: the operand text is checked by the rule language's own grammar, which dif
 Example: `when state.hp <` (nothing after the operator).
 
 Fix: complete or correct the expression the message quotes. The message ends with the parse error's own words.
+For chained comparisons at the same precedence, join the comparisons with `and`,
+as in `a > b and b > c`.
 
 ### PUCK003
 
@@ -352,8 +358,10 @@ Fix: walk an array literal, a `let` that holds one, or the result of `range` or 
 
 Compilation work, source size, collection size or nesting depth exceeds a limit.
 
-Fix: split the source, generated data or nesting into smaller pieces. If a
-template calls itself, express the repetition with `for` or `map`.
+Fix: split the source, generated data or nesting into smaller pieces. If the
+message names parentheses, remove redundant groups or bind an inner expression
+to a name and use the name. If a template calls itself, express the repetition
+with `for` or `map`.
 
 ### PUCK048
 
@@ -959,7 +967,7 @@ lane. The message lists the lanes that were written.
 
 ### PUCK030
 
-The world validator refused the composed document.
+The validator refused the composed world or cartridge document.
 
 Cause: the validator checks the whole world after composition: numeric ranges, references between sections, capacities
 and shapes. Its message names the member in the path the author reads (for example `render.shadowCoverage.near`), says

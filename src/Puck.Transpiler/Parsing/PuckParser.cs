@@ -536,7 +536,7 @@ public static partial class PuckParser {
         }
 
         if (TryMatchStatementKeyword(context: context, keyword: "if")) {
-            return ParseConditionalStatement(col: col, context: context, diagnostics: diagnostics, line: line, schema: schema, startOffset: startOffset, vocabulary: vocabulary);
+            return ParseIfStatement(col: col, context: context, diagnostics: diagnostics, line: line, schema: schema, startOffset: startOffset, vocabulary: vocabulary);
         }
 
         if (TryMatchStatementKeyword(context: context, keyword: "use")) {
@@ -966,12 +966,10 @@ public static partial class PuckParser {
 
         return new ForStatementNode(item, index, sequence, statements, startOffset, (cursor.Offset - startOffset), line, col);
     }
-    // `if cond { … }`, with an optional `else { … }` or `else if …` tail, in document position. An `else if` is an Else
-    // holding one nested ConditionalStatementNode, as a rule body's `if` chains. `body` parses one statement of each
-    // branch where the `if` stands somewhere other than a document block, such as a table's cell body.
-    private static ConditionalStatementNode ParseConditionalStatement(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, string? schema, IDocumentVocabulary? vocabulary, Func<ParseContext, DiagnosticBag?, StatementNode?>? body = null) {
+    // A rule reads a gate and document positions read a compile-time value. Both share the branch syntax.
+    private static StatementNode ParseIfStatement(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, string? schema = null, IDocumentVocabulary? vocabulary = null, Func<ParseContext, DiagnosticBag?, StatementNode?>? body = null, bool rule = false) {
         var cursor = context.Scanner.Cursor;
-        var condition = ParseExpression(context: context);
+        SyntaxNode condition = rule ? ParseGate(context, diagnostics) : ParseExpression(context);
 
         SkipWhiteSpace(context: context);
         if (!TryConsume(c: '{', context: context)) {
@@ -991,7 +989,7 @@ public static partial class PuckParser {
             var (elseLine, elseCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: elseStart);
 
             if (TryMatchKeyword(context: context, keyword: "if")) {
-                otherwise = [ParseConditionalStatement(body: body, col: elseCol, context: context, diagnostics: diagnostics, line: elseLine, schema: schema, startOffset: elseStart, vocabulary: vocabulary)];
+                otherwise = [ParseIfStatement(body: body, col: elseCol, context: context, diagnostics: diagnostics, line: elseLine, rule: rule, schema: schema, startOffset: elseStart, vocabulary: vocabulary)];
             } else {
                 if (!TryConsume(c: '{', context: context)) {
                     throw CreateException(context: context, message: "Expected '{' or 'if' after 'else'");
@@ -1003,7 +1001,10 @@ public static partial class PuckParser {
             cursor.ResetPosition(position: savedPosition);
         }
 
-        return new ConditionalStatementNode(condition, then, otherwise, startOffset, (cursor.Offset - startOffset), line, col);
+        var length = cursor.Offset - startOffset;
+        return condition is PredicateNode gate
+            ? new IfStatementNode(gate, then, otherwise, startOffset, length, line, col)
+            : new ConditionalStatementNode((ExpressionNode)condition, then, otherwise, startOffset, length, line, col);
     }
     // The statements of a compile-time body after its opening brace, through its closing one. `body` parses one statement
     // where the body stands somewhere other than a document block; null parses document statements.
@@ -1622,6 +1623,11 @@ public static partial class PuckParser {
             var value = ParseArgumentValue(context, functionName, name, index);
             return new ArgumentNode(Name: name, Value: value, Offset: start, Length: cursor.Offset - start, Line: argumentLine, Column: argumentColumn);
         });
+        var tokens = Tokens(context);
+        var next = tokens.SkipTrivia(cursor.Offset);
+        if (next < tokens.Source.Length && tokens.Source[next] == '(' && !tokens.HasLineBreak(cursor.Offset, next)) {
+            throw tokens.Fault(next, "A call's result cannot be called.");
+        }
         return new CallExpressionNode(Name: functionName, Arguments: arguments, Offset: startOffset, Length: cursor.Offset - startOffset, Line: line, Column: col);
     }
     private static bool TryMatchKeyword(ParseContext context, string keyword) {

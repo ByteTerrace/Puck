@@ -572,184 +572,12 @@ public static partial class PuckParser {
             Offset: startOffset
         );
     }
-    private static DecisionBlockNode ParseDecisionBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
+    private static StatementNode ParseDecisionBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, bool option = false) {
         var cursor = context.Scanner.Cursor;
+        var name = string.Empty;
 
         SkipWhiteSpace(context: context);
-        if (!TryConsume(
-            c: '{',
-            context: context
-        )) {
-            throw CreateException(
-                context: context,
-                message: "Expected '{' starting 'decision' body"
-            );
-        }
-
-        var statements = new List<StatementNode>();
-        var sawPeriodSeconds = false;
-
-        SkipWhiteSpace(context: context);
-        while (
-            !cursor.Eof &&
-            (cursor.Current != '}')
-        ) {
-            var stmt = ParseDecisionBodyStatement(
-                context: context,
-                diagnostics: diagnostics
-            );
-
-            if (stmt is PropertyNode { Name: "periodSeconds" }) {
-                sawPeriodSeconds = true;
-            }
-            statements.Add(item: stmt);
-            ConsumeSeparator(context: context);
-            SkipWhiteSpace(context: context);
-        }
-
-        if (!TryConsume(
-            c: '}',
-            context: context
-        )) {
-            throw CreateException(
-                context: context,
-                message: "Expected '}' closing 'decision' body"
-            );
-        }
-
-        if (!sawPeriodSeconds && !statements.Any(SyntaxWalk.Holds<ErrorStatementNode>)) {
-            diagnostics?.ReportError(
-                code: PuckDiagnosticCodes.DecisionPeriodMissing,
-                message: DiagnosticText.Compose(example: "'decision \"wander\" periodSeconds 2 { ... }'", fix: "Add 'periodSeconds' with how often the decision is made", problem: "A 'decision' does not say how often it is made"),
-                span: new SourceSpan(
-                    startOffset,
-                    (cursor.Offset - startOffset),
-                    line,
-                    col
-                )
-            );
-        }
-
-        var len = (cursor.Offset - startOffset);
-
-        return new DecisionBlockNode(
-            Column: col,
-            Length: len,
-            Line: line,
-            Offset: startOffset,
-            Statements: statements
-        );
-    }
-    private static StatementNode ParseDecisionBodyStatement(ParseContext context, DiagnosticBag? diagnostics) {
-        SkipWhiteSpace(context: context);
-        var cursor = context.Scanner.Cursor;
-        var startOffset = cursor.Offset;
-
-        var (line, col) = GetLineAndColumn(
-            buffer: context.Scanner.Buffer,
-            offset: startOffset
-        );
-
-        var opening = BodyKeywordAt(context: context);
-
-        if (TryMatchBodyKeyword(context: context, keyword: "option", opening: opening)) {
-            return ParseOptionBlock(
-                col: col,
-                context: context,
-                diagnostics: diagnostics,
-                line: line,
-                startOffset: startOffset
-            );
-        }
-        if (TryMatchBodyKeyword(context: context, keyword: "interrupt", opening: opening)) {
-            SkipWhiteSpace(context: context);
-            // `interrupt: <call-form>` is the spelling a predicate the gate grammar cannot carry decompiles to.
-            if (cursor.Current is ':' or '=') {
-                cursor.Advance();
-                var value = ParseExpression(context: context);
-                var propertyLen = (cursor.Offset - startOffset);
-
-                return new PropertyNode(
-                    Column: col,
-                    Length: propertyLen,
-                    Line: line,
-                    Name: "interrupt",
-                    Offset: startOffset,
-                    Value: value
-                );
-            }
-            var predicate = ParseGate(
-                context: context,
-                diagnostics: diagnostics
-            );
-            var len = (cursor.Offset - startOffset);
-
-            return new InterruptStatementNode(
-                Column: col,
-                Length: len,
-                Line: line,
-                Offset: startOffset,
-                Predicate: predicate
-            );
-        }
-        if (TryMatchBodyKeyword(context: context, keyword: "onNoChoice", opening: opening)) {
-            SkipWhiteSpace(context: context);
-            if (!TryConsume(
-                c: '{',
-                context: context
-            )) {
-                throw CreateException(
-                    context: context,
-                    message: "Expected '{' starting 'onNoChoice' body"
-                );
-            }
-            var effects = ParseEffectStatementList(
-                context,
-                diagnostics
-            );
-
-            if (!TryConsume(
-                c: '}',
-                context: context
-            )) {
-                throw CreateException(
-                    context: context,
-                    message: "Expected '}' closing 'onNoChoice' body"
-                );
-            }
-            var len = (cursor.Offset - startOffset);
-
-            return new OnNoChoiceBlockNode(
-                Column: col,
-                Effects: effects,
-                Length: len,
-                Line: line,
-                Offset: startOffset
-            );
-        }
-
-        var property = TryParseGenericProperty(
-            context: context,
-            diagnostics: diagnostics
-        );
-
-        if (property is not null) {
-            return property;
-        }
-
-        throw CreateException(
-            context: context,
-            message: DiagnosticText.Compose(
-                fix: "A decision body holds 'option' blocks and the decision's own settings; check for a missing '}' or a misspelled keyword",
-                problem: $"Unexpected token '{cursor.Current}' inside a 'decision' body"
-            )
-        );
-    }
-    private static StatementNode ParseOptionBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
-        var cursor = context.Scanner.Cursor;
-
-        SkipWhiteSpace(context: context);
-        if (!TryReadName(context, NameForms.String, out var name, out _)) {
+        if (option && !TryReadName(context, NameForms.String, out name, out _)) {
             var tokens = Tokens(context);
             var start = cursor.Offset;
             var token = tokens.At(start);
@@ -769,71 +597,35 @@ public static partial class PuckParser {
             return new ErrorStatementNode(message, startOffset, cursor.Offset - startOffset, line, col);
         }
 
+        var bodyName = option ? $"body for option '{name}'" : "'decision' body";
         SkipWhiteSpace(context: context);
-        if (!TryConsume(
-            c: '{',
-            context: context
-        )) {
-            throw CreateException(
-                context: context,
-                message: $"Expected '{{' starting body for option '{name}'"
-            );
+        if (!TryConsume(c: '{', context: context)) {
+            throw CreateException(context: context, message: $"Expected '{{' starting {bodyName}");
         }
 
-        var statements = new List<StatementNode>();
-        var sawScore = false;
+        var statements = ParseBracedBody(context, diagnostics, null, null, bodyName,
+            (input, bag) => ParseDecisionBodyStatement(input, bag, option));
+        var length = cursor.Offset - startOffset;
+        var span = new SourceSpan(startOffset, length, line, col);
 
-        SkipWhiteSpace(context: context);
-        while (
-            !cursor.Eof &&
-            (cursor.Current != '}')
-        ) {
-            var stmt = ParseOptionBodyStatement(
-                context: context,
-                diagnostics: diagnostics
-            );
-
-            if (stmt is ScoreStatementNode) {
-                sawScore = true;
+        if (option) {
+            if (!statements.Any(static statement => statement is ScoreStatementNode)) {
+                diagnostics?.ReportError(
+                    code: PuckDiagnosticCodes.DecisionStructure,
+                    message: DiagnosticText.Compose(fix: "Add 'score <expression>' so the decision can rank the option", problem: $"The option '{name}' has no 'score'"),
+                    span: span);
             }
-            statements.Add(item: stmt);
-            ConsumeSeparator(context: context);
-            SkipWhiteSpace(context: context);
+            return new OptionBlockNode(Name: name, Statements: statements, Offset: startOffset, Length: length, Line: line, Column: col);
         }
 
-        if (!TryConsume(
-            c: '}',
-            context: context
-        )) {
-            throw CreateException(
-                context: context,
-                message: $"Expected '}}' closing body for option '{name}'"
-            );
-        }
-
-        if (!sawScore) {
+        if (!statements.Any(static statement => statement is PropertyNode { Name: "periodSeconds" }) &&
+            !statements.Any(SyntaxWalk.Holds<ErrorStatementNode>)) {
             diagnostics?.ReportError(
-                code: PuckDiagnosticCodes.DecisionStructure,
-                message: DiagnosticText.Compose(fix: "Add 'score <expression>' so the decision can rank the option", problem: $"The option '{name}' has no 'score'"),
-                span: new SourceSpan(
-                    startOffset,
-                    (cursor.Offset - startOffset),
-                    line,
-                    col
-                )
-            );
+                code: PuckDiagnosticCodes.DecisionPeriodMissing,
+                message: DiagnosticText.Compose(example: "'decision \"wander\" periodSeconds 2 { ... }'", fix: "Add 'periodSeconds' with how often the decision is made", problem: "A 'decision' does not say how often it is made"),
+                span: span);
         }
-
-        var len = (cursor.Offset - startOffset);
-
-        return new OptionBlockNode(
-            Column: col,
-            Length: len,
-            Line: line,
-            Name: name,
-            Offset: startOffset,
-            Statements: statements
-        );
+        return new DecisionBlockNode(Statements: statements, Offset: startOffset, Length: length, Line: line, Column: col);
     }
 
     // An option's own wire fields, for the same reason a rule body routes its own (see RuleBodyPropertyNames).
@@ -842,102 +634,165 @@ public static partial class PuckParser {
         "name", "gate", "neighbors", "effects",
     };
 
-    private static StatementNode ParseOptionBodyStatement(ParseContext context, DiagnosticBag? diagnostics) {
-        SkipWhiteSpace(context: context);
+    private static StatementNode ParseDecisionBodyStatement(ParseContext context, DiagnosticBag? diagnostics, bool option) {
         var cursor = context.Scanner.Cursor;
         var startOffset = cursor.Offset;
-
-        var (line, col) = GetLineAndColumn(
-            buffer: context.Scanner.Buffer,
-            offset: startOffset
-        );
-
+        var (line, col) = GetLineAndColumn(context.Scanner.Buffer, startOffset);
         var opening = BodyKeywordAt(context: context);
 
-        if (AtPropertyNamed(
-            context: context,
-            names: OptionBodyPropertyNames
-        )) {
-            var optionProperty = TryParseGenericProperty(
+        if (option) {
+            if (AtPropertyNamed(
                 context: context,
-                diagnostics: diagnostics
+                names: OptionBodyPropertyNames
+            )) {
+                var optionProperty = TryParseGenericProperty(
+                    context: context,
+                    diagnostics: diagnostics
+                );
+
+                if (optionProperty is not null) {
+                    return optionProperty;
+                }
+            }
+
+            if (TryMatchBodyKeyword(context: context, keyword: "when", opening: opening)) {
+                return ParseWhenStatement(
+                    col: col,
+                    context: context,
+                    diagnostics: diagnostics,
+                    line: line,
+                    startOffset: startOffset
+                );
+            }
+            if (TryMatchBodyKeyword(context: context, keyword: "score", opening: opening)) {
+                SkipWhiteSpace(context: context);
+                TryConsume(
+                    c: ':',
+                    context: context
+                );
+                TryConsume(
+                    c: '=',
+                    context: context
+                );
+                var opStart = cursor.Offset;
+
+                var (oLine, oCol) = GetLineAndColumn(
+                    buffer: context.Scanner.Buffer,
+                    offset: opStart
+                );
+                var text = ScanOperandSpan(context, stopKeywords: null);
+                var span = new SourceSpan(
+                    opStart,
+                    (cursor.Offset - opStart),
+                    oLine,
+                    oCol
+                );
+
+                var operand = ValidatedOperand(context, text, span, diagnostics);
+                var len = (cursor.Offset - startOffset);
+
+                return new ScoreStatementNode(
+                    Column: col,
+                    Expression: operand,
+                    Length: len,
+                    Line: line,
+                    Offset: startOffset
+                );
+            }
+
+            var effect = ParseEffectStatement(
+                context,
+                diagnostics
             );
 
-            if (optionProperty is not null) {
-                return optionProperty;
+            if (effect is not null) {
+                return effect;
+            }
+        } else {
+            if (TryMatchBodyKeyword(context: context, keyword: "option", opening: opening)) {
+                return ParseDecisionBlock(
+                    col: col,
+                    context: context,
+                    diagnostics: diagnostics,
+                    line: line,
+                    option: true,
+                    startOffset: startOffset
+                );
+            }
+            if (TryMatchBodyKeyword(context: context, keyword: "interrupt", opening: opening)) {
+                SkipWhiteSpace(context: context);
+                // `interrupt: <call-form>` is the spelling a predicate the gate grammar cannot carry decompiles to.
+                if (cursor.Current is ':' or '=') {
+                    cursor.Advance();
+                    var value = ParseExpression(context: context);
+                    var propertyLen = (cursor.Offset - startOffset);
+
+                    return new PropertyNode(
+                        Column: col,
+                        Length: propertyLen,
+                        Line: line,
+                        Name: "interrupt",
+                        Offset: startOffset,
+                        Value: value
+                    );
+                }
+                var predicate = ParseGate(
+                    context: context,
+                    diagnostics: diagnostics
+                );
+                var len = (cursor.Offset - startOffset);
+
+                return new InterruptStatementNode(
+                    Column: col,
+                    Length: len,
+                    Line: line,
+                    Offset: startOffset,
+                    Predicate: predicate
+                );
+            }
+            if (TryMatchBodyKeyword(context: context, keyword: "onNoChoice", opening: opening)) {
+                SkipWhiteSpace(context: context);
+                if (!TryConsume(
+                    c: '{',
+                    context: context
+                )) {
+                    throw CreateException(
+                        context: context,
+                        message: "Expected '{' starting 'onNoChoice' body"
+                    );
+                }
+                var effects = ParseEffectStatementList(
+                    context,
+                    diagnostics
+                );
+
+                if (!TryConsume(
+                    c: '}',
+                    context: context
+                )) {
+                    throw CreateException(
+                        context: context,
+                        message: "Expected '}' closing 'onNoChoice' body"
+                    );
+                }
+                var len = (cursor.Offset - startOffset);
+
+                return new OnNoChoiceBlockNode(
+                    Column: col,
+                    Effects: effects,
+                    Length: len,
+                    Line: line,
+                    Offset: startOffset
+                );
             }
         }
 
-        if (TryMatchBodyKeyword(context: context, keyword: "when", opening: opening)) {
-            return ParseWhenStatement(
-                col: col,
-                context: context,
-                diagnostics: diagnostics,
-                line: line,
-                startOffset: startOffset
-            );
-        }
-        if (TryMatchBodyKeyword(context: context, keyword: "score", opening: opening)) {
-            SkipWhiteSpace(context: context);
-            TryConsume(
-                c: ':',
-                context: context
-            );
-            TryConsume(
-                c: '=',
-                context: context
-            );
-            var opStart = cursor.Offset;
-
-            var (oLine, oCol) = GetLineAndColumn(
-                buffer: context.Scanner.Buffer,
-                offset: opStart
-            );
-            var text = ScanOperandSpan(context, stopKeywords: null);
-            var span = new SourceSpan(
-                opStart,
-                (cursor.Offset - opStart),
-                oLine,
-                oCol
-            );
-
-            var operand = ValidatedOperand(context, text, span, diagnostics);
-            var len = (cursor.Offset - startOffset);
-
-            return new ScoreStatementNode(
-                Column: col,
-                Expression: operand,
-                Length: len,
-                Line: line,
-                Offset: startOffset
-            );
-        }
-
-        var effect = ParseEffectStatement(
-            context,
-            diagnostics
-        );
-
-        if (effect is not null) {
-            return effect;
-        }
-
-        var property = TryParseGenericProperty(
-            context: context,
-            diagnostics: diagnostics
-        );
-
-        if (property is not null) {
-            return property;
-        }
-
-        throw CreateException(
-            context: context,
-            message: DiagnosticText.Compose(
-                fix: "An option body holds 'when', 'score' and effect statements; check for a missing '}' or a misspelled keyword",
-                problem: $"Unexpected token '{cursor.Current}' inside an option body"
-            )
-        );
+        return TryParseGenericProperty(context: context, diagnostics: diagnostics) ??
+            throw CreateException(context: context, message: DiagnosticText.Compose(
+                fix: option
+                    ? "An option body holds 'when', 'score' and effect statements; check for a missing '}' or a misspelled keyword"
+                    : "A decision body holds 'option' blocks and the decision's own settings; check for a missing '}' or a misspelled keyword",
+                problem: $"Unexpected token '{cursor.Current}' inside {(option ? "an option" : "a 'decision'")} body"));
     }
     /// <summary>Tries to parse one effect statement (§2): <c>push</c>, <c>remove</c>,
     /// <c>schedule</c>, <c>transform</c>, <c>transaction</c>, a <c>row[key] (= | +=) rhs</c> cell assignment, or a
@@ -1250,11 +1105,12 @@ public static partial class PuckParser {
 
         if (TryMatchBodyKeyword(context: context, keyword: "if", opening: opening)) {
             return ParseIfStatement(
+                body: (input, bag) => RequiredEffect(input, bag, insideTransaction),
                 col: col,
                 context: context,
                 diagnostics: diagnostics,
-                insideTransaction: insideTransaction,
                 line: line,
+                rule: true,
                 startOffset: startOffset
             );
         }
@@ -1460,135 +1316,15 @@ public static partial class PuckParser {
             !cursor.Eof &&
             (cursor.Current != '}')
         ) {
-            var stmt = ParseEffectStatement(
-                context: context,
-                diagnostics: diagnostics,
-                insideTransaction: insideTransaction
-            );
-
-            if (stmt is null) {
-                throw CreateException(
-                    context: context,
-                    message: $"Expected an effect statement, found '{cursor.Current}'"
-                );
-            }
-            statements.Add(item: stmt);
+            statements.Add(item: RequiredEffect(context, diagnostics, insideTransaction));
             ConsumeSeparator(context: context);
             SkipWhiteSpace(context: context);
         }
         return statements;
     }
-    // `if Gate { ... }`, with an optional `else { ... }` or `else if ...` tail. An `else if` is stored as an Else
-    // holding one nested IfStatementNode, so a chain of any length is the same shape as one branch and no consumer
-    // needs a separate else-if case.
-    private static IfStatementNode ParseIfStatement(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, bool insideTransaction) {
-        var cursor = context.Scanner.Cursor;
-        var condition = ParseGate(
-            context: context,
-            diagnostics: diagnostics
-        );
-
-        SkipWhiteSpace(context: context);
-
-        if (!TryConsume(
-            c: '{',
-            context: context
-        )) {
-            throw CreateException(
-                context: context,
-                message: "Expected '{' starting an 'if' body"
-            );
-        }
-
-        var thenStatements = ParseEffectStatementList(
-            context: context,
-            diagnostics: diagnostics,
-            insideTransaction: insideTransaction
-        );
-
-        if (!TryConsume(
-            c: '}',
-            context: context
-        )) {
-            throw CreateException(
-                context: context,
-                message: "Expected '}' closing an 'if' body"
-            );
-        }
-
-        IReadOnlyList<StatementNode>? elseStatements = null;
-        var savedPosition = cursor.Position;
-
-        SkipWhiteSpace(context: context);
-
-        if (TryMatchKeyword(
-            context: context,
-            keyword: "else"
-        )) {
-            SkipWhiteSpace(context: context);
-
-            var elseStart = cursor.Offset;
-
-            var (elseLine, elseCol) = GetLineAndColumn(
-                buffer: context.Scanner.Buffer,
-                offset: elseStart
-            );
-
-            if (TryMatchKeyword(
-                context: context,
-                keyword: "if"
-            )) {
-                elseStatements = [ParseIfStatement(
-                        col: elseCol,
-                        context: context,
-                        diagnostics: diagnostics,
-                        insideTransaction: insideTransaction,
-                        line: elseLine,
-                        startOffset: elseStart
-                    )];
-            } else {
-                if (!TryConsume(
-                    c: '{',
-                    context: context
-                )) {
-                    throw CreateException(
-                        context: context,
-                        message: "Expected '{' or 'if' after 'else'"
-                    );
-                }
-
-                elseStatements = ParseEffectStatementList(
-                    context: context,
-                    diagnostics: diagnostics,
-                    insideTransaction: insideTransaction
-                );
-
-                if (!TryConsume(
-                    c: '}',
-                    context: context
-                )) {
-                    throw CreateException(
-                        context: context,
-                        message: "Expected '}' closing an 'else' body"
-                    );
-                }
-            }
-        } else {
-            // Nothing was consumed by the failed keyword match, but the whitespace skip before it was: rewinding
-            // keeps this statement's Length honest and leaves the next statement's own leading trivia alone.
-            cursor.ResetPosition(position: savedPosition);
-        }
-
-        return new IfStatementNode(
-            condition,
-            thenStatements,
-            elseStatements,
-            startOffset,
-            (cursor.Offset - startOffset),
-            line,
-            col
-        );
-    }
+    private static StatementNode RequiredEffect(ParseContext context, DiagnosticBag? diagnostics, bool insideTransaction) =>
+        ParseEffectStatement(context, diagnostics, insideTransaction) ??
+            throw CreateException(context: context, message: $"Expected an effect statement, found '{context.Scanner.Cursor.Current}'");
     // `repeat Count as name { ... }`.
     private static RepeatStatementNode ParseRepeatStatement(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, bool insideTransaction) {
         var cursor = context.Scanner.Cursor;

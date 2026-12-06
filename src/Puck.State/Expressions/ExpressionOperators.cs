@@ -104,6 +104,17 @@ public static class ExpressionOperators {
             value: out descriptor
         );
 
+    /// <summary>Returns the diagnostic for consecutive ungrouped comparisons of the same precedence, or null.</summary>
+    /// <param name="left">The left operand's operator symbol.</param>
+    /// <param name="next">The next operator symbol.</param>
+    /// <returns>The diagnostic when the comparisons cannot chain.</returns>
+    public static string? ComparisonChain(string left, string next) =>
+        Symbols[left] is { Signature: ExpressionSignature.Comparison } first &&
+        Symbols[next] is { Signature: ExpressionSignature.Comparison } second &&
+        first.Binding == second.Binding
+            ? $"Comparisons at the same precedence cannot be chained. Write 'a {left} b and b {next} c', or parenthesize a comparison to use its result."
+            : null;
+
     private static ExpressionOperator?[] BuildOperations() {
         var result = new ExpressionOperator?[(Entries.Max(selector: static entry => ((int)entry.Operation)) + 1)];
 

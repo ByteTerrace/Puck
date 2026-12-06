@@ -1145,11 +1145,11 @@ public static partial class WorldDocumentEmitter {
         var probe = scope.WithConstants(invocationConstants: scope.Constants, annotations: annotations, diagnostics: new DiagnosticBag());
         using var entries = scope.SourceMap?.PushIsolatedEntries();
         ExpandModuleUse(new ExpressionStatementNode(call, span.Offset, span.Length, span.Line, span.Column) { IsUse = true },
-            call, expanded, probe, out _);
-        return !probe.Diagnostics.HasErrors && WorldModuleExports.Provides(module: expanded, required: required);
+            call, expanded, probe, out var invocation, required);
+        return invocation is not null && !probe.Diagnostics.HasErrors;
     }
 
-    private static void ExpandModuleUse(ExpressionStatementNode statement, CallExpressionNode call, JsonObject target, DocumentScope scope, out DocumentScope? invocation) {
+    private static void ExpandModuleUse(ExpressionStatementNode statement, CallExpressionNode call, JsonObject target, DocumentScope scope, out DocumentScope? invocation, IReadOnlyList<string>? requiredExports = null) {
         var expanded = new JsonObject();
         var replacements = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
         var moduleAnnotations = CreateModuleAnnotations(expanded: expanded, scope: scope);
@@ -1211,7 +1211,7 @@ public static partial class WorldDocumentEmitter {
         }
         if ((expansionScope is null) || (scope.Diagnostics.ReportedErrors != before)) { return; }
 
-        var required = scope.RequiredModuleExports(name: call.Name);
+        var required = requiredExports ?? scope.RequiredModuleExports(name: call.Name);
         if (required.Count > 0 && !WorldModuleExports.Provides(module: expanded, required: required)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue,
                 message: $"Module argument '{call.Name}' must supply a module exporting {string.Join(", ", required)}.",
@@ -1231,6 +1231,10 @@ public static partial class WorldDocumentEmitter {
         }
         if (!WorldModuleNamespace.TryRestoreReferences(module: expanded, reason: out var restoreReason, replacements: replacements)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module arguments cannot be restored: {restoreReason}", span: statement.Span);
+            return;
+        }
+        if (!WorldModuleExports.TryTake(module: expanded, moduleName: statement.UseAlias ?? call.Name, exports: out _, reason: out var exportReason)) {
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: exportReason, span: statement.Span);
             return;
         }
         if (expanded["state"] is JsonObject state) { PublishStateNames(state: state, scope: scope); }

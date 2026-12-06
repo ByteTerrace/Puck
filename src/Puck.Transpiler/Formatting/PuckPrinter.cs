@@ -623,49 +623,22 @@ public static partial class PuckPrinter {
             m_builder.Append(value: " else");
             Body(closing: branch.Trivia.Alternate, construct: m_construct, level: level, statements: otherwise);
         }
-        private void PrintParameters(IReadOnlyList<TemplateParameterNode> parameters, int level, SyntaxTrivia? trivia = null) {
-            trivia ??= SyntaxTrivia.None;
-            var commented = trivia.Opening is not null || trivia.Inner.Any(static piece => piece.Kind == TriviaKind.Comment) ||
-                parameters.Any(static parameter => parameter.Trivia.Trailing is not null || parameter.Trivia.Leading.Any(static piece => piece.Kind == TriviaKind.Comment));
-            m_builder.Append(value: '(');
-            if (trivia.Opening is { } opening) { m_builder.Append(' ').Append(opening); }
-            for (var index = 0; (index < parameters.Count); index++) {
-                var parameter = parameters[index];
-
-                if (commented) {
-                    EndLine();
-                    Leading(trivia: parameter.Trivia, level: level + 1);
-                    Indent(level + 1);
-                } else if (index > 0) {
-                    m_builder.Append(", ");
+        private void WriteParameter(TemplateParameterNode parameter, int level) {
+            if (parameter.IsStructural) { m_builder.Append("structural "); }
+            m_builder.Append(parameter.Name);
+            if (parameter.Kind is { } kind) {
+                m_builder.Append(": ").Append(kind);
+                if (parameter.RequiredExports.Count > 0) {
+                    m_builder.Append(" exporting ").AppendJoin(", ", parameter.RequiredExports);
                 }
-                if (parameter.IsStructural) { m_builder.Append(value: "structural "); }
-                m_builder.Append(value: parameter.Name);
-                if (parameter.Kind is { } kind) {
-                    m_builder.Append(value: ": ").Append(value: kind);
-                    if (parameter.RequiredExports.Count > 0) {
-                        m_builder.Append(value: " exporting ").AppendJoin(separator: ", ", values: parameter.RequiredExports);
-                    }
-                } else if (parameter.Unit is { } unit) {
-                    m_builder.Append(value: ": ").Append(value: unit);
-                }
-                InlineGap(parameter.Trivia.Header, level);
-                if (parameter.DefaultValue is { } fallback) {
-                    m_builder.Append(value: " = ");
-                    Expression(
-                        expression: fallback,
-                        level: level
-                    );
-                }
-                if (commented && index + 1 < parameters.Count) { m_builder.Append(','); }
-                if (parameter.Trivia.Trailing is { } trailing) { m_builder.Append(' ').Append(trailing); }
+            } else if (parameter.Unit is { } unit) {
+                m_builder.Append(": ").Append(unit);
             }
-            if (commented) {
-                EndLine();
-                Inner(trivia: trivia, level: level + 1);
-                Indent(level);
+            InlineGap(parameter.Trivia.Header, level);
+            if (parameter.DefaultValue is { } fallback) {
+                m_builder.Append(" = ");
+                Expression(fallback, level);
             }
-            m_builder.Append(value: ')');
         }
         private void Statement(StatementNode statement, int level) {
             // A test's given, when and expect blocks hold one cell, step or expectation a line.
@@ -734,7 +707,7 @@ public static partial class PuckPrinter {
                         InlineGap(function.Trivia.Header, level);
                         m_builder.Append(' ').Append(declaration.Name);
                         InlineGap(function.Trivia.BeforeToken, level);
-                        PrintParameters(function.Parameters, level, function.Trivia);
+                        ParenthesizedList(function.Parameters, level, function.Trivia, WriteParameter);
                         InlineGap(function.Trivia.AfterToken, level);
 
                         var body = function.Body;
@@ -774,7 +747,7 @@ public static partial class PuckPrinter {
                         InlineGap(template.Trivia.Header, level);
                         m_builder.Append(value: ' ').Append(value: template.Name);
                         InlineGap(template.Trivia.BeforeToken, level);
-                        PrintParameters(template.Parameters, level, template.Trivia);
+                        ParenthesizedList(template.Parameters, level, template.Trivia, WriteParameter);
                         InlineGap(template.Trivia.AfterToken, level);
                         Body(
                             closing: template.Body.Trivia.Inner,
@@ -865,7 +838,7 @@ public static partial class PuckPrinter {
                         if (expression.IsUse && (expression.Expression is CallExpressionNode use)) {
                             m_builder.Append(value: "use ").Append(value: use.Name);
                             if (expression.UseAlias is { } alias) { m_builder.Append(value: " as ").Append(value: alias); }
-                            ArgumentList(arguments: use.Arguments, level: level, multiLine: use.Trivia.MultiLine);
+                            ArgumentList(arguments: use.Arguments, level: level);
                         } else {
                             Expression(expression: expression.Expression, level: level);
                         }
@@ -1218,7 +1191,7 @@ public static partial class PuckPrinter {
                         m_builder.Append(value: ' ').Append(value: Quote(text: declaration.Name));
                         if (declaration.Subject is { } subject) {
                             m_builder.Append(value: " with ").Append(value: subject.Name);
-                            ArgumentList(arguments: subject.Arguments, level: level, multiLine: subject.Trivia.MultiLine);
+                            ArgumentList(arguments: subject.Arguments, level: level);
                         }
                         m_builder.Append(value: " {");
                         EndLine();
