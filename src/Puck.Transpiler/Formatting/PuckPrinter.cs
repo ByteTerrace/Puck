@@ -931,7 +931,7 @@ public static partial class PuckPrinter {
                                 level: level
                             );
                         } else {
-                            m_builder.Append(value: local.Name);
+                            m_builder.Append(value: ExpressionSpelling.PrintName(name: local.Name));
                         }
                         m_builder.Append(value: " = ");
                         OperandText(enclose: true, level: level, text: local.Expression.Text);

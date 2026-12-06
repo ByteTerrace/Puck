@@ -1,5 +1,4 @@
 using Puck.Assets;
-using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
@@ -233,57 +232,11 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
     /// <inheritdoc />
     public UnitDimension ClassifyField(string fieldKey) => WorldDocumentEmitterUnits.Classify(fieldKey: fieldKey);
     /// <inheritdoc />
-    /// <remarks>A name resolves as a world document name does (<see cref="WorldDocumentName"/>): to the <c>.puck</c>
-    /// source beside the importer, or else its <c>.world.json</c> document. A source that emits no document
-    /// (<see cref="WorldSourceDeclaration.EmitsDocument"/>) is a module library; any other source, and a
-    /// <c>.world.json</c> document, is a document the composer reads at run time. A source that does not parse is
-    /// refused by name.</remarks>
-    public bool TryResolveImport(string directory, string name, out string? library, out string reason) {
-        library = null;
-
-        if (!WorldDefinitionFileSource.TryResolveDocumentIn(
-            directory: directory,
-            documentPath: out var documentPath,
-            name: name,
-            reason: out reason,
-            sourcePath: out var sourcePath
-        )) {
-            return false;
-        }
-
-        if (CompileInputs.Exists(path: sourcePath)) {
-            // A source that does not parse cleanly cannot say whether it is a library or a document, so the importer
-            // is refused rather than left to compose or drop it.
-            if (Composition.WorldSourceIndex.Declaration(path: sourcePath) is not { } declaration) {
-                var faults = Composition.WorldSourceIndex.ParseFaults(path: sourcePath);
-
-                var intro = DiagnosticText.Compose(problem: $"The imported source '{name}' does not parse, so the importer cannot tell whether it is a library or a document");
-                var fix = ((faults.Count == 0)
-                    ? DiagnosticText.Compose(problem: $"Compile '{sourcePath}' alone to read its faults")
-                    : DiagnosticText.Compose(problem: $"Fix {((faults.Count == 1) ? "that error" : "those errors")} in '{sourcePath}' and compile again")
-                );
-
-                reason = ((faults.Count == 0)
-                    ? $"{intro} {fix}"
-                    : $"{intro} The source reports:\n{Diagnostic.Summarize(diagnostics: faults, filePath: sourcePath)}\n{fix}"
-                );
-
-                return false;
-            }
-
-            library = (declaration.EmitsDocument ? null : sourcePath);
-
-            return true;
-        }
-
-        if (CompileInputs.Exists(path: documentPath)) {
-            return true;
-        }
-
-        reason = $"Imported '{name}' has neither a source nor a document.";
-
-        return false;
-    }
+    public bool TryResolveImport(string directory, string name, out string? path, out bool library, out string reason) =>
+        Composition.WorldSourceIndex.TryResolveImport(directory, name, out path, out library, out reason);
+    /// <inheritdoc />
+    public bool ModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) =>
+        WorldDocumentEmitter.ReadModuleExports(name, required, span, scope);
     /// <inheritdoc />
     /// <remarks>The camera-program ops and rewindGroup take positional arguments; everything else is written by name and falls
     /// through to the generic <c>arg&lt;n&gt;</c> spelling.</remarks>

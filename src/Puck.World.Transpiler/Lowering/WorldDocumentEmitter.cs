@@ -122,7 +122,8 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyList<EnumDefinition>? inheritedEnums = null,
         JsonObject? inheritedState = null,
         bool includeTests = true,
-        DocumentEvaluationBudget? budget = null
+        DocumentEvaluationBudget? budget = null,
+        WorldSourceDeclaration? declaration = null
     ) {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -178,6 +179,7 @@ public static partial class WorldDocumentEmitter {
         scope.Annotations["ModuleAliases"] = new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance);
 
         scope.IndexDeclarations(statements: document.Statements);
+        if (inheritedState is not null) { PublishStateNames(state: inheritedState, scope: scope); }
         IndexStateFamilies(statements: document.Statements, scope: scope);
         IndexInheritedEnums(document: document, enums: (inheritedEnums ?? []), scope: scope);
         IndexTypesAndDerivedState(statements: document.Statements, scope: scope);
@@ -208,7 +210,7 @@ public static partial class WorldDocumentEmitter {
         // document keeps (WorldDocumentMembers, over WorldShadeLowering.ProgramsOf), so no walk below reads them.
         discoveredEmbeddings = textsMap;
         // A schema-less document that another imports carries its enums too, so the importer's test names their members.
-        if ((composition.Worlds.Count == 0) && WorldSourceDeclaration.Of(document: document).EmitsDocument) {
+        if ((composition.Worlds.Count == 0) && (declaration ?? WorldSourceDeclaration.Of(document: document)).EmitsDocument) {
             MaterializeDeclaredEnums(root: root, scope: scope);
         }
         EmitStateFamilies(
@@ -1128,6 +1130,25 @@ public static partial class WorldDocumentEmitter {
         IndexStateFamilies(scope: invocationScope, statements: statements);
         IndexTypesAndDerivedState(scope: invocationScope, statements: statements);
     }
+
+    internal static bool ReadModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) {
+        var expanded = new JsonObject();
+        var call = new CallExpressionNode(name, [], span.Offset, span.Length, span.Line, span.Column);
+        var annotations = CreateModuleAnnotations(expanded: expanded, scope: scope);
+        annotations.Remove(key: "ModuleAliases");
+        annotations.Remove(key: GeneratedNamesAnnotation);
+        annotations["IncludeTests"] = false;
+        annotations["DiscoveredEmbeddings"] = new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal);
+        if (annotations.GetValueOrDefault(key: "AssetContext") is Assets.AssetCompilationContext assets) {
+            annotations["AssetContext"] = new Assets.AssetCompilationContext(rootSourcePath: assets.RootSourcePath, updateLock: assets.UpdateLock);
+        }
+        var probe = scope.WithConstants(invocationConstants: scope.Constants, annotations: annotations, diagnostics: new DiagnosticBag());
+        using var entries = scope.SourceMap?.PushIsolatedEntries();
+        ExpandModuleUse(new ExpressionStatementNode(call, span.Offset, span.Length, span.Line, span.Column) { IsUse = true },
+            call, expanded, probe, out _);
+        return !probe.Diagnostics.HasErrors && WorldModuleExports.Provides(module: expanded, required: required);
+    }
+
     private static void ExpandModuleUse(ExpressionStatementNode statement, CallExpressionNode call, JsonObject target, DocumentScope scope, out DocumentScope? invocation) {
         var expanded = new JsonObject();
         var replacements = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
@@ -1137,6 +1158,7 @@ public static partial class WorldDocumentEmitter {
 
         invocation = null;
 
+        var before = scope.Diagnostics.ReportedErrors;
         using (scope.SourceMap?.PushOrigin(moduleInstance: (statement.UseAlias ?? call.Name)))
         using (scope.SourceMap?.PushIsolatedEntries()) {
             DocumentLowering.ExpandTemplate(
@@ -1158,10 +1180,6 @@ public static partial class WorldDocumentEmitter {
             expandedSpans = CaptureExpandedSpans(node: expanded, sourceMap: scope.SourceMap);
         }
         invocation = expansionScope;
-
-        if (scope.Diagnostics.HasErrors) {
-            return;
-        }
 
         if (statement.UseAlias is { } alias) {
             if (!scope.Annotations.TryGetValue(key: "ModuleAliases", value: out var aliasesValue)) {
@@ -1190,23 +1208,35 @@ public static partial class WorldDocumentEmitter {
                 );
                 return;
             }
-            if (!WorldModuleNamespace.TryApply(alias: alias, module: expanded, qualified: out var qualified, reason: out var reason)) {
-                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module instance '{alias}' cannot be expanded: {reason}", span: statement.Span);
+        }
+        if ((expansionScope is null) || (scope.Diagnostics.ReportedErrors != before)) { return; }
+
+        var required = scope.RequiredModuleExports(name: call.Name);
+        if (required.Count > 0 && !WorldModuleExports.Provides(module: expanded, required: required)) {
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue,
+                message: $"Module argument '{call.Name}' must supply a module exporting {string.Join(", ", required)}.",
+                span: statement.Span);
+            return;
+        }
+
+        if (statement.UseAlias is { } instance) {
+            if (!WorldModuleNamespace.TryApply(alias: instance, module: expanded, qualified: out var qualified, reason: out var reason)) {
+                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module instance '{instance}' cannot be expanded: {reason}", span: statement.Span);
                 return;
             }
             foreach (var name in qualified) {
                 _ = Generated(name: name, scope: scope);
             }
-            QualifyCompositionGrounds(alias: alias, module: expanded);
+            QualifyCompositionGrounds(alias: instance, module: expanded);
         }
         if (!WorldModuleNamespace.TryRestoreReferences(module: expanded, reason: out var restoreReason, replacements: replacements)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module arguments cannot be restored: {restoreReason}", span: statement.Span);
             return;
         }
-        PublishExpandedStructuralNames(expanded: expanded, scope: scope);
+        if (expanded["state"] is JsonObject state) { PublishStateNames(state: state, scope: scope); }
         // A use without an alias stamps the module's names where it stands, so its records and pools are the using
         // scope's own: a static slot such as `pieces[0].cell` reads the same beside the use as inside the module.
-        if ((statement.UseAlias is null) && (expansionScope is not null)) {
+        if (statement.UseAlias is null) {
             foreach (var (record, definition) in GetOrCreateRecords(scope: expansionScope)) {
                 GetOrCreateRecords(scope: scope).TryAdd(key: record, value: definition);
             }
@@ -1217,8 +1247,7 @@ public static partial class WorldDocumentEmitter {
 
         MergeExpandedModule(expanded: expanded, origin: statement, pointer: "", scope: scope, spans: expandedSpans, target: target);
     }
-    private static void PublishExpandedStructuralNames(JsonObject expanded, DocumentScope scope) {
-        if (expanded["state"] is not JsonObject state) { return; }
+    private static void PublishStateNames(JsonObject state, DocumentScope scope) {
         if ((state["world"] is JsonArray rows) && scope.Annotations.TryGetValue(key: "DeclaredRows", value: out var rowsValue)) {
             foreach (var row in rows.OfType<JsonObject>()) {
                 if (row["name"]?.GetValue<string>() is { } name) {

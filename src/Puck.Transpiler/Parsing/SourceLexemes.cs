@@ -5,6 +5,7 @@ namespace Puck.Transpiler.Parsing;
 
 /// <summary>Lexical ranges shared by the parser, formatter and editor.</summary>
 public static class SourceLexemes {
+    private const int SourceLimit = 64_000_000;
     internal enum Kind { None, LineComment, BlockComment, Backquoted, String }
     internal readonly record struct Segment(int Start, int End, bool Hole);
     internal readonly record struct ListItem(int Start, int End, int SeparatorStart, int SeparatorEnd) {
@@ -24,8 +25,8 @@ public static class SourceLexemes {
 
         public Index(string source) {
             Source = source;
-            if (source.Length > DocumentEvaluationBudget.TextLimit) {
-                throw Fault(0, "The source exceeds four million characters. Split it into imported files.", PuckDiagnosticCodes.EvaluationLimit);
+            if (source.Length > SourceLimit) {
+                throw Fault(0, "The source exceeds 64 million characters. Split it into imported files.", PuckDiagnosticCodes.EvaluationLimit);
             }
             ScanRegion(source, 0, this, depth: 0, hole: false, singleLine: false);
         }

@@ -43,6 +43,8 @@ bare spelling reads back as the same name and the position doesn't reserve it. O
 the document grammar that decision is `PuckPrinter.PrintName`, and for a property `PuckPrinter.PrintPropertyName`.
 In the expression spelling it is `ExpressionSpelling.PrintName`, which also backquotes a name that would read as a
 number, a unit-bearing literal or a dotted read of another row.
+Rule locals use that same spelling in declarations and expressions. For example,
+`` local `move-total` = moves + 1 `` declares the local read as `` `move-total` ``.
 The formatter keeps a block's leading word quoted when the source quoted it, because in a rule body `"for" { }` is
 a member named `for`, while `for` bare opens a loop.
 
@@ -926,10 +928,31 @@ read them. A value two documents share belongs in a library, a file that emits
 no document, which each of them imports by name (`import "day-system" {
 sunTurn }`).
 
+An un-faceted `export` declares a library surface. For example, a library
+containing `import "day-system"` and `export sunTurn` re-exports `sunTurn`.
+Each import alias must be unique in its source. Member access can continue
+through an aliased or re-exported object, as in `kit.settings.speed`.
+Both `import "daylight"` and `basis: "daylight"` can name a world declared
+inside a source that emits several worlds.
+
+A failed import reports its own cause while healthy imports still bind.
+The compiler defers missing-name reports that could have come from the
+failed import until that import is fixed.
+
 A document composes its basis first, then its defaults imports, then its
 ordinary imports, then its own body. Each tier refines the layer below it
 using the same rules as a document refining its basis. The importing document
 can settle a disagreement within either tier by writing the disputed value.
+
+Module parameters typed `Row`, `Pool` or `Gate` can name declarations
+brought in by the basis or document imports. A `Module exporting score`
+parameter checks the module's expanded exports, including an
+`exports { reads [ score ] }` block and declarations expanded by `if`,
+`for` or a nested `use`. A module that requires arguments is checked when
+the parameter is used to instantiate it.
+
+In template and module calls, write positional arguments before named
+arguments, as in `place("chair", yaw: 30)`.
 
 ## A section written twice composes
 
@@ -1091,8 +1114,9 @@ layout, printed by `PuckPrinter`: `PuckPrinter.IndentWidth` (two) spaces per lev
 every array or object keeping the line breaks its author wrote, and a line that would pass `PuckPrinter.LineWidth` (120)
 broken where the reader takes a line break as white space: inside a call's, array's or object's brackets, after an
 operator, including a gate's `and` or `or`. An expression continues across a newline after an operator or inside
-parentheses and brackets. The printer wraps a local's or an effect's long chain in parentheses. `puck format`, the language
-server's formatting request, and the decompiler all print it; no option or editor setting changes it.
+parentheses and brackets. The printer wraps a local's or an effect's long chain in parentheses. `puck format` and
+the language server's formatting request use this layout. `puck decompile` writes world source directly so large
+expanded documents can be written without a second parse.
 
 There is no test project of this project's own: `tests/Puck.World.Transpiler.Tests` (parser, formatter, linter,
 emitter, decompiler and LSP against `puck.world.definition.v1`) and `tests/Puck.GamingBricks.Transpiler.Tests` (compile and

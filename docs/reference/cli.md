@@ -4566,7 +4566,7 @@ Exit **0** means a value, **1** an evaluation or source error, and **2** an unre
 it was declared. `--uses` adds the authored uses of that declaration across the
 source, its imports and the sources that import it, including uses under other
 import aliases. Use the qualified name for an aliased import. It resolves
-top-level `let`s, functions and templates, and prototypes in a composed world.
+top-level `let`s, functions and templates, plus state rows and prototypes in a composed world.
 Output follows the C# queries' `path:line:col decl|ref kind name` format.
 With `--uses` it searches the source's checkout by default (its directory
 outside Git); `--root` and `--not` choose where importers are searched and

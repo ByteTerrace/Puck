@@ -278,7 +278,9 @@ public static partial class WorldDecompiler {
             if (
                 (item is not JsonObject local) ||
                 !KindReadsBack(local: local) ||
-                (local["name"] is null) ||
+                (local["name"] is not JsonValue name) ||
+                !name.TryGetValue<string>(out var spelling) ||
+                !ExpressionSpelling.IsSpelledName(name: spelling) ||
                 (PrintableExpression(node: local["expression"]) is null)
             ) {
                 return false;
@@ -296,7 +298,7 @@ public static partial class WorldDecompiler {
 
         sb.AppendLine(
             CultureInfo.InvariantCulture,
-            $"{inner}local {name} = {expression}"
+            $"{inner}local {ExpressionSpelling.PrintName(name: name)} = {expression}"
         );
     }
     // ---- Decision block inverse (§3.1/§3.2) -----------------------------------------------------------------

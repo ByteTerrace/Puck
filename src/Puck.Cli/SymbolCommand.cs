@@ -39,7 +39,7 @@ internal static class SymbolCommand {
         command.Detail(detail: """
             Output is `path:line:col decl <kind> <name>` for each declaration the name resolves to in the source's
             scope, followed with --uses by `path:line:col ref <kind> <name>` for each authored use of it. A name no
-            declaration in scope carries is looked up as a prototype id of a world source.
+            declaration in scope carries is looked up as a state row or prototype id of a world source.
 
             Exit codes: 0 found, 1 nothing found, 2 a source that does not parse or resolve its imports.
             """);
@@ -71,15 +71,15 @@ internal static class SymbolCommand {
             }
             var diagnostics = new DiagnosticBag();
             var expanded = ModuleResolver.ImportModules(budget: new(), diagnostics: diagnostics, parsed: out _, rootDoc: document, rootPath: fullPath, sources: PuckSourceTable.Shared, vocabulary: vocabulary);
-            if (expanded is null) {
+            if ((expanded is null) || diagnostics.HasErrors) {
                 return CliExit.Refuse(verb: Verb, what: path, why: Diagnostic.Summarize(diagnostics: diagnostics, filePath: path));
             }
 
             var symbols = new DocumentSymbols(document: expanded, path: fullPath, vocabulary: vocabulary);
             definitions.UnionWith(other: symbols.Definitions(name: name).Select(selector: Normalize));
-            var prototypes = (definitions.Count == 0) && (vocabulary is WorldDocumentVocabulary);
-            if (prototypes) {
-                WorldPrototypeSymbols.Visit(path: fullPath, declare: DefinePrototype, reference: (withUses ? Use : null), diagnostics: diagnostics);
+            var worldSymbols = (definitions.Count == 0) && (vocabulary is WorldDocumentVocabulary);
+            if (worldSymbols) {
+                WorldDocumentSymbols.Visit(path: fullPath, declare: DefineWorldSymbol, reference: (withUses ? Use : null), diagnostics: diagnostics);
                 if (diagnostics.HasErrors) {
                     return CliExit.Refuse(verb: Verb, what: path, why: Diagnostic.Summarize(diagnostics: diagnostics, filePath: path));
                 }
@@ -101,9 +101,9 @@ internal static class SymbolCommand {
                     if (PuckPaths.Comparer.Equals(x: fullPath, y: candidate)) { continue; }
                     var text = File.ReadAllText(path: candidate);
                     var dialect = CliVocabularyResolver.Instance.Resolve(source: text);
-                    if (prototypes) {
+                    if (worldSymbols) {
                         if (dialect is WorldDocumentVocabulary) {
-                            WorldPrototypeSymbols.Visit(path: candidate, declare: static (_, _) => { }, reference: Use);
+                            WorldDocumentSymbols.Visit(path: candidate, declare: static (_, _) => { }, reference: Use);
                         }
                         continue;
                     }
@@ -129,7 +129,7 @@ internal static class SymbolCommand {
         }
         return AnalysisEmitter.Emit(records: records, json: json, quiet: quiet);
 
-        void DefinePrototype(string effectiveName, DocumentSymbolSite site) {
+        void DefineWorldSymbol(string effectiveName, DocumentSymbolSite site) {
             if (effectiveName == name) { definitions.Add(item: Normalize(site: site)); }
         }
 

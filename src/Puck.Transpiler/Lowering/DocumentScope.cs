@@ -114,28 +114,32 @@ public interface IDocumentVocabulary {
     /// is the named file's own to say, never the import's spelling.</summary>
     /// <param name="directory">The full path of the importing source's directory.</param>
     /// <param name="name">The imported name as written, carrying no file suffix.</param>
-    /// <param name="library">The library source's full path when the name names a module library;
-    /// <see langword="null"/> when it names a document, or on failure.</param>
+    /// <param name="path">The resolved file, including the source path when its parse failed.</param>
+    /// <param name="library">Whether the resolved file is a module library.</param>
     /// <param name="reason">The named refusal when the name names nothing this vocabulary can read, or empty.</param>
     /// <returns><see langword="true"/> when the name resolves. The default reads <paramref name="name"/> as the
     /// library <c>&lt;name&gt;.puck</c>, since a vocabulary without documents composes none.</returns>
-    bool TryResolveImport(string directory, string name, out string? library, out string reason) {
-        var path = Path.GetFullPath(path: Path.Combine(
+    bool TryResolveImport(string directory, string name, out string? path, out bool library, out string reason) {
+        var candidate = Path.GetFullPath(path: Path.Combine(
             path1: directory,
             path2: (name + ".puck")
         ));
 
-        library = (CompileInputs.Exists(path: path) ? path : null);
-        reason = ((library is not null)
+        library = CompileInputs.Exists(path: candidate);
+        path = (library ? candidate : null);
+        reason = (library
             ? string.Empty
             : DiagnosticText.Compose(
                 fix: $"Check the name and that the file exists beside the importing source; import names the file without its extension, such as import \"{name}\"",
-                problem: $"The imported module '{name}' could not be found at '{path}'"
+                problem: $"The imported module '{name}' could not be found at '{candidate}'"
             )
         );
 
-        return (library is not null);
+        return library;
     }
+
+    /// <summary>Checks the export requirements of a module argument whose defaults can instantiate it.</summary>
+    bool ModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) => (required.Count == 0);
 }
 /// <summary>How the value of a call argument is written in source.</summary>
 /// <remarks>A bare form is written without quotes and is never a string literal; <see cref="Text"/> is always a
@@ -215,7 +219,7 @@ public sealed partial class DocumentScope {
         DocumentBindings<JsonNode?> locals,
         DocumentEvaluationBudget budget,
         Dictionary<(ByReference<ExpressionNode> Expression, string? Field), JsonNode?> values,
-        DocumentBindings<DocumentScope> arguments,
+        DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports)> arguments,
         Dictionary<string, DocumentScope> templateScopes,
         HashSet<string> evaluating
     ) {
@@ -270,7 +274,7 @@ public sealed partial class DocumentScope {
     // Each binding's value by the expression bound and the field it lowered for, memoized on the scope that owns it
     // (MemoFor), shared with every scope derived without a fresh memo.
     private readonly Dictionary<(ByReference<ExpressionNode> Expression, string? Field), JsonNode?> m_values;
-    private readonly DocumentBindings<DocumentScope> m_arguments;
+    private readonly DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports)> m_arguments;
     private readonly Dictionary<string, DocumentScope> m_templateScopes;
     private readonly HashSet<string> m_evaluating;
 
@@ -354,10 +358,14 @@ public sealed partial class DocumentScope {
     // Whether a bound expression is a binding no read may take the value of (BindRefused).
     internal static bool IsRefusedBinding(ExpressionNode expression) => RefusedBindings.TryGetValue(key: expression, value: out _);
 
-    internal void BindArgument(string name, ExpressionNode expression, DocumentScope caller) {
+    internal void BindArgument(string name, ExpressionNode expression, DocumentScope caller, IReadOnlyList<string>? requiredExports = null) {
         Constants[name] = expression;
-        m_arguments[name] = caller;
+        m_arguments[name] = (caller, requiredExports);
     }
+
+    /// <summary>Returns the export requirements a module-valued parameter must satisfy when instantiated.</summary>
+    public IReadOnlyList<string> RequiredModuleExports(string name) =>
+        m_arguments.TryGetValue(key: name, value: out var binding) ? (binding.RequiredExports ?? []) : [];
 
     /// <summary>Reads a deferred binding together with its lexical scope, for vocabulary compilers that lower
     /// expressions rather than evaluate document values. Locals still take precedence at the caller.</summary>
@@ -505,7 +513,7 @@ public sealed partial class DocumentScope {
     }
     // The scope a binding evaluates in: the caller's for a template argument, the declaring scope for a `let`, and a
     // locals-free view of this one for any other constant.
-    private DocumentScope LexicalScopeOf(string name) => (m_arguments.GetValueOrDefault(key: name) ?? ForConstant());
+    private DocumentScope LexicalScopeOf(string name) => (m_arguments.TryGetValue(key: name, value: out var binding) ? binding.Scope : ForConstant());
     // The one guarded evaluation of a binding: a binding that refers to itself is refused, and a refusal is attributed
     // to the source that wrote the binding, whose path `evaluate` is handed.
     private T Guarded<T>(string name, ExpressionNode expression, DocumentScope lexical, Func<string?, T> evaluate) {
@@ -621,6 +629,7 @@ public sealed partial class DocumentScope {
 
         foreach (var statement in statements) {
             if (statement is LetNode let) {
+                using var origin = (let.DefinitionPath is { } path ? Diagnostics.PushSource(sourcePath: path) : null);
                 if (!Constants.TryAdd(
                     key: let.Name,
                     value: let.Value
@@ -636,12 +645,12 @@ public sealed partial class DocumentScope {
                 } else {
                     bound?.Invoke(let);
                     if (let.DefinitionPath is { } definitionPath) { ConstantSources.AddOrUpdate(key: let.Value, value: definitionPath); }
-                    m_arguments[let.Name] = ((let.DefinitionPath is { Length: > 0 } letSource)
+                    m_arguments[let.Name] = (((let.DefinitionPath is { Length: > 0 } letSource)
                         ? ConstantScopeBeside(definitionPath: letSource, scopes: (besideDefinitions ??= new(comparer: StringComparer.Ordinal)))
-                        : ForConstant()
-                    );
+                        : ForConstant()), null);
                 }
             } else if (statement is TemplateNode template) {
+                using var origin = (template.DefinitionPath is { } path ? Diagnostics.PushSource(sourcePath: path) : null);
                 if (!Templates.TryAdd(
                     key: template.Name,
                     value: template
@@ -770,11 +779,13 @@ public sealed partial class DocumentScope {
     /// <see cref="Constants"/> (<see cref="DocumentBindings{TValue}.Derive"/>).</param>
     /// <param name="annotations">An optional annotation set isolated to the invocation.</param>
     /// <param name="sourcePath">The source file that owns the template body, or <see langword="null"/> to inherit this scope's.</param>
+    /// <param name="diagnostics">The bag to use when lowering a module to inspect its exports.</param>
     /// <returns>The nested scope, whose template arguments start as this scope's and change apart from them.</returns>
     public DocumentScope WithConstants(
         DocumentBindings<ExpressionNode> invocationConstants,
         Dictionary<string, object?>? annotations = null,
-        string? sourcePath = null
+        string? sourcePath = null,
+        DiagnosticBag? diagnostics = null
     ) => new(
         annotations: (annotations ?? Annotations),
         arguments: m_arguments.Derive(),
@@ -782,14 +793,14 @@ public sealed partial class DocumentScope {
         budget: Budget,
         constants: invocationConstants,
         currentPointer: CurrentPointer,
-        diagnostics: Diagnostics,
+        diagnostics: (diagnostics ?? Diagnostics),
         evaluating: new(comparer: StringComparer.Ordinal),
         locals: DocumentBindings<JsonNode?>.Empty,
         schema: Schema,
         sourceMap: SourceMap,
         sourcePath: (sourcePath ?? SourcePath),
-        templates: Templates,
-        templateScopes: m_templateScopes,
+        templates: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(Templates, StringComparer.Ordinal) : Templates),
+        templateScopes: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(m_templateScopes, StringComparer.Ordinal) : m_templateScopes),
         values: [],
         vocabulary: Vocabulary
     ) { RuleBinders = RuleBinders };

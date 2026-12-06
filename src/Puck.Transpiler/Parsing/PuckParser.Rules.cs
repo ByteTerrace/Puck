@@ -491,7 +491,8 @@ public static partial class PuckParser {
             }
             nameExpression = localName.Expression;
             name = string.Empty;
-        } else if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out name)) {
+        } else if (!TryReadBackquotedName(context: context, name: out name) &&
+            !TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out name)) {
             throw CreateException(
                 context: context,
                 message: "Expected a name after 'local'"

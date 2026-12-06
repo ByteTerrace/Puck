@@ -90,7 +90,7 @@ public sealed class ModuleExpansionTests {
             """);
         var error = Assert.Single(collection: cyclic.Diagnostics, predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
 
-        Assert.Contains("exporting score", error.Message, StringComparison.Ordinal);
+        Assert.Equal(PuckDiagnosticCodes.EvaluationLimit, error.Code);
     }
     [Fact]
     public void DeepAcyclicReExportContractsRespectTheExpansionDepthLimit() {

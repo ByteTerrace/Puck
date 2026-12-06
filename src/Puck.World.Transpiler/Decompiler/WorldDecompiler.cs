@@ -1436,12 +1436,13 @@ public static partial class WorldDecompiler {
     private static bool PrintsAsText(JsonNode? node, WorldArgumentForm form) =>
         (form == WorldArgumentForm.Expression) && (PrintableExpression(node: node) is not null);
 
-    // Postfix programs can represent deeper expressions than the source operand grammar. Keep their typed
-    // document form when that grammar cannot read the infix spelling.
+    // Use the explicit program when binding the infix spelling would change it, for example by evaluating a
+    // closed call during compilation.
     private static string? PrintableExpression(JsonNode? node) =>
         (node is JsonObject { } program) && (program["instructions"] is JsonArray) &&
         (WorldExpressionJson.SourceText(node: node) is { Length: > 0 } text) &&
-        ExpressionSpelling.TryParseSyntax(text: text, atoms: [], syntax: out _, error: out _)
+        ExpressionSpelling.TryParseSyntax(text: text, atoms: [], syntax: out _, error: out _) &&
+        JsonNode.DeepEquals(node1: node, node2: WorldExpressionJson.Node(text: BindSourceOperand(text: text)))
             ? text
             : null;
     // An argument is printed in its one spelling: a name, a key, an expression and a closed word bare, text quoted.

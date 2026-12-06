@@ -241,15 +241,14 @@ Fix: declare it with `let name = ...` earlier in the same or an enclosing scope,
 An import cannot be resolved. Either no file carries the name, the file does not parse, or the file is neither a source
 nor a document.
 
-Cause: the importer cannot tell what the named file is. When the file does not parse, the message carries the file's
-own first errors with their file, line and column.
+When the source does not parse, the message carries its errors with their file, line and column. Healthy sibling
+imports still bind. A name the failed import could have supplied does not produce an additional missing-name error.
 
 Example:
 
 ```text
-worlds/gallery/building/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse, so the importer cannot tell whether it is a library or a document. It reports:
+worlds/gallery/building/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse. The source reports:
   worlds/gallery/building/shell.puck(12,5): error PUCK001: Expected '}' closing block for 'rule', but found 'let'.
-  Fix the error in 'worlds/gallery/building/shell.puck' and compile again.
   imported from worlds/gallery/gallery.puck(2,1): Imported 'gallery/hall' here.
 ```
 
@@ -258,8 +257,8 @@ without its extension. For a file that does not parse, fix the errors the messag
 
 ### PUCK017
 
-The imports are malformed. This covers a cycle, a library that imports a document, a duplicate alias and an import
-graph that nests too deep.
+The imports are malformed. This covers a cycle, a library that imports a document, and a duplicate alias in one
+source. Give each alias a distinct name, including across library imports.
 
 Example: `a.puck` imports `b`, and `b.puck` imports `a`.
 
@@ -445,7 +444,8 @@ acknowledged.
 
 A constant, a template or a template parameter is declared twice in one scope.
 
-Fix: rename or delete one. The second declaration is the one refused; the first stands.
+Rename or delete one. The first declaration stands, and the compiler points to the second in the file where it
+was written, including for declarations from imported libraries.
 
 ### PUCK134
 
@@ -458,11 +458,12 @@ names.
 
 ### PUCK135
 
-A template invocation passes an unknown, repeated or excess argument.
+A template or module invocation passes an unknown, repeated or excess argument, omits a required argument, or
+passes a positional argument after a named one.
 
 Example: `pillar(width: 2, heigh: 4)`.
 
-Fix: use the parameter names the message lists. A parameter is given once, by position or by name.
+Pass each required parameter once. Write any positional arguments before the named arguments.
 
 ### PUCK136
 

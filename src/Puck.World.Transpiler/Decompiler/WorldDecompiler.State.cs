@@ -54,12 +54,7 @@ public static partial class WorldDecompiler {
         var spaces = (state["spaces"] as JsonArray);
         var spaceCount = (spaces?.Count ?? 0);
 
-        // A `grid` declaration mints its own `state.lattices` entry, so a topology it will reproduce is left out of
-        // the plain `lattices [ ]` field printed alongside — printing both would author the same topology twice.
-        var consumedTopologies = ComputeGridSugarConsumedTopologies(
-            lattices: lattices,
-            world: world
-        );
+        var gridLattices = (GridSugarPreservesLatticeOrder(world: world, lattices: lattices) ? lattices : null);
         var first = true;
 
         var spacesSugar = ((spaces is { Count: > 0 }) && !HoldsNull(levels: 1, node: spaces));
@@ -117,45 +112,7 @@ public static partial class WorldDecompiler {
                 continue;
             }
 
-            if (
-                string.Equals(
-                a: k,
-                b: "lattices",
-                comparisonType: StringComparison.OrdinalIgnoreCase
-            ) &&
-                (v is JsonArray latticesArr)
-            ) {
-                var remaining = new JsonArray();
-
-                foreach (var topologyNode in latticesArr) {
-                    if (
-                        (topologyNode is JsonObject topologyObj) &&
-                        (topologyObj["name"] is JsonValue topologyNameVal) &&
-                        topologyNameVal.TryGetValue<string>(value: out var topologyName) &&
-                        consumedTopologies.Contains(item: topologyName)
-                    ) {
-                        continue;
-                    }
-
-                    remaining.Add(item: topologyNode?.DeepClone());
-                }
-
-                if (remaining.Count == 0) {
-                    continue;
-                }
-                if (!first) {
-                    sb.AppendLine();
-                }
-
-                first = false;
-
-                EmitField(
-                    indentLevel: (indentLevel + 1),
-                    key: k,
-                    sb: sb,
-                    value: remaining
-                );
-
+            if (gridLattices is not null && ReferenceEquals(objA: v, objB: gridLattices)) {
                 continue;
             }
 
@@ -201,7 +158,7 @@ public static partial class WorldDecompiler {
                     embeddings: embeddings,
                     enums: enumSpellings,
                     indentLevel: (indentLevel + 1),
-                    lattices: lattices,
+                    lattices: gridLattices,
                     sb: sb,
                     spaceCount: spaceCount,
                     world: worldArr
@@ -1099,34 +1056,18 @@ public static partial class WorldDecompiler {
             $"{indent}}}"
         );
     }
-    private static HashSet<string> ComputeGridSugarConsumedTopologies(JsonArray? world, JsonArray? lattices) {
-        var consumed = new HashSet<string>(comparer: StringComparer.Ordinal);
+    // Grid declarations mint lattice entries in world row order. If that would move any lattice,
+    // write the lattice list and the corresponding world rows independently.
+    private static bool GridSugarPreservesLatticeOrder(JsonArray? world, JsonArray? lattices) {
+        if (world is null || lattices is not { Count: > 0 }) { return false; }
 
-        if (
-            (world is null) ||
-            (lattices is null)
-        ) {
-            return consumed;
+        var next = 0;
+        foreach (var row in world.OfType<JsonObject>()) {
+            if (!CanSugarGridRow(row: row, lattices: lattices, world: world, topology: out var topology, positionsRowName: out _)) { continue; }
+            if (next >= lattices.Count || !ReferenceEquals(objA: topology, objB: lattices[next])) { return false; }
+            next++;
         }
-
-        foreach (var rowNode in world) {
-            if (
-                (rowNode is JsonObject rowObj) &&
-                CanSugarGridRow(
-                lattices: lattices,
-                positionsRowName: out _,
-                row: rowObj,
-                topology: out var topology,
-                world: world
-            ) &&
-                (topology?["name"] is JsonValue nameVal) &&
-                nameVal.TryGetValue<string>(value: out var name)
-            ) {
-                consumed.Add(item: name);
-            }
-        }
-
-        return consumed;
+        return next == lattices.Count;
     }
     // A board row is grid-sugarable only when it is the SOLE `state.world` row lying over its topology (a
     // `cellsOf` row a second row also references falls back to `row { }`, since one `grid` statement can mint only
