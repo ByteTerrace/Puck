@@ -618,12 +618,19 @@ public static class BindingProfile {
     }
     // Page inheritance is authoring-only. Flattening it here keeps the input fold at one table lookup while giving
     // a modal page source-level overrides instead of forcing it to duplicate a resting page's unrelated controls.
+    // An entry that names an inherited entry's id replaces that entry whole, whichever sources either binds, so the
+    // flattened page never holds the id twice; every other inherited entry loses only the sources the page claims.
     private static BindingPageDefinition OverlayInheritedPage(BindingPageDefinition inherited, BindingPageDefinition page) {
         var pageEntries = (page.Entries ?? []);
         var claimedSources = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
         var claimedActivators = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+        var claimedIds = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         foreach (var entry in pageEntries) {
+            if (entry?.Id is { Length: > 0 } id) {
+                _ = claimedIds.Add(item: id);
+            }
+
             if (entry?.Activator is { } activator) {
                 _ = claimedActivators.Add(item: ActivatorIdentity(activator: activator));
 
@@ -641,6 +648,10 @@ public static class BindingProfile {
             if (entry is null) {
                 entries.Add(item: entry!);
 
+                continue;
+            }
+
+            if ((entry.Id is { Length: > 0 } inheritedId) && claimedIds.Contains(item: inheritedId)) {
                 continue;
             }
 

@@ -185,6 +185,19 @@ names no path, and a highlight that comes due while a recording or another
 highlight holds the frame-capture controller is passed over and counted in
 `capture.status`.
 
+## Camera track
+
+`capture.start` also arms the World's presentation observation (`world.view.trace`,
+[camera tracks](commands.md#camera-tracks)) over the recording, for seat 1, and
+`capture.stop` writes it beside the video as `<video path>.camera.json`, a
+`puck.presentation.trace.v1` document: per presented tick the composed camera
+(eye, forward, up, target, vertical field of view, first or third view, source
+and framing) and `seconds` counted from the capture's start on the same
+monotonic clock the session stamps video and audio against. The sim-clock mode
+stamps its video by simulation time; the sample's `tick` maps it. The track holds
+at most 65 536 ticks, and an observation a person armed with `world.view.trace
+begin` is not taken over: the start's answer says the track is skipped.
+
 ## Core types
 
 | Area | Types | Role |

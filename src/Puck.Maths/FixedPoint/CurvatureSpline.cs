@@ -47,8 +47,8 @@ public sealed class CurvatureSplineException : ArgumentException {
 /// the signed curvature the compiled segments on either side must reach there.</summary>
 /// <param name="X">The planar X position.</param>
 /// <param name="Z">The planar Z position.</param>
-/// <param name="Elevation">The Y lift — outside the planar curvature and arc-length solve; carried through as a
-/// linear grade over each segment's arc length.</param>
+/// <param name="Elevation">The Y position — outside the planar curvature solve; the compiled curve carries it through
+/// the knot at a grade continuous across the knot (see <see cref="CurvatureSpline.Compile"/>).</param>
 /// <param name="TangentYaw">The tangent direction, in radians; the unit tangent is <c>(cos, sin)</c> in the XZ
 /// plane, the same convention <see cref="FixedQ4816.SinCos"/> uses.</param>
 /// <param name="Curvature">The signed planar curvature at this knot, under the <c>cross2(a, b) = a.X·b.Z − a.Z·b.X</c>
@@ -72,82 +72,101 @@ public readonly record struct CurvatureSplineKnot(
     public FixedQ4816 ArrivingCurvature => (IncomingCurvature ?? Curvature);
 }
 /// <summary>One evaluated sample of a <see cref="CompiledCurvatureSpline"/>.</summary>
-/// <param name="Position">The world position (X, Elevation, Z).</param>
-/// <param name="Tangent">The unit planar tangent (Y is always zero).</param>
-/// <param name="Grade">The elevation slope <c>dY/ds</c> at the sampled arc length.</param>
-/// <param name="Curvature">The signed planar curvature at the sampled arc length, under
-/// <see cref="CurvatureSplineKnot.Curvature"/>'s convention.</param>
-public readonly record struct CurvatureSplineSample(FixedVector3 Position, FixedVector3 Tangent, FixedQ4816 Grade, FixedQ4816 Curvature);
-/// <summary>One compiled cubic-Bézier segment: every raw at <see cref="CurvatureSpline.CoefficientFractionBitCount"/>
-/// (Q32), rounded once from the exact solve — the seam a presentation float twin converts from, and the shape the
-/// law suite reads back to check continuity and the deterministic branch pick.</summary>
+/// <param name="Position">The world position.</param>
+/// <param name="Tangent">The unit tangent along the three-dimensional curve, in the direction of increasing arc
+/// length.</param>
+/// <param name="Curvature">The signed curvature of the curve's plan (its XZ projection) at the sampled arc length,
+/// under <see cref="CurvatureSplineKnot.Curvature"/>'s convention; zero where the curve runs vertically.</param>
+public readonly record struct CurvatureSplineSample(FixedVector3 Position, FixedVector3 Tangent, FixedQ4816 Curvature);
+/// <summary>One compiled cubic-Bézier segment in three dimensions: every raw at
+/// <see cref="CurvatureSpline.CoefficientFractionBitCount"/> (Q32), rounded once from the exact construction — the seam
+/// a presentation float twin converts from, and the shape the law suite reads back to check continuity and the
+/// deterministic branch pick.</summary>
 public readonly record struct CurvatureSplineSegment {
     /// <summary>The cumulative Simpson arc-length table over this segment's parameter <c>t</c> (<c>ArcTable[0] ==
-    /// 0</c>, <c>ArcTable[^1] == LengthRaw</c>), each entry Q32 and strictly increasing. The panel count — always a
-    /// power of two, starting at 64 — is derived per segment by <see cref="CurvatureSpline.Compile"/>, doubled until
-    /// the table's own estimated error falls under its scaled bound
-    /// (<see cref="CurvatureSpline.ArcLengthRelativeErrorShift"/>); it is not a fixed 64 for every segment.</summary>
+    /// 0</c>, <c>ArcTable[^1] == LengthRaw</c>), measured along the three-dimensional curve, each entry Q32 and
+    /// strictly increasing. The panel count — always a power of two, starting at 64 — is derived per segment, doubled
+    /// until the table's own estimated error falls under its scaled bound
+    /// (<see cref="CurvatureSpline.ArcLengthRelativeErrorShift"/>).</summary>
     public required long[] ArcTable { get; init; }
     /// <summary>The quadratic derivative control point at <c>t = 0</c>, Q32.</summary>
     public required long D0X { get; init; }
+    /// <inheritdoc cref="D0X"/>
+    public required long D0Y { get; init; }
     /// <inheritdoc cref="D0X"/>
     public required long D0Z { get; init; }
     /// <summary>The quadratic derivative control point at the midpoint, Q32.</summary>
     public required long D1X { get; init; }
     /// <inheritdoc cref="D1X"/>
+    public required long D1Y { get; init; }
+    /// <inheritdoc cref="D1X"/>
     public required long D1Z { get; init; }
     /// <summary>The quadratic derivative control point at <c>t = 1</c>, Q32.</summary>
     public required long D2X { get; init; }
+    /// <inheritdoc cref="D2X"/>
+    public required long D2Y { get; init; }
     /// <inheritdoc cref="D2X"/>
     public required long D2Z { get; init; }
     /// <summary>The linear second-derivative control point at <c>t = 0</c>, Q32.</summary>
     public required long E0X { get; init; }
     /// <inheritdoc cref="E0X"/>
+    public required long E0Y { get; init; }
+    /// <inheritdoc cref="E0X"/>
     public required long E0Z { get; init; }
     /// <summary>The linear second-derivative control point at <c>t = 1</c>, Q32.</summary>
     public required long E1X { get; init; }
     /// <inheritdoc cref="E1X"/>
+    public required long E1Y { get; init; }
+    /// <inheritdoc cref="E1X"/>
     public required long E1Z { get; init; }
-    /// <summary>The constant elevation grade <c>dY/ds</c> over this segment (linear in arc length), Q32.</summary>
-    public required long GradeRaw { get; init; }
     /// <summary>This segment's own arc length — equal to the last <see cref="ArcTable"/> entry, Q32.</summary>
     public required long LengthRaw { get; init; }
-    /// <summary>The shared start knot's planar control point, Q32.</summary>
+    /// <summary>The shared start point's control point, Q32.</summary>
     public required long P0X { get; init; }
+    /// <inheritdoc cref="P0X"/>
+    public required long P0Y { get; init; }
     /// <inheritdoc cref="P0X"/>
     public required long P0Z { get; init; }
     /// <summary>The derived first interior control point, Q32.</summary>
     public required long P1X { get; init; }
     /// <inheritdoc cref="P1X"/>
+    public required long P1Y { get; init; }
+    /// <inheritdoc cref="P1X"/>
     public required long P1Z { get; init; }
     /// <summary>The derived second interior control point, Q32.</summary>
     public required long P2X { get; init; }
     /// <inheritdoc cref="P2X"/>
+    public required long P2Y { get; init; }
+    /// <inheritdoc cref="P2X"/>
     public required long P2Z { get; init; }
-    /// <summary>The shared end knot's planar control point, Q32.</summary>
+    /// <summary>The shared end point's control point, Q32.</summary>
     public required long P3X { get; init; }
+    /// <inheritdoc cref="P3X"/>
+    public required long P3Y { get; init; }
     /// <inheritdoc cref="P3X"/>
     public required long P3Z { get; init; }
     /// <summary>The global arc station this segment starts at, Q32.</summary>
     public required long StationRaw { get; init; }
-    /// <summary>The derived start tangent length <c>l0</c>, Q32.</summary>
+    /// <summary>The start handle's length in plan, <c>|P1 − P0|</c> over X and Z, Q32: for the knots form, the tangent
+    /// length <c>l0</c> the curvature solve derived.</summary>
     public required long Tangent0LengthRaw { get; init; }
-    /// <summary>The derived end tangent length <c>l1</c>, Q32.</summary>
+    /// <summary>The end handle's length in plan, <c>|P3 − P2|</c> over X and Z, Q32: for the knots form, the tangent
+    /// length <c>l1</c> the curvature solve derived.</summary>
     public required long Tangent1LengthRaw { get; init; }
-    /// <summary>The start knot's elevation, promoted exactly to Q32.</summary>
-    public required long Y0Raw { get; init; }
-    /// <summary>The end knot's elevation, promoted exactly to Q32.</summary>
-    public required long Y1Raw { get; init; }
 }
 /// <summary>
-/// The curvature-first spline primitive: authors declare knot positions, tangent directions and signed endpoint
-/// curvatures; <see cref="Compile"/> derives the tangent lengths that reproduce them exactly (Steven Wittens'
-/// curvature-continuous cubic-Bézier construction, "Making Curvature Front and Center"), at Q32 precision, along with
-/// a Simpson arc-length table. The tangent is continuous at every knot (to within
-/// <see cref="StraightHeadingToleranceRaw"/> where a straight meets its neighbour); the curvature is too, except where a knot
-/// declares a different <see cref="CurvatureSplineKnot.IncomingCurvature"/>. <see cref="CompiledCurvatureSpline.Evaluate"/> is the zero-allocation per-tick/per-frame
-/// form; <see cref="Compile"/> allocates and runs exact <see cref="System.Numerics.BigInteger"/>/<see cref="Rational"/>
-/// arithmetic, never on a per-tick path.
+/// The engine's one curve construction: two authoring forms compiled to one form, a
+/// <see cref="CompiledCurvatureSpline"/> of three-dimensional cubic-Bézier segments in Q32 with a Simpson arc-length
+/// table along the three-dimensional curve. <see cref="Compile"/> takes the curvature-first form: knot positions,
+/// tangent directions and signed endpoint curvatures, whose planar tangent lengths it derives exactly (Steven Wittens'
+/// curvature-continuous construction, "Making Curvature Front and Center"); the plan's tangent is continuous at every
+/// knot (to within <see cref="StraightHeadingToleranceRaw"/> where a straight meets its neighbour) and so is its
+/// curvature, except where a knot declares a different <see cref="CurvatureSplineKnot.IncomingCurvature"/>, and the
+/// elevation follows at a grade continuous through every knot. <see cref="CompileThroughPoints"/> takes plain points
+/// and passes a centripetal Catmull-Rom spline through them, with no curvature solve.
+/// <see cref="CompiledCurvatureSpline.EvaluateRaw"/> is the zero-allocation per-tick and per-frame form; both compiles
+/// allocate and run exact <see cref="System.Numerics.BigInteger"/>/<see cref="Rational"/> arithmetic, never on a
+/// per-tick path.
 /// </summary>
 public static class CurvatureSpline {
     /// <summary>The floor <see cref="ArcLengthRelativeErrorShift"/>'s own scaled bound never drops below, Q32 raw —
@@ -227,9 +246,13 @@ public static class CurvatureSpline {
         }
     }
 
-    /// <summary>Compiles authored knots into a spline: each segment leaves its start knot at that knot's
+    /// <summary>Compiles authored knots into a spline: each segment's plan leaves its start knot at that knot's
     /// <see cref="CurvatureSplineKnot.Curvature"/> and arrives at its end knot at that knot's
-    /// <see cref="CurvatureSplineKnot.ArrivingCurvature"/>.</summary>
+    /// <see cref="CurvatureSplineKnot.ArrivingCurvature"/>. The elevation passes through each knot at one grade
+    /// (rise per unit of planar distance) on both sides, so the three-dimensional tangent is continuous: an interior
+    /// knot's grade is the Catmull-Rom grade over its two planar chords, zero where those chords rise and fall or one
+    /// is level, and at most three times the shallower chord's grade (Fritsch and Carlson's monotone limit); an open
+    /// curve's end knots take their one chord's grade.</summary>
     /// <param name="knots">The authored knots, in curve order.</param>
     /// <param name="closed">Whether the last knot connects back to the first.</param>
     /// <returns>The compiled spline.</returns>
@@ -259,27 +282,137 @@ public static class CurvatureSpline {
             );
         }
 
-        var segmentCount = (closed
-            ? knotCount
-            : (knotCount - 1)
+        var segments = new CurvatureSplineSegment[(closed ? knotCount : (knotCount - 1))];
+        var grades = CurvatureSplineExactMath.KnotGrades(
+            closed: closed,
+            knots: knots
         );
-        var segments = new CurvatureSplineSegment[segmentCount];
+
+        for (var segment = 0; (segment < segments.Length); ++segment) {
+            var next = ((segment + 1) % knotCount);
+
+            segments[segment] = CurvatureSplineExactMath.CompileSegment(
+                end: knots[next],
+                endGrade: grades[next],
+                segmentIndex: segment,
+                start: knots[segment],
+                startGrade: grades[segment]
+            );
+        }
+
+        return Assemble(
+            closed: closed,
+            segments: segments
+        );
+    }
+    /// <summary>Compiles plain points into a spline that passes through every one: the centripetal Catmull-Rom
+    /// construction of Yuksel, Schaefer and Keyser ("Parameterization and applications of Catmull-Rom curves",
+    /// Computer-Aided Design 43(7), 2011), each segment between consecutive points the cubic whose knot gaps are
+    /// <c>|p[j] − p[i]|^α</c>. An open curve's first and last segments read a phantom point reflected through its end
+    /// point, so each end leaves along its chord. There is no curvature solve, so this compile is cheap beside
+    /// <see cref="Compile"/>. The knot gaps are formed by <see cref="FixedQ4816.Pow"/> and every later step is exact,
+    /// so the result is the same on every machine.</summary>
+    /// <param name="points">The points, in curve order; each coordinate within ±<see cref="MaxCoordinate"/>.</param>
+    /// <param name="alpha">The parameterization exponent in <c>[0, 1]</c>: <c>0</c> uniform, <c>0.5</c> centripetal
+    /// (no cusps or self-intersections within a segment), <c>1</c> chordal.</param>
+    /// <param name="closed">Whether the last point connects back to the first.</param>
+    /// <returns>The compiled spline, one segment per consecutive pair of points.</returns>
+    /// <exception cref="CurvatureSplineException">The points do not compile: too few
+    /// (<see cref="CurvatureSplineRefusal.TooFewKnots"/>), a coordinate or <paramref name="alpha"/> out of range
+    /// (<see cref="CurvatureSplineRefusal.KnotOutOfRange"/>), two consecutive points nearer than
+    /// <see cref="MinChordLength"/> (<see cref="CurvatureSplineRefusal.ZeroLengthChord"/>), or a segment refused by
+    /// the speed floor, the arc table or the carrier.</exception>
+    public static CompiledCurvatureSpline CompileThroughPoints(ReadOnlySpan<FixedVector3> points, FixedQ4816 alpha, bool closed) {
+        var count = points.Length;
+
+        if ((closed && (count < 3)) || (!closed && (count < 2))) {
+            throw new CurvatureSplineException(
+                detail: $"a {(closed ? "closed" : "open")} curve needs at least {(closed ? 3 : 2)} points; {count} were declared.",
+                refusal: CurvatureSplineRefusal.TooFewKnots,
+                segmentIndex: -1
+            );
+        }
+        if ((alpha.Value < 0L) || (alpha.Value > FixedQ4816.One.Value)) {
+            throw new CurvatureSplineException(
+                detail: $"alpha {alpha} leaves [0, 1].",
+                refusal: CurvatureSplineRefusal.KnotOutOfRange,
+                segmentIndex: -1
+            );
+        }
+
+        var chordCount = (closed ? count : (count - 1));
+        var gaps = new FixedQ4816[chordCount];
+
+        for (var index = 0; (index < count); ++index) {
+            var point = points[index];
+
+            if (!WithinCoordinate(value: point.X) || !WithinCoordinate(value: point.Y) || !WithinCoordinate(value: point.Z)) {
+                throw new CurvatureSplineException(
+                    detail: $"a coordinate leaves ±{MaxCoordinate}.",
+                    refusal: CurvatureSplineRefusal.KnotOutOfRange,
+                    segmentIndex: index
+                );
+            }
+        }
+        for (var index = 0; (index < chordCount); ++index) {
+            var chord = (points[((index + 1) % count)] - points[index]);
+
+            if (
+                !FixedVectorMath.TryMagnitude(x: chord.X.Value, y: chord.Y.Value, z: chord.Z.Value, result: out var length) ||
+                (length.Value < MinChordLength.Value)
+            ) {
+                throw new CurvatureSplineException(
+                    detail: $"the chord is shorter than {MinChordLength}.",
+                    refusal: CurvatureSplineRefusal.ZeroLengthChord,
+                    segmentIndex: index
+                );
+            }
+
+            // A chord of at least MinChordLength raised to α in [0, 1] is at least MinChordLength, so the floor of one
+            // raw only guards the division the construction makes by every gap.
+            gaps[index] = FixedQ4816.FromRawBits(value: Math.Max(val1: 1L, val2: FixedQ4816.Pow(x: length, y: alpha).Value));
+        }
+
+        var segments = new CurvatureSplineSegment[chordCount];
+
+        for (var segment = 0; (segment < chordCount); ++segment) {
+            var p1 = points[segment];
+            var p2 = points[((segment + 1) % count)];
+            var hasBefore = (closed || (segment > 0));
+            var hasAfter = (closed || (segment < (chordCount - 1)));
+            // A phantom reflected through an end point lies one chord beyond it, so its gap is that chord's own.
+            var (p0, t01) = (hasBefore
+                ? (points[(((segment - 1) + count) % count)], gaps[(((segment - 1) + chordCount) % chordCount)])
+                : ((p1 + p1) - p2, gaps[segment]));
+            var (p3, t23) = (hasAfter
+                ? (points[((segment + 2) % count)], gaps[((segment + 1) % chordCount)])
+                : ((p2 + p2) - p1, gaps[segment]));
+
+            segments[segment] = CurvatureSplineExactMath.CompileCatmullRomSegment(
+                p0: p0,
+                p1: p1,
+                p2: p2,
+                p3: p3,
+                segmentIndex: segment,
+                t01: t01,
+                t12: gaps[segment],
+                t23: t23
+            );
+        }
+
+        return Assemble(
+            closed: closed,
+            segments: segments
+        );
+    }
+
+    private static bool WithinCoordinate(FixedQ4816 value) => ((value.Value <= MaxCoordinate.Value) && (value.Value >= -MaxCoordinate.Value));
+    // Stamps each segment's station, refusing a cumulative length past the Q32 carrier.
+    private static CompiledCurvatureSpline Assemble(CurvatureSplineSegment[] segments, bool closed) {
         var station = 0L;
 
-        for (var segment = 0; (segment < segmentCount); ++segment) {
-            var start = knots[segment];
-            var end = knots[(closed
-                ? ((segment + 1) % knotCount)
-                : (segment + 1))];
-            var compiled = CurvatureSplineExactMath.CompileSegment(
-                end: end,
-                segmentIndex: segment,
-                start: start
-            );
-
-            compiled = (compiled with { StationRaw = station });
-
-            var nextStation = unchecked((station + compiled.LengthRaw));
+        for (var segment = 0; (segment < segments.Length); ++segment) {
+            var nextStation = unchecked((station + segments[segment].LengthRaw));
 
             if (nextStation < station) {
                 throw new CurvatureSplineException(
@@ -289,8 +422,8 @@ public static class CurvatureSpline {
                 );
             }
 
+            segments[segment] = (segments[segment] with { StationRaw = station });
             station = nextStation;
-            segments[segment] = compiled;
         }
 
         return new CompiledCurvatureSpline(
@@ -419,16 +552,14 @@ public sealed partial class CompiledCurvatureSpline {
             val2: (PartitionPoint.Of(span: m_segments, state: local, isBefore: static (at, entry) => (entry.StationRaw <= at)) - 1)
         );
         var segment = m_segments[lo];
-        var withinSegment = (local - segment.StationRaw);
         var t = InvertArcTable(
             table: segment.ArcTable,
-            withinSegment: withinSegment
+            withinSegment: (local - segment.StationRaw)
         );
 
         return SampleAt(
             segment: segment,
-            tRaw: t,
-            withinSegmentRaw: withinSegment
+            tRaw: t
         );
     }
     private static FixedQ4816 NarrowToQ16(long raw) =>
@@ -454,85 +585,47 @@ public sealed partial class CompiledCurvatureSpline {
             tRaw: tRaw
         );
     }
-    private CurvatureSplineSample SampleAt(CurvatureSplineSegment segment, long tRaw, long withinSegmentRaw) {
-        var positionX = DeCasteljau(
-            p0: segment.P0X,
-            p1: segment.P1X,
-            p2: segment.P2X,
-            p3: segment.P3X,
-            tRaw: tRaw
+    private static CurvatureSplineSample SampleAt(CurvatureSplineSegment segment, long tRaw) {
+        var velocityX = QuadraticAt(a0: segment.D0X, a1: segment.D1X, a2: segment.D2X, tRaw: tRaw);
+        var velocityY = QuadraticAt(a0: segment.D0Y, a1: segment.D1Y, a2: segment.D2Y, tRaw: tRaw);
+        var velocityZ = QuadraticAt(a0: segment.D0Z, a1: segment.D1Z, a2: segment.D2Z, tRaw: tRaw);
+        // The unit tangent is the shared scale-free normalizer on the Q32 velocity raws.
+        var (tangentX, tangentY, tangentZ) = FixedVectorMath.Normalize(
+            x: velocityX,
+            y: velocityY,
+            z: velocityZ
         );
-        var positionZ = DeCasteljau(
-            p0: segment.P0Z,
-            p1: segment.P1Z,
-            p2: segment.P2Z,
-            p3: segment.P3Z,
-            tRaw: tRaw
-        );
-        var velocityX = QuadraticAt(
-            a0: segment.D0X,
-            a1: segment.D1X,
-            a2: segment.D2X,
-            tRaw: tRaw
-        );
-        var velocityZ = QuadraticAt(
-            a0: segment.D0Z,
-            a1: segment.D1Z,
-            a2: segment.D2Z,
-            tRaw: tRaw
-        );
-        var accelerationX = LinearAt(
-            a0: segment.E0X,
-            a1: segment.E1X,
-            tRaw: tRaw
-        );
-        var accelerationZ = LinearAt(
-            a0: segment.E0Z,
-            a1: segment.E1Z,
-            tRaw: tRaw
-        );
-
-        var (unitTangentX, unitTangentZ, curvature) = TangentAndCurvature(
-            accelerationX: accelerationX,
-            accelerationZ: accelerationZ,
-            velocityX: velocityX,
-            velocityZ: velocityZ
-        );
-
-        var yRaw = (segment.Y0Raw + FixedQ4816.RoundProduct(
-            product: (((Int128)segment.GradeRaw) * withinSegmentRaw),
-            fractionBitCount: 32
-        ));
 
         return new(
-            Curvature: curvature,
-            Grade: NarrowToQ16(raw: segment.GradeRaw),
-            Position: new(
-                X: NarrowToQ16(raw: positionX),
-                Y: NarrowToQ16(raw: yRaw),
-                Z: NarrowToQ16(raw: positionZ)
+            Curvature: PlanCurvature(
+                accelerationX: LinearAt(a0: segment.E0X, a1: segment.E1X, tRaw: tRaw),
+                accelerationZ: LinearAt(a0: segment.E0Z, a1: segment.E1Z, tRaw: tRaw),
+                velocityX: velocityX,
+                velocityZ: velocityZ
             ),
+            Position: PointAt(segment: segment, tRaw: tRaw),
             Tangent: new(
-                X: unitTangentX,
-                Y: FixedQ4816.Zero,
-                Z: unitTangentZ
+                X: FixedQ4816.FromRawBits(value: tangentX),
+                Y: FixedQ4816.FromRawBits(value: tangentY),
+                Z: FixedQ4816.FromRawBits(value: tangentZ)
             )
         );
     }
-    // The unit tangent and the signed curvature κ = (v × a) / |v|³ from the Q32 velocity and acceleration, each output
-    // rounded once. The tangent is the shared scale-free normalizer on the Q32 raws. The curvature is formed as
-    // (û × a) / |v|² with û carried at Q30 — the velocity landed in [2^45, 2^46) and divided by its own norm — so the
-    // numerator is exact in Int128 and the single rounding is the closing division: at the speed floor (1/64) the
-    // Q16 route this replaces rounded |v|³ to zero and reported no curvature at all.
-    private static (FixedQ4816 UnitTangentX, FixedQ4816 UnitTangentZ, FixedQ4816 Curvature) TangentAndCurvature(long velocityX, long velocityZ, long accelerationX, long accelerationZ) {
+    // The position at a Q32 fraction of one segment, each axis by de Casteljau and narrowed once to Q16.
+    private static FixedVector3 PointAt(CurvatureSplineSegment segment, long tRaw) => new(
+        X: NarrowToQ16(raw: DeCasteljau(p0: segment.P0X, p1: segment.P1X, p2: segment.P2X, p3: segment.P3X, tRaw: tRaw)),
+        Y: NarrowToQ16(raw: DeCasteljau(p0: segment.P0Y, p1: segment.P1Y, p2: segment.P2Y, p3: segment.P3Y, tRaw: tRaw)),
+        Z: NarrowToQ16(raw: DeCasteljau(p0: segment.P0Z, p1: segment.P1Z, p2: segment.P2Z, p3: segment.P3Z, tRaw: tRaw))
+    );
+    // The plan's signed curvature κ = (v × a) / |v|³ from the Q32 plan velocity and acceleration, rounded once. It is
+    // formed as (û × a) / |v|² with û carried at Q30 — the velocity landed in [2^45, 2^46) and divided by its own norm
+    // — so the numerator is exact in Int128 and the single rounding is the closing division, which keeps a curvature
+    // at the speed floor (1/64) instead of rounding |v|³ to zero.
+    private static FixedQ4816 PlanCurvature(long velocityX, long velocityZ, long accelerationX, long accelerationZ) {
         if ((velocityX | velocityZ) == 0L) {
-            return (FixedQ4816.Zero, FixedQ4816.Zero, FixedQ4816.Zero);
+            return FixedQ4816.Zero;
         }
 
-        var (tangentX, tangentZ) = FixedVectorMath.Normalize(
-            x: velocityX,
-            y: velocityZ
-        );
         var maximum = Math.Max(
             val1: FusedArithmetic.RawMagnitude(value: velocityX),
             val2: FusedArithmetic.RawMagnitude(value: velocityZ)
@@ -574,18 +667,15 @@ public sealed partial class CompiledCurvatureSpline {
         ) ||
             (curvatureMagnitude > ((UInt128)long.MaxValue))
         ) {
-            curvatureMagnitude = UInt128.Zero; // unreachable inside the compiled speed floor; a total, finite fallback.
+            // A plan curvature past the carrier: the curve runs all but vertically here, and the plan reads straight.
+            curvatureMagnitude = UInt128.Zero;
         }
 
         var curvatureRaw = ((long)curvatureMagnitude);
 
-        return (
-            FixedQ4816.FromRawBits(value: tangentX),
-            FixedQ4816.FromRawBits(value: tangentZ),
-            FixedQ4816.FromRawBits(value: (negative
+        return FixedQ4816.FromRawBits(value: (negative
             ? -curvatureRaw
-            : curvatureRaw))
-        );
+            : curvatureRaw));
     }
     // The one wrap ((closed)) / clamp ((open)) implementation both Evaluate and EvaluateRaw stand on, worked in
     // Int128 so a Q16 argument's exact promotion (up to 2^16 wider than a Q32 raw already close to the long carrier's
@@ -620,7 +710,7 @@ public sealed partial class CompiledCurvatureSpline {
     /// <param name="arcLength">The arc length to sample. A closed curve wraps modulo <see cref="TotalLength"/> (the
     /// canonical non-negative residue); an open curve clamps to <c>[0, TotalLength]</c>. Total over every input —
     /// never throws, never returns a non-finite component.</param>
-    /// <returns>The sampled position, tangent, elevation grade, and curvature.</returns>
+    /// <returns>The sampled position, unit tangent and plan curvature.</returns>
     public CurvatureSplineSample Evaluate(FixedQ4816 arcLength) {
         var argument = (((Int128)arcLength.Value) << NarrowingShift); // exact Q16 -> Q32 promotion, no rounding.
         var bounded = WrapOrClamp(argument: argument); // pre-bounded in Int128 so the narrow to `long` below is safe.
@@ -641,7 +731,7 @@ public sealed partial class CompiledCurvatureSpline {
     /// <param name="arcRaw">The Q32 arc-length raw to sample. A closed curve wraps modulo <see cref="TotalLengthRaw"/>
     /// (the canonical non-negative residue); an open curve clamps to <c>[0, TotalLengthRaw]</c>. Total over every
     /// input — never throws, never returns a non-finite component.</param>
-    /// <returns>The sampled position, tangent, elevation grade, and curvature.</returns>
+    /// <returns>The sampled position, unit tangent and plan curvature.</returns>
     public CurvatureSplineSample EvaluateRaw(long arcRaw) {
         var local = WrapOrClamp(argument: ((Int128)arcRaw));
 
@@ -664,17 +754,14 @@ public sealed partial class CompiledCurvatureSpline {
             ? TotalLengthRaw
             : m_segments[index].StationRaw));
     }
-    /// <summary>Returns the arc station, a Q32 raw, of the point on the curve's plan nearest a position (its elevation
-    /// ignored): the nearest of the curve's arc-table samples, refined by projecting the position onto the chord from
-    /// that sample to each neighbouring sample, the same linear-in-arc reading <see cref="EvaluateRaw"/> makes within a
+    /// <summary>Returns the arc station, a Q32 raw, of the point on the curve nearest a position in three dimensions:
+    /// the nearest of the curve's arc-table samples, refined by projecting the position onto the chord from that
+    /// sample to each neighbouring sample, the same linear-in-arc reading <see cref="EvaluateRaw"/> makes within a
     /// panel. Total and allocation-free; a tie keeps the earliest station.</summary>
-    /// <param name="position">The position to join the curve from; only its X and Z are read.</param>
+    /// <param name="position">The position to join the curve from.</param>
     /// <returns>The station, in <c>[0, TotalLengthRaw]</c>.</returns>
     public long NearestStationRaw(FixedVector3 position) {
-        var point = new FixedVector2(
-            X: position.X,
-            Y: position.Z
-        );
+        var point = position;
         var bestSegment = 0;
         var bestSample = 0;
         var bestDistance = UInt128.MaxValue;
@@ -683,9 +770,9 @@ public sealed partial class CompiledCurvatureSpline {
             var segment = m_segments[segmentIndex];
 
             for (var sample = 0; (sample < segment.ArcTable.Length); ++sample) {
-                var distance = PlanarDistanceSquared(
+                var distance = DistanceSquared(
                     from: point,
-                    to: SamplePlan(sample: sample, segment: segment)
+                    to: SamplePoint(sample: sample, segment: segment)
                 );
 
                 if (distance < bestDistance) {
@@ -697,19 +784,19 @@ public sealed partial class CompiledCurvatureSpline {
         }
 
         var best = m_segments[bestSegment];
-        var anchor = SamplePlan(sample: bestSample, segment: best);
+        var anchor = SamplePoint(sample: bestSample, segment: best);
         var anchorStation = (best.StationRaw + best.ArcTable[bestSample]);
         var station = anchorStation;
 
         foreach (var neighbour in (ReadOnlySpan<int>)[(bestSample - 1), (bestSample + 1)]) {
             if (((uint)neighbour) >= ((uint)best.ArcTable.Length)) { continue; }
 
-            var chord = (SamplePlan(sample: neighbour, segment: best) - anchor);
-            var along = FixedVector2.SegmentParameter(
+            var chord = (SamplePoint(sample: neighbour, segment: best) - anchor);
+            var along = FixedVector3.SegmentParameter(
                 point: (point - anchor),
                 segment: chord
             );
-            var distance = PlanarDistanceSquared(
+            var distance = DistanceSquared(
                 from: point,
                 to: (anchor + (chord * along))
             );
@@ -725,24 +812,11 @@ public sealed partial class CompiledCurvatureSpline {
 
         return WrapOrClamp(argument: station);
     }
-    private static UInt128 PlanarDistanceSquared(FixedVector2 from, FixedVector2 to) {
-        var dx = (to.X.Value - from.X.Value);
-        var dz = (to.Y.Value - from.Y.Value);
-
-        return FusedArithmetic.AddProducts(
-            firstLeft: dx,
-            firstRight: dx,
-            secondLeft: dz,
-            secondRight: dz
-        ).Magnitude;
-    }
-    // The plan position at one arc-table sample: the table's panels split t evenly, a power of two of them.
-    private static FixedVector2 SamplePlan(CurvatureSplineSegment segment, int sample) {
-        var tRaw = ((((long)sample) << CurvatureSpline.CoefficientFractionBitCount) >> BitOperations.Log2(value: ((uint)(segment.ArcTable.Length - 1))));
-
-        return new FixedVector2(
-            X: NarrowToQ16(raw: DeCasteljau(p0: segment.P0X, p1: segment.P1X, p2: segment.P2X, p3: segment.P3X, tRaw: tRaw)),
-            Y: NarrowToQ16(raw: DeCasteljau(p0: segment.P0Z, p1: segment.P1Z, p2: segment.P2Z, p3: segment.P3Z, tRaw: tRaw))
-        );
-    }
+    private static UInt128 DistanceSquared(FixedVector3 from, FixedVector3 to) =>
+        ((FusedArithmetic.SquareMagnitude(value: (to.X.Value - from.X.Value)) + FusedArithmetic.SquareMagnitude(value: (to.Y.Value - from.Y.Value))) + FusedArithmetic.SquareMagnitude(value: (to.Z.Value - from.Z.Value)));
+    // The position at one arc-table sample: the table's panels split t evenly, a power of two of them.
+    private static FixedVector3 SamplePoint(CurvatureSplineSegment segment, int sample) => PointAt(
+        segment: segment,
+        tRaw: ((((long)sample) << CurvatureSpline.CoefficientFractionBitCount) >> BitOperations.Log2(value: ((uint)(segment.ArcTable.Length - 1))))
+    );
 }

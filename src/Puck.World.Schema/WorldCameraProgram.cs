@@ -262,7 +262,8 @@ public abstract record WorldCameraProgramOp {
     /// <summary>Establishes the CURRENT subject at a point sampled from a named <c>curves</c> row by arc-length
     /// fraction, and re-seeds the eye there — the same subject-seeding role <see cref="Anchor"/> plays, so at most one
     /// of the two may appear in a program, and when present this must be the first operation. The sampled subject's
-    /// orientation faces the curve's own tangent direction at that point. A following <see cref="Offset"/> with
+    /// orientation faces the curve's own heading at that point, level unless <see cref="FollowSlope"/> tilts it along
+    /// the curve's three-dimensional tangent. A following <see cref="Offset"/> with
     /// <c>WorldAxes: false</c> (the default) rotates its offset into that tangent frame, and a following
     /// <see cref="LookAt"/> with no subject of its own looks ahead along it; a following <see cref="Orbit"/> pivots
     /// at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the
@@ -274,7 +275,11 @@ public abstract record WorldCameraProgramOp {
     /// <param name="Curve">The referenced <c>curves</c> row name; must resolve.</param>
     /// <param name="Fraction">The curve's arc-length fraction to sample, in <c>[0, 1]</c> for an open row (values
     /// outside clamp) or unrestricted for a closed row (values wrap) — a literal, or a state binding.</param>
-    public sealed record Path([property: DocumentText("a curve name")] string Curve, BindableScalar Fraction) : WorldCameraProgramOp;
+    /// <param name="FollowSlope">Whether the subject also pitches with the curve's slope, so a following
+    /// <see cref="LookAt"/> looks ahead along the three-dimensional tangent and an <see cref="Offset"/> rides the
+    /// tilted frame. Omitted or false, the subject stays level, facing the curve's heading.</param>
+    public sealed record Path([property: DocumentText("a curve name")] string Curve, BindableScalar Fraction,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? FollowSlope = null) : WorldCameraProgramOp;
     /// <summary>Sets the second-order response the resolved eye/target boom eases through. Read by the caller after
     /// resolving a frame — never affects the resolved pose itself. At most one per program.</summary>
     /// <param name="Row">The referenced <c>dynamics</c> row name; must resolve.</param>

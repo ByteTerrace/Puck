@@ -328,11 +328,16 @@ What each part uses, all of it the standard's:
   `questWaypoints` and `companionQuest`), all in
   [companion-guides.puck](companion-guides.puck); `lab.flight` starts it;
 - gadgets: each companion carries the hand torch (`companionTorch`,
-  `companion.torch <owner> 1`), and body 11 carries a camera (`companionCamera`,
-  `companion0-camera`) shown by a HUD frame in the window's corner and by the
-  left wrist glass of seat 1's worn screen while her menu is open;
+  `companion.torch <owner> 1`);
+- its eye: what body 11 sees (`companionEye`, `companion0-eye`, the camera at its
+  own eye, nothing carried) is shown by a HUD frame in the window's corner and by
+  the left wrist glass of seat 1's worn screen while her menu is open;
   `companion-chase` rides 2.8 m behind body 11, in the frame its driver turns
-  along its flight, and frames it.
+  along its flight, and frames it. The guided flight it serves is not what the
+  owner asked for (the companion introducing a place through its own eye,
+  [play](../../../docs/decisions/play.md#the-game)); the gallery's introduction
+  prototype (`worlds/gallery/introduction.puck`) replaces it once it moves into
+  the standard.
 
 The route `companion-run` (`world.benchmark run companion-run`, or
 `puck benchmark --headless --world worlds/debug/labs/companion.puck --route companion-run`)

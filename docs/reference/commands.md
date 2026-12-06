@@ -1122,6 +1122,38 @@ glass, fog, exposure and temporal resolve. Capture the studio dais near
 occluded/off-screen witness; verify overflow, calipers, camera-only navigation
 and the PNG/JSON triplet. This is a GPU check, separate from the headless audit.
 
+## Camera tracks
+
+`world.view.trace` is the one presentation observer. While it is armed, the
+frame presenter offers it every composed frame, and it keeps the first frame
+presenting each tick in a preallocated entry: clock, interpolation and view
+signatures, and the composed camera of one seat. Nothing in the observation
+depends on lockstep; a headless World composes no frames and records none.
+
+| Form | Effect |
+|---|---|
+| `begin now <seconds> [player <n>]` | Arms from the tick the World is at for that many seconds of simulation time (at most 65 536 ticks). The ticks are counted on the client the frames present, so no tick arithmetic can miss the window. |
+| `begin <firstTick> <lastTick> [measureFirstTick] [player <n>]` | Arms an absolute inclusive window. The answer names the tick the World is at. |
+| `mark [<label>]` | Flags the next observed tick as a key the author picked, with an optional label. |
+| `status` | Reads whether it is armed, the ticks observed, how many frames were offered and the tick of the latest, against the window. An armed window that no frame reached shows as no frames offered, or as offered ticks outside the window. |
+| `end` | Stops observing and keeps the snapshot. |
+| `write <path>` | Publishes the snapshot atomically as one `puck.presentation.trace.v1` document (`--json` answers the same text). |
+
+The document (schema `src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json`,
+checked by `puck schema --check`) carries the coverage (missing, duplicate and
+out-of-order ticks), and one sample per observed tick: the signatures, `seconds`
+since arming on the presentation's monotonic clock, `alphaBits` (the
+interpolation fraction as float bits), the optional `mark`, and `camera`. A camera holds `eye`, `forward`, `up` and
+`target` in world metres, `fieldOfView` in radians (vertical), `view`
+(`first` or `third`), `source` (`seat`, `framing` or `override`), and the
+`camera` and `framing` names when one holds. It is the view
+`world.view.camera` reads. A tick is observed by the first frame that presents
+it, so a frame slower than the tick leaves that tick missing, and a frame rate
+above the tick rate gives one pose per tick; `alphaBits` is the interpolation
+fraction that frame presented. `capture.start` arms the same
+observation over a recording and writes it as `<video path>.camera.json`
+([recording](recording.md#camera-track)).
+
 ## Core types
 
 This table is the conceptual map. The

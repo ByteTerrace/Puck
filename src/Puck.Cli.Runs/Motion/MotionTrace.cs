@@ -34,14 +34,15 @@ public sealed record MotionTraceSample(ulong Tick, Vector3 Root, Quaternion Turn
 /// </summary>
 public static class MotionTrace {
     private const float SideBand = 0.04f;
-    private const int Width = 1600;
+    // The width of every trace drawing, camera tracks' included (MotionCameraTrack), in pixels.
+    internal const int Width = 1600;
     // A filmstrip: sixteen cells across, a figure's pixels per metre, and the height its figures stand in.
     private const int Cell = (Width / 16);
     private const float Metre = 62f;
     private const int FigureHeight = 170;
-    private static readonly byte[] Background = [16, 17, 21, 255];
-    private static readonly byte[] Grid = [48, 51, 60, 255];
-    private static readonly byte[] Text = [228, 230, 236, 255];
+    internal static readonly byte[] Background = [16, 17, 21, 255];
+    internal static readonly byte[] Grid = [48, 51, 60, 255];
+    internal static readonly byte[] Text = [228, 230, 236, 255];
     private static readonly byte[] Left = [86, 150, 255, 255];
     private static readonly byte[] Right = [255, 96, 84, 255];
     private static readonly byte[] Centre = [200, 202, 210, 255];
@@ -353,17 +354,22 @@ public static class MotionTrace {
             }
         }
     }
-    private static void Curves(MotionImage image, int top, int height, IReadOnlyList<MotionTraceSample> samples, string title, IReadOnlyList<(byte[] Color, int Width, Func<MotionTraceSample, float> Value)> series) {
-        image.DrawText(color: Text,left: 8, top: top, text: title, scale: 1);
+    // Plots each series over the samples, one sample to each step across, under a title, with its range labelled. A
+    // `ceiling` caps the scale, so one spike does not flatten the rest of the plot: a value above it is drawn at the
+    // ceiling and the title says the plot is clipped. A NaN is a sample the series has no value at, left as a gap.
+    internal static void Curves<T>(MotionImage image, int top, int height, IReadOnlyList<T> samples, string title, IReadOnlyList<(byte[] Color, int Width, Func<T, float> Value)> series, float ceiling = float.PositiveInfinity) {
+        var values = series.SelectMany(selector: line => samples.Select(selector: line.Value)).Where(predicate: static value => !float.IsNaN(f: value)).DefaultIfEmpty(defaultValue: 0f).ToArray();
+        var clipped = (values.Max() > ceiling);
 
-        var values = series.SelectMany(selector: line => samples.Select(selector: line.Value)).ToArray();
+        image.DrawText(color: Text,left: 8, top: top, text: (clipped ? $"{title} (clipped above {ceiling.ToString(format: "0.00", provider: CultureInfo.InvariantCulture)})" : title), scale: 1);
+
         var low = MathF.Min(x: 0f, y: values.Min());
-        var high = MathF.Max(x: 0f, y: values.Max());
+        var high = MathF.Max(x: 0f, y: MathF.Min(x: values.Max(), y: ceiling));
         var span = MathF.Max(x: 0.05f, y: (high - low));
         var plotTop = (top + 14);
         var plotHeight = (height - 14);
 
-        int Y(float value) => (int)(plotTop + ((high - value) / span * plotHeight));
+        int Y(float value) => (int)(plotTop + ((high - MathF.Min(x: value, y: high)) / span * plotHeight));
         int X(int index) => (60 + ((index * (Width - 80)) / (samples.Count - 1)));
 
         Line(image: image, color: Grid, x0: 60, y0: Y(value: 0f), x1: (Width - 20), y1: Y(value: 0f), width: 1);
@@ -372,13 +378,17 @@ public static class MotionTrace {
 
         foreach (var (color, width, value) in series) {
             for (var index = 1; (index < samples.Count); index++) {
-                Line(image: image, color: color, x0: X(index: (index - 1)), y0: Y(value: value(arg: samples[index - 1])), x1: X(index: index), y1: Y(value: value(arg: samples[index])), width: width);
+                var (from, to) = (value(arg: samples[index - 1]), value(arg: samples[index]));
+
+                if (float.IsNaN(f: from) || float.IsNaN(f: to)) { continue; }
+
+                Line(image: image, color: color, x0: X(index: (index - 1)), y0: Y(value: from), x1: X(index: index), y1: Y(value: to), width: width);
             }
         }
     }
     private static byte[] Dim(byte[] color) => [(byte)((color[0] + 16) / 2), (byte)((color[1] + 17) / 2), (byte)((color[2] + 21) / 2), 255];
     // A segment stamped with a square brush `width` pixels across at every half pixel along it.
-    private static void Line(MotionImage image, byte[] color, int x0, int y0, int x1, int y1, int width) {
+    internal static void Line(MotionImage image, byte[] color, int x0, int y0, int x1, int y1, int width) {
         var steps = (int)MathF.Ceiling(x: (MathF.Max(x: MathF.Abs(x: (x1 - x0)), y: MathF.Abs(x: (y1 - y0))) * 2f));
         var half = (width / 2);
 

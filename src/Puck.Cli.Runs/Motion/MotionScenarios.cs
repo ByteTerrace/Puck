@@ -33,6 +33,10 @@ public sealed record MotionPose(string? Spawn, double X, double Y, double Z, dou
 /// <param name="At">The tick, counted from the scenario's motion start (tick 0).</param>
 /// <param name="Run">The console line.</param>
 public sealed record MotionStep(int At, string Run);
+/// <summary>A point a camera shot frames, named so the shot's judgement can say where it sat on screen.</summary>
+/// <param name="Name">The subject's name, as the track's plots label it.</param>
+/// <param name="At">The subject's world position, in metres.</param>
+public sealed record MotionSubject(string Name, System.Numerics.Vector3 At);
 /// <summary>One motion study: a start pose and form, tick-pinned steps and the ticks to capture.</summary>
 /// <param name="Name">The scenario's name; the folder its stills and sheets are written to.</param>
 /// <param name="Note">What the scenario shows and what a reviewer looks for.</param>
@@ -43,7 +47,11 @@ public sealed record MotionStep(int At, string Run);
 /// <param name="Steps">The pinned console lines, by tick.</param>
 /// <param name="Capture">The ticks to capture, ascending and distinct, counted from tick 0.</param>
 /// <param name="Layout">The <c>views</c> layout this scenario captures through, or <see langword="null"/> for the file's.</param>
-public sealed record MotionScenario(string Name, string Note, MotionForm Form, MotionPose Pose, int Settle, int Tail, IReadOnlyList<MotionStep> Steps, IReadOnlyList<int> Capture, string? Layout = null) {
+/// <param name="Track">Whether the scenario is a camera shot: the first seat's camera is recorded on every tick from tick 0
+/// to the last (<c>world.view.trace</c>) and judged (<see cref="MotionCameraTrack"/>), and each still is labelled with what
+/// its camera did rather than with the feet.</param>
+/// <param name="Subjects">The points the shot frames, whose place on screen its judgement plots; empty for none.</param>
+public sealed record MotionScenario(string Name, string Note, MotionForm Form, MotionPose Pose, int Settle, int Tail, IReadOnlyList<MotionStep> Steps, IReadOnlyList<int> Capture, string? Layout = null, bool Track = false, IReadOnlyList<MotionSubject>? Subjects = null) {
     /// <summary>Gets the form body 0 is in when the scenario ends: its start form, flipped once for each step that
     /// presses the suit channel.</summary>
     public MotionForm EndForm => (((Steps.Count(predicate: static step => MotionScenarioFile.TogglesSuit(line: step.Run)) % 2) == 0)
@@ -86,10 +94,11 @@ public static partial class MotionScenarioFile {
     public const string Schema = "puck.motion.scenarios.v1";
     /// <summary>The fewest ticks a scenario may settle: the reset's pose, reseed and suit press need them.</summary>
     public const int MinimumSettle = 8;
-    /// <summary>The most ticks any step or capture may be placed after tick 0.</summary>
-    public const int MaximumTick = 1800;
+    /// <summary>The most ticks any step or capture may be placed after tick 0: five minutes at 30 ticks a second, room for a
+    /// whole camera shot.</summary>
+    public const int MaximumTick = 9000;
 
-    private static readonly string[] ScenarioMembers = ["capture", "form", "layout", "name", "note", "pose", "settle", "spawn", "steps", "tail"];
+    private static readonly string[] ScenarioMembers = ["capture", "form", "layout", "name", "note", "pose", "settle", "spawn", "steps", "subjects", "tail", "track"];
     private static readonly string[] SetMembers = ["layout", "pose", "scenarios", "schema", "settle", "tail"];
 
     [GeneratedRegex(pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", options: RegexOptions.CultureInvariant)]
@@ -428,7 +437,46 @@ public static partial class MotionScenarioFile {
             return false;
         }
 
-        scenario = new MotionScenario(Capture: capture, Form: form, Layout: layout, Name: name, Note: note, Pose: pose, Settle: settle, Steps: steps, Tail: tail);
+        var track = false;
+
+        if (element.TryGetProperty(propertyName: "track", value: out var trackValue)) {
+            if (trackValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) {
+                error = $"{where}'s track is true or false";
+
+                return false;
+            }
+
+            track = trackValue.GetBoolean();
+        }
+
+        var subjects = new List<MotionSubject>();
+
+        if (element.TryGetProperty(propertyName: "subjects", value: out var subjectsValue)) {
+            if (!track || (subjectsValue.ValueKind != JsonValueKind.Object)) {
+                error = $"{where}'s subjects is an object of names to [x, y, z], and belongs to a scenario whose track is true";
+
+                return false;
+            }
+
+            foreach (var subject in subjectsValue.EnumerateObject()) {
+                var at = new double[3];
+
+                if ((subject.Value.ValueKind != JsonValueKind.Array) || (subject.Value.GetArrayLength() != 3)) {
+                    error = $"{where}'s subject '{subject.Name}' is [x, y, z]";
+
+                    return false;
+                }
+                for (var index = 0; (index < 3); index++) {
+                    if (!TryNumber(element: subject.Value[index], error: out error, value: out at[index], where: $"{where}'s subject '{subject.Name}'[{index.ToString(provider: CultureInfo.InvariantCulture)}]")) {
+                        return false;
+                    }
+                }
+
+                subjects.Add(item: new MotionSubject(At: new System.Numerics.Vector3(x: (float)at[0], y: (float)at[1], z: (float)at[2]), Name: subject.Name));
+            }
+        }
+
+        scenario = new MotionScenario(Capture: capture, Form: form, Layout: layout, Name: name, Note: note, Pose: pose, Settle: settle, Steps: steps, Subjects: subjects, Tail: tail, Track: track);
         error = string.Empty;
 
         return true;

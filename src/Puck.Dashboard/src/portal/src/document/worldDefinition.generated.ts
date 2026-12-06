@@ -7560,7 +7560,7 @@ export type WorldCameraProgramOpOrbit = {
 };
 
 /**
- * Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there — the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject's orientation faces the curve's own tangent direction at that point. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent — it never reads the subject's orientation. A dollied eye is path + LookAt + FieldOfView; a dollied pivot is path + Orbit with an authored yaw that already accounts for the curve's own heading. Composes with Dynamics's boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base + rate·ticks) rather than duplicating a rate spelling here.
+ * Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there — the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject's orientation faces the curve's own heading at that point, level unless FollowSlope tilts it along the curve's three-dimensional tangent. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent — it never reads the subject's orientation. A dollied eye is path + LookAt + FieldOfView; a dollied pivot is path + Orbit with an authored yaw that already accounts for the curve's own heading. Composes with Dynamics's boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base + rate·ticks) rather than duplicating a rate spelling here.
  */
 export type WorldCameraProgramOpPath = {
   $type?: "path";
@@ -7572,6 +7572,10 @@ export type WorldCameraProgramOpPath = {
    * The curve's arc-length fraction to sample, in [0, 1] for an open row (values outside clamp) or unrestricted for a closed row (values wrap) — a literal, or a state binding.
    */
   fraction: BindableScalar;
+  /**
+   * Whether the subject also pitches with the curve's slope, so a following LookAt looks ahead along the three-dimensional tangent and an Offset rides the tilted frame. Omitted or false, the subject stays level, facing the curve's heading.
+   */
+  followSlope?: boolean | null;
   /**
    * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
    */
@@ -8087,7 +8091,7 @@ export type WorldControllerStateSlots = {
 
 export type WorldCurveKnot = {
   /**
-   * The knot's world position — X/Z are the planar curvature-solve inputs, Y is the elevation lift (outside the planar curvature and arc-length solve; carried through as a linear grade over each segment's arc length — see CurvatureSpline's remarks). A DocumentVector3, the SAME spelling every other authored position in this document uses — no bespoke 2-vector shape.
+   * The knot's world position — X/Z are the planar curvature-solve inputs, Y the elevation the curve passes through at a grade continuous across the knot (see Compile). A DocumentVector3, the same spelling every other authored position in this document uses.
    */
   position: DocumentVector3;
   /**
@@ -8110,13 +8114,21 @@ export type WorldCurveRow = {
    */
   name: string;
   /**
-   * The authored knots, in curve order. An open curve needs at least two; a closed curve at least three; at most MaxKnots.
+   * The curvature-first knots, in curve order, or null for a points row. An open curve needs at least two; a closed curve at least three; at most MaxKnots.
    */
-  knots: (WorldCurveKnot | null)[];
+  knots?: (WorldCurveKnot | null)[] | null;
   /**
-   * Whether the last knot connects back to the first. Defaults to false (open).
+   * Whether the last knot or point connects back to the first. Defaults to false (open).
    */
   closed?: boolean;
+  /**
+   * The positions the curve passes through, in curve order, or null for a knots row. The same counts as Knots apply, and consecutive points stand at least MinChordLength apart.
+   */
+  points?: DocumentVector3[] | null;
+  /**
+   * The points form's parameterization exponent in [0, 1]: 0 uniform, 0.5 centripetal, 1 chordal. Omitted, DefaultAlpha; a knots row authors none.
+   */
+  alpha?: number | null;
 };
 
 export type WorldDecision = {
@@ -16721,6 +16733,14 @@ export type WorldSeatFraming = {
    * Whether the seat's live look turns the row's program, as it turns a camera mode's: its orbits add the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a first-person view the player runs about in). false, the default, holds the program at its authored angles.
    */
   look?: boolean;
+  /**
+   * The radius, in world units, about the root of the body the program's anchor names (an entity subject) within which that body fades from the seat's view as the camera's eye nears it: solid from twice the radius out, gone at the radius. A camera that eases onto another body's own eye passes through that body dissolved, never cut open by the near plane. While the camera eases onto the row from beyond three times the radius, its look holds on that body, so the camera flies into it with it in frame and takes up the program's own look as it passes inside. Zero, the default, fades nothing and eases the look straight onto the program's. Non-negative.
+   */
+  hideRadius?: number;
+  /**
+   * Whether the seat's camera cuts straight back to its own, with its own look, when the row stops holding: for a framing that ends far from the seat (a tour that finishes across the world), whose ease back would carry the eye along the straight line between them through whatever stands in between. false, the default, eases back on the response the row eased in on, keeping the framing's last look.
+   */
+  cutBack?: boolean;
 };
 
 export type WorldSeatGyro = {

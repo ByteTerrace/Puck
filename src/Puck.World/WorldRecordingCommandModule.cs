@@ -7,6 +7,7 @@ using Puck.Hosting;
 using Puck.Launcher;
 using Puck.Recording.Document;
 using Puck.Recording.Session;
+using Puck.World.Client;
 
 namespace Puck.World;
 
@@ -30,8 +31,13 @@ internal sealed class WorldRecordingCommandModule(
     RecordingDocumentSource source,
     IOptions<NativeWindowOptions> window,
     WorldHighlightDirector highlights,
-    PresentPacingControl pacing
+    PresentPacingControl pacing,
+    WorldClient client,
+    WorldPresentationProbe probe
 ) : ICommandModule {
+    // The name the presentation observation is held under while a recording writes its camera track.
+    private const string TrackHolder = "capture.start";
+
     private static readonly CommandForms CaptureStartForms = CommandForms.Of(verb: "capture.start", "[<path>] [document <config>] [clock wall|sim] [clean]", "frames <name> [<count>]");
 
     private readonly IAudioCaptureSourceFactory m_audioSources = audioSources;
@@ -48,6 +54,35 @@ internal sealed class WorldRecordingCommandModule(
     private bool m_lockedByCapture;
     private bool m_lockstepBeforeCapture;
 
+    // Arms the presentation observation over the recording, so its camera poses are kept beside the video it writes. An
+    // observation a person armed (world.view.trace) is never taken over: the track is then not recorded, and the note says so.
+    private string ArmCameraTrack() {
+        if (probe.Observer is not null) {
+            return "camera track skipped: world.view.trace is armed";
+        }
+
+        try {
+            _ = probe.BeginNow(client: client, holder: TrackHolder, seconds: null);
+
+            return "camera track";
+        } catch (ArgumentOutOfRangeException exception) {
+            return $"camera track skipped: {exception.Message}";
+        }
+    }
+    // Ends the observation the recording held and writes its track beside the video, `<video path>.camera.json`.
+    private string FinishCameraTrack(string videoPath) {
+        if (probe.Holder != TrackHolder) {
+            return string.Empty;
+        }
+
+        probe.End();
+
+        var written = WorldPresentationTraceFile.TryWrite(path: $"{videoPath}.camera.json", probe: probe, problem: out var problem, samples: out var samples);
+
+        return ((written is null)
+            ? $" | camera track not written: {problem}"
+            : $" | camera track {written} ({samples} ticks)");
+    }
     private static string FormatClock(RecordingClock clock) => ((clock == RecordingClock.Sim) ? "sim" : "wall");
     private static bool TryParseStartArgs(
         in WireArgs args,
@@ -285,6 +320,9 @@ internal sealed class WorldRecordingCommandModule(
             throw;
         }
 
+        // The camera track's seconds count from here, the instant after the session clock's epoch that video and audio
+        // stamp against.
+        var track = ArmCameraTrack();
         var notes = (string.IsNullOrWhiteSpace(value: reason)
             ? "full"
             : reason
@@ -292,7 +330,7 @@ internal sealed class WorldRecordingCommandModule(
         var status = session.Snapshot();
         var clockLabel = FormatClock(clock: document.Clock);
 
-        return new CommandResult(Output: $"[capture.start: recording -> {session.OutputPath} | codec {session.CodecLanded} | clock {clockLabel} | audio tracks {status.AudioTrackCount} | {notes}]");
+        return new CommandResult(Output: $"[capture.start: recording -> {session.OutputPath} | codec {session.CodecLanded} | clock {clockLabel} | audio tracks {status.AudioTrackCount} | {notes} | {track}]");
     }
     private CommandResult Status(WireArgs args) {
         if (CommandResult.RequireNoArguments(
@@ -332,6 +370,8 @@ internal sealed class WorldRecordingCommandModule(
 
         _ = m_capture.Disarm();
 
+        var track = FinishCameraTrack(videoPath: session.OutputPath);
+
         // Snapshot the counters before finalizing (Stop disposes the muxer's stream, which the byte count reads); the
         // final byte size is then taken from the closed file on disk.
         var status = session.Snapshot();
@@ -350,7 +390,7 @@ internal sealed class WorldRecordingCommandModule(
 
         var bytes = TryFileLength(path: session.OutputPath);
 
-        return new CommandResult(Output: $"[capture.stop: wrote {session.OutputPath} | codec {status.CodecLanded} | frames {status.FramesCaptured}/{status.FramesDropped} dropped | audio drops {status.AudioSamplesDropped} | bytes {bytes}]");
+        return new CommandResult(Output: $"[capture.stop: wrote {session.OutputPath} | codec {status.CodecLanded} | frames {status.FramesCaptured}/{status.FramesDropped} dropped | audio drops {status.AudioSamplesDropped} | bytes {bytes}{track}]");
     }
     private static long TryFileLength(string path) {
         try {
@@ -366,7 +406,7 @@ internal sealed class WorldRecordingCommandModule(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "capture.start",
-            description: $"Starts a native recording (Immediate): {CaptureStartForms.Spelling}. It starts from the boot recording document (or the preset or file named by document <config>), applies any output <path> (a file on the World's machine, which only a local principal, the console or a local seat, may name), clock (wall or sim — sim clears audio rows and locks presentation to simulation ticks until capture.stop), and clean (strips audio rows and capture overlays) overrides, resolves the configured video encoder ladder and any authored audio rows against this machine, arms frame capture, and echoes the negotiated codec, active clock, and any declines. The frames form writes the next <count> presented frames (1 when omitted) as PNG images named <name> under the host's highlight directory, as a world's highlights rows do, and stops by itself.",
+            description: $"Starts a native recording (Immediate): {CaptureStartForms.Spelling}. It starts from the boot recording document (or the preset or file named by document <config>), applies any output <path> (a file on the World's machine, which only a local principal, the console or a local seat, may name), clock (wall or sim — sim clears audio rows and locks presentation to simulation ticks until capture.stop), and clean (strips audio rows and capture overlays) overrides, resolves the configured video encoder ladder and any authored audio rows against this machine, arms frame capture, arms the presentation observation (world.view.trace) so seat 1's composed camera is kept for every tick presented, and echoes the negotiated codec, active clock, and any declines; an observation a person armed is not taken over, and the echo says the track is skipped. The frames form writes the next <count> presented frames (1 when omitted) as PNG images named <name> under the host's highlight directory, as a world's highlights rows do, and stops by itself.",
             forms: CaptureStartForms,
             handler: (context, args) => Start(principal: context.Principal, args: args)
         );
@@ -374,7 +414,7 @@ internal sealed class WorldRecordingCommandModule(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "capture.stop",
-            description: "Stops the active recording (Immediate): drains and finalizes the container (final cluster, cues, patched duration) and echoes the output path, negotiated codec, frames captured/dropped, audio drops, and byte size.",
+            description: "Stops the active recording (Immediate): drains and finalizes the container (final cluster, cues, patched duration) and echoes the output path, negotiated codec, frames captured/dropped, audio drops, and byte size, and writes the camera track beside the video as <video path>.camera.json (a puck.presentation.trace.v1 document).",
             handler: (_, args) => Stop(args: args)
         );
         yield return CommandDefinition.WithWireArgs(

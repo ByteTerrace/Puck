@@ -1095,13 +1095,15 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             target: ref target
         );
 
-        // A seat whose state holds one of its world's framing rows (views.framings) eases onto that row's camera program.
+        // A seat whose state holds one of its world's framing rows (views.framings) eases onto that row's camera program,
+        // on the world's clock: the ease blends between bodies the world places, and a step on the display's clock
+        // instead moves the camera against them by however far the two clocks part each frame.
         var framingNear = view.Framings.Apply(
             anchor: in anchor,
             anchors: AnchorResolver(slot: slot),
             chase: chase.Dynamics,
             definition: definition,
-            deltaSeconds: deltaSeconds,
+            deltaSeconds: m_worldFrameSeconds,
             domains: m_domains,
             eye: ref eye,
             fieldOfView: ref fieldOfView,
@@ -2192,13 +2194,14 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // passes: native renders its output grid directly, a lower tier reconstructs a reduced grid inside the view's
             // own package. A layout transition dips only the grid inside that ceiling (ResolvedRenderScale), which
             // allocates and rebuilds nothing, so a view at a native ceiling, which reconstructs nothing, does not dip.
+            var fade = m_roster.Seat(slot: slot)!.View.Fade;
             var seatView = WorldCameraLook.Dress(program: m_seatProgram[slot], view: new SdfViewSnapshot(
                 Camera: camera,
                 Region: region
             ) {
                 Clip = m_seatClip[slot],
-                StampFade = (((presentedElsewhere is null) && m_animator.TryBodyTransformSlot(bodyIndex: m_anchor.PerceivedBody(slot: slot), transformSlot: out var fadeSlot, slotCount: out var fadeSlots))
-                    ? new SdfStampFade(fadeSlot, fadeSlots, m_roster.Seat(slot: slot)!.View.BodyOpacity)
+                StampFade = (((presentedElsewhere is null) && m_animator.TryBodyTransformSlot(bodyIndex: ((fade.Body >= 0) ? fade.Body : m_anchor.PerceivedBody(slot: slot)), transformSlot: out var fadeSlot, slotCount: out var fadeSlots))
+                    ? new SdfStampFade(fadeSlot, fadeSlots, fade.Opacity)
                     : default),
                 // The seat's own guess layer, drawn in this view alone: every other view, camera, anchor and pointer ray
                 // reads the shared pose (WorldCreationInstances.Guess.cs). A seat presented elsewhere takes its routed

@@ -6,7 +6,8 @@ namespace Puck.Commands;
 /// <summary>
 /// The page meaning of a <see cref="BindingChordDefinition"/>: a <c>source → command</c> table active while the
 /// owning chord row is the deepest held page row of its group. A page may inherit another page in the same group;
-/// compilation flattens the tables once, with this page replacing inherited entries source by source. The chord
+/// compilation flattens the tables once, with this page replacing an inherited entry whole when one of its entries
+/// reuses that entry's id, and every other inherited entry source by source. The chord
 /// and group live on the chord row; this payload is the table plus its display identity.
 /// </summary>
 /// <param name="Id">The profile-unique identifier of the page (e.g. <c>base</c>, <c>editor-camera</c>).</param>

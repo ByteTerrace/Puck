@@ -3153,14 +3153,31 @@ read back with `world.dynamics` (`Puck.World.Console`), which reports the
 derived decay/oscillation/k3 constants through the identical fixed-point
 derivation the simulation uses, plus a live reference count.
 
-## The `curves` section—the curvature-first spline table
+## The `curves` section—the engine's one curve system
 
-`WorldCurveRow` (`WorldCurves.cs`): named `{name, closed, knots}` rows. An
-author declares intent per knot (position, tangent direction, signed
-curvature); `WorldCurveRow.Compiled` derives the machinery—the cubic-Bézier
-tangent lengths that reproduce it exactly, via `Puck.Maths.CurvatureSpline`
-(Steven Wittens' curvature-continuous construction)—so no control-point
-document shape ever ships. A knot's optional `incomingCurvature` is the
+`WorldCurveRow` (`WorldCurves.cs`): named rows, each authored in exactly one
+of two forms and compiled to one form, `Puck.Maths.CompiledCurvatureSpline`:
+three-dimensional cubic-Bézier segments in fixed point with an arc-length table
+along the three-dimensional curve. Every consumer samples that one form through
+its one sampler. The validator refuses a row with both forms or neither, by
+name.
+
+- **`knots`**, `{name, closed, knots}`: the curvature-first form for roads. An
+  author declares intent per knot (position, tangent direction, signed
+  curvature); `WorldCurveRow.Compiled` derives the cubic-Bézier tangent lengths
+  that reproduce it exactly, via `Puck.Maths.CurvatureSpline.Compile` (Steven
+  Wittens' curvature-continuous construction), so no control-point document
+  shape ever ships. The elevation passes through every knot at one grade on
+  both sides, so a climb has no kink at its knots, and a level stretch stays
+  level (`CurvatureSpline.Compile` states the grade rule).
+- **`points`**, `{name, closed, points, alpha}`: positions the curve passes
+  through, compiled by `CurvatureSpline.CompileThroughPoints` as a centripetal
+  Catmull-Rom spline (`alpha` 0.5 when omitted; 0 uniform, 1 chordal). No
+  curvature solve runs, so the compile is cheap. At least two points (three
+  closed), at most `WorldCurves.MaxKnots`, consecutive points at least
+  `CurvatureSpline.MinChordLength` apart; a `knots` row authors no `alpha`.
+
+A knot's optional `incomingCurvature` is the
 curvature the segment arriving there reaches, so an arc can end into a
 straight with its tangent continuous and its curvature jumping. A segment
 whose end curvatures are both zero and whose tangents point along its chord
@@ -3173,25 +3190,26 @@ counts are validated against `WorldCurves`' own (`MaxKnots`, `MaxRows`). The
 section is optional and every reference is nullable, so an unauthored world is
 unchanged; every reference resolves through `WorldDefinitionRows.FindCurve`
 and refuses a dangling name, and removing a still-referenced row is refused
-naming the referrer. `WorldCurveRow.Compiled` caches the row's
-`Puck.Maths.CurvatureSpline.Compile` derivation per row instance
-(`ConditionalWeakTable`, the `DynamicsRow.Compiled` precedent)—the SAME
+naming the referrer. `WorldCurveRow.Compiled` caches the row's derivation per
+row instance and shares it by shape across rows and instances—the same
 derivation `WorldDefinitionValidator` runs at the door as its own last
 compile-refusal gate, so a validated row always compiles again for free.
 Authored with `world.row.set curves <row-json>` /
 `world.row.remove curves <name>`; read back with `world.curves`
-(`Puck.World.Console`), which reports every row's authored shape, its
-compiled segment count and total arc length, and a live reference count split
-by camera/follow consumer. Consumers: a camera program's `path` op (dollies
-the eye/pivot along the curve by arc-length fraction, `Puck.World.Client`'s
-`WorldCameraRigCompiler` + the compiled `CompiledCurvatureSpline` it
-evaluates—never a second solver) and a
-body-motion program's `curve` target source
+(`Puck.World.Console`), which reports every row's form and authored count (a
+`points` row's alpha and points too), its compiled segment count and total arc
+length, and a live reference count split by camera/follow consumer. Consumers,
+all sampling the one compiled form: a camera program's `path` op (dollies the
+eye/pivot along the curve by arc-length fraction, `Puck.World.Client`'s
+`WorldCameraRigCompiler`), a body-motion program's `curve` target source
 (`Puck.Physics.Motion.BodyTargetSource.CurveFollow`, `Puck.World.Server`'s
-arc advance over the engine ticks each producer step covers)—the seed the kart-track charter inherits. A follower
-joins its curve at the station nearest where it stands when its producer is
-selected (`CompiledCurvatureSpline.NearestStationRaw`), so bodies placed along
-one curve keep their spacing.
+arc advance along the three-dimensional curve over the engine ticks each
+producer step covers), a rig's `curve:<row>` wave (`WorldGaitDrivers`), and a
+rule's `curvePoint`, `curveDirection`, `curveLength` and `curveStation` reads
+(`WorldCurveOperand`). A follower joins its curve at the station nearest where
+it stands in three dimensions when its producer is selected
+(`CompiledCurvatureSpline.NearestStationRaw`), so bodies placed along one curve
+keep their spacing.
 
 ## The `bodyMotionPrograms` section—operations and their parameters
 

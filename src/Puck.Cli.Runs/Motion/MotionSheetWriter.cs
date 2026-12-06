@@ -2,14 +2,18 @@ namespace Puck.Cli.Motion;
 
 /// <summary>Writes a scenario's contact sheets from the camera stills a run wrote.</summary>
 public static class MotionSheetWriter {
-    /// <summary>Formats a cell's two-line label, each line clipped to what fits the cell: the camera, offset and tick, then the feet, speed and facts.</summary>
+    /// <summary>Formats a cell's two-line label, each line clipped to what fits the cell: the camera, offset and tick, then
+    /// the feet, speed and facts, or for a camera shot what its camera did.</summary>
     /// <param name="camera">The camera's name.</param>
     /// <param name="still">The still.</param>
     /// <param name="cellWidth">The cell's width, in pixels.</param>
+    /// <param name="shot">Whether the still belongs to a camera shot, whose subject is its camera rather than the feet.</param>
     /// <returns>The two lines, joined by a line feed.</returns>
-    public static string CellLabel(string camera, MotionStillResult still, int cellWidth) {
+    public static string CellLabel(string camera, MotionStillResult still, int cellWidth, bool shot = false) {
         var heading = MotionSheets.Label(camera: camera, offset: still.Offset, tick: still.Tick);
-        var detail = MotionRig.Describe(facts: MotionRig.FactsOf(answer: still.Where), rig: still.Rig);
+        var detail = ((shot && MotionCameraRead.TryParse(answer: still.Camera, read: out var read))
+            ? read.Describe()
+            : MotionRig.Describe(facts: MotionRig.FactsOf(answer: still.Where), rig: still.Rig));
         var headingFit = MotionSheets.CharactersThatFit(scale: MotionSheets.LabelScale, width: cellWidth);
         var detailFit = MotionSheets.CharactersThatFit(scale: 1, width: cellWidth);
 
@@ -42,7 +46,7 @@ public static class MotionSheetWriter {
 
                 foreach (var camera in cameras) {
                     row.Add(item: MotionSheets.ScaleToWidth(source: MotionSheets.Read(path: Path.Combine(path1: directory, path2: still.Slots[camera])), width: cellWidth));
-                    names.Add(item: CellLabel(camera: camera, cellWidth: cellWidth, still: still));
+                    names.Add(item: CellLabel(camera: camera, cellWidth: cellWidth, shot: scenario.Scenario.Track, still: still));
                 }
 
                 frames.Add(item: row);

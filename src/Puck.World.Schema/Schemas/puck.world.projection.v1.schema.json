@@ -5578,6 +5578,16 @@
                 "description": "Whether the seat\u0027s live look turns the row\u0027s program, as it turns a camera mode\u0027s: its orbits add the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a first-person view the player runs about in). false, the default, holds the program at its authored angles.",
                 "type": "boolean",
                 "default": false
+              },
+              "hideRadius": {
+                "description": "The radius, in world units, about the root of the body the program\u0027s anchor names (an entity subject) within which that body fades from the seat\u0027s view as the camera\u0027s eye nears it: solid from twice the radius out, gone at the radius. A camera that eases onto another body\u0027s own eye passes through that body dissolved, never cut open by the near plane. While the camera eases onto the row from beyond three times the radius, its look holds on that body, so the camera flies into it with it in frame and takes up the program\u0027s own look as it passes inside. Zero, the default, fades nothing and eases the look straight onto the program\u0027s. Non-negative.",
+                "type": "number",
+                "default": 0
+              },
+              "cutBack": {
+                "description": "Whether the seat\u0027s camera cuts straight back to its own, with its own look, when the row stops holding: for a framing that ends far from the seat (a tour that finishes across the world), whose ease back would carry the eye along the straight line between them through whatever stands in between. false, the default, eases back on the response the row eased in on, keeping the framing\u0027s last look.",
+                "type": "boolean",
+                "default": false
               }
             },
             "required": [
@@ -14905,7 +14915,7 @@
       "title": "WorldCameraProgramOpOrbit"
     },
     "WorldCameraProgramOpPath": {
-      "description": "Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there \u2014 the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject\u0027s orientation faces the curve\u0027s own tangent direction at that point. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent \u2014 it never reads the subject\u0027s orientation. A dollied eye is path \u002B LookAt \u002B FieldOfView; a dollied pivot is path \u002B Orbit with an authored yaw that already accounts for the curve\u0027s own heading. Composes with Dynamics\u0027s boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base \u002B rate\u00B7ticks) rather than duplicating a rate spelling here.",
+      "description": "Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there \u2014 the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject\u0027s orientation faces the curve\u0027s own heading at that point, level unless FollowSlope tilts it along the curve\u0027s three-dimensional tangent. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent \u2014 it never reads the subject\u0027s orientation. A dollied eye is path \u002B LookAt \u002B FieldOfView; a dollied pivot is path \u002B Orbit with an authored yaw that already accounts for the curve\u0027s own heading. Composes with Dynamics\u0027s boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base \u002B rate\u00B7ticks) rather than duplicating a rate spelling here.",
       "properties": {
         "$type": {
           "const": "path"
@@ -14917,6 +14927,14 @@
         "fraction": {
           "$ref": "#/$defs/BindableScalar",
           "description": "The curve\u0027s arc-length fraction to sample, in [0, 1] for an open row (values outside clamp) or unrestricted for a closed row (values wrap) \u2014 a literal, or a state binding."
+        },
+        "followSlope": {
+          "description": "Whether the subject also pitches with the curve\u0027s slope, so a following LookAt looks ahead along the three-dimensional tangent and an Offset rides the tilted frame. Omitted or false, the subject stays level, facing the curve\u0027s heading.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",

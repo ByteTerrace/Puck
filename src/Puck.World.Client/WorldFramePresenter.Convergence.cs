@@ -9,6 +9,9 @@ public sealed partial class WorldFramePresenter {
     // (WorldSessionMirror.PresentationSecondsAt), the one clock a session view of this world reads too. Everything of
     // the world that moves over time moves on it, so it all stops while the world is paused.
     private double m_worldSeconds;
+    // How far m_worldSeconds advanced this frame, in seconds: the step of whatever eases between things the world
+    // places, so it keeps time with the poses it blends.
+    private float m_worldFrameSeconds;
     private WorldPresentationStep m_worldStep;
     private FrameCaptureRequest? m_convergence;
     private SdfFrame? m_convergedFrame;
@@ -66,6 +69,7 @@ public sealed partial class WorldFramePresenter {
         }
 
         m_worldSeconds = worldSeconds;
+        m_worldFrameSeconds = (converging ? 0f : worldDeltaSeconds);
         if (converging) {
             deltaSeconds = 0f;
             worldDeltaSeconds = 0f;
@@ -128,7 +132,7 @@ public sealed partial class WorldFramePresenter {
 
             PresentationProbe?.Observer?.Record(tick: m_client.Tick, frame: frame, deltaSeconds: deltaSeconds,
                 interpolationAlpha: interpolationAlpha, scope: m_client.Authority, documentId: m_client.Definition.DocumentId,
-                width: width, height: height);
+                width: width, height: height, viewports: m_viewports, roster: m_roster);
             // A frame that does not yet show what its content calls for is never the one a capture holds.
             if ((m_convergence is { Completion.IsCompleted: false }) && (Waiting is null)) {
                 // The frame the presentation writes again next capture, so the hold keeps a copy of its own.
