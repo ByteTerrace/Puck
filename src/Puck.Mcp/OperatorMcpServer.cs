@@ -14,9 +14,12 @@ namespace Puck.Mcp;
 
 /// <summary>Official-SDK stdio adapter for an explicitly trusted local Operator; the session owns Worlds it starts.</summary>
 public static class OperatorMcpServer {
-    internal const string Instructions = "Trusted local Operator. Activated builds take effect on the next call; started Worlds and pending starts stay owned by this session across updates. Name your World in every call and inspect state after an unknown outcome before retrying.";
+    internal const string Instructions = "Trusted local Operator. Activated builds take effect on the next call; started Worlds and pending starts stay owned by this session across updates. Name your World in every call and inspect state after an unknown outcome before retrying. Check a .puck edit with puck_compile, whose compile session stays warm, rather than a puck compile process. A World's own log is the console verb host.log (filter with match, last, category, ticks); world.reload answers with its stage costs and work counters; puck_adapter shows the adapter's event log.";
     internal const string StatusMeanings = "status is completed (returned output or data), submitted (accepted with no output; not an authoritative mutation receipt), refused (error), or unknown (attachment closed or deadline expired after dispatch; inspect state before retrying). truncated marks output cut at the 1048576-character limit or at the maxBytes of a puck_exec filter. Native JSON returns in data instead of output. A script's commands carry each line by its one-based source line number (the command text is not echoed), and the result names the World (world) only when the call named none.";
-    internal const string TimeoutMsProperty = """{"type":"integer","minimum":1,"maximum":120000,"default":30000,"description":"Deadline in milliseconds; expiry closes the attachment and reports status unknown."}""";
+    // The deadline every console-backed tool takes.
+    internal static readonly McpParameter Timeout = McpParameter.Integer(name: "timeoutMs", description: "Deadline in milliseconds; expiry closes the attachment and reports status unknown.", minimum: 1, maximum: ControlLimits.TimeoutMilliseconds, @default: 30_000);
+    // The local selector naming the World a call reaches; a remote call names its attachment instead.
+    internal static readonly McpParameter WorldSelector = McpParameter.Text(name: "world", description: "Target World attachmentId or processId from puck_worlds (refused if absent; never falls back). Omitted uses the adapter's current World.");
 
     private const string WorldProperty = """{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"},"document":{"type":"string"},"startedUtc":{"type":"string"}},"required":["attachmentId","processId","startedUtc"],"additionalProperties":false}""";
     private const string WorldRefProperty = """{"type":"object","description":"The World the call reached; present only when the call named none.","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"}},"required":["attachmentId","processId"],"additionalProperties":false}""";
@@ -24,16 +27,33 @@ public static class OperatorMcpServer {
     private static readonly JsonElement EmptyInput = JsonElement.Parse("""{"type":"object","properties":{},"additionalProperties":false}""");
     // How many of the adapter log's newest lines puck_adapter returns.
     private const int RecentAdapterEvents = 20;
-    private static readonly JsonElement ExecInput = JsonElement.Parse($$$$$"""{"type":"object","properties":{"command":{"type":"string","minLength":1,"maxLength":8192,"description":"Console line or newline-separated script (at most 64 nonblank, noncomment lines)."},"lines":{"type":"string","minLength":1,"description":"Output filter, applied to each line's answer: one-based line ranges to keep, such as 1-20,40,60-."},"match":{"type":"string","minLength":1,"description":"Output filter: keep answer lines containing any of the case-insensitive literal terms separated by |, for example wall|cpu. Regex syntax is unsupported."},"fields":{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Output filter: keep only these fields, the keys of key=value answers or the property names anywhere in JSON answers."},"maxBytes":{"type":"integer","minimum":256,"maximum":1048576,"description":"Output filter: cut each answer to this many UTF-8 bytes, ending in a truncation mark and setting truncated."},"timeoutMs":{{{{{TimeoutMsProperty}}}}}},"required":["command"],"additionalProperties":false}""");
-    private static readonly JsonElement CaptureInput = JsonElement.Parse($$$$$"""{"type":"object","properties":{"tick":{"type":"integer","minimum":0,"description":"settled only: future or current tick to hold and capture after it completes; omitted captures the last completed tick."},"timeoutMs":{{{{{TimeoutMsProperty}}}}},"mode":{"type":"string","enum":["settled","presented"],"default":"settled","description":"settled holds presentation for a converged still; presented reads live frames as displayed."},"frames":{"type":"integer","minimum":1,"maximum":120,"default":1,"description":"presented only: 1 returns the PNG inline; 2..120 writes PNGs and returns a diff report."},"region":{"type":"object","description":"presented only: normalized top-left rectangle (0..1) for diff metrics.","properties":{"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1},"width":{"type":"number","exclusiveMinimum":0,"maximum":1},"height":{"type":"number","exclusiveMinimum":0,"maximum":1}},"required":["x","y","width","height"],"additionalProperties":false}},"additionalProperties":false}""");
-    private static readonly JsonElement WorldsOutput = JsonElement.Parse("""{"type":"object","properties":{"worlds":{"type":"array","items":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"},"document":{"type":"string"},"startedUtc":{"type":"string"},"current":{"type":"boolean","default":false},"started":{"type":"boolean","default":false}},"required":["attachmentId","processId","startedUtc"],"additionalProperties":false}}},"required":["worlds"],"additionalProperties":false}""");
-    private static readonly JsonElement StartInput = JsonElement.Parse($$$"""{"type":"object","properties":{"document":{"type":"string","minLength":1,"default":"{{{OperatorWorlds.DefaultDocument}}}","description":"World package, .puck source, or JSON: relative to the checkout (its worlds/), or an absolute path such as a tree puck world federate staged."},"checkout":{"type":"string","minLength":1,"description":"Absolute path to the adapter's checkout (default) or a worktree of its repository."},"backend":{"type":"string","enum":["directx","vulkan"],"description":"Graphics backend (--backend); vulkan builds SPIR-V."},"cacheDir":{"type":"string","minLength":1,"description":"Absolute path of a private device-cache root (--cache-dir): held compiles, compiled worlds and baked meshes live in subdirectories of it. An empty directory boots as a machine's first boot does, baking every mesh; omitted, the World uses the per-user cache."},"captureTool":{"type":"string","enum":["pix","renderdoc"],"description":"Load the capture tool before device creation and name GPU objects; requires windowed. PIX requires Direct3D 12. Capture settled frames with gpu.capture."},"withholdGpu":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","enum":{{{JsonStrings(values: Puck.Abstractions.Gpu.GpuOptionalCapabilitiesSpelling.All)}}}},"description":"Optional GPU capabilities the device is created without (--withhold-gpu), so the path each replaces runs on the same device: ray-query (inline ray queries and acceleration structures), mapped-buffers (buffers backed a chunk at a time). Requires windowed."},"debugLayers":{"type":"string","enum":{{{JsonStrings(values: [.. Enum.GetValues<Puck.Abstractions.Gpu.GpuValidation>().Select(selector: static level => Puck.Abstractions.Documents.EnumWireName<Puck.Abstractions.Gpu.GpuValidation>.Of(value: level))])}}},"description":"Create the device under its backend's validation (--debug-layers): basic is the API layer ([vulkan-debug] or [d3d12-debug] lines, read with host.log); full adds GPU-assisted validation and makes every frame much slower; off creates it without. Requires windowed."},"windowed":{"type":"boolean","default":false,"description":"Boot windowed under the GPU lease instead of headless."},"width":{"type":"integer","minimum":64,"maximum":16384,"description":"Window client width in pixels (--width), such as 2560 for the RTX 4070's frame bar; requires windowed. Omitted, the document's host.width decides."},"height":{"type":"integer","minimum":64,"maximum":16384,"description":"Window client height in pixels (--height), such as 1440; requires windowed. Omitted, the document's host.height decides."},"frameBar":{"type":"string","minLength":1,"description":"Open the window at a device profile's frame bar (--frame-bar), the size that device's frame time is judged at (render.devices' frameBar, such as 2560x1440 for rtx4070 and 1920x1080 for rtx2060): auto for the profile this machine's adapter selects, or a profile's name; requires windowed, and the World refuses it beside width or height."},"paused":{"type":"boolean","default":false,"description":"Pause the boot instance before host startup (--paused), so no simulation tick precedes attachment; useful for repeatable cold bakes. Resume with world.rate resume."},"lockstep":{"type":"boolean","default":false,"description":"Pin presentation clocks to completed simulation ticks before host startup (--lockstep); combine with paused for identical cold-bake inputs."},"measure":{"type":"boolean","default":false,"description":"Start the World for measurement: take the machine's quiet reservation (it drains every heavy, build and GPU holder, then waits for 30 seconds of idle machine and records the background load as its baseline) and hold it for the World's whole life, so its timing readings (host.frames, world.gpu-timing, world.iteration, the bake's seconds) stamp quiet instead of no verdict. It holds back every other lane's heavy, build and GPU work until the World stops."},"ownerPlay":{"type":"boolean","default":false,"description":"Open physical input devices (--devices all) when the owner asked to play."},"pins":{"type":"boolean","default":false,"description":"Run world.pins restore once the World accepts its attachment, replaying the pins a puck_world_stop with pins saved for the same document (window size and place, levers, camera, operator state writes, seat body registers such as noclip, seat poses); its answer is the result's output."},"holder":{"type":"string","minLength":1,"description":"GPU lease holder name when windowed; defaults to the checkout's directory name."},"lane":{"type":"string","minLength":1,"description":"The lane the GPU lease rotates between; defaults to the first word of holder, or the checkout's directory name when neither is given."},"listen":{"type":"string","minLength":1,"description":"An ip:port the World listens on for peers (--listen); omitted, the document decides."},"connect":{"type":"string","minLength":1,"description":"An ip:port of a remote authority the seat joins at boot (--connect)."},"authorityNamespace":{"type":"string","minLength":1,"description":"The authority namespace of the world this run plays (--authority-namespace). With connect, the namespace the remote must prove at its handshake, which a seat joining a remote authority must name; otherwise this run's own, in place of the document's host.authorityNamespace."},"federationKeyFile":{"type":"string","minLength":1,"description":"Absolute path of the PKCS8 ECDSA P-256 key file the World signs federation claims with (--federation-key-file)."},"federationSubject":{"type":"string","minLength":1,"description":"The subject the World signs its federation claims under (--federation-subject), which its peers' admission rows name; needs federationKeyFile. Absent uses the document's host.authorityNamespace, else the boot instance's name."},"connectKey":{"type":"string","pattern":"^[0-9a-f]{64}$","description":"With connect and federationKeyFile, the remote authority's lowercase SHA-256 transport key fingerprint (--connect-key): the peer= value of its [world.listen: bound …] line. The destination is authenticated by that key alone."},"environment":{"type":"object","additionalProperties":{"type":"string"},"propertyNames":{"pattern":"^(RADV_|ACO_|MESA_|VK_|AMD_)[A-Z0-9_]+$"},"description":"Driver and profiler environment variables the World runs with, such as RADV_THREAD_TRACE=1 or RADV_THREAD_TRACE_TRIGGER for a RADV thread trace, MESA_*/RADV_*/ACO_* debug switches, VK_* loader and layer settings, or AMD_* profiling; any other name is refused, so a start cannot redirect the World's files or runtime."},"timeoutSeconds":{"type":"integer","minimum":1,"maximum":{{{OperatorWorlds.MaxStartSeconds}}},"default":900,"description":"Deadline in seconds for this start, including its build, lease and admission waits, through the booted World accepting an attachment."}},"additionalProperties":false}""");
-    private static readonly JsonElement StopInput = JsonElement.Parse("""{"type":"object","properties":{"world":{"type":"string","minLength":1,"description":"The started World's processId or attachmentId."},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000,"default":30000,"description":"Grace period in milliseconds before killing the process tree."},"pins":{"type":"boolean","default":false,"description":"Run world.pins save before quit, into the file the World keys by its document, so a later puck_world_start with pins restores them; its answer is the result's output."}},"required":["world"],"additionalProperties":false}""");
-    private static readonly JsonElement RunOutput = JsonElement.Parse($$$$$"""{"type":"object","properties":{"startId":{"type":"string"},"status":{"type":"string","enum":["pending","started","stopped","refused"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"world":{{{{{WorldProperty}}}}},"processId":{"type":"integer"},"stage":{"type":"string","description":"While pending: building (resolving the World build of the checkout's sources), gpu-lease, host-admission (or the phrase naming what holds the start back, such as waiting for memory headroom: commit 82% of limit) or booting."},"elapsedSeconds":{"type":"integer","description":"While pending: seconds since the start was admitted."},"checkout":{"type":"string"},"build":{"type":"string"},"stateDirectory":{"type":"string"},"stdoutLog":{"type":"string"},"stderrLog":{"type":"string"},"exitCode":{"type":"integer"},"killed":{"type":"boolean","default":false},"leaseReleased":{"type":"boolean","default":false}},"required":["status"],"additionalProperties":false}""");
+    /// <summary>The arguments <c>puck_exec</c> takes, locally and over HTTP.</summary>
+    internal static readonly McpInput ExecArguments = new(
+        McpParameter.Text(name: "command", description: "Console line or newline-separated script (at most 64 nonblank, noncomment lines).", maxLength: ControlLimits.CommandCharacters, required: true),
+        McpParameter.Text(name: "lines", description: "Output filter, applied to each line's answer: one-based line ranges to keep, such as 1-20,40,60-."),
+        McpParameter.Text(name: "match", description: "Output filter: keep answer lines containing any of the case-insensitive literal terms separated by |, for example wall|cpu. Regex syntax is unsupported."),
+        McpParameter.Shaped(name: "fields", admits: static value => (StringsOf(value: value) is not null),
+            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Output filter: keep only these fields, the keys of key=value answers or the property names anywhere in JSON answers."}"""),
+        McpParameter.Integer(name: "maxBytes", description: "Output filter: cut each answer to this many UTF-8 bytes, ending in a truncation mark and setting truncated.", maximum: 1_048_576, minimum: 256),
+        Timeout
+    );
+    /// <summary>The arguments <c>puck_capture_frame</c> takes, locally and over HTTP.</summary>
+    internal static readonly McpInput CaptureArguments = new(
+        McpParameter.Integer(name: "tick", description: "settled only: future or current tick to hold and capture after it completes; omitted captures the last completed tick.", maximum: long.MaxValue, minimum: 0),
+        Timeout,
+        McpParameter.Choice(name: "mode", description: "settled holds presentation for a converged still; presented reads live frames as displayed.", values: [ControlCapture.Settled, ControlCapture.Presented], @default: ControlCapture.Settled),
+        McpParameter.Integer(name: "frames", description: "presented only: 1 returns the PNG inline; 2..120 writes PNGs and returns a diff report.", maximum: 120, minimum: 1, @default: 1),
+        McpParameter.Shaped(name: "region", admits: static value => (RegionOf(value: value) is not null),
+            schema: """{"type":"object","description":"presented only: normalized top-left rectangle (0..1) for diff metrics.","properties":{"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1},"width":{"type":"number","exclusiveMinimum":0,"maximum":1},"height":{"type":"number","exclusiveMinimum":0,"maximum":1}},"required":["x","y","width","height"],"additionalProperties":false}""")
+    );
+    private static readonly McpInput ExecSelectingWorld = ExecArguments.With(parameter: WorldSelector);
+    private static readonly McpInput CaptureSelectingWorld = CaptureArguments.With(parameter: WorldSelector);
+    private static readonly JsonElement WorldsOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"worlds":{"type":"array","items":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"},"document":{"type":"string"},"startedUtc":{"type":"string"},"current":{"type":"boolean","default":false},"started":{"type":"boolean","default":false}},"required":["attachmentId","processId","startedUtc"],"additionalProperties":false}}},"required":["worlds"],"additionalProperties":false}""");
+    private static readonly JsonElement RunOutput = McpOutput.Schema(schema:$$$$$"""{"type":"object","properties":{"startId":{"type":"string"},"status":{"type":"string","enum":["pending","started","stopped","refused"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"world":{{{{{WorldProperty}}}}},"processId":{"type":"integer"},"stage":{"type":"string","description":"While pending: building (resolving the World build of the checkout's sources), gpu-lease, host-admission (or the phrase naming what holds the start back, such as waiting for memory headroom: commit 82% of limit) or booting."},"elapsedSeconds":{"type":"integer","description":"While pending: seconds since the start was admitted."},"checkout":{"type":"string"},"build":{"type":"string"},"stateDirectory":{"type":"string"},"stdoutLog":{"type":"string"},"stderrLog":{"type":"string"},"exitCode":{"type":"integer"},"killed":{"type":"boolean","default":false},"leaseReleased":{"type":"boolean","default":false}},"required":["status"],"additionalProperties":false}""");
 
     /// <summary>The output schema every console-backed tool's structured result satisfies: <c>puck_exec</c> and
     /// <c>puck_capture_frame</c>, locally and over HTTP.</summary>
-    internal static readonly JsonElement ResultSchema = JsonElement.Parse($$$$$"""{"type":"object","properties":{"requestId":{"type":"string"},"status":{"type":"string","enum":["completed","submitted","refused","unknown"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"world":{{{{{WorldRefProperty}}}}},"data":{"type":["object","array"]},"commands":{"type":"array","items":{"type":"object","properties":{"line":{"type":"integer","description":"One-based line of the submitted script."},"status":{"type":"string","enum":["completed","submitted","refused"]},"output":{"type":"string"},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"data":{"type":["object","array"]}},"required":["line","status"],"additionalProperties":false}}},"required":["status"],"additionalProperties":false}""");
+    internal static readonly JsonElement ResultSchema = McpOutput.Schema(schema:$$$$$"""{"type":"object","properties":{"requestId":{"type":"string"},"status":{"type":"string","enum":["completed","submitted","refused","unknown"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"world":{{{{{WorldRefProperty}}}}},"data":{"type":["object","array"]},"commands":{"type":"array","items":{"type":"object","properties":{"line":{"type":"integer","description":"One-based line of the submitted script."},"status":{"type":"string","enum":["completed","submitted","refused"]},"output":{"type":"string"},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"data":{"type":["object","array"]}},"required":["line","status"],"additionalProperties":false}}},"required":["status"],"additionalProperties":false}""");
 
     /// <summary>Runs one tool call on an attachment.</summary>
     /// <param name="client">The attachment the call runs on.</param>
@@ -58,76 +78,27 @@ public static class OperatorMcpServer {
         );
         }
         var exec = (parameters.Name == "puck_exec");
-        var capture = (parameters.Name == "puck_capture_frame");
-        var timeout = 30_000;
-        string? command = null;
-        string? mode = null;
-        int? frames = null;
-        double[]? region = null;
-        ulong? tick = null;
-        string[]? fields = null;
-        string? selectedLines = null;
-        string? match = null;
-        int? maxBytes = null;
+        // The world selector is read before this call and resolved to `client`; a remote call may not carry one.
+        var input = (exec
+            ? (selectsWorld ? ExecSelectingWorld : ExecArguments)
+            : (selectsWorld ? CaptureSelectingWorld : CaptureArguments));
 
-        if (parameters.Arguments is { } arguments) {
-            foreach (var (argumentKey, value) in arguments) {
-                if (
-                    (argumentKey == "timeoutMs") &&
-                    (value.ValueKind == JsonValueKind.Number) &&
-                    value.TryGetInt32(value: out var parsed) &&
-                    (parsed is >= 1 and <= ControlLimits.TimeoutMilliseconds)
-                ) { timeout = parsed; } else if (
-                    (argumentKey == "world") &&
-                    selectsWorld &&
-                    (value.ValueKind == JsonValueKind.String)
-                ) { } else if (
-                    (argumentKey == "command") &&
-                    exec &&
-                    (value.ValueKind == JsonValueKind.String)
-                ) { command = value.GetString(); } else if (
-                    (argumentKey == "mode") &&
-                    capture &&
-                    (value.ValueKind == JsonValueKind.String)
-                ) { mode = value.GetString(); } else if (
-                    (argumentKey == "frames") &&
-                    capture &&
-                    (value.ValueKind == JsonValueKind.Number) &&
-                    value.TryGetInt32(value: out var parsedFrames)
-                ) { frames = parsedFrames; } else if (
-                    (argumentKey == "region") &&
-                    capture &&
-                    (RegionOf(value: value) is { } parsedRegion)
-                ) { region = parsedRegion; } else if (
-                    (argumentKey == "tick") &&
-                    capture &&
-                    (value.ValueKind == JsonValueKind.Number) &&
-                    value.TryGetUInt64(value: out var parsedTick)
-                ) { tick = parsedTick; } else if (
-                    (argumentKey == "lines") &&
-                    exec &&
-                    (value.ValueKind == JsonValueKind.String)
-                ) { selectedLines = value.GetString(); } else if (
-                    (argumentKey == "match") &&
-                    exec &&
-                    (value.ValueKind == JsonValueKind.String)
-                ) { match = value.GetString(); } else if (
-                    (argumentKey == "fields") &&
-                    exec &&
-                    (StringsOf(value: value) is { } parsedFields)
-                ) { fields = parsedFields; } else if (
-                    (argumentKey == "maxBytes") &&
-                    exec &&
-                    (value.ValueKind == JsonValueKind.Number) &&
-                    value.TryGetInt32(value: out var parsedBytes)
-                ) { maxBytes = parsedBytes; } else {
-                    return Fail(
-                    $"Invalid argument: {argumentKey}.",
-                    unknown: false
-                );
-                }
-            }
+        if (!input.TryRead(arguments: parameters.Arguments, invalid: out var refused, read: out var read)) {
+            return Fail(
+                $"Invalid argument: {refused}.",
+                unknown: false
+            );
         }
+        var timeout = (int)(read.Integer(name: Timeout.Name) ?? 30_000);
+        var command = read.Text(name: "command");
+        var mode = read.Text(name: "mode");
+        var frames = (int?)read.Integer(name: "frames");
+        var region = ((read.Value(name: "region") is { } regionValue) ? RegionOf(value: regionValue) : null);
+        var tick = (ulong?)read.Integer(name: "tick");
+        var fields = ((read.Value(name: "fields") is { } fieldsValue) ? StringsOf(value: fieldsValue) : null);
+        var selectedLines = read.Text(name: "lines");
+        var match = read.Text(name: "match");
+        var maxBytes = (int?)read.Integer(name: "maxBytes");
         var filter = ConsoleOutputFilter.Create(fields: fields, lines: selectedLines, match: match, maxBytes: maxBytes, refusal: out var invalid);
 
         if (invalid is not null) {
@@ -242,44 +213,107 @@ public static class OperatorMcpServer {
     internal static Tool StartTool() => new() {
         Name = "puck_world_start",
         Description = "Start a World from a checkout's current src/Puck.World Release build and return pending with startId; poll puck_world_start_wait with startId (do not repeat puck_world_start) and stop a started World with puck_world_stop. Boots headless with --devices none, its own state directory and --control unless windowed or ownerPlay is set; a windowed World holds the GPU lease until exit. pins restores the operator pins a puck_world_stop with pins saved for the same document. environment passes driver and profiler variables (RADV_, ACO_, MESA_, VK_, AMD_ prefixes only) to the World, such as a RADV thread trace's. Jobs survive across calls and adapter updates until timeoutSeconds, cancellation, or session exit.",
-        InputSchema = StartInput,
+        InputSchema = OperatorWorlds.StartArguments.Schema,
         OutputSchema = RunOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },
     };
     internal static Tool StartWaitTool() => new() {
         Name = "puck_world_start_wait",
         Description = "Wait for a pending start in this session (up to 64 retained): 20 seconds by default, at most 120000 ms in one call. A pending answer names the stage (building the World, waiting for the GPU lease, or booting with the World's last stderr line) and the seconds elapsed; poll the same startId while pending. cancel stops an unfinished start and any World it launched.",
-        InputSchema = JsonElement.Parse("""{"type":"object","properties":{"startId":{"type":"string","minLength":1},"timeoutMs":{"type":"integer","minimum":1,"maximum":120000,"default":20000},"cancel":{"type":"boolean","default":false}},"required":["startId"],"additionalProperties":false}"""),
+        InputSchema = OperatorWorlds.WaitArguments.Schema,
         OutputSchema = RunOutput,
         Annotations = new() { DestructiveHint = true, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = false },
     };
     internal static Tool StopTool() => new() {
         Name = "puck_world_stop",
         Description = "Stop a World this adapter started with puck_world_start: with pins, first save its operator pins (world.pins save) for the next start with pins; then send quit, kill its process tree after timeoutMs, release its GPU lease, and return exitCode and log paths. Foreign Worlds are refused and untouched.",
-        InputSchema = StopInput,
+        InputSchema = OperatorWorlds.StopArguments.Schema,
         OutputSchema = RunOutput,
         Annotations = new() { DestructiveHint = true, IdempotentHint = false, OpenWorldHint = false, ReadOnlyHint = false },
     };
-    internal static Tool WithWorldSelector(Tool source) {
-        var schema = JsonNode.Parse(json: source.InputSchema.GetRawText())!.AsObject();
 
-        schema["properties"]!.AsObject()["world"] = new JsonObject {
-            ["type"] = "string",
-            ["minLength"] = 1,
-            ["description"] = "Target World attachmentId or processId from puck_worlds (refused if absent; never falls back). Omitted uses the adapter's current World.",
-        };
+    /// <summary>The arguments <c>puck_compile</c> takes.</summary>
+    internal static readonly McpInput CompileArguments = new(
+        McpParameter.Text(name: "source", description: "The world .puck source to check: relative to the adapter's checkout, or an absolute path (a worktree's source included).", required: true),
+        McpParameter.Flag(name: "validate", description: "Compose and validate every root the source emits, as puck compile --validate does; false only lowers it.", @default: true)
+    );
+    private static readonly JsonElement CompileOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"success":{"type":"boolean"},"refusal":{"type":"string"},"documents":{"type":"array","items":{"type":"string"}},"evaluationWork":{"type":"integer"},"elapsedMilliseconds":{"type":"integer"},"allocatedBytes":{"type":"integer"},"heldBytes":{"type":"integer","description":"What the adapter process holds live after the check and a compacting collection: the warm session's cost."},"diagnostics":{"type":"array","items":{"type":"object","properties":{"code":{"type":"string"},"severity":{"type":"string","enum":["error","warning","info"]},"message":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"column":{"type":"integer"}},"required":["code","severity","message","line","column"],"additionalProperties":false}}},"required":["success","documents","evaluationWork","elapsedMilliseconds","allocatedBytes","heldBytes","diagnostics"],"additionalProperties":false}""");
+    // One check at a time: the compile session a check reaches is the process's one, and a check is CPU work a second
+    // would only slow.
+    private static readonly SemaphoreSlim CompileGate = new(initialCount: 1, maxCount: 1);
+    // How many findings the text content lists; the structured content carries every one.
+    private const int CompileFindingsShown = 20;
 
-        return new() {
-            Annotations = source.Annotations,
-            Description = source.Description,
-            InputSchema = JsonElement.Parse(json: schema.ToJsonString()),
-            Name = source.Name,
-            OutputSchema = source.OutputSchema,
-        };
+    internal static Tool CompileTool() => new() {
+        Name = "puck_compile",
+        Description = "Check a world .puck source with the adapter checkout's compiler (a worktree whose compiler code changed checks with its own CLI) as puck compile --validate does, writing nothing: compile it, compose and validate every root it emits, and answer structured diagnostics (code, severity, message, path, line, column), the documents it emits, its evaluation work, the call's time and allocation, and what the warm session holds. The compile session stays warm for the adapter's life, so a source checked again reuses every parse, composition and evaluation that still stands; prefer it to a puck compile process after an edit.",
+        InputSchema = CompileArguments.Schema,
+        OutputSchema = CompileOutput,
+        Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
+    };
+    // Runs one check through the checkout's compiler on a pool thread, timed and with its allocation counted, and answers
+    // every finding in the structured content and the first few in text.
+    private static async Task<CallToolResult> CompileAsync(IDictionary<string, JsonElement>? arguments, OperatorCompile compile, CancellationToken cancellationToken) {
+        if (!CompileArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
+            return Error(message: $"Invalid argument: {refused}.", unknown: false);
+        }
+        var source = read.Text(name: "source")!;
+        var validate = read.Flag(name: "validate", @default: true);
+
+        await CompileGate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        try {
+            var allocated = GC.GetTotalAllocatedBytes(precise: false);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var answer = await Task.Run(function: () => compile.Check(arg1: source, arg2: validate), cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
+            var elapsed = clock.ElapsedMilliseconds;
+            var bytes = Math.Max(val1: 0L, val2: (GC.GetTotalAllocatedBytes(precise: false) - allocated));
+            // The adapter lives beside the Worlds it starts, whose admission counts the machine's commit: a check's garbage
+            // (gigabytes for a large root) is returned to the operating system before the answer, and what stays is the
+            // warm session alone, reported so its cost is seen.
+            GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            var held = GC.GetTotalMemory(forceFullCollection: false);
+            var diagnostics = new System.Text.Json.Nodes.JsonArray();
+
+            foreach (var finding in answer.Diagnostics) {
+                var entry = new System.Text.Json.Nodes.JsonObject { ["code"] = finding.Code, ["severity"] = finding.Severity, ["message"] = finding.Message };
+
+                if (finding.Path is { } path) { entry["path"] = path; }
+                entry["line"] = finding.Line;
+                entry["column"] = finding.Column;
+                diagnostics.Add(item: entry);
+            }
+            var data = new System.Text.Json.Nodes.JsonObject {
+                ["success"] = answer.Success,
+                ["documents"] = new System.Text.Json.Nodes.JsonArray([.. answer.Documents.Select(selector: static name => (System.Text.Json.Nodes.JsonNode?)name)]),
+                ["evaluationWork"] = answer.EvaluationWork,
+                ["elapsedMilliseconds"] = elapsed,
+                ["allocatedBytes"] = bytes,
+                ["heldBytes"] = held,
+                ["diagnostics"] = diagnostics,
+            };
+
+            if (answer.Refusal is { } refusal) { data["refusal"] = refusal; }
+
+            var errors = answer.Diagnostics.Count(predicate: static finding => (finding.Severity == "error"));
+            var warnings = answer.Diagnostics.Count(predicate: static finding => (finding.Severity == "warning"));
+            var text = new System.Text.StringBuilder();
+
+            text.Append(value: ((answer.Refusal is { } refused2)
+                ? $"{source}: not checked: {refused2}"
+                : $"{source}: {(answer.Success ? (validate ? "validated" : "compiled") : "failed")} ({string.Join(separator: ", ", values: answer.Documents)}); {errors} error(s), {warnings} warning(s); {elapsed} ms, {bytes / (1024 * 1024)} MiB allocated, {held / (1024 * 1024)} MiB held."));
+            foreach (var finding in answer.Diagnostics.Take(count: CompileFindingsShown)) {
+                text.Append(value: '\n').Append(value: finding.Path ?? source).Append(value: (finding.Line > 0) ? $"({finding.Line},{finding.Column})" : string.Empty)
+                    .Append(value: $": {finding.Severity} {finding.Code}: {finding.Message}");
+            }
+            if (answer.Diagnostics.Count > CompileFindingsShown) { text.Append(value: $"\n… {answer.Diagnostics.Count - CompileFindingsShown} more in the structured content."); }
+            return new() { Content = [new TextContentBlock { Text = text.ToString() }], IsError = (answer.Refusal is not null), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) };
+        } finally {
+            CompileGate.Release();
+        }
     }
 
     // A JSON array literal of the strings, for a schema's enum.
-    private static string JsonStrings(IReadOnlyList<string> values) => new JsonArray([.. values.Select(selector: static value => ((JsonNode?)JsonValue.Create(value: value)))]).ToJsonString();
+    internal static string JsonStrings(IReadOnlyList<string> values) => new JsonArray([.. values.Select(selector: static value => ((JsonNode?)JsonValue.Create(value: value)))]).ToJsonString();
     // The strings of a nonempty array of strings, or null for any other value.
     internal static string[]? StringsOf(JsonElement value) {
         if ((value.ValueKind != JsonValueKind.Array) || (value.GetArrayLength() == 0) || value.EnumerateArray().Any(predicate: static item => (item.ValueKind != JsonValueKind.String))) { return null; }
@@ -303,10 +337,14 @@ public static class OperatorMcpServer {
         return [x.GetDouble(), y.GetDouble(), width.GetDouble(), height.GetDouble()];
     }
 
-    internal static Tool CaptureTool() => new() {
+    /// <summary>Returns the <c>puck_capture_frame</c> tool over <paramref name="input"/>, its arguments plus whatever
+    /// selector the serving side adds.</summary>
+    /// <param name="input">The arguments the tool advertises; <see langword="null"/> is <see cref="CaptureArguments"/>.</param>
+    /// <returns>The tool.</returns>
+    internal static Tool CaptureTool(McpInput? input = null) => new() {
         Name = "puck_capture_frame",
         Description = "Capture the composed frame (with overlays, up to 16 MiB PNG) ordered after prior commands on this attachment. mode settled (default) holds simulation and presentation after the target tick so temporal views converge into a clean still (reporting tick=<T> hash=<state> pose=<pose> in output), hiding frame-to-frame defects. mode presented captures live display output without holding: frames=1 returns the PNG inline; frames=2..120 writes PNGs on the host and returns a per-frame diff and luma report (with presentation indices, ticks, and optional region) to diagnose flicker, ghosting, or trails. External desktop/camera screens show capture fill while armed; see help world.screenshot and help world.lockstep.",
-        InputSchema = CaptureInput,
+        InputSchema = (input ?? CaptureArguments).Schema,
         OutputSchema = ResultSchema,
         Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = false, ReadOnlyHint = true },
     };
@@ -322,10 +360,14 @@ public static class OperatorMcpServer {
         truncated: false,
         world: world
     );
-    internal static Tool ExecTool() => new() {
+    /// <summary>Returns the <c>puck_exec</c> tool over <paramref name="input"/>, its arguments plus whatever selector
+    /// the serving side adds.</summary>
+    /// <param name="input">The arguments the tool advertises; <see langword="null"/> is <see cref="ExecArguments"/>.</param>
+    /// <returns>The tool.</returns>
+    internal static Tool ExecTool(McpInput? input = null) => new() {
         Name = "puck_exec",
         Description = ("Execute a Puck console line or newline-separated script (up to 64 nonblank, noncomment lines and 8192 characters) as the local Operator. Lines queue together on one session and settle in order, so successive simulation commands apply on adjacent ticks and world.wait holds only this script; scripts continue after refusals and report per-line results in commands. Use help (--names, --full, or <prefix>), help world.at, and help world.screenshot to discover commands. A large answer (world.affordances, world.grants) is narrowed, never changing what the command does, by lines (ranges such as 1-20,40), match (case-insensitive literal text with | between alternatives, for example wall|cpu), fields (keys of key=value answers or JSON properties) and maxBytes (a cut with an explicit mark); each applies to every line's answer. " + StatusMeanings),
-        InputSchema = ExecInput,
+        InputSchema = (input ?? ExecArguments).Schema,
         OutputSchema = ResultSchema,
         Annotations = new() { DestructiveHint = true, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },
     };
@@ -474,7 +516,9 @@ public static class OperatorMcpServer {
     /// <param name="launch">The checkout and GPU lease <c>puck_world_start</c> boots Worlds with, or
     /// <see langword="null"/> for an adapter outside any checkout, whose start is refused. Every World the adapter
     /// started is stopped when it shuts down.</param>
-    public static async Task RunAsync(string target, Stream input, Stream output, CancellationToken cancellationToken = default, TimeProvider? clock = null, OperatorWorldLaunch? launch = null) {
+    /// <param name="compile">The checkout's compiler <c>puck_compile</c> checks sources with, or <see langword="null"/>
+    /// for an adapter that offers no such tool.</param>
+    public static async Task RunAsync(string target, Stream input, Stream output, CancellationToken cancellationToken = default, TimeProvider? clock = null, OperatorWorldLaunch? launch = null, OperatorCompile? compile = null) {
         ArgumentException.ThrowIfNullOrEmpty(target);
         clock ??= TimeProvider.System;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
@@ -515,8 +559,11 @@ public static class OperatorMcpServer {
                     },
                 },
                 Handlers = new() {
-                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { Name = "puck_adapter", Description = "Report the serving adapter process, moduleId, directory, live owned Worlds and pending starts, and the adapter's event log (activations, refused builds, retired workers, prune passes) with its newest lines.", Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true }, InputSchema = EmptyInput, OutputSchema = JsonElement.Parse("""{"type":"object","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"ownedWorlds":{"type":"array","items":{"type":"object","properties":{"processId":{"type":"integer"},"attachmentId":{"type":["string","null"]}},"required":["processId","attachmentId"],"additionalProperties":false}},"pendingStarts":{"type":"array","items":{"type":"string"}},"log":{"type":"string","description":"The adapter's event log in its install root."},"recent":{"type":"array","items":{"type":"string"},"description":"The log's newest lines, oldest first."}},"required":["processId","moduleId","directory","ownedWorlds","pendingStarts"],"additionalProperties":false}""") }, WorldsTool(), StartTool(), StartWaitTool(), StopTool(), WithWorldSelector(source: ExecTool()), WithWorldSelector(source: CaptureTool())] }),
+                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [new Tool { Name = "puck_adapter", Description = "Report the serving adapter process, moduleId, directory, live owned Worlds and pending starts, and the adapter's event log (activations, refused builds, retired workers, prune passes) with its newest lines.", Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true }, InputSchema = EmptyInput, OutputSchema = McpOutput.Schema(schema: """{"type":"object","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"ownedWorlds":{"type":"array","items":{"type":"object","properties":{"processId":{"type":"integer"},"attachmentId":{"type":["string","null"]}},"required":["processId","attachmentId"],"additionalProperties":false}},"pendingStarts":{"type":"array","items":{"type":"string"}},"log":{"type":"string","description":"The adapter's event log in its install root."},"recent":{"type":"array","items":{"type":"string"},"description":"The log's newest lines, oldest first."}},"required":["processId","moduleId","directory","ownedWorlds","pendingStarts"],"additionalProperties":false}""") }, WorldsTool(), StartTool(), StartWaitTool(), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((compile is null) ? (Tool[])[] : [CompileTool()])] }),
                     CallToolHandler = async (context, token) => {
+                        if ((context.Params?.Name == "puck_compile") && (compile is not null)) {
+                            return await CompileAsync(arguments: context.Params.Arguments, cancellationToken: token, compile: compile).ConfigureAwait(continueOnCapturedContext: false);
+                        }
                         if (context.Params?.Name == "puck_adapter") {
                             if (context.Params.Arguments is { Count: > 0 }) { return Error("puck_adapter takes no arguments.", false); }
                             var moduleId = typeof(OperatorMcpServer).Module.ModuleVersionId.ToString();

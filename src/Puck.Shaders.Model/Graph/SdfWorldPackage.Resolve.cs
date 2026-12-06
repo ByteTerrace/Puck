@@ -115,6 +115,9 @@ public static partial class SdfWorldPackage {
             // no glass this frame binds the tables' dummy at both, which holds no tile.
             Read(element: ShaderValueType.Uint, name: GlassImage),
             Read(element: ShaderValueType.Uint, name: GlassTiles),
+            // The surface pass's survey of the render tiles in a view that decides a rate (WithRate); any other view binds
+            // the tables' dummy and reads none of it (sdfViewsRateDecides).
+            Read(element: ShaderValueType.Uint, name: ViewsRateTiles),
             ShaderWorkCounters.BufferMember,
             .. Tables,
         ];
@@ -156,11 +159,12 @@ public static partial class SdfWorldPackage {
     /// <summary>Returns a binned temporal fragment that decides each tile's shading rate before its views filter runs
     /// (<c>passes/sdf-views-rate.hlsli</c>), so the binned views pass shades a qualified tile one sample a 2 by 2 cell
     /// (<see cref="ShadeBinQuarter"/>): the surface pass reads the preceding resolve's history surface and writes each
-    /// tile's survey into <see cref="Parts.RateTiles"/>, one word a tile, and the views filter decides from the tile's and
-    /// its neighbours' surveys.</summary>
+    /// tile's survey into <see cref="Parts.RateTiles"/>, one word a tile (<c>frame/sdf-view-tiles.hlsli</c>), the views
+    /// filter decides from the tile's and its neighbours' surveys, and the resolve takes a still tile's motion from its
+    /// survey rather than from each sample's draw.</summary>
     /// <param name="fragment">The fragment, a temporal one that shades in bins (<see cref="WithBins"/>).</param>
     /// <returns>The fragment with the rate tiles, the surface pass reading the preceding frame's history surface and
-    /// writing them, and the views filter reading them.</returns>
+    /// writing them, and the views filter and the resolve reading them.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="fragment"/> is not temporal, has no surface pass or views
     /// filter, or already decides a rate.</exception>
@@ -186,7 +190,7 @@ public static partial class SdfWorldPackage {
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
                 Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.RateTiles)],
                 OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
-            } : ReferenceEquals(objA: pass, objB: filter) ? pass with {
+            } : (ReferenceEquals(objA: pass, objB: filter) || (pass.Name == Resolve)) ? pass with {
                 Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.RateTiles)],
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
             } : pass)],

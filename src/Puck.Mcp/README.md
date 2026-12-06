@@ -148,8 +148,8 @@ puck mcp --profile operator
 `puck --version` prints the commit a CLI was built at
 (`0.1.0-alpha+<commit>`), and both it and `puck mcp --profile operator` print a
 `puck: this CLI was built at …` warning on stderr when run inside a Puck
-checkout whose HEAD is another commit. An MCP client shows that line in its
-server log. The check needs no checkout: outside one, or without git, the tool
+checkout whose HEAD is another commit that changes a build input (anything but
+Markdown, `docs/`, `worlds/` and `.claude/`). The adapter log keeps that line. The check needs no checkout: outside one, or without git, the tool
 says nothing.
 
 Without `--attach`, an unnamed call runs on the adapter's current World: the
@@ -200,7 +200,8 @@ than writing a boot line:
   with a `startId`. It boots a world `document` (default `worlds/gallery/gallery.puck`) from the
   Release build of a `checkout`'s current `src/Puck.World` sources, headless
   unless `windowed`. The build comes from the CLI's World build store, one
-  build per source state: an unchanged checkout builds nothing, a changed one
+  build per state of Puck.World's source closure (`WorldArtifactKey`): a commit
+  or an edit outside that closure builds nothing, a changed closure
   is built first (before any GPU lease is taken, under the build's own timeout), so a
   start never boots a binary older than its sources and the checkout's
   `bin/Release` is neither read nor written. A build that fails refuses the
@@ -280,7 +281,8 @@ than writing a boot line:
 Every World keeps its newest lines of stdout and stderr in a bounded ring
 (`HostLog`, 4096 lines and 1,048,576 characters), each stamped with the tick
 it had completed, and the console verb `host.log` reads it with filters by
-sequence, tick range, category tag, stream and text. It is a verb rather than a
+sequence, tick range, category tag, stream and `match` (any of `|`-separated
+terms, the spelling `puck_exec`'s `match` filter reads). It is a verb rather than a
 tool so that `puck_exec`, a stdin script and the on-screen console all read it
 the same way, from any World, including one this adapter did not start.
 
@@ -441,8 +443,9 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 | Tool | Arguments | Result |
 |---|---|---|
 | `puck_adapter` | None (local stdio only). | The answering backend's `processId`, `moduleId`, installed `directory`, live `ownedWorlds` (process/attachment IDs) and `pendingStarts` (start IDs), and, for an installed adapter, its event `log` and that log's `recent` lines. |
+| `puck_compile` | Required `source`: a world `.puck` source relative to the adapter's checkout, or an absolute path. Optional `validate` (default true): compose and validate every root, as `puck compile --validate` does. Local stdio only, with a checkout. | `success`, `documents`, `evaluationWork`, `elapsedMilliseconds`, `allocatedBytes`, `heldBytes` (what the process holds live after a compacting collection) and `diagnostics` (`code`, `severity`, `message`, `path`, `line`, `column`), plus `refusal` for a source it does not check. It writes nothing and runs the adapter checkout's compiler in the worker's one compile session, which stays warm for the worker's life; a worktree whose compiler code changed checks with its own CLI. |
 | `puck_worlds` | None (local stdio only). | Structured `worlds`: each running World's `attachmentId`, `processId`, `document`, `startedUtc`, and `current` or `started` when true. |
-| `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane` and `timeoutSeconds` (1–7200, default 900; the whole start, including build, lease and admission waits). Local stdio only. | `status: pending` and `startId`, or a validation refusal (`output`, `isError: true`). Poll the id instead of repeating the start. |
+| `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `direct3dAgility` (builds the World with the Agility SDK in its `D3D12` folder, `-p:PuckDirect3DAgility=true`, so its Direct3D 12 devices come from that runtime; the build store keeps it apart from a build without), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane` and `timeoutSeconds` (1–7200, default 900; the whole start, including build, lease and admission waits). Local stdio only. | `status: pending` and `startId`, or a validation refusal (`output`, `isError: true`). Poll the id instead of repeating the start. |
 | `puck_world_start_wait` | Required `startId`. Optional `timeoutMs` (1–120000, default 20000) and `cancel`. Local stdio only. | Structured `status` (`pending`, `started` or `refused`), `startId`, `stage` and `elapsedSeconds` while pending, `world`, `processId`, `stdoutLog` and `stderrLog` once started, and `output`, `isError: true` (plus `checkout`, `build`, `stateDirectory`, logs and exit fields if launched) when refused. Completed results repeat. |
 | `puck_world_stop` | Required `world`: the `processId` or `attachmentId` the start returned. Optional `timeoutMs` before the kill, same range/default, and `pins` (run `world.pins save` before `quit`). Local stdio only. | The same shape with `status` `stopped` or `refused`, plus `exitCode`, the save's answer in `output` when `pins` was set and, when true, `killed` and `leaseReleased`. |
 | `puck_exec` | Required `command`: a console line or newline-separated script, at most 8192 characters total and 64 nonblank, noncomment lines. Optional integer `timeoutMs`: 1–120000 for the whole script, default 30000. Optional output filters, applied to each line's answer and never changing what the command does: `lines` (one-based ranges such as `1-20,40,60-`), `match` (keep lines containing any of the case-insensitive literal terms separated by `|`, for example `wall|cpu`), `fields` (array of names: the keys of a `key=value` answer, or property names anywhere in a JSON answer) and integer `maxBytes` (256–1048576; a cut ends in an explicit mark and sets `truncated`). Optional `world` (local stdio only): an attachment id or process id from `puck_worlds`. | Structured decimal-string `requestId`, `status`, `world`, and `output` (single-line text), `data` (single-line JSON) or `commands` (multi-line script), plus `isError`, `clearTranscript` and `truncated` when true. Empty output is `submitted`, not authoritative application. |
@@ -508,7 +511,13 @@ console lines to boot ticks however long the calls take, and is waited for with
 the `puck-world` skill's
 [tick-exact debug capture](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 
-Console-backed tools advertise an output schema. Metadata is returned in `structuredContent`
+Each tool's arguments are declared once (`McpInput`, a list of `McpParameter`s): the declaration is both the input
+schema a client is shown and the parser that reads a call, so an argument the tool does not declare, a value its
+rule refuses and a missing required one are each refused by name, the same way for every tool. Every output schema leaves its objects open to members it does not name (`McpOutput`): a client keeps the tool list
+it read at connect while the adapter activates newer builds under it, and a closed schema would make it refuse every
+answer from a build that added a member. `world.reload` answers with its cost beside its verdict: one line per row
+that reached its authority with the reading's compile, load, text and delta times and the line's total, and one with
+the process's compiles, compositions, validations and rule compilations since the line began. Console-backed tools advertise an output schema. Metadata is returned in `structuredContent`
 with a short status line in `content[0].text` (or the refusal message on error), so no payload
 is serialized twice. Null and false fields with documented defaults are omitted.
 `requestId` is omitted when no reliable host reply exists. `status` is `completed`,

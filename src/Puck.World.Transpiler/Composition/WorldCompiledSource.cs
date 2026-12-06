@@ -46,7 +46,7 @@ public sealed record WorldCompiledSource(byte[]? Document, bool EmitsDocument, I
             Document: ((compilation.Json is { } document) ? WorldDefinitionFileSource.Compact(node: document) : null),
             EmitsDocument: compilation.EmitsDocument,
             Inputs: compilation.Inputs,
-            Schema: compilation.Document?.Schema,
+            Schema: compilation.Schema,
             Tests: [
                 .. compilation.TestWorlds.Select(selector: static test => new WorldCompiledTest(
                     Foreign: test.Foreign,

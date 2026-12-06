@@ -56,9 +56,11 @@ public sealed unsafe class DirectXGpuAccelerationStructures(DirectXDeviceContext
         ArgumentOutOfRangeException.ThrowIfZero(value: sizeBytes);
         RequireRayQuery();
 
+        using var hold = deviceContext.HoldDevice();
+
         var buffer = DirectXBuffers.Create(
-            arena: deviceContext.HeapArena,
-            device: Device,
+            arena: hold.HeapArena,
+            device: hold.Device,
             family: name.MemoryFamily(),
             flags: D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             heapType: D3D12_HEAP_TYPE.D3D12_HEAP_TYPE_DEFAULT,

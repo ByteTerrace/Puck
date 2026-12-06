@@ -91,10 +91,15 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
         ++m_waitCount;
     }
     /// <inheritdoc/>
-    public IGpuSubmissionFence CreateSubmissionFence() => new VulkanGpuSubmissionFence(
-        device: deviceContext.LogicalDevice.Commands,
-        frameSynchronizationApi: frameSynchronizationApi
-    );
+    public IGpuSubmissionFence CreateSubmissionFence() {
+        // The queue submitter is not behind the services' door, so its creations hold the device themselves.
+        using var hold = deviceContext.HoldDevice();
+
+        return new VulkanGpuSubmissionFence(
+            device: deviceContext.LogicalDevice.Commands,
+            frameSynchronizationApi: frameSynchronizationApi
+        );
+    }
     /// <inheritdoc/>
     public void BeginBatch() => deviceContext.LogicalDevice.Batch.Begin();
     /// <inheritdoc/>
@@ -152,6 +157,9 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
     }
     /// <inheritdoc/>
     public void SubmitAndWait(ReadOnlySpan<nint> commandBufferHandles) {
+        // The wait creates its fence on the device, so the device is held through the drain: its destruction drains the
+        // queue first anyway, and the drain waits on no thread.
+        using var hold = deviceContext.HoldDevice();
         var logicalDevice = deviceContext.LogicalDevice;
 
         logicalDevice.Batch.Split(cause: GpuQueueCause.Drain);

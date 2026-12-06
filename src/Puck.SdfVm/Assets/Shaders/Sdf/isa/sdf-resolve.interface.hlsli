@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/d8cac486dd8a963918f21b2353ced3bdaf730d5864ababbd314da81edf23fd7a). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/27a38218b39a4379947d4bef1618e4eab1056ccab40baee772770d16720a3a6c). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -284,8 +284,8 @@ struct SdfResolvePass {
     [[vk::offset(3500)]] uint _pad3500;
     [[vk::offset(3504)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa887CAD8C : register(b0, space3);
-#define passGroup passGroupIsa887CAD8C
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa3462D237 : register(b0, space3);
+#define passGroup passGroupIsa3462D237
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);
@@ -300,7 +300,8 @@ struct SdfResolvePass {
 [[vk::binding(12, 3)]] RWStructuredBuffer<uint> glassWindowRW : register(u12, space3);
 [[vk::binding(13, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t13, space3);
 [[vk::binding(14, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t14, space3);
-[[vk::binding(15, 3)]] RWStructuredBuffer<uint> workCounters : register(u15, space3);
+[[vk::binding(15, 3)]] StructuredBuffer<uint> sdfViewsRateTiles : register(t15, space3);
+[[vk::binding(16, 3)]] RWStructuredBuffer<uint> workCounters : register(u16, space3);
 
 // The pass's own work, added to its row of the node's kernel counters (GpuKernelCounters, which reads the rows
 // back): each counted kind in GpuWork.KernelKinds order, march steps, texels written, sky evaluations, sky hashes,

@@ -41,7 +41,7 @@ public static partial class CompileCommand {
         private readonly long m_stampReads = CompileInputs.Process.StampReads;
         private readonly long m_recordedFacts = CompileInputs.RecordedFacts;
         private readonly long[] m_sessionWork = [.. SessionWork.Select(selector: static kind => WorldBootWork.Process.Read(kind: kind))];
-        private readonly List<(string Path, long Work)> m_work = [];
+        private readonly List<(string Path, long Work, long Done)> m_work = [];
         // Every distinct fact the invocation's compiles read, so the measure says what they rest on by kind.
         private readonly CompileInputLog m_facts = new();
         private readonly Puck.Abstractions.AmbientScope<Puck.Abstractions.AmbientStack<CompileInputLog>.Frame?> m_recording;
@@ -51,9 +51,10 @@ public static partial class CompileCommand {
             m_recording = CompileInputs.Record(log: m_facts);
         }
 
-        /// <summary>Records the work units one source's compilation charged its evaluation budget; a no-op without --measure.</summary>
-        public static void Note(string path, long work) {
-            lock (Gate) { Active?.m_work.Add(item: (path, work)); }
+        /// <summary>Records the work units one source's compilation charged its evaluation budget, and how many of them it
+        /// did rather than was served (a kept evaluation's, a held compile's); a no-op without --measure.</summary>
+        public static void Note(string path, long work, long? done = null) {
+            lock (Gate) { Active?.m_work.Add(item: (path, work, (done ?? work))); }
         }
 
         public void Dispose() {
@@ -75,9 +76,9 @@ public static partial class CompileCommand {
                     $"{kind.ToString().ToLowerInvariant()}={m_facts.Inputs.Count(predicate: input => (input.Kind == kind))}")))));
             Console.Error.WriteLine(value: ("compile measure: " + string.Join(separator: ' ', values: SessionWork.Select(selector: (kind, index) => string.Create(CultureInfo.InvariantCulture,
                 $"{kind.Name["world.boot.".Length..]}={WorldBootWork.Process.Read(kind: kind) - m_sessionWork[index]}")))));
-            foreach (var (path, work) in m_work.OrderByDescending(keySelector: static entry => entry.Work).Take(count: LargestShown)) {
+            foreach (var (path, work, done) in m_work.OrderByDescending(keySelector: static entry => entry.Work).Take(count: LargestShown)) {
                 Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"compile measure: evaluation-work={work} limit={DocumentEvaluationBudget.WorkLimit} share={(100d * work / DocumentEvaluationBudget.WorkLimit):0.0}% source={CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: path))}"));
+                    $"compile measure: evaluation-work={work} done={done} limit={DocumentEvaluationBudget.WorkLimit} share={(100d * work / DocumentEvaluationBudget.WorkLimit):0.0}% source={CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: path))}"));
             }
         }
     }

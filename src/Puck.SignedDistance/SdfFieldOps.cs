@@ -91,9 +91,9 @@ public static partial class SdfFieldOps {
                 }
                 uint frameLength = SDF_RESET_FRAME_LENGTH(instructionHeader);
                 if (frameLength != 0u) {
-                    if (frameLength >= segmentMeta.w - index - 1u) { return sdfIsaErrorHit(); }
+                    if (frameLength >= segmentMeta.w - index - 1u) { SDF_WALK_FAIL }
                     uint key = SDF_RESET_FRAME_KEY(instructionHeader);
-                    if (key == 0u || key > index + 1u) { return sdfIsaErrorHit(); }
+                    if (key == 0u || key > index + 1u) { SDF_WALK_FAIL }
 
                     // The gradient walk runs a repeated frame's prefix again rather than carry the frame cache, a
                     // second point and Jacobian live across the whole walk (field/sdf-map.hlsli).
@@ -295,7 +295,7 @@ public static partial class SdfFieldOps {
                 currentSlot = (int)dynamicSlot;
                 break;
                 #else
-                return sdfIsaErrorHit();
+                SDF_WALK_FAIL
                 #endif
                 """,
             Operands: SdfShaderOperands.None
@@ -341,7 +341,7 @@ public static partial class SdfFieldOps {
     private sealed class RotatePlane : Entry {
         public override SdfFormula? Formula => SdfFieldFormulas.RotatePlanePoint;
         public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
-            .After("if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }");
+            .After("if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { SDF_WALK_FAIL }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
@@ -438,8 +438,6 @@ public static partial class SdfFieldOps {
                     break;
                 }
 
-                SDF_VM_LOAD_DATA0;
-                SDF_VM_LOAD_DATA1;
                 // The per-shape flavour of the segment early-out above (same exactness argument): inside an
                 // EVALUATED segment, a Union shape whose own (tighter) sphere cannot beat the running minimum
                 // skips just its evaluation — always sound, because shape ops never mutate chain state.
@@ -469,23 +467,17 @@ public static partial class SdfFieldOps {
                     }
                 }
 
-                uint shapeType = SDF_INSTRUCTION_SHAPE(instructionHeader);
-                #ifdef SDF_FIELD_DUAL
-                SdfDual shapeDual = evaluateShape(shapeType, sdfdMake(localPosition, localJacobian), data0, data1);
-                float candidate = ((shapeDual.v * distanceScale) + laneErosion);
-                #else
-                float candidate = ((evaluateShape(shapeType, localPosition, data0, data1) * distanceScale) + laneErosion);
-                #endif
-
-                // Hand the DISTANCE-SCALED (plus any pending lane erosion) candidate to the shared blend tail below.
-                float shapeStepScale = asfloat(SDF_SHAPE_STEP_SCALE(shapeBoundMeta));
-                composeCandidate = shapeStepScale > 0.0 ? candidate * shapeStepScale : candidate;
-                #ifdef SDF_FIELD_DUAL
-                composeGradient = (shapeDual.d * (distanceScale * ((shapeStepScale > 0.0) ? shapeStepScale : 1.0)));
-                #endif
+                // The walk's one shape site (field/sdf-map.hlsli) evaluates the shape at the chain's point, scales it
+                // by the chain's distance factor, adds the pending lane erosion and the shape's step scale, and
+                // composes it.
+                shapePending = true;
+                shapeAt = index;
+                shapeType = SDF_INSTRUCTION_SHAPE(instructionHeader);
+                shapePosition = localPosition;
+                shapeScale = distanceScale;
+                shapeErosion = laneErosion;
+                shapeStepScale = asfloat(SDF_SHAPE_STEP_SCALE(shapeBoundMeta));
                 composeBlend = SDF_INSTRUCTION_BLEND(instructionHeader);
-                composeSmooth = data1.x;
-                composePending = true;
 
                 if (trackMaterial) {
                     composeMaterial = sdfParityMaterial((int)SDF_INSTRUCTION_MATERIAL(instructionHeader), parityMaterialDelta);
@@ -1261,38 +1253,19 @@ public static partial class SdfFieldOps {
     private sealed class PopField : Entry {
         public override SdfShaderAction Shader => new(
             Code: $$"""
-                if (fieldDepth == 0u) { return sdfIsaErrorHit(); }
-                fieldDepth--;
                 SDF_VM_LOAD_DATA1;
-                // The scope's accumulated field IS the candidate — ALREADY in world units (its shapes were
-                // distance-scaled as they blended in), so it is NOT re-multiplied by distanceScale, and the point
-                // parityMaterialDelta must NOT touch it (the fusion trap). Restore the parent accumulator as the
-                // blend LHS, then fall into the SAME material-winner + blendShape tail a SHAPE uses. The compose blend
-                // + smooth ride the POP instruction (header.z / data1.x, baked by SdfProgramBuilder.PushField).
-                // data1.y is the scope's baked 1/L candidate scale on every pop. The pop's operand is a stairs pop's
-                // step count in data1.z, or a morph pop's weight from its lane.
+                // The compose blend and smooth ride the pop (header.z / data1.x, baked by SdfProgramBuilder.PushField),
+                // data1.y is the scope's baked 1/L candidate scale on every pop, and the pop's operand is a stairs pop's
+                // step count in data1.z or a morph pop's weight from its lane. The close itself is mapCore's
+                // SDF_FIELD_POP_SCOPE (field/sdf-map.hlsli), which a compiled part's close also runs.
                 composeBlend = SDF_INSTRUCTION_BLEND(instructionHeader);
-                float candidateScale = data1.y;
-                composeCandidate = result.distance;
-                if (candidateScale > 0.0) {
-                    composeCandidate *= candidateScale;
-                }
-                #ifdef SDF_FIELD_DUAL
-                composeGradient = (result.gradient * ((candidateScale > 0.0) ? candidateScale : 1.0));
-                #endif
-                if (trackMaterial) {
-                    composeMaterial = result.material;
-                    composeInstance = result.instanceIndex;
-                    composeSlot = result.frameSlot;
-                }
                 composeSmooth = data1.x;
                 composeOperand = data1.z;
                 if (composeBlend == SDF_BLEND_MORPH) {
                     SDF_VM_LOAD_DATA0;
                     composeOperand = {{SdfFieldFormulas.MorphWeight.Dispatch(shader: true)}};
                 }
-                result = parents[fieldDepth];
-                composePending = true;
+                SDF_FIELD_POP_SCOPE((data1.y > 0.0) ? data1.y : 1.0);
                 break;
                 """,
             Operands: SdfShaderOperands.None
@@ -1353,7 +1326,7 @@ public static partial class SdfFieldOps {
             // The relief's mask rows stand directly before it in its segment (the program's door, SdfProgram.
             // ReliefRows.cs); malformed words that count past the segment's start or the row cap are refused here.
             uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
-            if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { return sdfIsaErrorHit(); }
+            if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { SDF_WALK_FAIL }
             #ifdef SDF_FIELD_DUAL
             // The masks' weight varies along the surface, and the kernels carry it as a constant: a masked relief's sample
             // takes the stencil. (A dual mask walk inlined here costs the gradient kernel a third of its occupancy on RADV;
@@ -1408,14 +1381,14 @@ public static partial class SdfFieldOps {
         public override SdfFormula? Formula => SdfFieldFormulas.AxialProfilePoint;
         public override SdfFormula? DistanceFormula => SdfFieldFormulas.AxialProfileDistance;
         public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!), ("distanceScale", DistanceFormula!))
-            .After("if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }");
+            .After("if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { SDF_WALK_FAIL }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         // The part reader holds the domain op's header as domain and only its first data vector.
         public override SdfShaderAction PartShader => SdfShaderAction.Part(("p", Formula!), ("distanceScale", DistanceFormula!))
             .After("""
                 float4 data1 = sdfFieldData(dataOffset, domainIndex, 1u);
                 uint4 instructionHeader = domain;
-                if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { parent = sdfIsaErrorHit(); return; }
+                if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { malformed = true; break; }
                 """);
         public override bool PartDomain => true;
         public override SdfPointAction Point => SdfPointAction.MapScaled;
@@ -1457,13 +1430,13 @@ public static partial class SdfFieldOps {
     private sealed class Shear : Entry {
         public override SdfFormula? Formula => SdfFieldFormulas.ShearPoint;
         public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
-            .After("if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { return sdfIsaErrorHit(); }");
+            .After("if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { SDF_WALK_FAIL }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         // The part reader holds the domain op's header as domain.
         public override SdfShaderAction PartShader => SdfShaderAction.Part(("p", Formula!))
             .After("""
                 uint4 instructionHeader = domain;
-                if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { parent = sdfIsaErrorHit(); return; }
+                if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { malformed = true; break; }
                 """);
         public override bool PartDomain => true;
         public override SdfPointAction Point => SdfPointAction.Map;

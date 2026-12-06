@@ -14,7 +14,7 @@ public sealed partial class SdfProgram {
     // repeats, wallpaper and polar folds, elongation), applied between a uniformly scaled pose before it and the pose
     // after it; a fold's recoloring stride reaches the leaves after it as the generic chain carries it. A run of PushFields leading the segment is its head, which
     // mapCore opens before the leaves through the generic push's own body, and a run of PushField/PopField after the
-    // segment's last leaf is its tail, which mapCore runs through the generic loop after the leaves. A rotation after a
+    // segment's last leaf is its tail, which mapCore runs through the generic interpreter after the leaves. A rotation after a
     // stretch, any other point op, a field edit, or a scope opened or closed between leaves stays on the general VM.
     //
     // The invariant: for every chain the plan admits, the leaf's answer is the generic walk's, composed into the running
@@ -206,7 +206,7 @@ public sealed partial class SdfProgram {
         var firstLeaf = leaves.Count;
         var commonDynamicSlot = int.MinValue;
         var chainDynamicSlot = NoDynamicTransformSlot;
-        // The first instruction of the scope run after the segment's last leaf, and the chain slot the generic loop reads
+        // The first instruction of the scope run after the segment's last leaf, and the chain slot the generic interpreter reads
         // there; -1 while no scope op has been seen.
         var tailFirst = -1;
         var tailSlot = NoDynamicTransformSlot;
@@ -406,7 +406,7 @@ public sealed partial class SdfProgram {
 
     // A segment either maps to a rigid plan (Planned) or stays on the generic interpreter (the default). A plan opens its
     // HeadCount PushFields, then composes its contiguous leaf run, then runs its TailCount ending scope instructions
-    // through the generic loop. DynamicSlot is shared by the run (NoDynamicTransformSlot when static); requiring one slot
+    // through the generic interpreter. DynamicSlot is shared by the run (NoDynamicTransformSlot when static); requiring one slot
     // lets mapCore hoist the per-frame bone transform once for every coalesced primitive in that segment.
     private readonly record struct RigidSegmentPlan(bool Planned, int FirstLeaf, int LeafCount, int DynamicSlot, int HeadCount, int TailCount);
     // A leaf slot: the pose after any fold run, the prefix before it, and the chain's distance factor. An extended leaf

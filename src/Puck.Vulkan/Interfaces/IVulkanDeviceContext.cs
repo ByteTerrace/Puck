@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interop;
 
@@ -16,4 +17,28 @@ public interface IVulkanDeviceContext {
     VkPhysicalDevice PhysicalDevice { get; }
     /// <summary>Gets the presentation surface.</summary>
     VulkanSurface Surface { get; }
+
+    /// <summary>Holds the current logical device for one creation on any thread (<see cref="VulkanLogicalDevice.Hold"/>),
+    /// so its destruction waits for the creation. A device refused because it is being destroyed is read again, and a
+    /// replacement already in its place is held instead.</summary>
+    /// <returns>The hold, which the creation disposes once, after its last call into the device.</returns>
+    /// <exception cref="DeviceLostException">The current device is being destroyed and no replacement has taken its
+    /// place, or the context has no device while it recreates one.</exception>
+    ReleaseGate.Hold HoldDevice() {
+        var device = LogicalDevice;
+
+        while (true) {
+            if (device.TryHold(hold: out var hold)) {
+                return hold;
+            }
+
+            var current = LogicalDevice;
+
+            if (ReferenceEquals(objA: current, objB: device)) {
+                throw new DeviceLostException(message: "The Vulkan device is being destroyed; a creation for it is refused.");
+            }
+
+            device = current;
+        }
+    }
 }

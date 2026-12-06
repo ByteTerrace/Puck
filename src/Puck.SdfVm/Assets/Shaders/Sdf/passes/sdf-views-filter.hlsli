@@ -7,6 +7,7 @@
 // nothing else seeds or measures an edge.
 #ifndef PASSES_SDF_VIEWS_FILTER_HLSLI
 #define PASSES_SDF_VIEWS_FILTER_HLSLI
+#include "../frame/sdf-view-tiles.hlsli"
 
 // Whether views averages the occlusion, and the shadow visibilities, over the filter's window in a view mode. Both read
 // only the pass block and the view's mode, so they are uniform across a dispatch and every pass of one view agrees.
@@ -15,14 +16,15 @@ bool sdfViewsFiltersAmbient(int viewMode) {
     return false;
 #endif
     // The shadow view filters the occlusion too: the probes' answer it shows for a receiver past the cascades carries it.
-    return (!worldAoDisabled() && (worldFinalShadingMode(viewMode) || (viewMode == SDF_DEBUG_VIEW_AO) || (viewMode == SDF_DEBUG_VIEW_SHADOW)));
+    return and(!worldAoDisabled(),
+        or(worldFinalShadingMode(viewMode), or((viewMode == SDF_DEBUG_VIEW_AO), (viewMode == SDF_DEBUG_VIEW_SHADOW))));
 }
 bool sdfViewsFiltersShadows(int viewMode) {
 #if defined(SDF_VIEWS_OMIT_FILTER)
     return false;
 #endif
-    return ((passGroup.shadowSlotCount > 0u) && !worldSoftShadowsDisabled()
-        && (worldFinalShadingMode(viewMode) || (viewMode == SDF_DEBUG_VIEW_SHADOW)));
+    return and(and((passGroup.shadowSlotCount > 0u), !worldSoftShadowsDisabled()),
+        or(worldFinalShadingMode(viewMode), (viewMode == SDF_DEBUG_VIEW_SHADOW)));
 }
 
 // Whether the view searches for edges: a final view of a frame one of whose programs reads an edge.* distance
@@ -32,7 +34,7 @@ bool sdfViewsSearchesEdges(int viewMode) {
 #if defined(SDF_VIEWS_OMIT_INK)
     return false;
 #endif
-    return ((passGroup.inkEdges != 0u) && worldFinalShadingMode(viewMode));
+    return and((passGroup.inkEdges != 0u), worldFinalShadingMode(viewMode));
 }
 
 // The filter and the search are a shading kernel's: one that declares the shade programs' stamp (isa/sdf-shade.hlsli)
@@ -626,12 +628,6 @@ static const uint SdfShadeBinShaded = 1u;
 // (sdfViewLightList), which leaves out no light the lists would hold.
 static const uint SdfShadeTileUnpooled = 0xFFFFFFFFu;
 
-uint sdfShadeTilesAcross() {
-    return ((passGroup.imageExtent.x + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE);
-}
-uint sdfShadeTileCount() {
-    return (sdfShadeTilesAcross() * ((passGroup.imageExtent.y + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE));
-}
 // The words of one view's block, its pool aside. The filter pass's recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
 // words (SdfWorldPackage.ShadeTiles holds why every other word is written before it is read).
 uint sdfShadeViewWords() {
@@ -672,10 +668,6 @@ uint sdfShadeLightPoolCapacity(uint bufferWords) {
 }
 uint sdfShadeLightPoolBase(uint viewIndex, uint capacity) {
     return ((max(passGroup.viewportCount, 1u) * sdfShadeViewWords()) + (viewIndex * capacity));
-}
-// The tile a pixel lies in, in the row order the bins count tiles in.
-uint sdfShadeTileOf(uint2 pixel) {
-    return (((pixel.y / SDF_VISIBILITY_GROUP_EDGE) * sdfShadeTilesAcross()) + (pixel.x / SDF_VISIBILITY_GROUP_EDGE));
 }
 // A bin's job width in groups (SdfShadeDispatch), zero for a bin the frame records no job of.
 uint sdfShadeBinWidth(uint bin) {

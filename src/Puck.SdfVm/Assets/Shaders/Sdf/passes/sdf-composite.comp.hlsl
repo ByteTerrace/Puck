@@ -48,7 +48,7 @@
 
 // Whether the view shows a field view: the proximity view, or a slicing plane (passGroup.fieldStyle.z).
 bool sdfFieldShown() {
-    return ((passGroup.debugMode == SDF_DEBUG_VIEW_PROXIMITY) || (passGroup.fieldStyle.z > 0.0));
+    return or((passGroup.debugMode == SDF_DEBUG_VIEW_PROXIMITY), (passGroup.fieldStyle.z > 0.0));
 }
 // The render pixel under an output pixel.
 uint2 sdfRenderPixelOf(uint2 pixel) {
@@ -99,7 +99,7 @@ float3 sdfFieldOver(float3 color, uint2 pixel) {
 // white under the view's exposure, and one for a view a window shows, whose output is not display-referred (the view
 // looking through the window applies the rest of the exposure, and its own sky share is the one it scales).
 float sdfSkyPeakGain() {
-    if (!(passGroup.localAdaptation > 0.0) || !(passGroup.skyPeakLuminance > 0.0) || (passGroup.exposeShare < 1.0)) {
+    if (or(or(!(passGroup.localAdaptation > 0.0), !(passGroup.skyPeakLuminance > 0.0)), (passGroup.exposeShare < 1.0))) {
         return 1.0;
     }
 
@@ -140,7 +140,7 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
     float3 color = litColor.rgb;
     bool geometryOnly = (passGroup.geometryOnly != 0u);
 
-    if (sdfDebugComposesFinal(passGroup.debugMode) || (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST)) {
+    if (or(sdfDebugComposesFinal(passGroup.debugMode), (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST))) {
         ViewportData view = sdfSkyPassView();
         float3 direction = sdfSkyPassDirection(view, id.xy);
         float3 origin = view.position.xyz;
@@ -232,7 +232,7 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
             covered = saturate(litColor.a);
         }
         color *= pow(max(passGroup.exposure, 1.0e-12), passGroup.exposeShare);
-        if (!geometryOnly && (passGroup.exposeShare >= 1.0) && sdfFieldShown()) {
+        if (and(and(!geometryOnly, (passGroup.exposeShare >= 1.0)), sdfFieldShown())) {
             color = sdfFieldOver(color, id.xy);
         }
     }

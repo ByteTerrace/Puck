@@ -48,6 +48,41 @@ public sealed class SourceAcknowledgements {
 
         return acknowledgements;
     }
+    /// <summary>Writes these acknowledgements for <see cref="Read"/> to read back: a held compile carries them in place
+    /// of the tree they were read from.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="writer"/> is <see langword="null"/>.</exception>
+    public void Write(BinaryWriter writer) {
+        ArgumentNullException.ThrowIfNull(argument: writer);
+
+        writer.Write(value: (m_rootPath is not null));
+        if (m_rootPath is not null) { writer.Write(value: m_rootPath); }
+        writer.Write(value: m_ranges.Count);
+        foreach (var range in m_ranges) {
+            writer.Write(value: (range.Path is not null));
+            if (range.Path is not null) { writer.Write(value: range.Path); }
+            writer.Write(value: range.Code);
+            writer.Write(value: range.Start);
+            writer.Write(value: range.End);
+        }
+    }
+    /// <summary>Reads acknowledgements <see cref="Write"/> wrote.</summary>
+    /// <param name="reader">The reader.</param>
+    /// <returns>The acknowledgements, acknowledging what the written ones did.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="reader"/> is <see langword="null"/>.</exception>
+    public static SourceAcknowledgements Read(BinaryReader reader) {
+        ArgumentNullException.ThrowIfNull(argument: reader);
+
+        var acknowledgements = new SourceAcknowledgements(rootPath: (reader.ReadBoolean() ? reader.ReadString() : null));
+        var count = reader.ReadInt32();
+
+        for (var index = 0; (index < count); index++) {
+            var path = (reader.ReadBoolean() ? reader.ReadString() : null);
+
+            acknowledgements.m_ranges.Add(item: new Range(Code: reader.ReadString(), Path: path, Start: reader.ReadInt32(), End: reader.ReadInt32()));
+        }
+        return acknowledgements;
+    }
     /// <summary>Removes from <paramref name="diagnostics"/> every diagnostic an <c>allow</c> line of this source, or of
     /// a library it imported, acknowledges: the one step every reporter of a source's findings (its compile, its
     /// lint, its semantic validation) runs before printing them.</summary>

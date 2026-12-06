@@ -61,9 +61,11 @@ public sealed unsafe class DirectXGpuCommandPool : IGpuCommandPool {
         }
     }
 
-    // A command buffer's state over a new allocator and list, the list closed as a pool hands it out.
+    // A command buffer's state over a new allocator and list, the list closed as a pool hands it out. Held, since a
+    // replacement (Replace) is made by whichever thread records into the buffer.
     private static DirectXCommandBufferState Create(IDirectXDeviceContext deviceContext) {
-        var calls = DirectXDeviceCommandCalls.Of(deviceContext: deviceContext);
+        using var hold = deviceContext.HoldDevice();
+        var calls = new DirectXDeviceCommandCalls(device: hold.Device);
         var commandList = DirectXCommandCalls.CreateCommandList(
             allocator: out var commandAllocator,
             calls: calls,

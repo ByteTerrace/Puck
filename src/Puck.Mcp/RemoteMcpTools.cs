@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -10,11 +9,14 @@ internal sealed class RemoteMcpTools(RemoteAttachmentPool attachments, string ow
     private const string AttachmentIdDescription = "The attachmentId puck_attach returned.";
     private const string Reauthenticate = "A downstream service rejected your delegated authorization after this call was dispatched. Sign in again: your next request is answered with an authorization challenge until a newly issued token is presented.";
 
-    private static readonly JsonElement DetachInput = JsonElement.Parse($$$"""{"type":"object","properties":{"attachmentId":{"type":"string","description":"{{{AttachmentIdDescription}}}"}},"required":["attachmentId"],"additionalProperties":false}""");
-    private static readonly JsonElement AttachInput = JsonElement.Parse("""{"type":"object","additionalProperties":false}""");
-    private static readonly JsonElement AttachmentOutput = JsonElement.Parse("""{"type":"object","properties":{"attachmentId":{"type":"string"},"idleTimeoutSeconds":{"type":"integer"},"output":{"type":"string"},"isError":{"type":"boolean","default":false}},"required":["idleTimeoutSeconds","output"],"additionalProperties":false}""");
-    private static readonly JsonElement ExecInput = AttachmentSchema(source: OperatorMcpServer.ExecTool());
-    private static readonly JsonElement CaptureInput = AttachmentSchema(source: OperatorMcpServer.CaptureTool());
+    // Every remote control tool names the caller's attachment; the dispatcher reads and removes it before the tool's own
+    // arguments are read, so a local tool's declarations serve unchanged beside it.
+    private static readonly McpParameter AttachmentId = McpParameter.Text(name: "attachmentId", description: AttachmentIdDescription, required: true);
+    private static readonly JsonElement DetachInput = new McpInput(AttachmentId).Schema;
+    private static readonly JsonElement AttachInput = new McpInput().Schema;
+    private static readonly JsonElement AttachmentOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"attachmentId":{"type":"string"},"idleTimeoutSeconds":{"type":"integer"},"output":{"type":"string"},"isError":{"type":"boolean","default":false}},"required":["idleTimeoutSeconds","output"],"additionalProperties":false}""");
+    private static readonly JsonElement ExecInput = OperatorMcpServer.ExecArguments.With(parameter: AttachmentId).Schema;
+    private static readonly JsonElement CaptureInput = OperatorMcpServer.CaptureArguments.With(parameter: AttachmentId).Schema;
 
     internal async ValueTask<CallToolResult> CallAsync(CallToolRequestParams? parameters, CancellationToken token) {
         var service = ((parameters is not null) && host.GetServiceTools(caller: caller).Any(predicate: tool => (tool.Name == parameters.Name)));
@@ -124,16 +126,6 @@ internal sealed class RemoteMcpTools(RemoteAttachmentPool attachments, string ow
         );
 
         return new() { IsError = error, StructuredContent = metadata, Content = [new TextContentBlock { Text = ((id is not null) ? $"attached {id}" : output) }] };
-    }
-    private static JsonElement AttachmentSchema(Tool source) {
-        var schema = JsonNode.Parse(source.InputSchema.GetRawText())!.AsObject();
-
-        schema["properties"]!.AsObject()["attachmentId"] = new JsonObject { ["type"] = "string", ["description"] = AttachmentIdDescription };
-        var required = (schema["required"]?.AsArray() ?? new JsonArray());
-
-        required.Add(item: ((JsonNode?)JsonValue.Create("attachmentId")));
-        if (schema["required"] is null) { schema["required"] = required; }
-        return JsonElement.Parse(schema.ToJsonString());
     }
     private static Tool AttachmentTool(bool detach) => new() {
         Name = (detach

@@ -38,7 +38,7 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
 
         Assert.Null(@object: device.Fault.Report);
         using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), default, new LogicalApi());
-        var sync = new SynchronizationApi();
+        var sync = new SignaledFences();
         var queue = new VulkanGpuQueueSubmitter(new Context(logical: logical), new VulkanQueueSubmitter(), sync);
         using var fence = queue.CreateSubmissionFence();
 
@@ -118,17 +118,5 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) { }
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-    }
-    private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {
-        public bool Lost;
-
-        public VkResult CreateFence(VulkanFrameSynchronizationCreateRequest request, out nint fenceHandle) { fenceHandle = 23; return VkResult.Success; }
-        public VkResult CreateSemaphore(VulkanFrameSynchronizationCreateRequest request, out nint semaphoreHandle) => throw new NotSupportedException();
-        public void DestroyFence(VulkanDeviceCommands device, nint fenceHandle) { }
-        public void DestroySemaphore(VulkanDeviceCommands device, nint semaphoreHandle) => throw new NotSupportedException();
-        public VkResult GetFenceStatus(VulkanDeviceCommands device, nint fenceHandle) => (Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
-        public VkResult ResetFence(VulkanDeviceCommands device, nint fenceHandle) => VkResult.Success;
-        public VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout) =>
-            (Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
     }
 }

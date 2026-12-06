@@ -167,6 +167,9 @@ public sealed class VulkanSurfaceImport : IDisposable {
             );
         }
 
+        // An import creates on the device from whichever thread asks, so it holds the device, through the transition's
+        // drain as well: the device's destruction drains the queue first anyway, and that drain waits on no thread.
+        using var hold = m_deviceContext.HoldDevice();
         var device = m_deviceContext.LogicalDevice;
 
         GpuDeviceOwnership.ThrowIfOtherDevice(

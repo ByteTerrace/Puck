@@ -71,7 +71,7 @@ public sealed partial class HostLogLawTests {
         Assert.Contains(expectedSubstring: "#2 t- err   group one", actualString: Timestamp().Replace(input: registry.Submit(line: "host.log category sdf.mesh-bake").Output, replacement: string.Empty));
         Assert.Contains(expectedSubstring: "2 of 3 matching", actualString: registry.Submit(line: "host.log category [sdf last 2").Output);
         Assert.StartsWith(expectedStartString: "[host.log: 1 of 1 matching", actualString: registry.Submit(line: "host.log stream out").Output);
-        Assert.Contains(expectedSubstring: "#5 t9 err [sdf.mesh-gi] two words", actualString: Timestamp().Replace(input: registry.Submit(line: "host.log text \"TWO words\" ticks 8..").Output, replacement: string.Empty));
+        Assert.Contains(expectedSubstring: "#5 t9 err [sdf.mesh-gi] two words", actualString: Timestamp().Replace(input: registry.Submit(line: "host.log match \"absent|TWO words\" ticks 8..").Output, replacement: string.Empty));
         Assert.StartsWith(expectedStartString: "[host.log: 2 of 2 matching", actualString: registry.Submit(line: "host.log ticks ..7").Output);
         Assert.StartsWith(expectedStartString: "[host.log: 1 of 1 matching", actualString: registry.Submit(line: "host.log since 6 stream err ticks 9..9").Output);
 
@@ -103,7 +103,7 @@ public sealed partial class HostLogLawTests {
             log.Append(stream: HostLogStream.Output, text: $"[w] {index:D4}");
         }
 
-        Assert.Equal(expected: ["[w] 0999"], actual: log.Read(query: new HostLogQuery { Category = "w", Text = "0999" }).Lines.Select(selector: static line => line.Text));
+        Assert.Equal(expected: ["[w] 0999"], actual: log.Read(query: new HostLogQuery { Category = "w", Match = "nothing|0999" }).Lines.Select(selector: static line => line.Text));
         Assert.Equal(expected: ["[w] 0999"], actual: log.Read(query: new HostLogQuery()).Lines.Select(selector: static line => line.Text));
 
         var wide = new HostLog();
