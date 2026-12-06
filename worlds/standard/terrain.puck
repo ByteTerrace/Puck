@@ -151,9 +151,11 @@ function roundUnit(seed, i) = floorModulo(hash(seed, i), 1000003) / 1000003
 // point's share of the cap (the whole sphere is 41253 square degrees).
 let roundGolden = 180 * (3 - squareRoot(5))
 function roundSpacing(n, cap = 180) = squareRoot(((41253 * (1 - cosine(cap * roundDegree))) / 2) / n)
-function roundLattice(i, n, seed, turn = 0, jitter = 0, around = [0, 1, 0], cap = 180) = let spread = jitter * roundSpacing(n, cap: cap) in
+function roundLattice(i, n, seed, turn = 0, jitter = 0, around = [0, 1, 0], cap = 180) = let spread = jitter *
+  roundSpacing(n, cap: cap) in
 let polar = clamp(
-  (arcCosine(1 - (((i + 0.5) / n) * (1 - cosine(cap * roundDegree)))) / roundDegree) - (spread * (roundUnit(seed, (2 * i)) - 0.5)),
+  (arcCosine(1 - (((i + 0.5) / n) * (1 - cosine(cap * roundDegree)))) / roundDegree) -
+    (spread * (roundUnit(seed, (2 * i)) - 0.5)),
   0,
   minimum(cap, 178)
 ) in
@@ -161,7 +163,8 @@ rotatePoint(
   roundTilt(around),
   roundDirection(
     90 - polar,
-    ((i * roundGolden) + turn) + ((spread * (roundUnit(seed, ((2 * i) + 1)) - 0.5)) / maximum(sine(polar * roundDegree), 0.25))
+    ((i * roundGolden) + turn) +
+      ((spread * (roundUnit(seed, ((2 * i) + 1)) - 0.5)) / maximum(sine(polar * roundDegree), 0.25))
   )
 )
 
@@ -185,7 +188,8 @@ let roundCraterReach = 1.45
 // Whether `crater` keeps clear of every crater in `others` on a body of radius `body`.
 function roundClear(crater, others, body) = all(
   others,
-  other => ((roundApart(crater.direction, other.direction) * body) > ((crater.radius + other.radius) * roundCraterReach))
+  other => ((roundApart(crater.direction, other.direction) * body) >
+    ((crater.radius + other.radius) * roundCraterReach))
 )
 
 // A crater field over a round body of radius `body`: up to `count` craters on the golden-angle lattice (seeded by
@@ -195,13 +199,23 @@ function roundClear(crater, others, body) = all(
 // traveller walks; otherwise the whole body. A seeded draw keeps a `keep` share of the lattice, and a crater is dropped
 // where it would not keep clear (roundClear) of `clear`: larger craters already laid down, or areas written as craters
 // that are to stay smooth (a landing pad's cap). Craters are named `{label}-{i}`.
-function roundCraterField(label, count, body, radii, seed, turn = 0, keep = 1, depth = 0.25, rim = 0.05, peakFrom = 1000000, peak = 0.45, around = [0, 1, 0], reach = 0, clear = []) = filter(
+function roundCraterField(label, count, body, radii, seed, turn = 0, keep = 1, depth = 0.25, rim = 0.05, peakFrom = 1000000, peak = 0.45, around = [
+  0, 1, 0
+], reach = 0, clear = []) = filter(
   map(
     filter(range(0, count), i => (roundUnit((seed + 1), i) < keep)),
     i => let size = (radii[0] * power((radii[1] / radii[0]), (roundUnit((seed + 2), i) * roundUnit((seed + 3), i)))) in
     roundCrater(
       $"{label}-{i}",
-      roundLattice(i, count, seed, turn: turn, jitter: 0.35, around: around, cap: ((reach > 0) ? minimum(180, ((reach / body) / roundDegree)) : 180)),
+      roundLattice(
+        i,
+        count,
+        seed,
+        turn: turn,
+        jitter: 0.35,
+        around: around,
+        cap: ((reach > 0) ? minimum(180, ((reach / body) / roundDegree)) : 180)
+      ),
       size,
       depth: (depth * (0.85 + (0.3 * roundUnit((seed + 4), i)))),
       rim: (rim * (0.85 + (0.3 * roundUnit((seed + 5), i)))),
@@ -233,7 +247,8 @@ template terrainCrater(crater, body, material = 0) {
   let crest = crater.rim * crater.radius
   let crestHeight = plane + crest
   let floorHeight = body - (crater.depth * crater.radius)
-  let bowlHeight = (((ring * ring) + (crestHeight * crestHeight)) - (floorHeight * floorHeight)) / (2 * (crestHeight - floorHeight))
+  let bowlHeight = (((ring * ring) + (crestHeight * crestHeight)) - (floorHeight * floorHeight)) /
+    (2 * (crestHeight - floorHeight))
   let bowlRadius = bowlHeight - floorHeight
   // The cone's side falls at `fall` from the axis's normal plane; its tip stands over the crest on the axis, and its
   // base reaches past the foot but short of where the ground's own fall overtakes it.

@@ -21,7 +21,7 @@ function swing(driver, axis, amplitude, pivot) = {
 function moveLayer(name, timer, seconds, blendIn = 0.03, blendOut = 0.12, mode = "replace") = {
   name: name
   signal: $"state.bodyState.{timer}"
-  range: [seconds, 0]
+  range [seconds, 0]
   cadence: 2 * pi
   mode: mode
   blendInSeconds: blendIn
@@ -102,7 +102,12 @@ function sampledKnot(x, f, slope, bend) = let s = slope(x) in
 // `-left` and `-right`: forward as authored, back reversed (the same timing sweeping the other way), and each side about
 // the axis turned a quarter turn about up, scaled by `sideways`. A twist about up has no sideways form; give it
 // `sideways: 0`.
-function travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1) = let side = [axis[2], axis[1], 0 - axis[0]] in concat(
+function travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1) = let side = [
+  axis[2]
+  axis[1]
+  0 - axis[0]
+] in
+concat(
   [
     swing($"{prefix}-forward", axis, amplitude, pivot) with { wave: wave, phase: phase }
     swing($"{prefix}-back", axis, 0 - amplitude, pivot) with { wave: wave, phase: phase }

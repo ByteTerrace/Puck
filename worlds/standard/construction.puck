@@ -117,13 +117,33 @@ template blockModule(id, kind, half, takes, turns = 4, material = 1, palette = c
 template blockKit(prefix = "block", palette = constructionPalette) {
   prototypes {
     prototype $"{prefix}-tile" {
-      blockModule(id: $"{prefix}-tile", kind: "tile", half: [0.48, 0.1, 0.48], takes: ["post", "panel"], palette: palette)
+      blockModule(
+        id: $"{prefix}-tile",
+        kind: "tile",
+        half: [0.48, 0.1, 0.48],
+        takes: ["post", "panel"],
+        palette: palette
+      )
     }
     prototype $"{prefix}-post" {
-      blockModule(id: $"{prefix}-post", kind: "post", half: [0.12, 1, 0.12], takes: ["tile", "post"], material: 2, palette: palette)
+      blockModule(
+        id: $"{prefix}-post",
+        kind: "post",
+        half: [0.12, 1, 0.12],
+        takes: ["tile", "post"],
+        material: 2,
+        palette: palette
+      )
     }
     prototype $"{prefix}-panel" {
-      blockModule(id: $"{prefix}-panel", kind: "panel", half: [0.48, 1, 0.06], takes: ["panel"], turns: 2, palette: palette)
+      blockModule(
+        id: $"{prefix}-panel",
+        kind: "panel",
+        half: [0.48, 1, 0.06],
+        takes: ["panel"],
+        turns: 2,
+        palette: palette
+      )
     }
   }
 }

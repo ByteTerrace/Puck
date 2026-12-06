@@ -89,11 +89,19 @@ function segment(name, k, box, build = accelerate) = {
   from: (((firstPose + (period * k)) + settle) + build)
   to: ((((firstPose + (period * k)) + settle) + hold) - 1)
 }
-function settled(name, k, box = null) = { name: name, box: box, from: ((firstPose + (period * k)) + settle), to: ((firstPose + (period * (k + 1))) - 1) }
+function settled(name, k, box = null) = {
+  name: name
+  box: box
+  from: ((firstPose + (period * k)) + settle)
+  to: ((firstPose + (period * (k + 1))) - 1)
+}
 // The lab's simulation rate, the engine's unauthored 30 Hz: how far one tick carries her, for a claim about where a
 // tick's step ended.
 let tickSeconds = (1 / 30)
-function rampBox(k, a) = [[(rampX(k) - 1.2), -1, ((terrainFoot - (rampLength * cosine(degrees(a)))) + 0.05)], [(rampX(k) + 1.2), 4, terrainFoot]]
+function rampBox(k, a) = [
+  [(rampX(k) - 1.2), -1, ((terrainFoot - (rampLength * cosine(degrees(a)))) + 0.05)]
+  [(rampX(k) + 1.2), 4, terrainFoot]
+]
 // The flight's run, from its first riser to its top nosing, where her speed is judged: the top tread is level with the
 // landing, so its last riser is the eighth.
 let topNosing = (terrainFoot - (tread * (treads - 1)))
@@ -101,7 +109,10 @@ let flightBox = [[(stairX - 1.2), -1, topNosing], [(stairX + 1.2), 3, terrainFoo
 // The flight and, before its first riser, the reach over which she steps onto it climbing and off it descending, where
 // her step-ups and snaps are counted: her collider meets the riser a footprint short of it, and she stands level on its
 // nosing until her axis is a footprint past, then the next step carries her up to one sprinting tick further.
-let stairBox = [[(stairX - 1.2), -1, topNosing], [(stairX + 1.2), 3, ((terrainFoot + mothMechSuit.radius) + (sprint * tickSeconds))]]
+let stairBox = [
+  [(stairX - 1.2), -1, topNosing]
+  [(stairX + 1.2), 3, ((terrainFoot + mothMechSuit.radius) + (sprint * tickSeconds))]
+]
 // The flight and a tread of level ground beyond each end, where the line she is drawn walking meets the floor and the
 // landing: two treads short of the riser, as a sprinting tick carries her over one, and one past the top tread.
 let lineBox = [[(stairX - 1.2), -1, (stairTop - tread)], [(stairX + 1.2), 3, (terrainFoot + (tread + tread))]]
@@ -113,17 +124,35 @@ function stairSegment(name, k, build = accelerate) = [
   segment($"{name}-run", k, flightBox, build)
   segment($"{name}-line", k, lineBox, build)
 ]
-let landingBox = [[(stairX - 1.2), (landingTop - 0.1), (landingBack - 1)], [(stairX + 1.2), (landingTop + 0.3), (stairTop - 0.4)]]
+let landingBox = [
+  [(stairX - 1.2), (landingTop - 0.1), (landingBack - 1)]
+  [(stairX + 1.2), (landingTop + 0.3), (stairTop - 0.4)]
+]
 
 motionWatch(
   windows: concat(
     [segment("flat-walk", 0, null), segment("flat-sprint", 1, null, sprintBuild)],
     map(rampAngles, a => segment($"ramp-up-{a}", indexOf(rampAngles, a), rampBox(indexOf(rampAngles, a), a))),
-    map(rampAngles, a => segment($"ramp-down-{a}", (length(rampAngles) + indexOf(rampAngles, a)), rampBox(indexOf(rampAngles, a), a))),
-    map(steepAngles, a => segment($"steep-{a}", indexOf(steepAngles, a),
-      [[(rampX((length(rampAngles) + indexOf(steepAngles, a))) - 1.2), -1, (terrainFoot - 3)], [(rampX((length(rampAngles) + indexOf(steepAngles, a))) + 1.2), 4, approach]])),
-    map(stepHeights, h => segment($"step-{round((h * 100))}cm", indexOf(stepHeights, h),
-      [[(stepX(indexOf(stepHeights, h)) - 1.2), -1, ((terrainFoot - stepDepth) + 0.2)], [(stepX(indexOf(stepHeights, h)) + 1.2), 2, approach]])),
+    map(
+      rampAngles,
+      a => segment($"ramp-down-{a}", (length(rampAngles) + indexOf(rampAngles, a)), rampBox(indexOf(rampAngles, a), a))
+    ),
+    map(steepAngles, a => segment(
+      $"steep-{a}",
+      indexOf(steepAngles, a),
+      [
+        [(rampX((length(rampAngles) + indexOf(steepAngles, a))) - 1.2), -1, (terrainFoot - 3)]
+        [(rampX((length(rampAngles) + indexOf(steepAngles, a))) + 1.2), 4, approach]
+      ]
+    )),
+    map(stepHeights, h => segment(
+      $"step-{round((h * 100))}cm",
+      indexOf(stepHeights, h),
+      [
+        [(stepX(indexOf(stepHeights, h)) - 1.2), -1, ((terrainFoot - stepDepth) + 0.2)]
+        [(stepX(indexOf(stepHeights, h)) + 1.2), 2, approach]
+      ]
+    )),
     stairSegment("stair-up", 0),
     stairSegment("stair-down", 1),
     stairSegment("stair-sprint-up", 2, sprintBuild),

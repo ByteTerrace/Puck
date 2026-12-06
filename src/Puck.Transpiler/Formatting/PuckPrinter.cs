@@ -120,7 +120,8 @@ public static partial class PuckPrinter {
         // What stops a format is a tree the parse could not build, never a diagnostic about what the tree MEANS:
         // an unfinished rule still formats while its author is writing it.
         if ((parsed.Value is not { } document) ||
-            parsed.Diagnostics.Any(static diagnostic => diagnostic.Code is PuckDiagnosticCodes.MissingSeparator or PuckDiagnosticCodes.DuplicateBinder) ||
+            parsed.Diagnostics.Any(static diagnostic => diagnostic.Code is
+                PuckDiagnosticCodes.OperandParse or PuckDiagnosticCodes.MissingSeparator or PuckDiagnosticCodes.DuplicateBinder) ||
             (TryPrint(document: document) is not { } printed)) {
             return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: null);
         }

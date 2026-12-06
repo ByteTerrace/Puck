@@ -397,8 +397,10 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
       local last = bodyState(each, ratioRegister)
       local kept0 = 0
       for (b, k) in keeps {
-        local $"kept{k + 1}" = $"kept{k}" or
+        local $"kept{k + 1}" = (
+          $"kept{k}" or
           ((px >= b.x0) and (px <= b.x1) and (py >= b.y0) and (py <= b.y1) and (pz >= b.z0) and (pz <= b.z1))
+        )
       }
       local kept = $"kept{length(keeps)}"
       local drift = last != ratio
@@ -410,7 +412,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
       setBodyState(key: $each, state: register, expression: target)
     }
     for unused in ((length(keeps) == 0) ? [] : [0]) {
-      if (not (inside or hold)) and kept and drift {
+      if not (inside or hold) and kept and drift {
         setBodyState(key: $each, state: register, expression: bodyState(each, register) * ratio / last)
       }
       if drift {

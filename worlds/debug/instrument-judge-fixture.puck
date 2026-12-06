@@ -15,7 +15,10 @@ inputModes {
 
 instrumentPlay(
   music: score,
-  modifiers: concat(padModifiers, [{ id: "breath", label: "BR", pressThreshold: 0.5, releaseThreshold: 0.35, sources ["keyboard.y"] }]),
+  modifiers: concat(
+    padModifiers,
+    [{ id: "breath", label: "BR", pressThreshold: 0.5, releaseThreshold: 0.35, sources ["keyboard.y"] }]
+  ),
   holds: [["breath"]],
   breathSources: ["keyboard.y"],
   ventSources: [["keyboard.j"], ["keyboard.i"], ["keyboard.l"], ["keyboard.k"]]

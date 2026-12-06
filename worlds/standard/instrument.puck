@@ -89,14 +89,17 @@ template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhyth
             inherits: (hold == 0) ? "base" : "instrument"
             label: "Instrument"
             entries: (hold == 0) ? concat(
-              (length(breathSources) > 0) ? [{ channel: "breath", id: "breath", label: "Breath", scale: 1, sources: breathSources }] : [],
+              (length(breathSources) > 0) ? [
+                { channel: "breath", id: "breath", label: "Breath", scale: 1, sources: breathSources }
+              ] : [],
               flatMap(range(0, length(ventChannels)), i => (length(ventSources[i]) > 0) ? [{
-                channel: ventChannels[i]
-                id: ventChannels[i]
-                label: $"Vent {i + 1}"
-                scale: 1
-                sources: ventSources[i]
-              }] : [])
+                  channel: ventChannels[i]
+                  id: ventChannels[i]
+                  label: $"Vent {i + 1}"
+                  scale: 1
+                  sources: ventSources[i]
+                }
+              ] : [])
             ) : []
           }
         })

@@ -42,10 +42,13 @@ public static class PuckStrings {
                 index = start + 5;
                 if (char.IsHighSurrogate(unit)) {
                     var next = start + 6;
-                    if (next + 6 <= to && source.AsSpan(next).StartsWith("\\u") && char.IsLowSurrogate(ReadUnit(next))) {
-                        builder.Append(unit).Append(ReadUnit(next));
-                        index += 6;
-                        continue;
+                    if (next + 6 <= to && source.AsSpan(next).StartsWith("\\u")) {
+                        var low = ReadUnit(next);
+                        if (char.IsLowSurrogate(low)) {
+                            builder.Append(unit).Append(low);
+                            index += 6;
+                            continue;
+                        }
                     }
                 } else if (!char.IsLowSurrogate(unit)) {
                     builder.Append(unit);

@@ -92,7 +92,8 @@ let moonSmallCraters = roundCraterField(
 // under the planet is one.
 let moonCraters = map(
   concat(moonLandmarks, moonMediumCraters, moonSmallCraters, moonNearCraters),
-  (crater, i) => (((crater.label == "tycho") or (roundUnit(5501, i) < 0.28)) ? (crater with { ejecta: moonFresh }) : crater)
+  (crater, i) => (((crater.label == "tycho") or (roundUnit(5501, i) < 0.28)) ? (crater with { ejecta: moonFresh }) :
+    crater)
 )
 
 // The regolith: silver-lilac powder in the sun over violet shade, a deeper lilac on crater floors and walls, what stands
