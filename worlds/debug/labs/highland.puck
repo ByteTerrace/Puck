@@ -55,13 +55,9 @@ let highlandGroundRow = celPaint(
 
 // ---- The ground ----
 
-// The basin's floor stands at y 0 over x -150..150 and z -150..150. The cliff rises in three steps behind each other
-// from z -62, each step a run of chunky blocks whose tops are grassy ledges and whose south faces are sheer. A block's
-// height, set-back and turn vary along the step (`highlandBlock`), so the cliff's foot zigzags into buttresses and
-// bays and no two ledges line up. Three slender pinnacles stand off the cliff's foot to the east, where an old slip
-// left them. The hollow is a bowl cut west of the meadow, and the stream bed a chain of shallow rounded troughs
-// meandering from its lip to the south-west. The outpost's terrace and the hollow's floor are kept out of the relief,
-// so they stand where their shapes put them.
+// The basin's floor stands at y 0 over x -150..150 and z -150..150. The hollow is a bowl cut west of the meadow, and
+// the stream bed a chain of shallow rounded troughs meandering from its lip to the south-west. The outpost's terrace
+// and the hollow's floor are kept out of the relief, so they stand where their shapes put them.
 let highlandHollow = { label: "hollow", centre [-46, 1.6, -12], radii [15, 3.8, 13] }
 let highlandStream = [
   { label: "stream-1", position [-50, -0.5, 3], half [2.6, 1, 6], rotation: rotate([0, 1, 0], 8), rounding: 0.9 }
@@ -71,29 +67,87 @@ let highlandStream = [
   { label: "stream-5", position [-63, -0.7, 50], half [3, 1, 9], rotation: rotate([0, 1, 0], 12), rounding: 0.9 }
 ]
 let highlandTerrace = { position [38, 5.6, -50], half [16, 0.6, 9] }
-// The cliff's steps: each runs west to east at `z` with `blocks` blocks about `top` metres high and `depth` deep.
-let highlandSteps = [
-  { tier: 0, z: -74, top: 11, depth: 12, blocks: 8, phase: 0.0 }
-  { tier: 1, z: -94, top: 21, depth: 13, blocks: 7, phase: 1.7 }
-  { tier: 2, z: -116, top: 33, depth: 18, blocks: 6, phase: 3.1 }
-]
-// Block `k` of a step: spread over x -120..120, its height, set-back and turn varied by slow sines of its index, its
-// foot sunk two metres so the relief never lifts it off the floor.
-function highlandBlock(step, k) = let span = (240 / step.blocks) in
-let x = ((-120 + (span * (k + 0.5))) + (5 * sine((((k * 2.3) + step.phase) * 1rad)))) in
-let height = (step.top + (3.5 * sine((((k * 1.7) + (step.phase * 1.3)) * 1rad)))) in
+
+// ---- The cliff ----
+
+// The cliff closes the basin to the north in three steps, as the Faroes' stacked flows stand: each step a sheer face
+// (its hamar) over a broad grassy slope (its rók) that rises behind it to the foot of the next face, so from the meadow
+// the cliff reads as bands of slate between green shelves. It stands as columns about 30 m wide along an arc whose ends
+// come forward round the basin; each column is a face, a slope, a face, a slope and a last face over the top. A
+// column's height (`highlandLift`) rises west of centre and falls to the east, where the terrace is, and its set-back
+// and turn vary by slow sines of its index, so neighbouring columns step against each other into buttresses and bays.
+// Three slender pinnacles stand off the foot to the east, where an old slip left them. The cliff is its own creation,
+// under a rougher relief than the floor's.
+let highlandColumns = 9
+let highlandColumnSpan = 30
+// How far forward the arc stands at `x`, and the turn, in degrees about up, that faces a column along it.
+function highlandArcZ(x) = (22 * ((x / 130) * (x / 130)))
+function highlandArcYaw(x) = (0 - (arcTangent(((44 * x) / (130 * 130))) * 1rad))
+function highlandLift(x, k) = ((5 * cosine(((x + 30) * 0.014))) + (1.5 * sine(((k * 2.3) * 1rad))))
+// Column `k`'s centre, turn and the fronts and tops of its three faces: each face 7 to 8 m tall over the slope below it,
+// each slope rising 6 m over the 26 to 30 m between faces.
+function highlandColumn(k) = let x = (((highlandColumnSpan * (k - ((highlandColumns - 1) / 2))) + (4 * sine(((k * 2.3) * 1rad))))) in
+let lift = highlandLift(x, k) in
+let front0 = ((-64 + highlandArcZ(x)) + (3 * sine(((k * 1.3) * 1rad)))) in
 {
-  label: $"cliff-{step.tier}-{k}"
-  position [x, ((height / 2) - 2), (step.z + (5 * sine((((k * 1.3) + step.phase) * 1rad))))]
-  half [((span / 2) + 4), ((height / 2) + 2), step.depth]
-  rotation: rotate([0, 1, 0], (9 * sine((((k * 2.9) + step.phase) * 1rad))))
+  k: k
+  x: x
+  yaw: (highlandArcYaw(x) + (5 * sine(((k * 2.9) * 1rad))))
+  fronts [front0, ((front0 - 30) + (3 * sine(((k * 1.9) * 1rad)))), ((front0 - 58) + (3 * sine(((k * 0.7) * 1rad))))]
+  tops [(7 + lift), (20 + lift), (34 + lift)]
 }
-let highlandCliff = flatMap(highlandSteps, step => map(range(0, step.blocks), k => highlandBlock(step, k)))
+let highlandColumnRows = map(range(0, highlandColumns), k => highlandColumn(k))
+// Face `t` of a column, in three jointed blocks `j` side by side along the column's front, each from under the floor
+// up to about the face's top, 18 m deep behind its front (the last face 44 m, so its top is the cliff's crown). A
+// block's set-back and height vary by a hash of its place, so the face breaks into vertical joints, as a basalt flow
+// cracks into columns.
+function highlandFace(column, t, j) = let depth = ((t == 2) ? 22 : 9) in
+let width = (highlandColumnSpan / 3) in
+let along = (width * (j - 1)) in
+let jitter = (floorModulo(hash(((column.k * 16) + (t * 4)) + j, 4409), 1000) / 1000) in
+let back = ((2.4 * jitter) - 1.2) in
+let top = (column.tops[t] + ((2.2 * jitter) - 0.6)) in
+let turn = (column.yaw * 1deg) in
+{
+  label: $"face-{t}-{column.k}-{j}"
+  position: ([column.x, ((top / 2) - 1), (column.fronts[t] - depth)] + [(along * cosine(turn)), 0, ((back - (along * sine(turn))))])
+  half [((width / 2) + 1.6), ((top / 2) + 1), depth]
+  rotation: rotate([0, 1, 0], (column.yaw + ((6 * jitter) - 3)))
+}
+// The slope behind face `t`: from 4 m behind its front at its top, rising 6 m to the front of face `t + 1`. A slab whose
+// top passes through the slope's middle line, its body six metres deep under it, tilted about +X by the slope's grade
+// (in radians from arcTangent2, so read as `* 1rad`) so its top faces south and rises to the north.
+function highlandSlope(column, t) = let run = ((column.fronts[t] - 4) - column.fronts[(t + 1)]) in
+let grade = arcTangent2(6, run) in
+let middle = [column.x, (column.tops[t] + 3), (((column.fronts[t] - 4) + column.fronts[(t + 1)]) / 2)] in
+{
+  label: $"slope-{t}-{column.k}"
+  position: (middle - [0, (6 * cosine(grade)), (6 * sine(grade))])
+  half [((highlandColumnSpan / 2) + 4), 6, ((run / (2 * cosine(grade))) + 2)]
+  rotation: compose(rotate([0, 1, 0], column.yaw), rotate([1, 0, 0], (grade * 1rad)))
+}
+let highlandCliff = flatMap(highlandColumnRows, column => concat(
+  flatMap(range(0, 3), t => map(range(0, 3), j => highlandFace(column, t, j))),
+  map(range(0, 2), t => highlandSlope(column, t))
+))
 let highlandPinnacles = [
-  { label: "pinnacle-1", position [72, 6, -60], scale [3.6, 9, 3.2], rotation: rotate([0, 0, 1], 4) }
-  { label: "pinnacle-2", position [82, 8, -64], scale [2.8, 11, 2.6], rotation: rotate([1, 0, 0], -3) }
-  { label: "pinnacle-3", position [90, 4.5, -58], scale [3.2, 6.5, 3.4], rotation: rotate([0, 0, 1], -6) }
+  { label: "pinnacle-1", position [72, 6, -48], scale [3.6, 9, 3.2], rotation: rotate([0, 0, 1], 4) }
+  { label: "pinnacle-2", position [82, 8, -51], scale [2.8, 11, 2.6], rotation: rotate([1, 0, 0], -3) }
+  { label: "pinnacle-3", position [90, 4.5, -46], scale [3.2, 6.5, 3.4], rotation: rotate([0, 0, 1], -6) }
 ]
+// The cliff's paint: slate, with turf on whatever lies flatter than 24 degrees (the slopes and the top), grey-brown
+// scree between 26 and 38, and on the faces two layers of different spacing, a thin rust one every 5.3 m and a faint
+// pale one every 7.9 m, so the flows read as stacked without ruling the face like a page.
+let highlandCliffBands = [
+  terrainBand("#9AA652", amount: 0.95, slope: [0 - terrainOpen, 24], slopeWidth: 4)
+  terrainBand("#8B8672", amount: 0.85, slope: [26, 38], slopeWidth: 3)
+  terrainBand("#9A5A43", amount: 0.55, slope: [44, terrainOpen], slopeWidth: 4, altitude: [0, 0.45], altitudeWidth: 0.12, period: 5.3)
+  terrainBand("#B7B39A", amount: 0.3, slope: [44, terrainOpen], slopeWidth: 4, altitude: [2.1, 2.35], altitudeWidth: 0.1, period: 7.9)
+]
+let highlandCliffRow = celPaint(
+  terrainMaterial({ color: "#5D6F77", roughness: 0.94, specular: 0.03 }, highlandCliffBands, breakup: highlandBreakup, world: 1),
+  highlandStyle
+)
 
 prototypes {
   prototype "highland-ground" {
@@ -139,26 +193,11 @@ prototypes {
         position [0, -2, 0]
         scale [150, 2, 150]
       }
-      for block in highlandCliff {
-        shape Box $"{block.label}" {
-          material: 0
-          rounding: 1.6
-          position: block.position
-          scale: block.half
-          rotation: block.rotation
-        }
-      }
-      for pinnacle in highlandPinnacles {
-        shape Superellipsoid $"{pinnacle.label}" {
-          material: 0
-          exponent: 3
-          position: pinnacle.position
-          scale: pinnacle.scale
-          rotation: pinnacle.rotation
-        }
-      }
+      // The terrace is graded fill: its sides run down into the floor in a broad embankment rather than standing sheer.
       shape Box "terrace" {
         material: 0
+        blend: SmoothUnion
+        smooth: 16
         rounding: 1.2
         position: (highlandTerrace.position + [0, -3, 0])
         scale: (highlandTerrace.half + [0, 3, 0])
@@ -180,6 +219,42 @@ prototypes {
           position: cut.position
           scale: cut.half
           rotation: cut.rotation
+        }
+      }
+    }
+  }
+}
+
+prototypes {
+  prototype "highland-cliff" {
+    document {
+      name: "highland-cliff"
+      schema: "puck.creation.v2"
+      palette [highlandCliffRow]
+      noise {
+        frequency: 0.05
+        amplitude: 3.2
+        octaves: 4
+        gain: 0.5
+        lacunarity: 2
+        seed: 8821
+      }
+      for block in highlandCliff {
+        shape Box $"{block.label}" {
+          material: 0
+          rounding: 1.4
+          position: block.position
+          scale: block.half
+          rotation: block.rotation
+        }
+      }
+      for pinnacle in highlandPinnacles {
+        shape Superellipsoid $"{pinnacle.label}" {
+          material: 0
+          exponent: 3
+          position: pinnacle.position
+          scale: pinnacle.scale
+          rotation: pinnacle.rotation
         }
       }
     }
@@ -218,6 +293,14 @@ placements {
   }
   placement "highland-ground" {
     prototype: "highland-ground"
+    position [0, 0, 0]
+    solid
+    grip {
+      holdable: true
+    }
+  }
+  placement "highland-cliff" {
+    prototype: "highland-cliff"
     position [0, 0, 0]
     solid
     grip {

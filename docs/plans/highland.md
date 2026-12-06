@@ -1,5 +1,8 @@
 # The highland lab
 
+Owner: the Steam Machine's pairing session, which does the work itself (the owner's ruling); subagents serve it
+only for review, research and second opinions.
+
 The highland lab (`worlds/debug/labs/highland.puck`) replaces the scatter lab. It proves Puck's procedural generation
 (terrain, ground cover, scatter, paths through them and water's course) in one standalone place, built to the
 gallery's visual bar. Like the moon, it is somewhere else that a portal will one day reach: a different place in the
