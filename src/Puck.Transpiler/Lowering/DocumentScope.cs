@@ -593,14 +593,17 @@ public sealed partial class DocumentScope {
         : (lexical.Locals.IsEmpty ? lexical.m_values : m_values)
     );
 
-    /// <summary>Gets a scope for lowering a CONSTANT: the same constants and templates, with no locals in scope.</summary>
+    /// <summary>Gets a scope for lowering a CONSTANT: the same constants, templates and annotations, with no locals in
+    /// scope.</summary>
     /// <remarks>A <c>let</c> is a document-level value and cannot read a loop binding or a lambda parameter — which
-    /// is both what a reader expects of it and what makes its lowered value safe to keep.</remarks>
+    /// is both what a reader expects of it and what makes its lowered value safe to keep. It reads the same compile
+    /// state (the catalogs, the document being built, the functions being expanded) whether its reader binds locals or
+    /// not, since its value is memoized for every reader.</remarks>
     /// <returns>This scope when it already binds no locals, or a locals-free one.</returns>
     public DocumentScope ForConstant() => (Locals.IsEmpty
         ? this
         : new(
-            annotations: new(comparer: StringComparer.Ordinal),
+            annotations: Annotations,
             arguments: m_arguments,
             basePath: BasePath,
             budget: Budget,
