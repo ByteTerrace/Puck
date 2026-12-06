@@ -1264,7 +1264,8 @@ public static partial class DocumentLowering {
     /// <param name="leftNode">The evaluated left operand.</param>
     /// <param name="rightNode">The evaluated right operand.</param>
     /// <param name="scope">The lowering scope.</param>
-    /// <returns>The folded value, or <see langword="null"/> after a refusal reported into the scope.</returns>
+    /// <returns>The folded value, or a refusal's placeholder (<see cref="IsRefusedRead"/>) after a refusal reported
+    /// into the scope.</returns>
     internal static JsonNode? ApplyBinary(BinaryExpressionNode bin, JsonNode? leftNode, JsonNode? rightNode, DocumentScope scope) {
         // A refused operand was reported where it was read; the operation stands for the same refusal.
         if (FirstRefused(first: leftNode, second: rightNode) is { } refused) { return refused; }
@@ -2204,7 +2205,12 @@ public static partial class DocumentLowering {
 
     // The one iteration walk shared by statement `for` (`ExpandForStatements`) and list `for` (`AppendForExpression`).
     private static IEnumerable<DocumentScope> IterateForSequence(ExpressionNode sequenceExpr, string itemName, string? indexName, SourceSpan span, DocumentScope scope) {
-        var value = EvaluateValue(expr: sequenceExpr, scope: scope);
+        // A bare name no binding holds (a row, a rule local, a word) is no text to walk, even though it evaluates as
+        // its own spelling where a word is a value: only a written string, or a binding holding one, is walked.
+        var unbound = (sequenceExpr is IdentifierExpressionNode { Name: var name } &&
+            !QualifiedName.Parse(text: name).IsQualified && !scope.TryGetRefusedBinding(name: name, refusal: out _) &&
+            !scope.TryEvaluateBinding(name, null, out _, out var noValue) && (noValue is null));
+        var value = (unbound ? null : EvaluateValue(expr: sequenceExpr, scope: scope));
 
         if (DocumentBuiltins.AsSequence(value: value, scope: scope, span: sequenceExpr.Span) is not { } sequence) {
             scope.Diagnostics.ReportError(
@@ -2631,7 +2637,11 @@ public static partial class DocumentLowering {
         if (parameter.Kind is null) {
             return true;
         }
-        lowered = EvaluateValue(value, scope, parameter.Kind switch { "Point" => "position", "Angle" => "yawDegrees", _ => null });
+        // A Point reads in metres and an Angle in degrees, as the field of that kind it stands in for converts it.
+        lowered = AtDestination(
+            destination: parameter.Kind switch { "Point" => FieldUnit.Meters, "Angle" => FieldUnit.DegreesAngle, _ => ActiveDestination },
+            lower: () => EvaluateValue(value, scope, parameter.Kind switch { "Point" => "position", "Angle" => "yawDegrees", _ => null })
+        );
         var valid = parameter.Kind switch {
             "Point" => ((lowered is JsonArray point) && (point.Count is 2 or 3) && point.All(predicate: IsNumber)),
             "Angle" => ((lowered is JsonValue angle) && (angle.TryGetValue<long>(value: out _) || angle.TryGetValue<double>(value: out _) || angle.TryGetValue<decimal>(value: out _))),

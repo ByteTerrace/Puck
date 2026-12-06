@@ -1734,6 +1734,10 @@ public static partial class PuckParser {
 
         if (cursor.Current is ':' or '=') {
             cursor.Advance();
+            SkipWhiteSpace(context: context);
+            if (cursor.Current == '{') {
+                return null;
+            }
             value = ParseMemberValue(context: context);
         } else if (cursor.Current == '[') {
             value = ParseArrayExpression(context: context);

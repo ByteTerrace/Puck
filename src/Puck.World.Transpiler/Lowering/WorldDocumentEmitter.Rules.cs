@@ -1647,11 +1647,8 @@ public static partial class WorldDocumentEmitter {
                 ? key : null;
         if (expression is null) { return StateChannelRef.Parse(key); }
 
-        var program = BindOperand(PuckParser.CreateOperand(
-            column: span.Column, form: DocumentValueForm.Expression, length: span.Length, line: span.Line, offset: span.Offset, text: expression), scope);
-        return program.Instructions is [{ Payload: InstructionPayload.State { Name.Call.Channel: "local", Key: null } local }]
-            ? local.Name
-            : StateChannelRef.OfCall(new ChannelCall("expr", [ChannelSpelling.ExpressionArgument(program)]));
+        return ExpressionSpelling.ComputedKey(BindOperand(PuckParser.CreateOperand(
+            column: span.Column, form: DocumentValueForm.Expression, length: span.Length, line: span.Line, offset: span.Offset, text: expression), scope));
     }
     // `allowText` gates whether an RhsTextNode's Text lands on the object — AddState carries no Text field at all;
     // a string RHS reaching it is already PUCK009 from the parser, and best-effort lowering here emits nothing for
