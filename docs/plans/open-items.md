@@ -4227,7 +4227,7 @@ fix. A red test holds nothing back.
   `BodySleepLawTests`, `AddonPrepareGateLawTests` and Windows confinement
   errors; Schema's three creation-schema completeness laws; Tooling
   `McpInteropTests` placement counts,
-  `RemoteMcpTests.StateVectorWrite_GrantedPrincipalSucceedsAndUngrantedIsRefused`,
+  `RemoteMcpTests.StateCellSet_GrantedPrincipalSucceedsAndUngrantedIsRefused`,
   `LanesCommandLawTests`, the `docs links` symbol control,
   `FormatProjectionLawTests`, `ShippedSourceLintLawTests`
   (`worlds/standard/hydrology.puck` trips PUCK_LINT_003), the

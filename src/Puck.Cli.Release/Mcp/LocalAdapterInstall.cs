@@ -60,10 +60,10 @@ internal static class LocalAdapterInstall {
                 return installed;
             }
             if (current == "0.0.0") { throw new IOException(message: $"Operator development update refused: {result.Detail}"); }
-            Console.Error.WriteLine(value: $"puck-mcp: kept {current}; build {version} was refused ({result.Detail}). Rebuild src/Puck.Cli to publish a newer one.");
+            Puck.Mcp.AdapterLog.Write(line: $"puck-mcp: kept {current}; build {version} was refused ({result.Detail}). Rebuild src/Puck.Cli to publish a newer one.");
             return current;
         }
-        Console.Error.WriteLine(value: $"puck-mcp: activated {version} through UpdateService ({result.Detail}).");
+        Puck.Mcp.AdapterLog.Write(line: $"puck-mcp: activated {version} through UpdateService ({result.Detail}).");
         return version;
     }
     // Installs the stub this build carries, and its configuration, beside the release record it will read. A running stub
@@ -87,7 +87,7 @@ internal static class LocalAdapterInstall {
         }
         foreach (var file in files) {
             if (AtomicFile.CopyIfChanged(destination: Path.Combine(path1: install, path2: file), source: Path.Combine(path1: build, path2: file))) {
-                Console.Error.WriteLine(value: $"puck-mcp: installed {file} from {build}");
+                Puck.Mcp.AdapterLog.Write(line: $"puck-mcp: installed {file} from {build}");
             }
         }
         _ = AtomicFile.WriteAllBytesIfChanged(path: Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName),
@@ -143,7 +143,7 @@ internal static class LocalAdapterInstall {
         _ = Task.Run(action: () => {
             var pruned = InstallPruner.Prune(installRoot: install, keepVersions: AddSelfUpdateDefaults.KeepVersions);
 
-            Console.Error.WriteLine(value: ((pruned.Skipped is { } skipped)
+            Puck.Mcp.AdapterLog.Write(line: ((pruned.Skipped is { } skipped)
                 ? $"puck-mcp: pruning skipped: {skipped}"
                 : (($"puck-mcp: pruned {pruned.DeletedVersions.Count} version(s) and {pruned.DeletedObjects} object(s); kept {string.Join(separator: ", ", values: pruned.KeptVersions)}" +
                     ((pruned.RunningVersions.Count == 0) ? "" : $" ({string.Join(separator: ", ", values: pruned.RunningVersions)} running)")) +

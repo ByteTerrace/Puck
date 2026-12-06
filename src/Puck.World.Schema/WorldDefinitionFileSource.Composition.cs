@@ -70,6 +70,8 @@ public static partial class WorldDefinitionFileSource {
     /// reference composed; <see langword="null"/> when the root names none, or its bytes are not a parseable JSON
     /// object at all — in either case the caller's own strict parse of its own already-decoded bytes owns the refusal
     /// wording, and must never dereference this as non-null.</param>
+    /// <param name="chain">Every document the composition read, each once, the root first, or <see langword="null"/>
+    /// when nothing composed (the root names no imports, or does not parse).</param>
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
     /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/> for structural composition without provider metadata rewriting.</param>
@@ -77,10 +79,10 @@ public static partial class WorldDefinitionFileSource {
     /// <param name="origins">Optional authored scalar origins. A flat root returns its tracked tree when supplied;
     /// reused images must carry origins so every retained scalar identifies the document and value that authored it.</param>
     /// <param name="retainRoot">Whether to retain the root image after composition. Imported documents are retained either way.</param>
-    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
+    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out IReadOnlyList<WorldComposedLink>? chain, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
         catalog: catalog,
         catalogFingerprint: catalogFingerprint,
-        chain: out _,
+        chain: out chain,
         composed: out composed,
         composedJson: out _,
         origins: origins,

@@ -1,4 +1,5 @@
 using Puck.Abstractions.Documents;
+using Puck.Assets;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
@@ -118,6 +119,20 @@ public sealed record WorldCurveRow(
     // the fixed-point inputs, form and closure — across rows and instances; a compiled spline is immutable, so one
     // instance serves every row of that shape.
     private static readonly ConcurrentDictionary<CurveShape, CompiledCurvatureSpline> CompiledByShape = new();
+    // Across processes, a shape's compiled spline is a derived product (DerivedBytes): its identity is the shape's
+    // encoded fixed-point inputs (CurveShape.Key) and the code that compiles and encodes it, the four roots below and
+    // everything they reach. A validation, a boot and a reload of a document whose curves an earlier process compiled
+    // read the spline back instead of solving it again, and any change to that code misses every entry. The browser
+    // engine has no derived store and compiles in process.
+    private static readonly Lazy<DerivedBytes?> CompiledStore = new(valueFactory: static () => (OperatingSystem.IsBrowser() ? null : new DerivedBytes(
+        name: "curvature-spline",
+        roots: [
+            (typeof(CurvatureSpline).Assembly.GetName().Name!, typeof(CurvatureSpline).FullName!, nameof(CurvatureSpline.Compile)),
+            (typeof(CurvatureSpline).Assembly.GetName().Name!, typeof(CurvatureSpline).FullName!, nameof(CurvatureSpline.CompileThroughPoints)),
+            (typeof(CompiledCurvatureSpline).Assembly.GetName().Name!, typeof(CompiledCurvatureSpline).FullName!, nameof(CompiledCurvatureSpline.Write)),
+            (typeof(CompiledCurvatureSpline).Assembly.GetName().Name!, typeof(CompiledCurvatureSpline).FullName!, nameof(CompiledCurvatureSpline.Read)),
+        ]
+    )));
 
     /// <summary>Gets how many knots or points the row authors, whichever form it is written in.</summary>
     [JsonIgnore]
@@ -130,23 +145,7 @@ public sealed record WorldCurveRow(
     [JsonIgnore]
     public CompiledCurvatureSpline Compiled => CompiledCache.GetValue(
         key: this,
-        derive: static row => new StrongBox<CompiledCurvatureSpline>(value: CompiledByShape.GetOrAdd(
-            key: row.Shape(),
-            valueFactory: static shape => {
-                WorldBootWork.Count(kind: WorldBootWork.CurveCompiles);
-
-                return ((shape.Points is { } points)
-                    ? CurvatureSpline.CompileThroughPoints(
-                        alpha: shape.Alpha,
-                        closed: shape.Closed,
-                        points: points
-                    )
-                    : CurvatureSpline.Compile(
-                        closed: shape.Closed,
-                        knots: shape.Knots
-                    ));
-            }
-        ))
+        derive: static row => new StrongBox<CompiledCurvatureSpline>(value: CompiledByShape.GetOrAdd(key: row.Shape(), valueFactory: static shape => shape.Held()))
     ).Value!; // the callback always constructs a non-null StrongBox.Value; StrongBox<T>.Value is merely MaybeNull-annotated.
 
     private sealed class CurveShape : IEquatable<CurveShape> {
@@ -172,6 +171,58 @@ public sealed record WorldCurveRow(
         );
         public override bool Equals(object? obj) => Equals(other: (obj as CurveShape));
         public override int GetHashCode() => HashCode.Combine(Closed, Alpha, SequenceHash.Of<CurvatureSplineKnot>(Knots.AsSpan()), SequenceHash.Of<FixedVector3>(Points.AsSpan()));
+
+        // The shape's compiled spline, read from the derived store when an earlier process compiled the same shape under
+        // the same code, else compiled (and counted) and stored. A refusal is never stored: it throws to the caller, and
+        // the next read compiles again.
+        public CompiledCurvatureSpline Held() {
+            if (CompiledStore.Value is not { } store) { return Compile(); }
+
+            var bytes = store.Get(inputs: Key(), derive: () => {
+                using var stream = new MemoryStream();
+                using (var writer = new BinaryWriter(output: stream, encoding: System.Text.Encoding.UTF8, leaveOpen: true)) {
+                    Compile().Write(writer: writer);
+                }
+                return stream.ToArray();
+            });
+
+            using var reader = new BinaryReader(input: new MemoryStream(buffer: bytes, writable: false), encoding: System.Text.Encoding.UTF8);
+
+            return CompiledCurvatureSpline.Read(reader: reader);
+        }
+        private CompiledCurvatureSpline Compile() {
+            WorldBootWork.Count(kind: WorldBootWork.CurveCompiles);
+
+            return ((Points is { } points)
+                ? CurvatureSpline.CompileThroughPoints(alpha: Alpha, closed: Closed, points: points)
+                : CurvatureSpline.Compile(closed: Closed, knots: Knots));
+        }
+        // The content pin of every input the compile reads, each raw written in a fixed order behind the form it is
+        // read as, so two shapes share a key exactly when they are equal (Equals).
+        private string Key() {
+            var key = new System.Buffers.ArrayBufferWriter<byte>(initialCapacity: 256);
+
+            void Raw(long value) {
+                System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(destination: key.GetSpan(sizeHint: sizeof(long)), value: value);
+                key.Advance(count: sizeof(long));
+            }
+
+            Raw(value: ((Points is null) ? 0L : 1L));
+            Raw(value: (Closed ? 1L : 0L));
+            Raw(value: Alpha.Value);
+            if (Points is { } points) {
+                Raw(value: points.Length);
+                foreach (var point in points) { Raw(value: point.X.Value); Raw(value: point.Y.Value); Raw(value: point.Z.Value); }
+            } else {
+                Raw(value: Knots.Length);
+                foreach (var knot in Knots) {
+                    Raw(value: knot.X.Value); Raw(value: knot.Z.Value); Raw(value: knot.Elevation.Value);
+                    Raw(value: knot.TangentYaw.Value); Raw(value: knot.Curvature.Value);
+                    Raw(value: (knot.IncomingCurvature.HasValue ? 1L : 0L)); Raw(value: (knot.IncomingCurvature?.Value ?? 0L));
+                }
+            }
+            return ContentPin.Compute(content: key.WrittenSpan).ToString();
+        }
     }
 
     private CurveShape Shape() => ((Points is { } points)

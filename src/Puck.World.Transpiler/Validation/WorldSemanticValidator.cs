@@ -211,14 +211,17 @@ public static class WorldSemanticValidator {
     /// refused (reported as PUCK035). Whether the validation passed is in <paramref name="diagnostics"/>.</returns>
     public static JsonObject? ValidateComposedWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null) {
         // The composition keeps no origins: tracking where every value was written costs a large share of a compose
-        // and is read only to place a finding no layer of the source authors. Such a finding composes again with
-        // origins, once, when the first one asks (WorldFindingLocator).
+        // and is read only to place a finding no layer of the source authors. Such a finding is first read against the
+        // documents the composition read (WorldFindingLocator's sole writer), and composes again with origins, once,
+        // only when that cannot answer or the finding is reported.
         if (!TryComposeWorld(
             catalogFingerprint: catalogFingerprint,
+            chain: out var chain,
             composed: out var composed,
             diagnostics: diagnostics,
             loweredJson: loweredJson,
             machines: machines,
+            origins: null,
             sourceCompilation: sourceCompilation,
             sourceMap: sourceMap,
             sourcePath: sourcePath
@@ -230,6 +233,7 @@ public static class WorldSemanticValidator {
             _ = ValidatePlaced(
                 catalogFingerprint: catalogFingerprint,
                 diagnostics: diagnostics,
+                documents: ((chain is null) ? null : () => WorldCompileSession.Shared.ComposedReads(chain: chain)),
                 loweredJson: composed,
                 machines: machines,
                 provenance: () => {
@@ -237,6 +241,7 @@ public static class WorldSemanticValidator {
 
                     return (TryComposeWorld(
                         catalogFingerprint: catalogFingerprint,
+                        chain: out _,
                         composed: out var tracked,
                         diagnostics: new DiagnosticBag(),
                         loweredJson: loweredJson,
@@ -272,13 +277,17 @@ public static class WorldSemanticValidator {
     /// <param name="origins">Collects the authored origin of every value the composition retains, so a finding
     /// against a basis's or an import's row can be placed in the source that authored it
     /// (<see cref="ValidateWorld"/>); <see langword="null"/> to keep none.</param>
+    /// <param name="chain">Every document the composition read, or <see langword="null"/> when the root names no
+    /// imports.</param>
     /// <returns><see langword="true"/> when the graph composed.</returns>
-    public static bool TryComposeWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, out JsonObject composed, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null, WorldDocumentOrigins? origins = null) {
+    public static bool TryComposeWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, string sourcePath, out JsonObject composed, out IReadOnlyList<WorldComposedLink>? chain,
+        IMachineValidationCatalog? machines = null, string catalogFingerprint = "", WorldCompiledSource? sourceCompilation = null, WorldDocumentOrigins? origins = null) {
         ArgumentNullException.ThrowIfNull(loweredJson);
         ArgumentNullException.ThrowIfNull(diagnostics);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
 
         composed = loweredJson;
+        chain = null;
 
         if (loweredJson["imports"] is null) {
             return true;
@@ -286,10 +295,11 @@ public static class WorldSemanticValidator {
 
         var rootBytes = Encoding.UTF8.GetBytes(s: loweredJson.ToJsonString());
 
-        if (!WorldCompileSession.Shared.TryCompose(
+        if (!WorldCompileSession.Shared.TryComposeWithChain(
             catalog: machines,
             catalogFingerprint: catalogFingerprint,
-            composed: out var chain,
+            chain: out chain,
+            composed: out var composedTree,
             origins: origins,
             reason: out var composeReason,
             rootBytes: rootBytes,
@@ -310,7 +320,7 @@ public static class WorldSemanticValidator {
             return false;
         }
 
-        composed = (chain ?? loweredJson);
+        composed = (composedTree ?? loweredJson);
 
         return true;
     }
@@ -358,11 +368,13 @@ public static class WorldSemanticValidator {
     /// <remarks>A finding against a row only a basis or an import authors is reported without a location; the
     /// compose-and-validate path (<see cref="ValidateComposedWorld"/>) places it on the line that authored it.</remarks>
     public static bool ValidateWorld(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines = null, string catalogFingerprint = "", JsonObject? source = null, string? sourcePath = null) =>
-        ValidatePlaced(catalogFingerprint: catalogFingerprint, diagnostics: diagnostics, loweredJson: loweredJson, machines: machines, provenance: null, source: source, sourceMap: sourceMap, sourcePath: sourcePath);
+        ValidatePlaced(catalogFingerprint: catalogFingerprint, diagnostics: diagnostics, documents: null, loweredJson: loweredJson, machines: machines, provenance: null, source: source, sourceMap: sourceMap, sourcePath: sourcePath);
     // `provenance` composes the world again with its authored origins when a finding no layer of the source authors asks
     // to be placed on the basis or import line that wrote it, and dropped when that source acknowledges it with an
-    // `allow` line; null reports such a finding without a location.
-    private static bool ValidatePlaced(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines, string catalogFingerprint, JsonObject? source, string? sourcePath, Func<WorldFindingProvenance?>? provenance) {
+    // `allow` line; null reports such a finding without a location. `documents` reads the documents the composition read,
+    // which answer such a finding's one writer first (WorldFindingLocator); null when there are none to read.
+    private static bool ValidatePlaced(JsonObject loweredJson, SourceMap? sourceMap, DiagnosticBag diagnostics, IMachineValidationCatalog? machines, string catalogFingerprint, JsonObject? source, string? sourcePath,
+        Func<WorldFindingProvenance?>? provenance, Func<WorldComposedReads?>? documents) {
         ArgumentNullException.ThrowIfNull(loweredJson);
         ArgumentNullException.ThrowIfNull(diagnostics);
 
@@ -375,7 +387,7 @@ public static class WorldSemanticValidator {
             refusal: out var refusal,
             sourceName: "document"
         )) {
-            Report(diagnostics: diagnostics, finding: new WorldFindingLocator(composed: loweredJson, provenance: provenance, source: source, sourceMap: sourceMap, sourcePath: sourcePath).Locate(
+            Report(diagnostics: diagnostics, finding: new WorldFindingLocator(composed: loweredJson, documents: documents, provenance: provenance, source: source, sourceMap: sourceMap, sourcePath: sourcePath).Locate(
                 code: PuckDiagnosticCodes.SchemaRejected,
                 message: (refusal?.Authored ?? parseReason),
                 pointer: refusal?.Pointer,
@@ -413,7 +425,7 @@ public static class WorldSemanticValidator {
             out _
         );
 
-        var locator = new WorldFindingLocator(composed: loweredJson, provenance: provenance, source: source, sourceMap: sourceMap, sourcePath: sourcePath);
+        var locator = new WorldFindingLocator(composed: loweredJson, documents: documents, provenance: provenance, source: source, sourceMap: sourceMap, sourcePath: sourcePath);
 
         foreach (var error in errors) {
             Report(diagnostics: diagnostics, finding: locator.Locate(

@@ -19,6 +19,12 @@ public sealed class WorldDefinitionAdmission {
     public WorldDefinition Definition => Compilation.Definition;
     /// <summary>Gets the programs and analysis produced by validation.</summary>
     public WorldRuleCompilation Compilation { get; }
+    /// <summary>Gets the content pin of the composition the admitted definition was loaded from
+    /// (<see cref="WorldDefinitionFileSource.ComputeContentHash"/>, or a composition's pin over every document it read),
+    /// taken before any draw, or <see langword="null"/> when the definition came from no source a reload reads again.
+    /// An authority booted from this admission holds it as its source revision's pin, so a reload whose source still
+    /// composes to it is answered as unchanged before anything is parsed.</summary>
+    public string? SourceContentHash { get; internal set; }
 
     /// <summary>Checks the document and catalog identities before handing this operation's result to another
     /// preparation step. The caller still owns the unchanged-content and unchanged-vocabulary requirements.</summary>
