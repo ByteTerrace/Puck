@@ -58,7 +58,7 @@ public static partial class DocumentBuiltins {
         if (args.Count != 2) {
             return Refuse(call: call, message: "contains(array, value) takes two arguments", scope: scope);
         }
-        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 2, list: out var list, scope: scope, usage: "contains(array, value)")) {
+        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 2, list: out var list, scope: scope, usage: "contains(sequence, value)", acceptsText: true)) {
             return null;
         }
 
@@ -105,11 +105,11 @@ public static partial class DocumentBuiltins {
     private static JsonNode? Find(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         var usage = ((call.Name == "find") ? "find(array, item => condition)" : "indexOf(array, value) or indexOf(array, item => condition)");
 
-        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 2, list: out var list, scope: scope, usage: usage)) {
-            return null;
-        }
         if (args.Count != 2) {
             return Refuse(call: call, message: $"{usage} takes two arguments", scope: scope);
+        }
+        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 2, list: out var list, scope: scope, usage: usage, acceptsText: true)) {
+            return null;
         }
 
         var position = -1;
@@ -148,7 +148,7 @@ public static partial class DocumentBuiltins {
         return -1;
     }
     private static JsonNode? Join(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
-        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 2, list: out var list, scope: scope, usage: "join(array, separator)")) {
+        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 2, list: out var list, scope: scope, usage: "join(sequence, separator)", acceptsText: true)) {
             return null;
         }
 
@@ -219,17 +219,11 @@ public static partial class DocumentBuiltins {
         );
     }
     private static JsonNode? Reverse(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
-        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 1, list: out var list, scope: scope, usage: "reverse(array)")) {
+        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 1, list: out var list, scope: scope, usage: "reverse(sequence)", acceptsText: true)) {
             return null;
         }
 
-        var reversed = new JsonArray();
-
-        for (var index = (list.Count - 1); (index >= 0); --index) {
-            reversed.AppendNode(item: list.Take(budget: scope.Budget, index: index, span: call.Span));
-        }
-
-        return reversed;
+        return ReadPart(list: list, start: 0, count: list.Count, reverse: true, call: call, scope: scope);
     }
     // Prefix sums in one pass: element i is the sum of the first i projected items, so the array holds one more value
     // than the list, starts at zero and ends at the total (`scan([3, 4, 5])` is [0, 3, 7, 12]). A numeric array item
@@ -276,7 +270,7 @@ public static partial class DocumentBuiltins {
         if (args.Count < 2) {
             return Refuse(call: call, message: "slice(array, start, end) takes an array, a start and optionally an end", scope: scope);
         }
-        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 3, list: out var list, scope: scope, usage: "slice(array, start, end)")) {
+        if (!TryReadList(args: args, call: call, fieldKey: fieldKey, maximum: 3, list: out var list, scope: scope, usage: "slice(sequence, start, end)", acceptsText: true)) {
             return null;
         }
 
@@ -285,19 +279,35 @@ public static partial class DocumentBuiltins {
 
         for (var which = 0; (which < (args.Count - 1)); ++which) {
             if (!DocumentNumbers.TryInteger(node: DocumentLowering.EvaluateValue(expr: args[(which + 1)].Value, scope: scope), number: out var bound)) {
-                return Refuse(call: call, message: "slice's start and end are whole numbers known at compile time", scope: scope);
+                return Refuse(call: call, message: $"slice's {(which == 0 ? "start" : "end")} argument must be a whole number known at compile time", scope: scope);
             }
 
             bounds[which] = Math.Clamp(value: ((bound < 0) ? (bound + list.Count) : bound), min: 0, max: list.Count);
         }
 
-        var slice = new JsonArray();
+        return ReadPart(list: list, start: (int)bounds[0], count: (int)Math.Max(0, bounds[1] - bounds[0]), reverse: false, call: call, scope: scope);
+    }
 
-        for (var index = bounds[0]; (index < bounds[1]); ++index) {
-            slice.AppendNode(item: list.Take(budget: scope.Budget, index: ((int)index), span: call.Span));
+    private static JsonNode ReadPart(Lent list, int start, int count, bool reverse, CallExpressionNode call, DocumentScope scope) {
+        if (list.IsText) {
+            var text = new StringBuilder();
+
+            for (var offset = 0; offset < count; ++offset) {
+                text.Append(value: list[start + (reverse ? count - 1 - offset : offset)]!.GetValue<string>());
+            }
+
+            var result = JsonValue.Create(value: text.ToString());
+            scope.Vocabulary.NoteWrittenString(scope: scope, value: result);
+            return result;
         }
 
-        return slice;
+        var array = new JsonArray();
+
+        for (var offset = 0; offset < count; ++offset) {
+            array.AppendNode(item: list.Take(budget: scope.Budget, index: start + (reverse ? count - 1 - offset : offset), span: call.Span));
+        }
+
+        return array;
     }
     // `sum(array)`; `sum(array, item => value)` is ListFolds'.
     private static JsonNode? Sum(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
@@ -331,8 +341,8 @@ public static partial class DocumentBuiltins {
         var lists = new List<Lent>(capacity: args.Count);
 
         foreach (var arg in args) {
-            if (!TryLend(expr: arg.Value, fieldKey: fieldKey, list: out var list, scope: scope)) {
-                return Refuse(call: call, message: "zip reads arrays", scope: scope);
+            if (!TryLend(expr: arg.Value, fieldKey: fieldKey, list: out var list, scope: scope, acceptsText: true)) {
+                return Refuse(call: call, message: $"zip's argument {lists.Count + 1} must be an array or a string", scope: scope);
             }
             if ((lists.Count > 0) && (list.Count != lists[0].Count)) {
                 return Refuse(call: call, message: $"zip reads arrays of one length, and these have {lists[0].Count.ToString(provider: CultureInfo.InvariantCulture)} and {list.Count.ToString(provider: CultureInfo.InvariantCulture)} elements", scope: scope);
@@ -415,7 +425,7 @@ public static partial class DocumentBuiltins {
     }
     // The array a list builtin reads, first in its arguments, refusing a call with none or more than `maximum`. It is
     // lent (Lent): a builtin whose result holds an element takes it through the lending, so an owned list's moves.
-    private static bool TryReadList(IReadOnlyList<ArgumentNode> args, CallExpressionNode call, string? fieldKey, int maximum, out Lent list, DocumentScope scope, string usage) {
+    private static bool TryReadList(IReadOnlyList<ArgumentNode> args, CallExpressionNode call, string? fieldKey, int maximum, out Lent list, DocumentScope scope, string usage, bool acceptsText = false) {
         list = default;
 
         if ((args.Count < 1) || (args.Count > maximum)) {
@@ -423,8 +433,8 @@ public static partial class DocumentBuiltins {
 
             return false;
         }
-        if (!TryLend(expr: args[0].Value, fieldKey: fieldKey, list: out list, scope: scope)) {
-            Refuse(call: call, message: $"{call.Name}'s first argument is an array", scope: scope);
+        if (!TryLend(expr: args[0].Value, fieldKey: fieldKey, list: out list, scope: scope, acceptsText: acceptsText)) {
+            Refuse(call: call, message: $"{call.Name}'s first argument must be {(acceptsText ? "an array or a string" : "an array")}", scope: scope);
 
             return false;
         }

@@ -1222,13 +1222,13 @@ public static partial class DocumentLowering {
             );
         }
 
-        if ((row.Operation is ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide) && ((leftNode is JsonArray) || (rightNode is JsonArray))) {
+        if ((row.Operation is ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Remainder) && ((leftNode is JsonArray) || (rightNode is JsonArray))) {
             return EvaluateArrayBinary(bin: bin, leftNode: leftNode, rightNode: rightNode, row: row, scope: scope);
         }
         // Equality reads any two values; two numbers compare as numbers (`1 == 1.0`, `true == 1`). Anything else is equal
-        // when it is the same value (DocumentValueEqualityComparer.Values): two strings by their UTF-16 code units, the
-        // unit length(value) and indexing count, arrays element by element and objects member by member under the same
-        // rule, and `null` (an absent optional, `foot = null`) only to `null`.
+        // when it is the same value (DocumentValueEqualityComparer.Values): two strings ordinally, arrays element by
+        // element and objects member by member under the same rule, and `null` (an absent optional, `foot = null`) only
+        // to `null`.
         if ((row.Operation is ExpressionOp.Equal or ExpressionOp.NotEqual) && !(TryReadNumber(node: leftNode, number: out _) && TryReadNumber(node: rightNode, number: out _))) {
             var equal = DocumentValueEqualityComparer.Values.Equals(x: leftNode, y: rightNode);
 
@@ -1271,8 +1271,8 @@ public static partial class DocumentLowering {
                 scope: scope,
                 code: PuckDiagnosticCodes.InvalidValue,
                 message: DiagnosticText.Compose(
-                    fix: "Add two arrays of one length, or build the array with 'map' to add a number to each element",
-                    problem: $"'{bin.Operator}' cannot add a number to an array; it adds arrays element by element"
+                    fix: $"Give '{bin.Operator}' two arrays of equal length, or use 'map' to apply it to each element",
+                    problem: $"'{bin.Operator}' requires another array on the right when the left operand is an array"
                 ),
                 span: bin.Span
             );
@@ -1356,13 +1356,19 @@ public static partial class DocumentLowering {
             number: out var rNum
         )
         ) {
+            var joiningText = row.Operation == ExpressionOp.Add &&
+                leftNode is JsonValue leftText && leftText.TryGetValue<string>(value: out _) &&
+                rightNode is JsonValue rightText && rightText.TryGetValue<string>(value: out _);
+
             return Refuse(
                 scope: scope,
                 code: PuckDiagnosticCodes.InvalidValue,
                 message: DiagnosticText.Compose(
-                fix: "Use numbers the compiler can compute: literals, 'let' constants and compile-time function results",
-                problem: $"'{bin.Operator}' needs numbers known at compile time, and an operand is not one"
-            ),
+                    fix: joiningText
+                        ? "Join strings with interpolation, such as $\"{a}{b}\""
+                        : "Use numbers the compiler can compute: literals, 'let' constants and compile-time function results",
+                    problem: $"'{bin.Operator}' needs numbers known at compile time, and an operand is not one"
+                ),
                 span: bin.Span
             );
         }
@@ -1432,12 +1438,11 @@ public static partial class DocumentLowering {
             return JsonValue.Create(value: whole);
         }
 
-        // A sum, a difference, a product and a quotient of exact operands stay decimal when a decimal holds the result
+        // Arithmetic on exact operands stays decimal when a decimal holds the result
         // exactly, so `x * (1 / 65536)` folds as `x * 0.0000152587890625` does. One a decimal would overflow on or
         // round (a product too small for its scale, a quotient with no finite decimal such as `pi / 12`) is computed
         // in double below, which keeps the magnitude a rounded decimal would lose.
         if (
-            (row.Operation is ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide) &&
             DocumentNumbers.TryExact(
                 node: leftNode,
                 number: out var exactLeft
@@ -1716,7 +1721,7 @@ public static partial class DocumentLowering {
 
         return NumberNode(
             span: span,
-            value: UnitConversion.Scale(crossesAngleUnits: (read.Exact is null), factor: read.Factor, value: numVal)
+            value: UnitConversion.Scale(factor: read.Factor, value: numVal)
         );
     }
     // A block or row declaration whose bare NAME is a template parameter or one of the template's own lets takes the
@@ -2113,16 +2118,15 @@ public static partial class DocumentLowering {
 
     // The one iteration walk shared by statement `for` (`ExpandForStatements`) and list `for` (`AppendForExpression`).
     private static IEnumerable<DocumentScope> IterateForSequence(ExpressionNode sequenceExpr, string itemName, string? indexName, SourceSpan span, DocumentScope scope) {
-        if (EvaluateValue(
-            expr: sequenceExpr,
-            scope: scope
-        ) is not JsonArray sequence) {
+        var value = EvaluateValue(expr: sequenceExpr, scope: scope);
+
+        if (DocumentBuiltins.AsSequence(value: value, scope: scope, span: sequenceExpr.Span) is not { } sequence) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.ForSequenceRefused,
                 message: DiagnosticText.Compose(
                     example: "'for item in [1, 2, 3] { ... }', or 'for i in range(0, 4) { ... }'",
-                    fix: "Walk an array literal, a 'let' bound to one, or the result of a collection function such as 'range' or 'map'",
-                    problem: "A 'for' walks something that is not an array known at compile time"
+                    fix: "Walk an array or string literal, a 'let' bound to one, or a collection function such as 'range'",
+                    problem: "A 'for' needs an array or a string known at compile time"
                 ),
                 span: sequenceExpr.Span
             );
