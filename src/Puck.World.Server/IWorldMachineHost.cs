@@ -197,9 +197,13 @@ public interface IWorldMachineHost : IWorldExtensionRuntime, IWorldMachineMemory
     /// <param name="reload">Whether preparation runs for a source reload (<c>world.reload</c>): a machine with
     /// <see cref="WorldMachine.PreferFolderDefault"/> re-evaluates its content-folder default even when its authored
     /// declaration reference matches <paramref name="current"/>.</param>
+    /// <param name="validated">Whether the caller has already validated <paramref name="candidate"/> as the change it
+    /// makes to the admitted <paramref name="current"/> (<see cref="WorldDefinitionValidator.TryValidateChange"/>, whose
+    /// verdict is the whole document's), so preparation validates nothing again when no
+    /// <paramref name="admission"/> is given.</param>
     /// <returns><see langword="true"/> when preparation succeeded.</returns>
     bool TryPrepare(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out string? reason,
-        WorldDefinitionAdmission? admission = null, bool reload = false);
+        WorldDefinitionAdmission? admission = null, bool reload = false, bool validated = false);
     /// <summary>Commits a previously prepared plan.</summary>
     /// <param name="plan">The prepared plan.</param>
     void Commit(IWorldMachinePreparedPlan plan);

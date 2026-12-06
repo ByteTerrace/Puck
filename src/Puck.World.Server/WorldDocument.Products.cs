@@ -105,12 +105,13 @@ public sealed partial class WorldDocument {
             inputs = recording.End();
         }
     }
-    // Prepares the machine host against a candidate, recording what it read.
-    private bool TryPrepareMachines(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out WorldDocumentInputs inputs, out string? reason, WorldDefinitionAdmission? admission, bool reload = false) {
+    // Prepares the machine host against a candidate, recording what it read. `validated` says the candidate was
+    // validated as the change it makes to `current` (IWorldMachineHost.TryPrepare).
+    private bool TryPrepareMachines(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out WorldDocumentInputs inputs, out string? reason, WorldDefinitionAdmission? admission, bool reload = false, bool validated = false) {
         var recording = WorldDocumentReads.Begin();
 
         try {
-            return Host.Machines.TryPrepare(admission: admission, candidate: candidate, current: current, plan: out plan, reason: out reason, reload: reload);
+            return Host.Machines.TryPrepare(admission: admission, candidate: candidate, current: current, plan: out plan, reason: out reason, reload: reload, validated: validated);
         } finally {
             inputs = recording.End();
         }
