@@ -863,9 +863,12 @@ ancient machine lies half sunk in a boulder field to the east.
 - Stepping stones across the stream are one solid hashed `jitter`.
 - The outpost (a relay mast whose fan antenna opens with the `highlandRelay` slot, a drill rig over an excavation, a
   cabin and survey stakes) wears the architecture kit; the ruins wear a weathered, mossed alloy.
+- The cabin's survey screen shows the basin from above round the body (the `worldMap` producer, the map `puck map`
+  and `world.map` draw); its first image lands a few minutes after boot, while the map draws beside the frame.
 
 Places: `hero`, `cliff-foot`, `hollow`, `terrace` and `ruins` (`debug.go <place>`); cameras: `highland-overview`,
-`highland-cliff`, `highland-hollow`, `highland-terrace`, `highland-rim` and `highland-ruins`.
+`highland-cliff`, `highland-hollow`, `highland-terrace`, `highland-rim`, `highland-ruins` and
+`highland-survey-screen`.
 
 [highland-tests.puck](highland-tests.puck) is the determinism proof (`puck test worlds/debug/labs/highland-tests.puck
 --reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the boulders' collision
