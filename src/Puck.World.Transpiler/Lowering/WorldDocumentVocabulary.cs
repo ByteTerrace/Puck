@@ -114,7 +114,10 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         var held = (expression is LiteralExpressionNode { Value: null });
         var context = DocumentLowering.MemberContext(scope: scope);
 
-        if (!held && (context is Type shadeType) && (shadeType == typeof(Puck.World.Authoring.ShadeReference))) {
+        // A shade position lowers its program; a `shade` member of data no schema position governs (a material row a
+        // function builds) lowers one only when written in a program's own form, so `{ shade: 42 }` stays data.
+        if (!held && (((context is Type shadeType) && (shadeType == typeof(Puck.World.Authoring.ShadeReference))) ||
+            ((context is null) && (fieldKey == "shade") && WorldShadeLowering.WritesProgram(expression: expression, scope: scope)))) {
             value = DocumentLowering.At(
                 context: null,
                 lower: static state => WorldShadeLowering.Lower(expression: state.Expression, scope: state.Scope),

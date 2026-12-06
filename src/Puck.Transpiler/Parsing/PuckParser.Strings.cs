@@ -25,7 +25,15 @@ public static partial class PuckParser {
     /// <summary>How a name was written, for a printer that must write it back the same way.</summary>
     /// <param name="Quoted">Whether the name arrived as a quoted string rather than as a bare word.</param>
     /// <param name="Expression">The node a quoted or interpolated read also yields, or <see langword="null"/>.</param>
-    private readonly record struct NameSpelling(bool Quoted, ExpressionNode? Expression);
+    /// <param name="Written">The quoted or interpolated name exactly as written, or <see langword="null"/> for a bare
+    /// name.</param>
+    private readonly record struct NameSpelling(bool Quoted, ExpressionNode? Expression, string? Written = null) {
+        /// <summary>Returns what a diagnostic calls the name: an interpolated name as written, since its value is known
+        /// only at lowering, and any other name by its decoded text.</summary>
+        /// <param name="text">The decoded name the read returned.</param>
+        /// <returns>The name to show.</returns>
+        public string Shown(string text) => (((Expression is InterpolatedStringNode) && (Written is { } written)) ? written : text);
+    }
 
     /// <summary>Reads a name in whichever of its spellings <paramref name="admitted"/> allows: a bare identifier, a
     /// reserved-channel name, a quoted string (plain or raw), or a <c>$"…"</c> interpolation.</summary>
@@ -86,7 +94,7 @@ public static partial class PuckParser {
                         parts.Add(new InterpolationSegment.Literal(LiteralText(segment.Start, segment.End)));
                     }
                 }
-                spelling = new NameSpelling(true, new InterpolatedStringNode(parts, span.Offset, span.Length, span.Line, span.Column) { RawFenced = raw });
+                spelling = new NameSpelling(true, new InterpolatedStringNode(parts, span.Offset, span.Length, span.Line, span.Column) { RawFenced = raw }, buffer[token.Start..token.End]);
             } else {
                 text = LiteralText(content, end);
                 spelling = new NameSpelling(true, new LiteralExpressionNode(text, null, span.Offset, span.Length, span.Line, span.Column) { RawFenced = raw });

@@ -27,21 +27,6 @@ public static partial class WorldDocumentEmitter {
     }
     internal static Dictionary<string, StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
         GetOrCreateScopeDictionary<StateFamilyInfo>(key: "StateFamilies", scope: scope);
-    // Families written where the scope already knows their names are indexed before anything lowers, so a reference
-    // written above its declaration resolves. A family a loop or a computed name declares is registered when its
-    // section expands it (`ExpandFamily`), before any of its members lower.
-    internal static void IndexStateFamilies(IReadOnlyList<StatementNode> statements, DocumentScope scope) {
-        var families = GetOrCreateStateFamilies(scope: scope);
-
-        foreach (var stmt in statements) {
-            if (FamilyOf(statement: stmt) is { NameExpression: null } family) {
-                RegisterFamily(members: family.Members, name: family.Name, sizeExpr: family.Size, span: stmt.Span, families: families, scope: scope);
-            } else if (stmt is BlockNode block) {
-                IndexStateFamilies(statements: block.Statements, scope: scope);
-            }
-        }
-    }
-
     // What a row declaration says about the family it declares, or null for a single row.
     private sealed record FamilyDeclaration(string Name, ExpressionNode? NameExpression, ExpressionNode? Size, IReadOnlyList<FamilyMemberNode>? Members, string? MemberIndex);
 

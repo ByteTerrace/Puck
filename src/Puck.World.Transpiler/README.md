@@ -292,13 +292,13 @@ decompiles the same way a single branch does, with no separate case anywhere. A 
 `if`'s branch when the `if` is not itself already inside one (transactions still never nest—PUCK019); `repeat` and
 `break` still have nothing to lower onto in a straight-line rule body and stay refused as PUCK037.
 
-A compile-time `for` inside a rule or step body, or inside any effect list, is unrolled before the body lowers
-(`DocumentLowering.ExpandBody`): the rule carries the locals and effects each iteration produced, lowered under that
-iteration's bindings, so the rule compiler and the work sheet see only ordinary statements. Locals evaluate in
-declaration order before the gate and effects. A local after a gate or effect is refused; move the declaration
-before the first gate or effect. A local declared in a loop takes an interpolated name (`local $"fit{t}"`) and
-later statements read its resolved name. A
-`when`, a `decision` or a nested `rule` inside such a loop is PUCK114.
+A compile-time `for`, `if`, `let` or rule template inside a rule or step body, or inside any effect list, is
+expanded before the body lowers (`DocumentLowering.ExpandBody`): the rule carries the locals and effects each
+iteration produced, lowered under that iteration's bindings, so the rule compiler and the work sheet see only
+ordinary statements. Locals evaluate in declaration order before the gate and effects, so a gate or effect may stand
+anywhere; a local that reads a local declared after it, or itself, is PUCK146. A local declared in a loop takes an
+interpolated name (`local $"fit{t}"`) and later statements read its resolved name. A `when`, a `decision` or a
+nested `rule` inside such a loop is PUCK114.
 
 `row[key]` (a *row reference*) is read as one span—a name plus zero or more adjacent `[...]` groups—and
 resolved through `ExpressionSpelling` to exactly one state-read token; a literal key may equally be spelled

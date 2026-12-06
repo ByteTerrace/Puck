@@ -122,6 +122,19 @@ internal sealed class WorldShadeLowering {
     /// <returns>The held form.</returns>
     internal static ProgramJson JsonOf(SdfShadeProgram program) => Serialized.GetValue(key: program.Definition, derive: static definition => new ProgramJson(definition: definition));
 
+    /// <summary>Returns whether an expression is written in a shade program's own form: a call to a shade template, or
+    /// a list or a <c>??</c> holding one. A value written so means a program wherever it stands, so a material row a
+    /// function builds as data (<c>base with { shade [base.shade ?? null, cel(...)] }</c>) holds the program's key
+    /// rather than the call's value; any other value (<c>{ shade: 42 }</c>) stays data.</summary>
+    /// <param name="expression">The value as written.</param>
+    /// <param name="scope">The scope it is written in.</param>
+    /// <returns><see langword="true"/> when the expression writes a shade program.</returns>
+    internal static bool WritesProgram(ExpressionNode expression, DocumentScope scope) => expression switch {
+        CallExpressionNode call => (scope.Templates.TryGetValue(key: call.Name, value: out var template) && template.IsShade),
+        ArrayExpressionNode list => list.Elements.Any(predicate: element => WritesProgram(expression: element, scope: scope)),
+        BinaryExpressionNode { Operator: "??" } coalesce => (WritesProgram(expression: coalesce.Left, scope: scope) || WritesProgram(expression: coalesce.Right, scope: scope)),
+        _ => false,
+    };
     public static JsonNode? Lower(ExpressionNode expression, DocumentScope scope) {
         // A use written as a key is the document's own spelling of a use: it names a row of the root `shades` table, which
         // the canonical walk (WorldDocumentMembers) refuses in a whole document that does not hold it, and which every

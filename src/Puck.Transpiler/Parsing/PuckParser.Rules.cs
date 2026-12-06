@@ -88,7 +88,6 @@ public static partial class PuckParser {
 
         ExpressionNode? nameExpression = null;
         var nameQuoted = false;
-        var nameStart = cursor.Offset;
         // What a diagnostic calls the rule: its name, or an interpolated name as written.
         var nameDisplay = string.Empty;
 
@@ -97,7 +96,7 @@ public static partial class PuckParser {
         if (TryReadName(context, NameForms.Identifier | NameForms.String | NameForms.Interpolated, out var name, out var spelling)) {
             nameExpression = spelling.Expression as InterpolatedStringNode;
             nameQuoted = spelling.Quoted && nameExpression is null;
-            nameDisplay = ((nameExpression is null) ? name : context.Scanner.Buffer[nameStart..cursor.Offset]);
+            nameDisplay = spelling.Shown(text: name);
         } else {
             var (nLine, nCol) = GetLineAndColumn(
                 buffer: context.Scanner.Buffer,
@@ -562,10 +561,9 @@ public static partial class PuckParser {
         var nameDisplay = string.Empty;
 
         SkipWhiteSpace(context: context);
-        var nameStart = cursor.Offset;
         if (option && TryReadName(context, NameForms.String | NameForms.Interpolated, out name, out var spelling)) {
             nameExpression = spelling.Expression as InterpolatedStringNode;
-            nameDisplay = ((nameExpression is null) ? name : context.Scanner.Buffer[nameStart..cursor.Offset]);
+            nameDisplay = spelling.Shown(text: name);
         } else if (option) {
             var tokens = Tokens(context);
             var start = cursor.Offset;

@@ -18,7 +18,7 @@ public static partial class PuckParser {
         }
         var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
-        var displayName = ((nameExpression is null) ? rawName : $"$\"{rawName}\"");
+        var displayName = nameSpelling.Shown(text: rawName);
 
         SkipWhiteSpace(context: context);
         if (!TryMatchKeyword(context: context, keyword: "of")) {

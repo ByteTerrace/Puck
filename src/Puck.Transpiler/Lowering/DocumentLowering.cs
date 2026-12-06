@@ -2068,8 +2068,10 @@ public static partial class DocumentLowering {
     /// <param name="bindLets">Whether to evaluate and bind compile-time <c>let</c> statements inside the loop body
     /// rather than yielding them (false for vocabularies such as <c>shade</c> whose <c>let</c>s hold runtime
     /// expressions).</param>
+    /// <param name="ruleBody">Whether the loop stands in a rule body, where a bound <c>let</c> shadows a rule local of
+    /// its name (<see cref="DocumentScope.WithRuleBinders"/>).</param>
     /// <returns>Each produced statement and the scope to lower it under.</returns>
-    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandForStatements(ForStatementNode loop, DocumentScope scope, bool bindLets = true) {
+    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandForStatements(ForStatementNode loop, DocumentScope scope, bool bindLets = true, bool ruleBody = false) {
         ArgumentNullException.ThrowIfNull(loop);
         ArgumentNullException.ThrowIfNull(scope);
         using var expansion = scope.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: scope.SourcePath, span: loop.Span);
@@ -2096,7 +2098,7 @@ public static partial class DocumentLowering {
                     span: statement.Span
                 );
                 if (bindLets && (statement is LetNode binding)) {
-                    active = BindLocalLet(binding: binding, scope: active);
+                    active = BindLocalLet(binding: binding, ruleBody: ruleBody, scope: active);
                     continue;
                 }
                 yield return (statement, active);
@@ -2124,8 +2126,10 @@ public static partial class DocumentLowering {
     /// <param name="scope">The enclosing scope.</param>
     /// <param name="bindLets">Whether to evaluate and bind compile-time <c>let</c> statements inside the branch rather
     /// than yielding them.</param>
+    /// <param name="ruleBody">Whether the branch stands in a rule body, where a bound <c>let</c> shadows a rule local
+    /// of its name (<see cref="DocumentScope.WithRuleBinders"/>).</param>
     /// <returns>Each produced statement and the scope to lower it under.</returns>
-    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandConditionalStatements(ConditionalStatementNode branch, DocumentScope scope, bool bindLets = true) {
+    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandConditionalStatements(ConditionalStatementNode branch, DocumentScope scope, bool bindLets = true, bool ruleBody = false) {
         ArgumentNullException.ThrowIfNull(branch);
         ArgumentNullException.ThrowIfNull(scope);
         using var expansion = scope.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: scope.SourcePath, span: branch.Span);
@@ -2136,11 +2140,11 @@ public static partial class DocumentLowering {
         foreach (var statement in (chosen ?? [])) {
             scope.Budget.Spend(count: 1, span: statement.Span);
             if (bindLets && (statement is LetNode binding)) {
-                active = BindLocalLet(binding: binding, scope: active);
+                active = BindLocalLet(binding: binding, ruleBody: ruleBody, scope: active);
                 continue;
             }
             if (statement is ConditionalStatementNode nested) {
-                foreach (var produced in ExpandConditionalStatements(bindLets: bindLets, branch: nested, scope: active)) {
+                foreach (var produced in ExpandConditionalStatements(bindLets: bindLets, branch: nested, ruleBody: ruleBody, scope: active)) {
                     yield return produced;
                 }
                 continue;
@@ -2185,12 +2189,16 @@ public static partial class DocumentLowering {
     /// function or a lambda is called by its name.</summary>
     /// <param name="binding">The <c>let</c> declaration.</param>
     /// <param name="scope">The enclosing scope.</param>
+    /// <param name="ruleBody">Whether the <c>let</c> stands in a rule body, where it shadows a rule local of its name
+    /// (<see cref="DocumentScope.WithRuleBinders"/>).</param>
     /// <returns>The child scope carrying the binding.</returns>
-    public static DocumentScope BindLocalLet(LetNode binding, DocumentScope scope) {
+    public static DocumentScope BindLocalLet(LetNode binding, DocumentScope scope, bool ruleBody = false) {
         ArgumentNullException.ThrowIfNull(binding);
         ArgumentNullException.ThrowIfNull(scope);
 
-        return BindLazily(name: binding.Name, scope: scope, value: binding.Value);
+        var bound = BindLazily(name: binding.Name, scope: scope, value: binding.Value);
+
+        return (ruleBody ? bound.WithRuleBinders(names: [binding.Name]) : bound);
     }
     /// <summary>Binds a name by need: the returned scope reads <paramref name="name"/> as <paramref name="value"/>
     /// evaluated in <paramref name="scope"/>, once for each field it fills, when it is first read, and never when nothing
@@ -2793,33 +2801,22 @@ public static partial class DocumentLowering {
 
                 case LetNode binding:
                     if (!indexedTopLevel) {
-                        active = BindLocalLet(binding: binding, scope: active);
-                        if (inRuleBody) {
-                            active = active.WithRuleBinders(names: [binding.Name]);
-                        }
+                        active = BindLocalLet(binding: binding, ruleBody: inRuleBody, scope: active);
                     }
                     continue;
 
-                case ConditionalStatementNode branch: {
-                        using var expansion = active.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: active.SourcePath, span: branch.Span);
-                        var chosen = (IsTruthy(node: EvaluateValue(expr: branch.Condition, scope: active)) ? branch.Then : branch.Else);
-
-                        if (chosen is { Count: > 0 }) {
-                            foreach (var chosenStatement in chosen) {
-                                active.Budget.Spend(count: 1, span: chosenStatement.Span);
-                            }
-                            foreach (var produced in ExpandBody(
-                                statements: chosen,
-                                scope: active,
-                                inRuleBody: inRuleBody,
-                                initializeInvocation: initializeInvocation,
-                                indexedTopLevel: false
-                            )) {
-                                yield return produced;
-                            }
+                case ConditionalStatementNode branch:
+                    foreach (var (produced, chosen) in ExpandConditionalStatements(branch: branch, ruleBody: inRuleBody, scope: active)) {
+                        foreach (var flattened in ExpandBody(
+                            statements: [produced],
+                            scope: chosen,
+                            inRuleBody: inRuleBody,
+                            initializeInvocation: initializeInvocation
+                        )) {
+                            yield return flattened;
                         }
-                        continue;
                     }
+                    continue;
 
                 case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call }: {
                         var resolvedName = call.Name;
@@ -2895,35 +2892,17 @@ public static partial class DocumentLowering {
                             }
                         }
 
-                        using var expansion = active.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: active.SourcePath, span: loop.Span);
-
-                        if (!ValidateForBody(loop: loop, scope: active)) {
-                            continue;
-                        }
-
                         string[] loopBinders = (inRuleBody ? [.. ((IEnumerable<string?>)[loop.Item, loop.Index]).OfType<string>()] : []);
 
-                        foreach (var iteration in IterateForSequence(
-                            indexName: loop.Index,
-                            itemName: loop.Item,
-                            scope: active,
-                            sequenceExpr: loop.Sequence,
-                            span: loop.Span
-                        )) {
-                            foreach (var member in loop.Body) {
-                                active.Budget.Spend(count: 1, span: member.Span);
+                        foreach (var (produced, iteration) in ExpandForStatements(loop: loop, ruleBody: inRuleBody, scope: active)) {
+                            if (inRuleBody && (produced is WhenStatementNode or DecisionBlockNode or RuleBlockNode)) {
+                                continue;
                             }
-                            var iterScope = (inRuleBody ? iteration.WithRuleBinders(names: loopBinders) : iteration);
-                            var bodyToExpand = (inRuleBody
-                                ? loop.Body.Where(predicate: static m => (m is not (WhenStatementNode or DecisionBlockNode or RuleBlockNode))).ToList()
-                                : loop.Body);
-
                             foreach (var flattened in ExpandBody(
-                                statements: bodyToExpand,
-                                scope: iterScope,
+                                statements: [produced],
+                                scope: (inRuleBody ? iteration.WithRuleBinders(names: loopBinders) : iteration),
                                 inRuleBody: inRuleBody,
-                                initializeInvocation: initializeInvocation,
-                                indexedTopLevel: false
+                                initializeInvocation: initializeInvocation
                             )) {
                                 yield return flattened;
                             }
