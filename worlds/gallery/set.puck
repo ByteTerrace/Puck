@@ -96,24 +96,28 @@ render {
   shadows: High
   sky {
     layers [
-      gradient(luminance: daySkyLuminance, visibility: camera, stops: [
-        {
-          color: "#8E8AA3"
-          elevation: -1
-        }
-        {
-          color: "#BDB8C9"
-          elevation: -0.05
-        }
-        {
-          color: "#E8E3EC"
-          elevation: 0.35
-        }
-        {
-          color: "#F4EFF2"
-          elevation: 1
-        }
-      ])
+      gradient(
+        luminance: daySkyLuminance,
+        visibility: camera,
+        stops: [
+          {
+            color: "#8E8AA3"
+            elevation: -1
+          }
+          {
+            color: "#BDB8C9"
+            elevation: -0.05
+          }
+          {
+            color: "#E8E3EC"
+            elevation: 0.35
+          }
+          {
+            color: "#F4EFF2"
+            elevation: 1
+          }
+        ]
+      )
       gradient(
         name: "studio",
         luminance: daySkyLuminance,

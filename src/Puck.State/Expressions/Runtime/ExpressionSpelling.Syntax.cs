@@ -347,6 +347,9 @@ public static partial class ExpressionSpelling {
             }
             while (true) {
                 Prime();
+                if (node is SourceCall && m_kind == Lexeme.Punctuation && m_value == "(") {
+                    throw Fail(message: "a call's result cannot be called");
+                }
                 if (m_start > 0 && !char.IsWhiteSpace(text[m_start - 1]) && Accept(punctuation: "[")) {
                     Descend();
                     postfixDepth++;

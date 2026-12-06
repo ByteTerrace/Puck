@@ -231,7 +231,11 @@ public static class SourceLexemes {
             if (Closer(character) != '\0') {
                 if (depth + count >= DocumentEvaluationBudget.DepthLimit) {
                     if (tokens is not null) {
-                        throw tokens.Fault(index, "Blocks, lists and objects nest at most 64 levels. Move inner blocks into templates or separate rows.", PuckDiagnosticCodes.EvaluationLimit);
+                        var limit = DocumentEvaluationBudget.DepthLimit;
+                        var message = character == '('
+                            ? $"Expressions nest too deeply in parentheses. Use at most {limit} nested delimiters."
+                            : $"Blocks, lists and objects nest at most {limit} levels. Move inner blocks into templates or separate rows.";
+                        throw tokens.Fault(index, message, PuckDiagnosticCodes.EvaluationLimit);
                     }
                     return -1;
                 }

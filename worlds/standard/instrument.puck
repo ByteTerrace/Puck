@@ -47,10 +47,19 @@ function instrumentFamily(suspendedBy = []) = {
 // instrument page, one for each press order that opens it: the first inherits the resting page and the rest inherit the
 // first. `breathSources` and `ventSources` (one list for each vent, in vent order) bind the page's entries; the standard
 // binds none, so the page stays blank unless a world names its sources.
-template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhythmWindows, modifiers = padModifiers, holds = [
-  ["lt", "rt"]
-  ["rt", "lt"]
-], breathSources = [], ventSources = [[], [], [], []]) {
+template instrumentPlay(
+  music,
+  seats = 1,
+  phrase = rhythmPhrase,
+  windows = rhythmWindows,
+  modifiers = padModifiers,
+  holds = [
+    ["lt", "rt"]
+    ["rt", "lt"]
+  ],
+  breathSources = [],
+  ventSources = [[], [], [], []]
+) {
   channels: concat(
     [{ name: "breath", shape: Unipolar, composition: true }],
     map(ventChannels, vent => { name: vent, shape: Binary, composition: true })
@@ -81,28 +90,34 @@ template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhyth
       document {
         version: "puck.input.bindings.v1"
         modifiers: modifiers
-        chords: map(holds, (chord, hold) => {
-          chord: chord
-          group: "play"
-          page {
-            id: (hold == 0) ? "instrument" : $"instrument-{hold}"
-            inherits: (hold == 0) ? "base" : "instrument"
-            label: "Instrument"
-            entries: (hold == 0) ? concat(
-              (length(breathSources) > 0) ? [
-                { channel: "breath", id: "breath", label: "Breath", scale: 1, sources: breathSources }
-              ] : [],
-              flatMap(range(0, length(ventChannels)), i => (length(ventSources[i]) > 0) ? [{
-                  channel: ventChannels[i]
-                  id: ventChannels[i]
-                  label: $"Vent {i + 1}"
-                  scale: 1
-                  sources: ventSources[i]
-                }
-              ] : [])
-            ) : []
+        chords: map(
+          holds,
+          (chord, hold) => {
+            chord: chord
+            group: "play"
+            page {
+              id: (hold == 0) ? "instrument" : $"instrument-{hold}"
+              inherits: (hold == 0) ? "base" : "instrument"
+              label: "Instrument"
+              entries: (hold == 0) ? concat(
+                (length(breathSources) > 0) ? [
+                  { channel: "breath", id: "breath", label: "Breath", scale: 1, sources: breathSources }
+                ] : [],
+                flatMap(
+                  range(0, length(ventChannels)),
+                  i => (length(ventSources[i]) > 0) ? [{
+                      channel: ventChannels[i]
+                      id: ventChannels[i]
+                      label: $"Vent {i + 1}"
+                      scale: 1
+                      sources: ventSources[i]
+                    }
+                  ] : []
+                )
+              ) : []
+            }
           }
-        })
+        )
       }
     }
   ]
@@ -125,15 +140,18 @@ template instrumentPlay(music, seats = 1, phrase = rhythmPhrase, windows = rhyth
     }
   }
 
-  haptics: map(range(1, seats + 1), s => {
-    id: $"instrument-beat-{s}"
-    low: 0.25
-    high: 0.1
-    durationSeconds: 0.045
-    mode: Change
-    signal: $"state.instrumentBeat.{s}"
-    seat: $"seat{s}"
-  })
+  haptics: map(
+    range(1, seats + 1),
+    s => {
+      id: $"instrument-beat-{s}"
+      low: 0.25
+      high: 0.1
+      durationSeconds: 0.045
+      mode: Change
+      signal: $"state.instrumentBeat.{s}"
+      seat: $"seat{s}"
+    }
+  )
 
   rhythmJudge(
     music: music,

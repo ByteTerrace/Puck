@@ -107,24 +107,27 @@ let treeWalkSections = concat(
       points [treeWalkPoint("trunk foot", "foot", treeWalkFloor(treeWalkRadius), treeWalkTreadWithin)]
     }
   ],
-  flatMap(range(0, length(treeLimbs)), i => [
-    {
-      name: $"the treads up to the level {treeLimbs[i].level} {treeLimbs[i].side} branch"
-      points: treeWalkTreads(((i == 0) ? -1 : treeLimbs[(i - 1)].tread), treeLimbs[i].tread)
-    }
-    {
-      name: $"the level {treeLimbs[i].level} {treeLimbs[i].side} branch"
-      points: ((treeLimbs[i].tread == treeWalkLast.tread) ? concat(
-        [treeWalkPad(treeLimbs[i])],
-        treeWalkOutAlong(treeLimbs[i])
-      ) : concat(
-        [treeWalkPad(treeLimbs[i])],
-        treeWalkOutAlong(treeLimbs[i]),
-        treeWalkBackAlong(treeLimbs[i]),
-        [treeWalkPad(treeLimbs[i]), treeWalkTread(treeLimbs[i].tread)]
-      ))
-    }
-  ])
+  flatMap(
+    range(0, length(treeLimbs)),
+    i => [
+      {
+        name: $"the treads up to the level {treeLimbs[i].level} {treeLimbs[i].side} branch"
+        points: treeWalkTreads(((i == 0) ? -1 : treeLimbs[(i - 1)].tread), treeLimbs[i].tread)
+      }
+      {
+        name: $"the level {treeLimbs[i].level} {treeLimbs[i].side} branch"
+        points: ((treeLimbs[i].tread == treeWalkLast.tread) ? concat(
+          [treeWalkPad(treeLimbs[i])],
+          treeWalkOutAlong(treeLimbs[i])
+        ) : concat(
+          [treeWalkPad(treeLimbs[i])],
+          treeWalkOutAlong(treeLimbs[i]),
+          treeWalkBackAlong(treeLimbs[i]),
+          [treeWalkPad(treeLimbs[i]), treeWalkTread(treeLimbs[i].tread)]
+        ))
+      }
+    ]
+  )
 )
 // Every waypoint in walking order, each with the time it may take to reach from the one before: its distance at the
 // slowest pace, plus the turn.
@@ -146,17 +149,20 @@ let treeWalk = map(
 let treeWalkRoute = {
   name: "tree-walk"
   program: "walker"
-  chapters: map(range(0, length(treeWalkSections)), i => {
-    name: treeWalkSections[i].name
-    steps: concat(
-      ((i == 0) ? [
-        { $type: "pose", point: treeWalkStart, yawDegrees: treeWalkStartYaw }
-        { $type: "rest", seconds: 1 }
-      ] : []),
-      map(
-        treeWalkSections[i].points,
-        w => { $type: "go", point: w.point, pace: treeWalkPace, direct: true, within: w.within }
+  chapters: map(
+    range(0, length(treeWalkSections)),
+    i => {
+      name: treeWalkSections[i].name
+      steps: concat(
+        ((i == 0) ? [
+          { $type: "pose", point: treeWalkStart, yawDegrees: treeWalkStartYaw }
+          { $type: "rest", seconds: 1 }
+        ] : []),
+        map(
+          treeWalkSections[i].points,
+          w => { $type: "go", point: w.point, pace: treeWalkPace, direct: true, within: w.within }
+        )
       )
-    )
-  })
+    }
+  )
 }

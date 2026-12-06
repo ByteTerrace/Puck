@@ -110,14 +110,17 @@ template deductionState(seats, moles) {
       name: table
       kind: "Int"
       capacity: seats
-      cells: map(range(1, seats + 1), s => {
-        key: $"{s}"
-        value: 0
-        visibility {
-          readers [$"seat{s}"]
-          readersFrom: "deductionReveal"
+      cells: map(
+        range(1, seats + 1),
+        s => {
+          key: $"{s}"
+          value: 0
+          visibility {
+            readers [$"seat{s}"]
+            readersFrom: "deductionReveal"
+          }
         }
-      })
+      )
       cellVisibility: true
     }
   }

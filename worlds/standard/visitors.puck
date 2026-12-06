@@ -30,7 +30,14 @@ function sessionAdmissionRow(domain = "*", observeBudget = 64, disclosure = Repl
   mode: FederatedAuthority
 }
 
-function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = []) = {
+function visitorAdmissionRow(
+  domain = "*",
+  driveBudget = 8,
+  observeBudget = 64,
+  disclosure = Presentation,
+  controls = [],
+  grants = []
+) = {
   admits: Visitor
   disclosure: disclosure
   domain: domain
@@ -52,7 +59,14 @@ function visitorAdmissionRow(domain = "*", driveBudget = 8, observeBudget = 64, 
   mode: FederatedAuthority
 }
 
-template visitorAdmission(domain = "*", driveBudget = 8, observeBudget = 64, disclosure = Presentation, controls = [], grants = []) {
+template visitorAdmission(
+  domain = "*",
+  driveBudget = 8,
+  observeBudget = 64,
+  disclosure = Presentation,
+  controls = [],
+  grants = []
+) {
   admission [
     visitorAdmissionRow(
       domain: domain,

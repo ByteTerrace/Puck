@@ -47,7 +47,20 @@ function wornScreenMount(mount, screens, side = "wornScreenSide") = { mount: mou
 
 // One form, as the contract above describes it. `value` is the worn-suit register's value for a suit, 0 for the
 // body; `snap` the ground the kit follows down, metres; `camera` the camera's offsets (bodyCamera's shape).
-function playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null) = {
+function playerForm(
+  name,
+  kit,
+  look,
+  height,
+  radius,
+  value = 0,
+  speed = 4,
+  stepHeight = 0.3,
+  snap = 0.3,
+  actions = [],
+  camera = null,
+  wornScreen = null
+) = {
   name: name
   kit: kit
   look: look
@@ -332,12 +345,5 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
 // slot `slot`, arriving at the avatar's companion offset. The world supplies the slot, since it owns its population,
 // and its interests and senses through `companionDesign`; `roster` dresses it as the owner's active roster kind.
 template playerCompanion(avatar, owner, slot, attention = 4, lead = 3, roster = false) {
-  companion(
-    owner: owner,
-    slot: slot,
-    position: avatar.companion,
-    attention: attention,
-    lead: lead,
-    roster: roster
-  )
+  companion(owner: owner, slot: slot, position: avatar.companion, attention: attention, lead: lead, roster: roster)
 }

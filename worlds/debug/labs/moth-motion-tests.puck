@@ -62,12 +62,15 @@ let stepHeight = mothMechSuit.stepHeight
 function pose(x, y, z, yaw) = $"{x} {y} {z} {yaw} 0 0 0"
 let approach = (terrainFoot + 1.2)
 let rampUpPoses = map(range(0, length(rampAngles)), k => pose(rampX(k), 0.02, approach, 0))
-let rampDownPoses = map(rampAngles, a => pose(
-  rampX(indexOf(rampAngles, a)),
-  ((2.6 * sine(degrees(a))) + 0.4),
-  (terrainFoot - (2.6 * cosine(degrees(a)))),
-  180
-))
+let rampDownPoses = map(
+  rampAngles,
+  a => pose(
+    rampX(indexOf(rampAngles, a)),
+    ((2.6 * sine(degrees(a))) + 0.4),
+    (terrainFoot - (2.6 * cosine(degrees(a)))),
+    180
+  )
+)
 let steepPoses = map(range(0, length(steepAngles)), k => pose(rampX((length(rampAngles) + k)), 0.02, approach, 0))
 let stepPoses = map(range(0, length(stepHeights)), k => pose(stepX(k), 0.02, approach, 0))
 
@@ -137,22 +140,28 @@ motionWatch(
       rampAngles,
       a => segment($"ramp-down-{a}", (length(rampAngles) + indexOf(rampAngles, a)), rampBox(indexOf(rampAngles, a), a))
     ),
-    map(steepAngles, a => segment(
-      $"steep-{a}",
-      indexOf(steepAngles, a),
-      [
-        [(rampX((length(rampAngles) + indexOf(steepAngles, a))) - 1.2), -1, (terrainFoot - 3)]
-        [(rampX((length(rampAngles) + indexOf(steepAngles, a))) + 1.2), 4, approach]
-      ]
-    )),
-    map(stepHeights, h => segment(
-      $"step-{round((h * 100))}cm",
-      indexOf(stepHeights, h),
-      [
-        [(stepX(indexOf(stepHeights, h)) - 1.2), -1, ((terrainFoot - stepDepth) + 0.2)]
-        [(stepX(indexOf(stepHeights, h)) + 1.2), 2, approach]
-      ]
-    )),
+    map(
+      steepAngles,
+      a => segment(
+        $"steep-{a}",
+        indexOf(steepAngles, a),
+        [
+          [(rampX((length(rampAngles) + indexOf(steepAngles, a))) - 1.2), -1, (terrainFoot - 3)]
+          [(rampX((length(rampAngles) + indexOf(steepAngles, a))) + 1.2), 4, approach]
+        ]
+      )
+    ),
+    map(
+      stepHeights,
+      h => segment(
+        $"step-{round((h * 100))}cm",
+        indexOf(stepHeights, h),
+        [
+          [(stepX(indexOf(stepHeights, h)) - 1.2), -1, ((terrainFoot - stepDepth) + 0.2)]
+          [(stepX(indexOf(stepHeights, h)) + 1.2), 2, approach]
+        ]
+      )
+    ),
     stairSegment("stair-up", 0),
     stairSegment("stair-down", 1),
     stairSegment("stair-sprint-up", 2, sprintBuild),

@@ -26,7 +26,15 @@ let citizenProfile = { name: "citizen", costs { road: 10, crossing: 1, pavement:
 // update, batching a crowd. A citizen farther than `farBeyond` metres from every player, and every citizen of a town
 // nobody walks, updates at `farMotionSeconds` and `farSteeringSeconds` instead: it still walks its errand at its own
 // pace, in coarser steps nobody is near enough to see.
-template citizenDesign(domain, motionSeconds = 0.1, steeringSeconds = 0.2, profile = null, farBeyond = 70, farMotionSeconds = 0.5, farSteeringSeconds = 1) {
+template citizenDesign(
+  domain,
+  motionSeconds = 0.1,
+  steeringSeconds = 0.2,
+  profile = null,
+  farBeyond = 70,
+  farMotionSeconds = 0.5,
+  farSteeringSeconds = 1
+) {
   targetRegisters [
     { name: "errand", maximumRange: 1000, maximumHalfAngleDegrees: 180, requiresLineOfSight: false }
   ]
@@ -121,15 +129,21 @@ template citizenLooks(coats, hats, skin = "#E2B48C", trousers = "#4A4038") {
     }
   }
 
-  looks: flatMap(range(0, length(coats)), c => map(range(0, length(hats)), h => {
-    name: $"citizen-{c}-{h}"
-    scale: 1
-    source: creation(prototypeId: $"citizen-{c}-{h}")
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
-    }
-  }))
+  looks: flatMap(
+    range(0, length(coats)),
+    c => map(
+      range(0, length(hats)),
+      h => {
+        name: $"citizen-{c}-{h}"
+        scale: 1
+        source: creation(prototypeId: $"citizen-{c}-{h}")
+        motion {
+          replayFrames: false
+          secondsPerFrame: 0
+        }
+      }
+    )
+  )
 }
 
 // The schedule. `people` lists each citizen as `{ key, home, work, market, group }`: `key` its body number, each anchor

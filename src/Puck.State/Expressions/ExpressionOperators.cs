@@ -104,6 +104,22 @@ public static class ExpressionOperators {
             value: out descriptor
         );
 
+    /// <summary>Returns whether consecutive operators require grouping to compare a comparison result.</summary>
+    /// <param name="left">The left operand's operator symbol.</param>
+    /// <param name="next">The next operator symbol.</param>
+    /// <returns>True when both operators are comparisons of the same precedence.</returns>
+    public static bool IsComparisonChain(string left, string next) =>
+        Symbols.TryGetValue(left, out var first) && first.Signature == ExpressionSignature.Comparison &&
+        Symbols.TryGetValue(next, out var second) && second.Signature == ExpressionSignature.Comparison &&
+        first.Binding == second.Binding;
+
+    /// <summary>Explains how to split or group a comparison chain.</summary>
+    /// <param name="left">The first comparison operator.</param>
+    /// <param name="next">The second comparison operator.</param>
+    /// <returns>The diagnostic text.</returns>
+    public static string ComparisonChainDiagnostic(string left, string next) =>
+        $"Comparisons at the same precedence cannot be chained. Write 'a {left} b and b {next} c', or parenthesize a comparison to use its result.";
+
     private static ExpressionOperator?[] BuildOperations() {
         var result = new ExpressionOperator?[(Entries.Max(selector: static entry => ((int)entry.Operation)) + 1)];
 

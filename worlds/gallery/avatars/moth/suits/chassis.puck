@@ -21,10 +21,7 @@ function mirror2(isRight, pt) = [isRight ? (0 - pt[0]) : pt[0], pt[1]]
 
 // Builds a strictly clockwise symmetric Convex profile from half-profile pairs [r, y] ordered top-to-bottom.
 // Ideal for solid `lift: "Revolve"` lathed limbs, bell greaves, gauntlets, and thruster bells.
-function latheProfile(rightSide) = concat(
-  map(reverse(rightSide), p => [0 - p[0], p[1]]),
-  rightSide
-)
+function latheProfile(rightSide) = concat(map(reverse(rightSide), p => [0 - p[0], p[1]]), rightSide)
 
 // The head's face stands at the same place on every suit: its scale and placement, and the dome the hood is sculpted about.
 let suitHeadScale = 0.74
@@ -563,14 +560,17 @@ function suitForearmSwings(side, isRight) = concat(
 // as much as its sweep (0.35 × 0.7 rad), so the closing leg comes back only to straight under its hip, never across.
 function suitThighSwings(isRight) = concat(
   travelSwings("gait", [-1, 0, 0], 0.7, mirrorX(isRight, suitHip), phase: bySide(isRight, 0, pi), sideways: 0.35),
-  flatMap(["left", "right"], s => [
-    swing($"gait-{s}", [0, 0, -1], flip(isRight, 0.245), mirrorX(isRight, suitHip)) with { wave: "constant" }
-    // The hip lifts the knee as it bends, so the stepping foot rises under her rather than kicking out behind.
-    swing($"gait-{s}", [-1, 0, 0], -0.45, mirrorX(isRight, suitHip)) with {
-      wave: "halfSine"
-      phase: bySide(isRight, 5.184, 2.0424)
-    }
-  ]),
+  flatMap(
+    ["left", "right"],
+    s => [
+      swing($"gait-{s}", [0, 0, -1], flip(isRight, 0.245), mirrorX(isRight, suitHip)) with { wave: "constant" }
+      // The hip lifts the knee as it bends, so the stepping foot rises under her rather than kicking out behind.
+      swing($"gait-{s}", [-1, 0, 0], -0.45, mirrorX(isRight, suitHip)) with {
+        wave: "halfSine"
+        phase: bySide(isRight, 5.184, 2.0424)
+      }
+    ]
+  ),
   [
     swing("flight", [-1, 0, 0], 0.898, mirrorX(isRight, suitHip)) with { wave: "linear", phase: 0 }
     swing("air", [-1, 0, 0], -0.06, mirrorX(isRight, suitHip)) with { wave: "linear", phase: 13.3 }

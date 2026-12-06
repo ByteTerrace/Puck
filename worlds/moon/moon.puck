@@ -381,22 +381,21 @@ render {
   lighting {
     lights [
       starLight(of: sunStar, turns: [sunTurn], focus: planetOrigin, color: moonSunColor, softness: 0.0046)
-      point(
-        name: "beacon",
-        position: (beaconAt + [0, beaconHeight, 0]),
-        temperature: 2200K,
-        power: "state.beaconPower"
-      )
+      point(name: "beacon", position: (beaconAt + [0, beaconHeight, 0]), temperature: 2200K, power: "state.beaconPower")
     ]
   }
   sky {
     layers [
-      gradient(name: "void", luminance: moonSkyLuminance, stops: [
-        { elevation: -1, color: moonSkyZenith }
-        { elevation: 0, color: moonSkyHorizon }
-        { elevation: 0.4, color: moonSkyZenith }
-        { elevation: 1, color: moonSkyZenith }
-      ])
+      gradient(
+        name: "void",
+        luminance: moonSkyLuminance,
+        stops: [
+          { elevation: -1, color: moonSkyZenith }
+          { elevation: 0, color: moonSkyHorizon }
+          { elevation: 0.4, color: moonSkyZenith }
+          { elevation: 1, color: moonSkyZenith }
+        ]
+      )
       stars(
         name: "stars",
         luminance: spaceStarLuminance,

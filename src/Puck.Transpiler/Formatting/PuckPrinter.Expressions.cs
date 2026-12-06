@@ -5,69 +5,51 @@ namespace Puck.Transpiler.Formatting;
 
 public static partial class PuckPrinter {
     private sealed partial class Writer {
-        private bool m_measuringChain;
+        private void ArgumentList(IReadOnlyList<ArgumentNode> arguments, int level, SyntaxTrivia? trivia = null) {
+            if (trivia is not null) { InlineGap(trivia.BeforeToken, level); }
+            ParenthesizedList(arguments, level, trivia ?? SyntaxTrivia.None, WriteArgument);
+        }
 
-        // A call's parenthesized argument list: as its author broke it, or one argument a line, each but the last
-        // keeping its comma, when it does not fit on one.
-        private void ArgumentList(IReadOnlyList<ArgumentNode> arguments, int level, bool multiLine = false, SyntaxTrivia? trivia = null) {
-            trivia ??= SyntaxTrivia.None;
-            multiLine = (multiLine && (m_measuringChain
-                ? HasArgumentComments(arguments: arguments)
-                : KeepsAuthoredLayout(arguments: arguments, level: level)));
-
-            var hasBoundaryComment = HasListComments(trivia, arguments);
-            var everyLine = hasBoundaryComment || (!multiLine && (arguments.Count > 0) && !FitsOnOneLine(print: () => ArgumentList(arguments: arguments, level: level)));
-
-            InlineGap(trivia.BeforeToken, level);
-            m_builder.Append(value: '(');
+        private void ParenthesizedList<T>(IReadOnlyList<T> items, int level, SyntaxTrivia trivia, Action<T, int> write) where T : SyntaxNode {
+            var breaks = HasListComments(trivia, items) ||
+                (items.Count > 0 && !FitsOnOneLine(() => ParenthesizedList(items, level, trivia, write)));
+            m_builder.Append('(');
             if (trivia.Opening is { } opening) { m_builder.Append(' ').Append(opening); }
-            Arguments(arguments: arguments, everyLine: everyLine, level: level, multiLine: (multiLine || everyLine));
-            // A call that spans lines only inside its last argument (`map(xs, x => {` … `})`) closes on that
-            // argument's last line; one with an argument on a line of its own closes on its own line.
-            if (everyLine || (multiLine && ((arguments is not [.., { Trivia.Trailing: null }]) || arguments.Any(predicate: static argument => (argument.Trivia.OnNewLine || (argument.Trivia.Leading.Count > 0)))))) {
+            for (var index = 0; index < items.Count; index++) {
+                var item = items[index];
+                var itemLevel = breaks ? level + 1 : level;
+                if (breaks) {
+                    EndLine();
+                    Leading(item.Trivia, itemLevel);
+                    Indent(itemLevel);
+                } else if (index > 0) {
+                    m_builder.Append(", ");
+                }
+
+                write(item, itemLevel);
+                if ((breaks && index + 1 < items.Count) ||
+                    (index + 1 == items.Count && item is ArgumentNode { Trivia.Separated: true })) {
+                    m_builder.Append(',');
+                }
+                if (item.Trivia.Trailing is { } trailing) { m_builder.Append(' ').Append(trailing); }
+            }
+            if (breaks) {
                 EndLine();
-                if (hasBoundaryComment) { Inner(trivia: trivia, level: level + 1); }
-                Indent(level: level);
+                Inner(trivia, level + 1);
+                Indent(level);
             }
-            m_builder.Append(value: ')');
+            m_builder.Append(')');
         }
-        // Whether the line breaks inside a call are a layout its author gave this argument list, which the printer
-        // keeps: every argument on a line of its own, a comment among the arguments, or a break only inside the last
-        // argument (`map(xs, x => {` … `})`, which closes on that argument's last line). A break that falls inside an
-        // earlier argument, or between some arguments and not others, is where a line happened to end; the list
-        // is laid out again, on one line when it fits and one argument a line when it does not. The decision reads
-        // the tree alone, so it is cached per list.
-        private bool KeepsAuthoredLayout(IReadOnlyList<ArgumentNode> arguments, int level) {
-            if (arguments.Count == 0) {
-                return false;
+
+        private void WriteArgument(ArgumentNode argument, int level) {
+            if (argument.Name is { } name) {
+                m_builder.Append(name);
+                InlineGap(argument.Trivia.BeforeToken, level);
+                m_builder.Append(':');
+                InlineGap(argument.Trivia.AfterToken, level);
+                m_builder.Append(' ');
             }
-            if (m_keepsLayout.TryGetValue(key: arguments, value: out var known)) {
-                return known;
-            }
-
-            var onOwnLine = arguments.Count(predicate: static argument => argument.Trivia.OnNewLine);
-            var keeps = (
-                HasArgumentComments(arguments: arguments) ||
-                (onOwnLine == arguments.Count) ||
-                ((onOwnLine == 0) && arguments.Take(count: (arguments.Count - 1)).All(predicate: argument => (Capture(expression: argument.Value, level: level).IndexOf(value: '\n') < 0)))
-            );
-
-            m_keepsLayout[arguments] = keeps;
-
-            return keeps;
-        }
-        private static bool HasArgumentComments(IReadOnlyList<ArgumentNode> arguments) =>
-            arguments.Any(predicate: static argument => ((argument.Trivia.Leading.Count > 0) || (argument.Trivia.Trailing is not null)));
-
-        // Argument breaks are a layout the chain itself may cause. Measure the same operands on either pass,
-        // independently of those breaks, while retaining argument comments.
-        private string MeasureChain(Action print) {
-            m_measuringChain = true;
-            try {
-                return Capture(print: print);
-            } finally {
-                m_measuringChain = false;
-            }
+            Expression(argument.Value, level);
         }
         // Whether an operator chain, written on one line with no layout of its author's inside it, is wider than the
         // line and breaks cleanly with no call operand overflowing a line of its own. Such a chain breaks after its
@@ -81,7 +63,7 @@ public static partial class PuckPrinter {
                 return false;
             }
 
-            var text = MeasureChain(print: () => Unparenthesized(expression: binary, level: level));
+            var text = Capture(print: () => Unparenthesized(expression: binary, level: level));
             var parentheses = (binary.Parenthesized ? 2 : 0);
 
             if ((text.IndexOf(value: '\n') >= 0) || (((Column() + text.Length) + parentheses) <= LineWidth)) {
@@ -105,7 +87,7 @@ public static partial class PuckPrinter {
                 var parenthesize = ((index == 0)
                     ? (Precedence(@operator: operand) < precedence)
                     : (Precedence(@operator: operand) <= precedence));
-                var operandText = MeasureChain(print: () => Expression(expression: operand, level: operandLevel));
+                var operandText = Capture(print: () => Expression(expression: operand, level: operandLevel));
                 var extra = ((parenthesize && !operand.Parenthesized) ? 2 : 0);
 
                 if (((startColumn + operandText.Length) + extra) > LineWidth) {
@@ -114,51 +96,6 @@ public static partial class PuckPrinter {
             }
 
             return true;
-        }
-        // Whether an argument starts a line of its own: every one when the printer breaks the list, and the ones its
-        // author put on a line (or gave a comment) when the list keeps that layout.
-        private static bool BreaksBefore(ArgumentNode argument, bool everyLine, bool multiLine) =>
-            (everyLine || (multiLine && (argument.Trivia.OnNewLine || (argument.Trivia.Leading.Count > 0))));
-        private void Arguments(IReadOnlyList<ArgumentNode> arguments, int level, bool multiLine = false, bool everyLine = false) {
-            for (var index = 0; (index < arguments.Count); index++) {
-                var argument = arguments[index];
-                var breaks = BreaksBefore(argument: argument, everyLine: everyLine, multiLine: multiLine);
-
-                if (
-                    (index > 0) &&
-                    !breaks
-                ) {
-                    m_builder.Append(value: ", ");
-                }
-                if (breaks) {
-                    EndLine();
-                    Leading(
-                        level: (level + 1),
-                        trivia: argument.Trivia
-                    );
-                    Indent(level: (level + 1));
-                }
-                if (argument.Name is { } name) {
-                    m_builder.Append(name);
-                    InlineGap(argument.Trivia.BeforeToken, level);
-                    m_builder.Append(':');
-                    InlineGap(argument.Trivia.AfterToken, level);
-                    m_builder.Append(' ');
-                }
-                Expression(
-                    expression: argument.Value,
-                    level: ((level + (breaks
-                        ? 1
-                        : 0)))
-                );
-                if (
-                    ((index + 1 < arguments.Count && BreaksBefore(arguments[index + 1], everyLine, multiLine)) ||
-                    (index + 1 == arguments.Count && argument.Trivia.Separated))
-                ) {
-                    m_builder.Append(value: ',');
-                }
-                if (argument.Trivia.Trailing is not null) { m_builder.Append(value: ' ').Append(value: argument.Trivia.Trailing); }
-            }
         }
         private void Array(ArrayExpressionNode array, int level) {
             if (array.Elements.Count == 0) {
@@ -322,7 +259,6 @@ public static partial class PuckPrinter {
                         ArgumentList(
                             arguments: call.Arguments,
                             level: level,
-                            multiLine: call.Trivia.MultiLine,
                             trivia: call.Trivia
                         );
 
@@ -343,7 +279,7 @@ public static partial class PuckPrinter {
                         Operand(
                             level: level,
                             operand: binary.Left,
-                            parenthesize: (Precedence(@operator: binary.Left) < Precedence(@operator: binary))
+                            parenthesize: GroupsOnLeft(binary.Left, binary.Operator)
                         );
                         InlineGap(binary.Trivia.BeforeToken, level);
                         m_builder.Append(' ').Append(binary.Operator);

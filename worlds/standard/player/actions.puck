@@ -63,13 +63,15 @@ function jumpAction(speed, airJumps = 0, cut = 0.45, capacity = 2, when = []) = 
   actions {
     jump {
       onPress {
-        gate: all(predicates: concat(
-          [
-            compareState(state: jumps, comparison: Greater, value: (capacity - 1 - airJumps))
-            { $type: "not", predicate: now(fact: HoldingUnwalkable) }
-          ],
-          when
-        ))
+        gate: all(
+          predicates: concat(
+            [
+              compareState(state: jumps, comparison: Greater, value: (capacity - 1 - airJumps))
+              { $type: "not", predicate: now(fact: HoldingUnwalkable) }
+            ],
+            when
+          )
+        )
         latchSeconds: 0
         effects [
           setVerticalVelocity(velocity: speed)
@@ -212,7 +214,28 @@ function staminaRestore(rate = 3) = {
 // nowhere to stand it hangs at its edge. At an outside corner it swings round onto the face past it in
 // `cornerSeconds`. Which surfaces can be climbed is the world's `collision.defaultHold` and a placement's
 // `grip { holdable }`; the mantle action pulls over any ledge, holdable or not.
-function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, driveAlignment = 0.5, driveSeconds = 0.2, airGrabSeconds = 0.2, staminaMax = 10, moveSpend = 1, restSpend = 0, jumpCost = 2, jumpSpeed = 9, jumpSeconds = 0.2, regrabSeconds = 0.4, mantleHeight = 2.3, mantleDepth = 0.8, mantleSeconds = 0.5, cornerDepth = 0.45, cornerSeconds = 0.4, edgeReach = 0.35) = noAction with {
+function climbAction(
+  speed = 2.2,
+  cone = [60, 120],
+  reach = 0.8,
+  pull = 6,
+  driveAlignment = 0.5,
+  driveSeconds = 0.2,
+  airGrabSeconds = 0.2,
+  staminaMax = 10,
+  moveSpend = 1,
+  restSpend = 0,
+  jumpCost = 2,
+  jumpSpeed = 9,
+  jumpSeconds = 0.2,
+  regrabSeconds = 0.4,
+  mantleHeight = 2.3,
+  mantleDepth = 0.8,
+  mantleSeconds = 0.5,
+  cornerDepth = 0.45,
+  cornerSeconds = 0.4,
+  edgeReach = 0.35
+) = noAction with {
   name: "climb"
   registers [
     {
@@ -240,15 +263,19 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
       driveAlignment: driveAlignment
       driveSeconds: driveSeconds
       // Standing, already on a face, or in the air for longer than a hop.
-      when: all(predicates: [
-        timerElapsed(state: "climbRest")
-        compareState(state: winded, comparison: Equal, value: 0)
-        any(predicates: [
-          now(fact: Grounded)
-          now(fact: HoldingUnwalkable)
-          { $type: "not", predicate: recently(fact: Grounded, windowSeconds: airGrabSeconds) }
-        ])
-      ])
+      when: all(
+        predicates: [
+          timerElapsed(state: "climbRest")
+          compareState(state: winded, comparison: Equal, value: 0)
+          any(
+            predicates: [
+              now(fact: Grounded)
+              now(fact: HoldingUnwalkable)
+              { $type: "not", predicate: recently(fact: Grounded, windowSeconds: airGrabSeconds) }
+            ]
+          )
+        ]
+      )
       spend {
         state: "stamina"
         ratePerSecond: moveSpend
@@ -295,10 +322,12 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
           {
             fact: "HoldingUnwalkable"
             mode: "Edge"
-            gate: all(predicates: [
-              held(channel: "jump")
-              compareState(state: stamina, comparison: GreaterOrEqual, value: jumpCost)
-            ])
+            gate: all(
+              predicates: [
+                held(channel: "jump")
+                compareState(state: stamina, comparison: GreaterOrEqual, value: jumpCost)
+              ]
+            )
             effects [
               planarImpulse(
                 bodyDirection: [0, 1, 0],
@@ -312,26 +341,33 @@ function climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, drive
           {
             fact: "Grounded"
             mode: "Level"
-            gate: all(predicates: [
-              compareState(state: winded, comparison: Equal, value: 1)
-              compareState(state: stamina, comparison: GreaterOrEqual, value: staminaMax)
-            ])
+            gate: all(
+              predicates: [
+                compareState(state: winded, comparison: Equal, value: 1)
+                compareState(state: stamina, comparison: GreaterOrEqual, value: staminaMax)
+              ]
+            )
             effects [
               setState(state: winded, value: 0)
             ]
           }
         ],
-        map(["Grounded", "Airborne"], fact => {
-          fact: fact
-          mode: "Level"
-          gate: all(predicates: [
-            compareState(state: winded, comparison: Equal, value: 0)
-            compareState(state: stamina, comparison: Equal, value: 0)
-          ])
-          effects [
-            setState(state: winded, value: 1)
-          ]
-        })
+        map(
+          ["Grounded", "Airborne"],
+          fact => {
+            fact: fact
+            mode: "Level"
+            gate: all(
+              predicates: [
+                compareState(state: winded, comparison: Equal, value: 0)
+                compareState(state: stamina, comparison: Equal, value: 0)
+              ]
+            )
+            effects [
+              setState(state: winded, value: 1)
+            ]
+          }
+        )
       )
     }
     // The context button disengages a face as it leaves a terminal, and the regrab timer holds the face off for a moment
@@ -392,30 +428,40 @@ function jetpackAction(speed = 10, spendRate = 0.001, capacity = 1000) = noActio
         ]
       }
       onFact: concat(
-        map(["Grounded", "Airborne"], fact => {
-          fact: fact
-          mode: "Level"
-          gate: all(predicates: [
-            compareState(state: flightPress, comparison: Greater, value: 0)
-            compareState(state: flightFuel, comparison: Equal, value: 0)
-          ])
-          effects [
-            setState(state: flightFuel, value: capacity)
-            setState(state: flightPress, value: 0)
-          ]
-        }),
-        map(["Grounded", "Airborne"], fact => {
-          fact: fact
-          mode: "Level"
-          gate: all(predicates: [
-            compareState(state: flightPress, comparison: Greater, value: 0)
-            compareState(state: flightFuel, comparison: Greater, value: 0)
-          ])
-          effects [
-            setState(state: flightFuel, value: 0)
-            setState(state: flightPress, value: 0)
-          ]
-        })
+        map(
+          ["Grounded", "Airborne"],
+          fact => {
+            fact: fact
+            mode: "Level"
+            gate: all(
+              predicates: [
+                compareState(state: flightPress, comparison: Greater, value: 0)
+                compareState(state: flightFuel, comparison: Equal, value: 0)
+              ]
+            )
+            effects [
+              setState(state: flightFuel, value: capacity)
+              setState(state: flightPress, value: 0)
+            ]
+          }
+        ),
+        map(
+          ["Grounded", "Airborne"],
+          fact => {
+            fact: fact
+            mode: "Level"
+            gate: all(
+              predicates: [
+                compareState(state: flightPress, comparison: Greater, value: 0)
+                compareState(state: flightFuel, comparison: Greater, value: 0)
+              ]
+            )
+            effects [
+              setState(state: flightFuel, value: 0)
+              setState(state: flightPress, value: 0)
+            ]
+          }
+        )
       )
     }
   }
@@ -494,7 +540,17 @@ template staminaGauge(staminaMax = 10, x = 0.44, y = 0.86, width = 0.12, height 
 // spending its `stamina` counter at `spendRate` a second. `upLean` 0 keeps the body upright, 1 lays it on the face.
 // Expand it in a document of its own that the kit's document imports, so the crawl row composes ahead of the kit's
 // own rows; the importing world declares the `stamina` counter and the `release` channel.
-template crawlHold(kit, name = "crawl", cone = [60, 180], speed = 2, reach = 0.8, upLean = 0, release = "jump", stamina = "stamina", spendRate = 1) {
+template crawlHold(
+  kit,
+  name = "crawl",
+  cone = [60, 180],
+  speed = 2,
+  reach = 0.8,
+  upLean = 0,
+  release = "jump",
+  stamina = "stamina",
+  spendRate = 1
+) {
   kits [
     {
       name: kit

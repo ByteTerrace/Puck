@@ -124,7 +124,7 @@ public static partial class PuckParser {
     );
 
     // Precedence climbing over the rule language's own operator table, so a value and a rule operand group the same
-    // text the same way. Every operator associates to the left, and a comparison yields 1 or 0 like any operator.
+    // text the same way.
     private static ExpressionNode ParseInfixExpression(ParseContext context, int minimum) {
         var left = ((minimum <= RangeLevel)
             ? ParseRangeExpression(context: context)
@@ -142,6 +142,11 @@ public static partial class PuckParser {
 
             if (level < minimum) {
                 return left;
+            }
+            if (left is BinaryExpressionNode { Parenthesized: false } previous &&
+                ExpressionOperators.IsComparisonChain(previous.Operator, symbol)) {
+                throw Tokens(context).Fault(context.Scanner.Cursor.Offset,
+                    ExpressionOperators.ComparisonChainDiagnostic(previous.Operator, symbol), length: symbol.Length);
             }
 
             context.Scanner.Cursor.Advance(count: symbol.Length);

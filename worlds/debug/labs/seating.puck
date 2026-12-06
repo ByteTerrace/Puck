@@ -156,12 +156,7 @@ rule "seating-solve" {
 // seating exists.
 rule "seating-starved" {
   when seatingRequest == 2
-  transform solveFinite(
-    budget: 1,
-    variables: seatUnknowns,
-    relations: rules,
-    refusal: seatingVerdict
-  )
+  transform solveFinite(budget: 1, variables: seatUnknowns, relations: rules, refusal: seatingVerdict)
   seatingRefusedKey = seatingKey
   seatingStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS SEATING STANDS"
   seatingEpoch += 1

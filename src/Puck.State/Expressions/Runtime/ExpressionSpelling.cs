@@ -1380,19 +1380,22 @@ public static partial class ExpressionSpelling {
             }
             var spine = LeftSpine(out var first);
             for (var outer = this; outer.Left is Binary inner; outer = inner) {
-                if (inner.Level < outer.Level) { into.Append('('); }
+                if (inner.GroupsAsLeftOperandOf(outer)) { into.Append('('); }
             }
             var parent = spine.Peek();
 
             first.Print(into, parent.Level, rightOperand: false);
             while (spine.TryPop(out var binary)) {
-                var wrap = spine.TryPeek(out parent) && binary.Level < parent.Level;
+                var wrap = spine.TryPeek(out parent) && binary.GroupsAsLeftOperandOf(parent);
 
                 into.Append(' ').Append(binary.Operator).Append(' ');
                 binary.Right.Print(into, binary.Level, rightOperand: true);
                 if (wrap) { into.Append(')'); }
             }
         }
+        private bool GroupsAsLeftOperandOf(Binary parent) =>
+            Level < parent.Level || (Level == parent.Level && ExpressionOperators.IsComparisonChain(Operator, parent.Operator));
+
         private Stack<Binary> LeftSpine(out SyntaxNode first) {
             var spine = new Stack<Binary>();
             first = this;
@@ -1809,10 +1812,11 @@ public static partial class ExpressionSpelling {
             };
         }
         private bool KeyEnds() => ((m_kind == Lexeme.End) || ((m_kind == Lexeme.Punctuation) && (m_value == "]")));
-        // Precedence climbing over the binary table: every operator is left-associative.
+        // Each pass sees consecutive operators at its precedence. Parentheses start a separate pass.
         private SyntaxNode ParseBinary(int minimumLevel) {
             var left = ParseUnary();
             var spine = 0;
+            string? previous = null;
 
             while (true) {
                 Prime();
@@ -1831,6 +1835,10 @@ public static partial class ExpressionSpelling {
 
                     return left;
                 }
+                if (previous is not null && ExpressionOperators.IsComparisonChain(previous, symbol)) {
+                    throw Fail(message: ExpressionOperators.ComparisonChainDiagnostic(previous, symbol));
+                }
+                previous = symbol;
                 Advance();
                 // Each operator of a run puts what came before it one level further down the left of the tree.
                 if (sourceSyntax) {

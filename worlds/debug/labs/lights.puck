@@ -109,15 +109,18 @@ commands: concat(
       lines ["run lights.look-{view}"]
     }
   ],
-  map(lightsLooks, look => {
-    name: $"lights.look-{look.name}"
-    help: $"Frames the lights lab's {look.name} view with the operator camera (lights.look {look.name})."
-    parameters []
-    lines [
-      $"body.pose spawn:{look.park} 0"
-      $"view.override camera look {look.eye[0]} {look.eye[1]} {look.eye[2]} {look.target[0]} {look.target[1]} {look.target[2]} {look.fov}"
-    ]
-  })
+  map(
+    lightsLooks,
+    look => {
+      name: $"lights.look-{look.name}"
+      help: $"Frames the lights lab's {look.name} view with the operator camera (lights.look {look.name})."
+      parameters []
+      lines [
+        $"body.pose spawn:{look.park} 0"
+        $"view.override camera look {look.eye[0]} {look.eye[1]} {look.eye[2]} {look.target[0]} {look.target[1]} {look.target[2]} {look.fov}"
+      ]
+    }
+  )
 )
 
 labFloor(halfX: 145, halfZ: 24, color: lightsFloorColor)

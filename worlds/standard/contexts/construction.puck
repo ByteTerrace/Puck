@@ -23,16 +23,28 @@
 // flight, descend, the d-pad's walk and the run toggle while the tool is held.
 
 // The tool's pages as a binding overlay row, for a world that keeps the `construct` row itself.
-function constructionControls(restingPage = "base", pickupKeys = ["keyboard.b"], stepKeys = [
-  "keyboard.b",
-  "gamepad.leftStickPress"
-], useKeys = ["keyboard.e", "gamepad.buttonWest"], turnLeftKeys = ["keyboard.q", "gamepad.dpadLeft"], turnRightKeys = [
-  "keyboard.r",
-  "gamepad.dpadRight"
-], nextKeys = ["keyboard.c", "gamepad.dpadUp"], previousKeys = ["keyboard.x", "gamepad.dpadDown"], fillKeys = [
-  "keyboard.f",
-  "gamepad.dpadRight"
-], undoKeys = ["keyboard.z", "gamepad.buttonEast"], redoKeys = ["keyboard.y", "gamepad.buttonNorth"]) = {
+function constructionControls(
+  restingPage = "base",
+  pickupKeys = ["keyboard.b"],
+  stepKeys = [
+    "keyboard.b",
+    "gamepad.leftStickPress"
+  ],
+  useKeys = ["keyboard.e", "gamepad.buttonWest"],
+  turnLeftKeys = ["keyboard.q", "gamepad.dpadLeft"],
+  turnRightKeys = [
+    "keyboard.r",
+    "gamepad.dpadRight"
+  ],
+  nextKeys = ["keyboard.c", "gamepad.dpadUp"],
+  previousKeys = ["keyboard.x", "gamepad.dpadDown"],
+  fillKeys = [
+    "keyboard.f",
+    "gamepad.dpadRight"
+  ],
+  undoKeys = ["keyboard.z", "gamepad.buttonEast"],
+  redoKeys = ["keyboard.y", "gamepad.buttonNorth"]
+) = {
   id: "construction"
   document {
     version: "puck.input.bindings.v1"

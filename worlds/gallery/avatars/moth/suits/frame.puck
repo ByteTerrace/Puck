@@ -139,12 +139,14 @@ template suitTorsoFrame() {
     profile {
       kind: "Convex"
       cornerRadius: 0.15
-      vertices: latheProfile([
-        [0.92, 1]
-        [1, 0.44]
-        [0.86, -0.28]
-        [0.68, -1]
-      ])
+      vertices: latheProfile(
+        [
+          [0.92, 1]
+          [1, 0.44]
+          [0.86, -0.28]
+          [0.68, -1]
+        ]
+      )
     }
     swings: suitTorsoSwings
     slides: suitTorsoSlides
@@ -204,14 +206,16 @@ template suitTorsoFrame() {
   }
 }
 
-let gauntletLathe = latheProfile([
-  [0.7, 1]
-  [0.86, 0.48]
-  [0.98, -0.08]
-  [1, -0.58]
-  [0.9, -0.8]
-  [0.74, -1]
-])
+let gauntletLathe = latheProfile(
+  [
+    [0.7, 1]
+    [0.86, 0.48]
+    [0.98, -0.08]
+    [1, -0.58]
+    [0.9, -0.8]
+    [0.74, -1]
+  ]
+)
 
 // The gauntlet on one forearm in the suit's `material`: the bracer (a piece, off at the third step of damage), the rim at its
 // wrist and the cut that opens its mouth, all riding the bracer. A suit hangs what it adds to the gauntlet on `bracer-<side>`.
@@ -584,14 +588,16 @@ let suitBootPlan = [
 ]
 
 // Sweeping bell greave profile.
-let suitGreaveLathe = latheProfile([
-  [0.44, 1]
-  [0.6, 0.62]
-  [0.79, 0.15]
-  [0.95, -0.35]
-  [1, -0.74]
-  [0.9, -1]
-])
+let suitGreaveLathe = latheProfile(
+  [
+    [0.44, 1]
+    [0.6, 0.62]
+    [0.79, 0.15]
+    [0.95, -0.35]
+    [1, -0.74]
+    [0.9, -1]
+  ]
+)
 
 // One leg's bones and the plates every suit wears on it: the charcoal thigh and knee, the knee guard, the greave (the shin's
 // own shape, in the suit's lavender) with the arch its boot passes through, the ankle hubs, the ivory ankle collar, and the

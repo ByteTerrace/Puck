@@ -43,12 +43,20 @@ patterns [
 
 state {
   lattices [
-    grid(name: "faultGrid", origin: [0, 0, 0], cellSize: 1, width: 2, depth: 2, wrap: None, directions: [
-      { name: "N", x: 0, y: -1 }
-      { name: "E", x: 1, y: 0 }
-      { name: "S", x: 0, y: 1 }
-      { name: "W", x: -1, y: 0 }
-    ])
+    grid(
+      name: "faultGrid",
+      origin: [0, 0, 0],
+      cellSize: 1,
+      width: 2,
+      depth: 2,
+      wrap: None,
+      directions: [
+        { name: "N", x: 0, y: -1 }
+        { name: "E", x: 1, y: 0 }
+        { name: "S", x: 0, y: 1 }
+        { name: "W", x: -1, y: 0 }
+      ]
+    )
     grid(name: "searchGrid", origin: [0, 0, 0], cellSize: 1, width: 4, depth: 1, wrap: None)
   ]
   spaces {

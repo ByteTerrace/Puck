@@ -39,7 +39,20 @@ function limbLeft(a, b, c, t) = [limbHeading(a, b, c, t)[2], 0, (0 - limbHeading
 // at `c`, with `collar` swelling its root (limbTaper). Each mass reaches `overlap` times its share of the curve, so
 // neighbours merge with only a shallow dip between them, and joins its neighbours by a `smooth` blend. `exponent`
 // squares the cross-section: 2 is an ellipse, and above it the top flattens to walk on.
-template limb(label, a, b, c, width, thickness, material, segments = 7, exponent = 2.6, overlap = 1.6, smooth = 0.25, collar = 0) {
+template limb(
+  label,
+  a,
+  b,
+  c,
+  width,
+  thickness,
+  material,
+  segments = 7,
+  exponent = 2.6,
+  overlap = 1.6,
+  smooth = 0.25,
+  collar = 0
+) {
   for i in range(0, segments) {
     let p0 = quadraticPoint(a, b, c, (i / segments))
     let p1 = quadraticPoint(a, b, c, ((i + 1) / segments))
@@ -149,7 +162,26 @@ template trunkCore(label, base, apex, top, count, material, inset = 0.02) {
 // varying tread by tread (plankShares) and `gap` apart, their edges softened by `rounding`; with `peg` (a material, none
 // below 0) each board is pinned to its bracket by two pegs, drawn only. Boxes joined by union, so the walkway collides
 // as drawn: the boards' tops are one level, and a gap narrower than a foot is walked over.
-template spiralTreads(label, count, start, step, rise, base, apex, rim, material, bracket, thickness = 0.32, inset = 0.35, rounding = 0.012, accent = 0, accentEvery = 0, planks = 3, gap = 0.01, peg = -1) {
+template spiralTreads(
+  label,
+  count,
+  start,
+  step,
+  rise,
+  base,
+  apex,
+  rim,
+  material,
+  bracket,
+  thickness = 0.32,
+  inset = 0.35,
+  rounding = 0.012,
+  accent = 0,
+  accentEvery = 0,
+  planks = 3,
+  gap = 0.01,
+  peg = -1
+) {
   for k in range(0, count) {
     let top = treadTop(rise, k)
     let bark = trunkRadius(base, apex, top)
@@ -203,7 +235,20 @@ template spiralTreads(label, count, start, step, rise, base, apex, rim, material
 // left, round +Y from its heading; -1 its right), drawn only. With `postMaterial` (a material, none below 0) the post is
 // instead a squared timber post `postWidth` across, its edges softened, standing under the rail at `from`, and with
 // `lower` a lighter rail of `postMaterial` runs between the posts a little under half the height; both drawn only.
-template guardRun(label, from, to, side, material, height = 0.75, radius = 0.07, post = false, postMaterial = -1, postWidth = 0.1, lower = false, sink = 0.04) {
+template guardRun(
+  label,
+  from,
+  to,
+  side,
+  material,
+  height = 0.75,
+  radius = 0.07,
+  post = false,
+  postMaterial = -1,
+  postWidth = 0.1,
+  lower = false,
+  sink = 0.04
+) {
   let joint = (from + [0, height, 0])
   let d = (to - from)
   let flat = vectorUnit((d * [1, 0, 1]))
@@ -255,7 +300,20 @@ template guardRun(label, from, to, side, material, height = 0.75, radius = 0.07,
 // the chord across the tread's step, from the riser before it to the riser after, its foot climbing from the middle of
 // that riser to the middle of the next, so the rail climbs one even helix over the treads, and a post every
 // `postEvery`-th tread.
-template spiralGuard(label, treads, start, step, rise, rim, material, height = 0.75, inset = 0.06, postEvery = 3, postMaterial = -1, lower = false) {
+template spiralGuard(
+  label,
+  treads,
+  start,
+  step,
+  rise,
+  rim,
+  material,
+  height = 0.75,
+  inset = 0.06,
+  postEvery = 3,
+  postMaterial = -1,
+  lower = false
+) {
   for k in treads {
     guardRun(
       label: $"{label}-{k}",
@@ -283,7 +341,22 @@ template spiralGuard(label, treads, start, step, rise, rim, material, height = 0
 // of the run before; where the line bends over a crest that lifts the board's end above the one before by the overlap
 // times the change of slope, a lip a walker meets as a riser, so a walked deck keeps none. Boxes joined by union, so the
 // deck collides as drawn.
-template deckedLimb(label, a, b, c, width, thickness, material, segments = 8, overlap = 0, board = 0.24, gap = 0.012, ragged = 0.025, rounding = 0.012, peg = -1) {
+template deckedLimb(
+  label,
+  a,
+  b,
+  c,
+  width,
+  thickness,
+  material,
+  segments = 8,
+  overlap = 0,
+  board = 0.24,
+  gap = 0.012,
+  ragged = 0.025,
+  rounding = 0.012,
+  peg = -1
+) {
   for i in range(0, segments) {
     let p0 = quadraticPoint(a, b, c, (i / segments))
     let p1 = quadraticPoint(a, b, c, ((i + 1) / segments))
@@ -324,7 +397,23 @@ template deckedLimb(label, a, b, c, width, thickness, material, segments = 8, ov
 // to `to` (board indices; -1 runs to the last board), `inset` inside the deck's edge, its ends on the line's points
 // carried sideways along the line's own level left there, so the runs meet end to end round the curve, with a post at
 // every `postEvery`-th board's start.
-template limbGuard(label, a, b, c, width, side, material, segments = 8, from = 0, to = -1, height = 0.75, inset = 0.06, postEvery = 3, postMaterial = -1, lower = false) {
+template limbGuard(
+  label,
+  a,
+  b,
+  c,
+  width,
+  side,
+  material,
+  segments = 8,
+  from = 0,
+  to = -1,
+  height = 0.75,
+  inset = 0.06,
+  postEvery = 3,
+  postMaterial = -1,
+  lower = false
+) {
   let end = ((to < 0) ? segments : to)
   for i in range(from, end) {
     let t0 = (i / segments)
@@ -388,7 +477,21 @@ function braidFlutes(count, foot, top, out, radius, turn, wander = 0) = p => bar
   [(out[0] + radius[0]), (out[1] + radius[1])],
   wander
 )
-template braidedTrunk(label, count, foot, top, out, radius, material, turn = 150, segments = 3, bow = 0.25, smooth = 0.35, wander = 0, vary = 0) {
+template braidedTrunk(
+  label,
+  count,
+  foot,
+  top,
+  out,
+  radius,
+  material,
+  turn = 150,
+  segments = 3,
+  bow = 0.25,
+  smooth = 0.35,
+  wander = 0,
+  vary = 0
+) {
   for k in range(0, count) {
     for s in range(0, segments) {
       let t0 = (s / segments)

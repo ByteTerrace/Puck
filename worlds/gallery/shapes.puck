@@ -240,10 +240,7 @@ let displayStand = [0, 0, 1.75]
 let displayExhibitDrop = (((plinthCapTop * displayScale) - (0.75 * displayExhibitScale)) + displayExhibitLift)
 
 // The display an exhibit is home to, among `displays`: the first whose `homes` name the exhibit's group.
-function stationHome(displays, entry) = filter(
-  displays,
-  display => contains(display.homes, galleryGroupOf(entry).id)
-)[0]
+function stationHome(displays, entry) = filter(displays, display => contains(display.homes, galleryGroupOf(entry).id))[0]
 // An exhibit's station: its name, its catalog index and slot, and its home display's place (the turntable's centre, its
 // level and floor height, the yaw it stands at, `front` and the `site` of its frame).
 function stationRow(entry, display) = {
@@ -1092,103 +1089,106 @@ function consoleFrame(display) = [
   // The rule closing the screen's foot.
   consoleFill(display, { x0: (consoleColumn.x1 + 0.025), x1: 0.72, y0: -0.165, y1: -0.153 }, consoleLook.frame, 0.006)
 ]
-function consolePaints(display) = concat(consoleFrame(display), [
-  // The divider between the list and the chosen exhibit, and the learn button's label.
-  consoleFill(display, { x0: 0.125, x1: 0.133, y0: consoleList.y0, y1: consoleList.y1 }, consoleLook.frame, 0.004)
-  consoleText(display, consoleInset(consoleLearn), "LEARN", consoleLook.ink, 0.016, "right")
-  consoleText(
-    display,
-    { x0: 0.35, x1: 0.70, y0: consoleBar.y0, y1: consoleBar.y1 },
-    $"{galleryCount} shapes to explore",
-    consoleLook.ink,
-    0.02,
-    "right"
-  )
-  consoleText(
-    display,
-    { x0: (consolePrev.x0 + 0.01), x1: (consolePrev.x1 - 0.01), y0: consolePrev.y0, y1: (consolePrev.y0 + 0.035) },
-    "Previous",
-    consoleLook.ink,
-    0.017,
-    "right"
-  )
-  consoleText(
-    display,
-    { x0: (consoleNext.x0 + 0.01), x1: (consoleNext.x1 - 0.01), y0: consoleNext.y0, y1: (consoleNext.y0 + 0.035) },
-    "Next",
-    consoleLook.ink,
-    0.017,
-    "right"
-  )
-  // The list: every row's title in its ink (the chosen one lit), and its group beside it.
-  consoleText(
-    display,
-    { x0: consoleList.x0, x1: -0.095, y0: consoleList.y0, y1: consoleList.y1 },
-    consoleNameLines(display),
-    consoleLook.dim,
-    consoleNameEm,
-    "left",
-    markup: true,
-    spacing: (consoleRowPitch / (consoleNameEm * faceFontLine))
-  )
-  consoleText(
-    display,
-    { x0: -0.09, x1: consoleList.x1, y0: consoleList.y0, y1: consoleList.y1 },
-    consoleGroupLines(display),
-    consoleLook.quiet,
-    consoleGroupEm,
-    "right",
-    spacing: (consoleRowPitch / (consoleGroupEm * faceFontLine))
-  )
-  // The chosen exhibit: its title, its group and place in the catalog, and its note.
-  consoleText(
-    display,
-    { x0: consoleDetail.x0, x1: consoleDetail.x1, y0: 0.05, y1: 0.105 },
-    $"{{state.galleryScreenTitle.{display.id}}}",
-    consoleLook.lit,
-    0.034,
-    "left"
-  )
-  consoleText(
-    display,
-    { x0: consoleDetail.x0, x1: consoleDetail.x1, y0: 0.022, y1: 0.048 },
-    $"{{state.galleryScreenGroup.{display.id}}}   {{state.galleryPlace.{display.id}}} / {galleryCount}",
-    consoleLook.quiet,
-    0.015,
-    "left"
-  )
-  consoleText(
-    display,
-    { x0: consoleDetail.x0, x1: consoleDetail.x1, y0: (consoleTurnRow.y1 + 0.01), y1: 0.016 },
-    $"{{state.galleryScreenNote.{display.id}}}",
-    consoleLook.dim,
-    0.0145,
-    "left",
-    wrap: true
-  )
-  // The turntable's row: slower, pause or play (the label names what a tap does), faster, and the pace it keeps.
-  consoleFill(display, consoleSlower, consoleLook.teal, 0.012)
-  consoleFill(display, consoleHold, consoleLook.cream, 0.012)
-  consoleFill(display, consoleFaster, consoleLook.teal, 0.012)
-  consoleText(display, consoleInset(consoleSlower), "<", consoleLook.ink, 0.02, "center")
-  consoleText(
-    display,
-    consoleInset(consoleHold),
-    $"{{state.galleryTurnHold.{display.id}}}",
-    consoleLook.ink,
-    0.017,
-    "center"
-  )
-  consoleText(display, consoleInset(consoleFaster), ">", consoleLook.ink, 0.02, "center")
-  consoleText(
-    display,
-    consoleInset(consolePace),
-    $"{{state.galleryTurnPace.{display.id}}}",
-    consoleLook.quiet,
-    0.015,
-    "right"
-  )
-])
+function consolePaints(display) = concat(
+  consoleFrame(display),
+  [
+    // The divider between the list and the chosen exhibit, and the learn button's label.
+    consoleFill(display, { x0: 0.125, x1: 0.133, y0: consoleList.y0, y1: consoleList.y1 }, consoleLook.frame, 0.004)
+    consoleText(display, consoleInset(consoleLearn), "LEARN", consoleLook.ink, 0.016, "right")
+    consoleText(
+      display,
+      { x0: 0.35, x1: 0.70, y0: consoleBar.y0, y1: consoleBar.y1 },
+      $"{galleryCount} shapes to explore",
+      consoleLook.ink,
+      0.02,
+      "right"
+    )
+    consoleText(
+      display,
+      { x0: (consolePrev.x0 + 0.01), x1: (consolePrev.x1 - 0.01), y0: consolePrev.y0, y1: (consolePrev.y0 + 0.035) },
+      "Previous",
+      consoleLook.ink,
+      0.017,
+      "right"
+    )
+    consoleText(
+      display,
+      { x0: (consoleNext.x0 + 0.01), x1: (consoleNext.x1 - 0.01), y0: consoleNext.y0, y1: (consoleNext.y0 + 0.035) },
+      "Next",
+      consoleLook.ink,
+      0.017,
+      "right"
+    )
+    // The list: every row's title in its ink (the chosen one lit), and its group beside it.
+    consoleText(
+      display,
+      { x0: consoleList.x0, x1: -0.095, y0: consoleList.y0, y1: consoleList.y1 },
+      consoleNameLines(display),
+      consoleLook.dim,
+      consoleNameEm,
+      "left",
+      markup: true,
+      spacing: (consoleRowPitch / (consoleNameEm * faceFontLine))
+    )
+    consoleText(
+      display,
+      { x0: -0.09, x1: consoleList.x1, y0: consoleList.y0, y1: consoleList.y1 },
+      consoleGroupLines(display),
+      consoleLook.quiet,
+      consoleGroupEm,
+      "right",
+      spacing: (consoleRowPitch / (consoleGroupEm * faceFontLine))
+    )
+    // The chosen exhibit: its title, its group and place in the catalog, and its note.
+    consoleText(
+      display,
+      { x0: consoleDetail.x0, x1: consoleDetail.x1, y0: 0.05, y1: 0.105 },
+      $"{{state.galleryScreenTitle.{display.id}}}",
+      consoleLook.lit,
+      0.034,
+      "left"
+    )
+    consoleText(
+      display,
+      { x0: consoleDetail.x0, x1: consoleDetail.x1, y0: 0.022, y1: 0.048 },
+      $"{{state.galleryScreenGroup.{display.id}}}   {{state.galleryPlace.{display.id}}} / {galleryCount}",
+      consoleLook.quiet,
+      0.015,
+      "left"
+    )
+    consoleText(
+      display,
+      { x0: consoleDetail.x0, x1: consoleDetail.x1, y0: (consoleTurnRow.y1 + 0.01), y1: 0.016 },
+      $"{{state.galleryScreenNote.{display.id}}}",
+      consoleLook.dim,
+      0.0145,
+      "left",
+      wrap: true
+    )
+    // The turntable's row: slower, pause or play (the label names what a tap does), faster, and the pace it keeps.
+    consoleFill(display, consoleSlower, consoleLook.teal, 0.012)
+    consoleFill(display, consoleHold, consoleLook.cream, 0.012)
+    consoleFill(display, consoleFaster, consoleLook.teal, 0.012)
+    consoleText(display, consoleInset(consoleSlower), "<", consoleLook.ink, 0.02, "center")
+    consoleText(
+      display,
+      consoleInset(consoleHold),
+      $"{{state.galleryTurnHold.{display.id}}}",
+      consoleLook.ink,
+      0.017,
+      "center"
+    )
+    consoleText(display, consoleInset(consoleFaster), ">", consoleLook.ink, 0.02, "center")
+    consoleText(
+      display,
+      consoleInset(consolePace),
+      $"{{state.galleryTurnPace.{display.id}}}",
+      consoleLook.quiet,
+      0.015,
+      "right"
+    )
+  ]
+)
 // A display's learn screen (../standard/learn-panel.puck), which the screen placement responds with while the display's
 // `learnOpen` cell is not 0: the console's frame, the exhibit's title in the cap, BACK and the layer button down the left
 // column, the exhibit's sentence over its maths (the formula, the formula with its live value, and the step by step,
@@ -1224,53 +1224,49 @@ function consoleMath(display, rect, template, ink, em, spacing = 1, scroll = nul
     { scroll: scroll }))
 }
 // A row of ticks on a display's glass, a markup text whose ticks' colours bind state, spread by `tracking` (in ems).
-function consoleTicks(display, rect, template, ink, em, tracking) = consoleText(
-  display,
-  rect,
-  "",
-  ink,
-  em,
-  "left"
-) with {
+function consoleTicks(display, rect, template, ink, em, tracking) = consoleText(display, rect, "", ink, em, "left") with {
   text { template: template, emHeight: (displayScale * em), align: "left", fit: true, markup: true, tracking: tracking }
 }
-function learnPaints(display) = concat(consoleFrame(display), [
-  consoleFill(display, { x0: 0.295, x1: 0.303, y0: consoleList.y0, y1: consoleList.y1 }, consoleLook.frame, 0.004)
-  consoleText(
-    display,
-    { x0: 0.35, x1: 0.70, y0: consoleBar.y0, y1: consoleBar.y1 },
-    $"{{state.galleryScreenTitle.{display.id}}}",
-    consoleLook.ink,
-    0.02,
-    "right"
-  )
-  consoleText(display, consoleInset(consolePrev), "BACK", consoleLook.ink, 0.016, "right")
-  consoleText(display, consoleInset(consoleNext), learnToggleText(display.id), consoleLook.ink, 0.012, "right")
-  consoleText(display, learnSentence, learnSentenceText(display.id), consoleLook.lit, 0.0145, "left", wrap: true)
-  consoleMath(
-    display,
-    learnSteps,
-    learnMathsText(display.id),
-    consoleLook.dim,
-    learnStepsEm,
-    spacing: 1.1,
-    scroll: learnScrollText(display.id)
-  )
-  consoleMath(
-    display,
-    learnTerms,
-    learnTermsText(display.id),
-    consoleLook.dim,
-    learnTermEm,
-    spacing: (((learnTerms.y1 - learnTerms.y0) / learnTermRows) / (learnTermEm * faceFontLine)),
-    pitch: true
-  )
-  // The scrub bar: a track across its region, its ticks lit up to the size the subject stands at (learnBarText), and its
-  // reading over it.
-  consoleFill(display, learnScrubTrack, learnColors.track, 0.005)
-  consoleTicks(display, learnScrubTrack, learnBarText(display.id), consoleLook.teal, learnTickEm, learnTickTracking)
-  consoleText(display, learnScrubReading, learnScrubText(display.id), consoleLook.lit, 0.015, "left")
-])
+function learnPaints(display) = concat(
+  consoleFrame(display),
+  [
+    consoleFill(display, { x0: 0.295, x1: 0.303, y0: consoleList.y0, y1: consoleList.y1 }, consoleLook.frame, 0.004)
+    consoleText(
+      display,
+      { x0: 0.35, x1: 0.70, y0: consoleBar.y0, y1: consoleBar.y1 },
+      $"{{state.galleryScreenTitle.{display.id}}}",
+      consoleLook.ink,
+      0.02,
+      "right"
+    )
+    consoleText(display, consoleInset(consolePrev), "BACK", consoleLook.ink, 0.016, "right")
+    consoleText(display, consoleInset(consoleNext), learnToggleText(display.id), consoleLook.ink, 0.012, "right")
+    consoleText(display, learnSentence, learnSentenceText(display.id), consoleLook.lit, 0.0145, "left", wrap: true)
+    consoleMath(
+      display,
+      learnSteps,
+      learnMathsText(display.id),
+      consoleLook.dim,
+      learnStepsEm,
+      spacing: 1.1,
+      scroll: learnScrollText(display.id)
+    )
+    consoleMath(
+      display,
+      learnTerms,
+      learnTermsText(display.id),
+      consoleLook.dim,
+      learnTermEm,
+      spacing: (((learnTerms.y1 - learnTerms.y0) / learnTermRows) / (learnTermEm * faceFontLine)),
+      pitch: true
+    )
+    // The scrub bar: a track across its region, its ticks lit up to the size the subject stands at (learnBarText), and its
+    // reading over it.
+    consoleFill(display, learnScrubTrack, learnColors.track, 0.005)
+    consoleTicks(display, learnScrubTrack, learnBarText(display.id), consoleLook.teal, learnTickEm, learnTickTracking)
+    consoleText(display, learnScrubReading, learnScrubText(display.id), consoleLook.lit, 0.015, "left")
+  ]
+)
 // The pointer surface a display's screen placement carries: the glass's front face, carried from the plinth's author
 // frame into the placement's (author x and z point the other way), with the list and the buttons as its regions, and the
 // learn panel's beside them (the learn screen shows over the same glass, so each panel's rules read only its own
@@ -1563,11 +1559,14 @@ function consoleView(scroll, chosen) = ((scroll * consoleViewStride) + chosen)
 // Every row of every console's list as it boots: its cells' key, and the catalog entry it shows.
 function consoleSlotsOf(displays) = flatMap(
   displays,
-  display => map(range(0, consoleRows), row => {
-    key: $"{display.id}-{row}"
-    entry: galleryCatalog[(displayScroll(display) + row)]
-    chosen: ((displayScroll(display) + row) == displayDefault(display))
-  })
+  display => map(
+    range(0, consoleRows),
+    row => {
+      key: $"{display.id}-{row}"
+      entry: galleryCatalog[(displayScroll(display) + row)]
+      chosen: ((displayScroll(display) + row) == displayDefault(display))
+    }
+  )
 )
 
 // One cell a display of `displays` (Int unless `kind` says otherwise), keyed by its id and seeded from `values`, a value a
@@ -2130,9 +2129,7 @@ template foldPrototypes() {
         rotation: rotate([0, 1, 0], 180)
         scale [0.1, 0.1, 0.1]
       }
-      exhibit(
-        label: "REPEAT 5"
-      )
+      exhibit(label: "REPEAT 5")
     }
   }
   prototype "shape-repeat-grid" {
@@ -2163,9 +2160,7 @@ template foldPrototypes() {
         rotation: rotate([0, 1, 0], 180)
         scale [0.09, 0.09, 0.09]
       }
-      exhibit(
-        label: "REPEAT EVEN"
-      )
+      exhibit(label: "REPEAT EVEN")
     }
   }
   // An unbounded lattice clipped by an intersection: the creation-wide scope keeps the clip off every other placement.
@@ -2188,9 +2183,7 @@ template foldPrototypes() {
         position [0, 1.26, 0]
         scale [0.45, 0.45, 0.45]
       }
-      exhibit(
-        label: "REPEAT CLIPPED"
-      )
+      exhibit(label: "REPEAT CLIPPED")
     }
   }
   prototype "shape-polar-mirror" {
@@ -2204,9 +2197,7 @@ template foldPrototypes() {
         rotation [0.258819, 0.965926, 0, 0]
         scale [0.05, 0.25, 0.1]
       }
-      exhibit(
-        label: "POLAR MIRROR"
-      )
+      exhibit(label: "POLAR MIRROR")
     }
   }
   prototype "shape-polar-z" {
@@ -2261,9 +2252,7 @@ template foldPrototypes() {
         rotation [0, 0.965926, 0, -0.258819]
         scale [0.07, 0.03, 0.02]
       }
-      exhibit(
-        label: "WALLPAPER PMM"
-      )
+      exhibit(label: "WALLPAPER PMM")
     }
   }
   prototype "shape-wallpaper-p4m" {
@@ -2277,9 +2266,7 @@ template foldPrototypes() {
         rotation [0, 0.965926, 0, -0.258819]
         scale [0.07, 0.03, 0.02]
       }
-      exhibit(
-        label: "WALLPAPER P4M"
-      )
+      exhibit(label: "WALLPAPER P4M")
     }
   }
   // A hex group carries no limit: an intersection inside the creation-wide scope bounds the lattice. The clip is a
@@ -2307,9 +2294,7 @@ template foldPrototypes() {
         }
         scale [1, 1, 0.1]
       }
-      exhibit(
-        label: "WALLPAPER P3M1"
-      )
+      exhibit(label: "WALLPAPER P3M1")
     }
   }
   prototype "shape-wallpaper-p6m" {
@@ -2334,9 +2319,7 @@ template foldPrototypes() {
         }
         scale [1, 1, 0.1]
       }
-      exhibit(
-        label: "WALLPAPER P6M"
-      )
+      exhibit(label: "WALLPAPER P6M")
     }
   }
   prototype "shape-wallpaper-stride" {
@@ -2350,10 +2333,7 @@ template foldPrototypes() {
         rotation: rotate([0, 1, 0], 180)
         scale [0.13, 0.04, 0.13]
       }
-      exhibit(
-        label: "WALLPAPER STRIDE",
-        extra: [accent, { color: "#2B7BD9", roughness: 0.45 }]
-      )
+      exhibit(label: "WALLPAPER STRIDE", extra: [accent, { color: "#2B7BD9", roughness: 0.45 }])
     }
   }
   // A static placement supplies no render lanes, so the lane reads zero: halfway through this from/to window.
@@ -3463,10 +3443,7 @@ template motionPrototypes() {
           }
         ]
       }
-      exhibit(
-        label: "MOVING BLEND",
-        extra: [accent]
-      )
+      exhibit(label: "MOVING BLEND", extra: [accent])
     }
   }
   // The same pair stamped statically, its sphere placed by the galleryInputs probe cell: each write re-emits the creation
@@ -3515,10 +3492,7 @@ template motionPrototypes() {
           }
         ]
       }
-      exhibit(
-        label: "MOVING CUT",
-        extra: [accent]
-      )
+      exhibit(label: "MOVING CUT", extra: [accent])
     }
   }
   // A head nodding on a still neck through a smooth union: the swing about the neck's top stays inside the envelope,
@@ -3543,10 +3517,7 @@ template motionPrototypes() {
           swing("clock", [-1, 0, 0], 0.16, [0, 1.3, 0])
         ]
       }
-      exhibit(
-        label: "NODDING BLEND",
-        extra: [accent]
-      )
+      exhibit(label: "NODDING BLEND", extra: [accent])
     }
   }
   // Two lobes swing on a still body, all three smoothly blended where they meet: a vertex there takes a third owner's
@@ -3582,10 +3553,7 @@ template motionPrototypes() {
           swing("clock", [0, 0, -1], 0.06, [0, 1.3, 0]) with { phase: 3.14159 }
         ]
       }
-      exhibit(
-        label: "THREE OWNERS",
-        extra: [accent]
-      )
+      exhibit(label: "THREE OWNERS", extra: [accent])
     }
   }
   // A folded shape may not swing, but it rides its parent: the symmetry plane yaws with the hinge.
@@ -4288,18 +4256,8 @@ template galleryPrototypes(displays = galleryDisplays) {
   }
 
   // The stretched cutters, in a hard cut and in a smooth one.
-  stretchPrototype(
-    id: "shape-stretch-cut",
-    label: "STRETCH CUT",
-    blend: "Subtraction",
-    smooth: 0
-  )
-  stretchPrototype(
-    id: "shape-stretch-smooth",
-    label: "STRETCH SMOOTH",
-    blend: "SmoothSubtraction",
-    smooth: 0.04
-  )
+  stretchPrototype(id: "shape-stretch-cut", label: "STRETCH CUT", blend: "Subtraction", smooth: 0)
+  stretchPrototype(id: "shape-stretch-smooth", label: "STRETCH SMOOTH", blend: "SmoothSubtraction", smooth: 0.04)
 
   // Each prism profile, extruded along local Z.
   prototype "shape-trapezoid" {
@@ -4638,9 +4596,7 @@ template galleryPrototypes(displays = galleryDisplays) {
           radiusEnd: 0.08
         }
       }
-      exhibit(
-        label: "SWEEP"
-      )
+      exhibit(label: "SWEEP")
     }
   }
   prototype "shape-sweep-tapered" {
@@ -4658,9 +4614,7 @@ template galleryPrototypes(displays = galleryDisplays) {
           bulge: 0.06
         }
       }
-      exhibit(
-        label: "SWEEP TAPER"
-      )
+      exhibit(label: "SWEEP TAPER")
     }
   }
   prototype "shape-sweep-strands" {
@@ -4680,9 +4634,7 @@ template galleryPrototypes(displays = galleryDisplays) {
           twist: 1.5
         }
       }
-      exhibit(
-        label: "SWEEP STRANDS"
-      )
+      exhibit(label: "SWEEP STRANDS")
     }
   }
   prototype "shape-rounding" {
@@ -4693,9 +4645,7 @@ template galleryPrototypes(displays = galleryDisplays) {
         rounding: 0.12
         scale [0.4, 0.4, 0.4]
       }
-      exhibit(
-        label: "ROUNDING"
-      )
+      exhibit(label: "ROUNDING")
       sizeBy: learnSizeBy("shape-rounding")
       sizeAbout: learnCentre
     }
@@ -4708,9 +4658,7 @@ template galleryPrototypes(displays = galleryDisplays) {
         position [0, 1.2, 0]
         scale [0.4, 0.4, 0.4]
       }
-      exhibit(
-        label: "CHAMFER"
-      )
+      exhibit(label: "CHAMFER")
     }
   }
   prototype "shape-onion" {
@@ -4727,9 +4675,7 @@ template galleryPrototypes(displays = galleryDisplays) {
         position [0, 1.45, -0.35]
         scale [0.35, 0.3, 0.35]
       }
-      exhibit(
-        label: "ONION"
-      )
+      exhibit(label: "ONION")
     }
   }
   prototype "shape-dilate" {
@@ -4759,9 +4705,7 @@ template galleryPrototypes(displays = galleryDisplays) {
         rotation: rotate([0, 1, 0], 180)
         scale [0.25, 0.5, 0.25]
       }
-      exhibit(
-        label: "FLARE"
-      )
+      exhibit(label: "FLARE")
     }
   }
   prototype "shape-shear" {
@@ -4778,9 +4722,7 @@ template galleryPrototypes(displays = galleryDisplays) {
           driver: 1
         }
       }
-      exhibit(
-        label: "SHEAR"
-      )
+      exhibit(label: "SHEAR")
     }
   }
   prototype "shape-bumps" {
@@ -4803,9 +4745,7 @@ template galleryPrototypes(displays = galleryDisplays) {
         rotation: rotate([0, 1, 0], 180)
         scale [0.5, 0.5, 0.5]
       }
-      exhibit(
-        label: "BUMPS"
-      )
+      exhibit(label: "BUMPS")
     }
   }
   prototype "shape-cells-f1" {
@@ -4855,9 +4795,7 @@ template galleryPrototypes(displays = galleryDisplays) {
         rotation: rotate([0, 1, 0], 180)
         scale [0.1, 0.3, 0.06]
       }
-      exhibit(
-        label: "POLAR FOLD"
-      )
+      exhibit(label: "POLAR FOLD")
     }
   }
 
@@ -4888,9 +4826,7 @@ template warpPrototypes() {
           amplitude: 0.04
         }
       }
-      exhibit(
-        label: "DOMAIN WARP"
-      )
+      exhibit(label: "DOMAIN WARP")
     }
   }
   // The sine product is centred on the box, so a face at half extent h carries amplitude × |sin(frequency × h)| of it:
@@ -4909,9 +4845,7 @@ template warpPrototypes() {
         rounding: 0.06
         scale [reliefHalf, reliefHalf, reliefHalf]
       }
-      exhibit(
-        label: "SINE RELIEF"
-      )
+      exhibit(label: "SINE RELIEF")
     }
   }
   prototype "shape-elongate" {
@@ -4922,9 +4856,7 @@ template warpPrototypes() {
         position [0, 1.2, 0]
         scale [0.16, 0.16, 0.16]
       }
-      exhibit(
-        label: "ELONGATE"
-      )
+      exhibit(label: "ELONGATE")
     }
   }
   // A jittered lattice of spheres, each cell's copy displaced and recoloured by its hash, clipped by a box whose faces
@@ -4969,10 +4901,7 @@ template warpPrototypes() {
         position [0, 1.2, 0]
         scale [0.5, 0.5, 0.5]
       }
-      exhibit(
-        label: "JITTER TUMBLE",
-        extra: [accent, { color: "#2B7BD9", roughness: 0.45 }]
-      )
+      exhibit(label: "JITTER TUMBLE", extra: [accent, { color: "#2B7BD9", roughness: 0.45 }])
     }
   }
   // A Droste fold: a sphere nine-tenths of a metre from the fold's centre repeats inward as halving copies, each shell
@@ -4994,10 +4923,7 @@ template warpPrototypes() {
         position [0, 1.2, 0]
         scale [0.5, 0.5, 0.5]
       }
-      exhibit(
-        label: "LOG SPHERE",
-        extra: [accent]
-      )
+      exhibit(label: "LOG SPHERE", extra: [accent])
     }
   }
   prototype "shape-stairs-union" {
@@ -5015,10 +4941,7 @@ template warpPrototypes() {
         smooth: 0.2
         steps: 4
       }
-      exhibit(
-        label: "STAIRS UNION",
-        extra: [accent]
-      )
+      exhibit(label: "STAIRS UNION", extra: [accent])
     }
   }
   prototype "shape-stairs-subtraction" {
@@ -5036,10 +4959,7 @@ template warpPrototypes() {
         smooth: 0.15
         steps: 3
       }
-      exhibit(
-        label: "STAIRS SUBTRACT",
-        extra: [accent]
-      )
+      exhibit(label: "STAIRS SUBTRACT", extra: [accent])
     }
   }
   // A static placement reads lane 0, halfway through the morph's -1..1 window: the box and the sphere at equal weight.
@@ -5061,10 +4981,7 @@ template warpPrototypes() {
           to: 1
         }
       }
-      exhibit(
-        label: "MORPH",
-        extra: [accent]
-      )
+      exhibit(label: "MORPH", extra: [accent])
     }
   }
 }

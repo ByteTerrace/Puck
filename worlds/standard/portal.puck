@@ -131,7 +131,15 @@ function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, ti
 // `fallback` is the colour its glass shows when it has nothing to draw (`portalFallbackSelf`). A door starts its world; the
 // world's standing reads of it (a followed row, a sky view, a seam) start it too only with `starts` (the destinations
 // row's own `starts`), and otherwise read it while something else runs it.
-function portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = portalFallbackSelf, starts = false) = {
+function portalEntry(
+  destination,
+  document,
+  title,
+  note = "",
+  arrival = "arrival/glass",
+  fallback = portalFallbackSelf,
+  starts = false
+) = {
   destination: destination
   document: document
   counterpart: arrival
@@ -146,7 +154,11 @@ function portalEntry(destination, document, title, note = "", arrival = "arrival
 // that started here, or came by a seam rather than a door, or whose world no longer runs. With none, such a traveller
 // is turned back out of the glass. A destination world stands one of these where a traveller arrives, so it sends each
 // visitor home to the world it came from, whichever world links it.
-function portalOrigin(otherwise = null, title = "THE WAY BACK", note = "Walking in steps you back out of the door you came through.") = {
+function portalOrigin(
+  otherwise = null,
+  title = "THE WAY BACK",
+  note = "Walking in steps you back out of the door you came through."
+) = {
   destination: "$origin"
   counterpart: null
   fallback: portalFallbackSelf
@@ -170,7 +182,23 @@ let portalMirror = {
 
 // A portal row, with the defaults an unconnected, unlettered portal in the world's own frame takes. `to` wires it to one
 // entry for good, with no panel. `farBelow` is the glass's far threshold (`portalFace`), null for none.
-function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = null, library = [], route = null, to = null, panel = true, plaque = null, title = null, farBelow = null) = {
+function portalOf(
+  id,
+  x,
+  z,
+  yaw,
+  look,
+  y = 0,
+  site = frameIdentity,
+  parent = null,
+  library = [],
+  route = null,
+  to = null,
+  panel = true,
+  plaque = null,
+  title = null,
+  farBelow = null
+) = {
   id: id
   title: ((title != null) ? title : (((to != null) and (plaque == null)) ? to.title : null))
   x: x
@@ -398,7 +426,16 @@ function portalDoor(destination, counterpart, open = null, gate = null, otherwis
 // sends a traveller with none (`portalOrigin`). `farBelow`, when not null, is the display pixels under which the window
 // draws its destination's far product instead of the destination itself, so a door seen small from afar holds none of
 // the world it shows; null always draws the destination.
-template portalFace(destination, counterpart, fallback, routes = null, open = null, gate = null, otherwise = null, farBelow = null) {
+template portalFace(
+  destination,
+  counterpart,
+  fallback,
+  routes = null,
+  open = null,
+  gate = null,
+  otherwise = null,
+  farBelow = null
+) {
   faceSources [
     ({
       face: "glass"
@@ -496,21 +533,24 @@ function portalPanelAt(portal) = [((portalOuter(portal.look) + 0.3) + panelGlass
 // The panels of `portals`' paneled portals, one a portal, keyed by the portal's id: what a world puts in its panel set
 // (panel.puck's `panelSet`) with its other panels. A panel lists the library and, last, MIRROR, the choice that leaves
 // the portal unconnected.
-function portalPanels(portals) = map(filter(portals, portal => portal.panel), portal => {
-  id: portal.id
-  title: $"DESTINATIONS {length(portal.library)}"
-  entries: concat(
-    map(portal.library, entry => { title: entry.title, note: entry.note }),
-    [{ title: portalMirror.title, note: portalMirror.note }]
-  )
-  choice: portalChoice(portal)
-  site: portal.site
-  x: facingPoint(portal, portalPanelAt(portal))[0]
-  y: facingPoint(portal, portalPanelAt(portal))[1]
-  z: facingPoint(portal, portalPanelAt(portal))[2]
-  yaw: portal.yaw
-  parent: portal.parent
-})
+function portalPanels(portals) = map(
+  filter(portals, portal => portal.panel),
+  portal => {
+    id: portal.id
+    title: $"DESTINATIONS {length(portal.library)}"
+    entries: concat(
+      map(portal.library, entry => { title: entry.title, note: entry.note }),
+      [{ title: portalMirror.title, note: portalMirror.note }]
+    )
+    choice: portalChoice(portal)
+    site: portal.site
+    x: facingPoint(portal, portalPanelAt(portal))[0]
+    y: facingPoint(portal, portalPanelAt(portal))[1]
+    z: facingPoint(portal, portalPanelAt(portal))[2]
+    yaw: portal.yaw
+    parent: portal.parent
+  }
+)
 
 // Each portal's creation. A routed portal's panel is a panel of the world's set (panel.puck's `panelSet`), which the world
 // stands with its other panels (`panelPrototypes` and `panelPlacements` over the set).
@@ -547,8 +587,11 @@ template portalPlacements(portals) {
 }
 
 // A spawn point before each portal, facing its glass, 3.2 m out: in the world's frame, so it names no parent.
-function portalSpawns(portals) = map(portals, portal => {
-  id: portal.id
-  position: facingWorld(portal, [0, 0, 3.2])
-  yawDegrees: (facingYaw(portal) + 180)
-})
+function portalSpawns(portals) = map(
+  portals,
+  portal => {
+    id: portal.id
+    position: facingWorld(portal, [0, 0, 3.2])
+    yawDegrees: (facingYaw(portal) + 180)
+  }
+)

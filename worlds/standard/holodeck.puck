@@ -168,11 +168,12 @@ template holodeckState(bodies, pools, shown = 0, rows = holodeckRows) {
 // body's look by writing the cell and asking for the body afresh (released one tick, asked for the next), so the
 // presentation reads the new creation when the body is admitted again. `looks` is a list of `{ name, prototype }`, the
 // prototype the look starts with.
-function holodeckLooks(looks, scale = 1) = map(looks, look => stillLook(
-  look.name,
-  creation(prototypeId: $"state.holodeckLook.{look.name}"),
-  scale
-) with { transition: holodeckTransition })
+function holodeckLooks(looks, scale = 1) = map(
+  looks,
+  look => stillLook(look.name, creation(prototypeId: $"state.holodeckLook.{look.name}"), scale) with {
+    transition: holodeckTransition
+  }
+)
 template holodeckLookState(looks) {
   table holodeckLook capacity(auto) {
     for look in looks {

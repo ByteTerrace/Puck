@@ -68,10 +68,7 @@ host {
 }
 
 // Developer free-fly camera: one camera body per local seat, expanded ahead of the building's inhabitants.
-freeCamera(
-  seats: debugSeats,
-  rest: galleryAt(galleryFrame, [(galleryWestOut - 9), 12, naveMid])
-)
+freeCamera(seats: debugSeats, rest: galleryAt(galleryFrame, [(galleryWestOut - 9), 12, naveMid]))
 
 // Stand the full gallery building at its canonical frame. While the gallery isolation ruling holds, `portalLibrary` and
 // `portalWiring` stay empty so level 3's twelve portals remain mirrors and no other world starts at boot; once cross-world

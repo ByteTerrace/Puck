@@ -30,13 +30,17 @@ function questAt(questId, atStep) = (questStatus(questId) == questActive) and
 // set aside). `chain` and `part` place it in a chain; a quest taken up alone is a chain of one.
 rule template questStart(questId, chain, part = 0) {
   if recordFind(each, quests, quest, questId) < 0 {
-    claimIdentityRecord(key: $each, pool: "quests", fields: [
-      { field: "quest", text: questId }
-      { field: "chain", text: chain }
-      { field: "part", value: part }
-      { field: "step", value: 0 }
-      { field: "status", value: questActive }
-    ])
+    claimIdentityRecord(
+      key: $each,
+      pool: "quests",
+      fields: [
+        { field: "quest", text: questId }
+        { field: "chain", text: chain }
+        { field: "part", value: part }
+        { field: "step", value: 0 }
+        { field: "status", value: questActive }
+      ]
+    )
   }
 }
 
@@ -45,19 +49,29 @@ rule template questStart(questId, chain, part = 0) {
 // this wherever the step's condition holds.
 rule template questAdvance(questId, fromStep, steps) {
   if questAt(questId, fromStep) {
-    setIdentityRecord(key: $each, pool: "quests", slot: recordFind(each, quests, quest, questId), fields: [
-      { field: "step", value: fromStep + 1 }
-      { field: "status", value: ((fromStep + 1) >= steps) ? questDone : questActive }
-    ])
+    setIdentityRecord(
+      key: $each,
+      pool: "quests",
+      slot: recordFind(each, quests, quest, questId),
+      fields: [
+        { field: "step", value: fromStep + 1 }
+        { field: "status", value: ((fromStep + 1) >= steps) ? questDone : questActive }
+      ]
+    )
   }
 }
 
 // Sets a quest the character bound to `$each` follows aside; `questStart` will not start it again.
 rule template questSetAsideNow(questId) {
   if questStatus(questId) == questActive {
-    setIdentityRecord(key: $each, pool: "quests", slot: recordFind(each, quests, quest, questId), fields: [
-      { field: "status", value: questSetAside }
-    ])
+    setIdentityRecord(
+      key: $each,
+      pool: "quests",
+      slot: recordFind(each, quests, quest, questId),
+      fields: [
+        { field: "status", value: questSetAside }
+      ]
+    )
   }
 }
 
@@ -95,10 +109,15 @@ template questWaypoints(questId, points, arrive = 3) {
     local arrived = (dx * dx + dy * dy + dz * dz) < (arrive * arrive)
     when questStatus(questId) == questActive and ($"{questId}Ways"[at] ?? 0) == 1 and arrived
     mode: Level
-    setIdentityRecord(key: $each, pool: "quests", slot: recordFind(each, quests, quest, questId), fields: [
-      { field: "step", expression: at + 1 }
-      { field: "status", expression: ((at + 1) >= count) ? questDone : questActive }
-    ])
+    setIdentityRecord(
+      key: $each,
+      pool: "quests",
+      slot: recordFind(each, quests, quest, questId),
+      fields: [
+        { field: "step", expression: at + 1 }
+        { field: "status", expression: ((at + 1) >= count) ? questDone : questActive }
+      ]
+    )
   }
 }
 
@@ -173,12 +192,15 @@ template companionQuest(owner, questId, guide = 3) {
 template questChain(id, parts, group, requires = []) {
   let partCount = length(parts)
   let chainQuestIds = map(parts, p => p.quest)
-  let chainParts = map(range(0, partCount), k => {
-    quest: parts[k].quest
-    steps: parts[k].steps
-    index: k
-    prevIndex: (k > 0) ? (k - 1) : 0
-  })
+  let chainParts = map(
+    range(0, partCount),
+    k => {
+      quest: parts[k].quest
+      steps: parts[k].steps
+      index: k
+      prevIndex: (k > 0) ? (k - 1) : 0
+    }
+  )
 
   state {
     world {
@@ -222,27 +244,35 @@ template questChain(id, parts, group, requires = []) {
     mode: Level
     for (partQuest, k) in chainQuestIds {
       if joinPart == k and held == 0 {
-        claimIdentityRecord(key: $each, pool: "quests", fields: [
-          { field: "quest", text: partQuest }
-          { field: "chain", text: id }
-          { field: "part", value: k }
-          { field: "step", value: 0 }
-          { field: "status", value: questActive }
-          { field: "sharedBy", identityOf: $"{id}Share".from }
-        ])
+        claimIdentityRecord(
+          key: $each,
+          pool: "quests",
+          fields: [
+            { field: "quest", text: partQuest }
+            { field: "chain", text: id }
+            { field: "part", value: k }
+            { field: "step", value: 0 }
+            { field: "status", value: questActive }
+            { field: "sharedBy", identityOf: $"{id}Share".from }
+          ]
+        )
       }
     }
     // A sharer that follows no part of the chain has nothing to share.
     if sharerPart >= 0 {
-      claimIdentityRecord(key: $"{id}Share".from, pool: "questShares", fields: [
-        { field: "chain", text: id }
-        { field: "recipient", identityOf: $each }
-        { field: "part", expression: (joinPart >= 0) ? joinPart : 0 }
-        {
-          field: "outcome"
-          expression: (joinPart < 0) ? shareUnqualified : ((held == questDone) ? shareCompleted : shareAccepted)
-        }
-      ])
+      claimIdentityRecord(
+        key: $"{id}Share".from,
+        pool: "questShares",
+        fields: [
+          { field: "chain", text: id }
+          { field: "recipient", identityOf: $each }
+          { field: "part", expression: (joinPart >= 0) ? joinPart : 0 }
+          {
+            field: "outcome"
+            expression: (joinPart < 0) ? shareUnqualified : ((held == questDone) ? shareCompleted : shareAccepted)
+          }
+        ]
+      )
     }
     if joinPart >= 0 and held != questDone {
       $"{id}SharedBy"[$each] = $"{id}Share".from
@@ -269,9 +299,14 @@ template questChain(id, parts, group, requires = []) {
     when $"{id}SharedBy"[$each] >= 0 and finished == 1
     mode: Level
     if inGroup(cell, $"{id}SharedBy", $each, group) == 1 {
-      setIdentityRecord(key: $"{id}SharedBy"[$each], pool: "questShares", slot: shareSlot, fields: [
-        { field: "outcome", value: shareCompleted }
-      ])
+      setIdentityRecord(
+        key: $"{id}SharedBy"[$each],
+        pool: "questShares",
+        slot: shareSlot,
+        fields: [
+          { field: "outcome", value: shareCompleted }
+        ]
+      )
     }
     $"{id}SharedBy"[$each] = -1
   }

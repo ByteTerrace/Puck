@@ -10,14 +10,16 @@ import "chassis"
 import "frame"
 
 // Sleek 09B hip-tapered thigh profile (narrow crown inside broad belt -> zero horizontal pinch shelf!).
-let thighLathe = latheProfile([
-  [0.46, 1] // rounded hip crown merging smoothly under belt
-  [0.82, 0.78] // smooth diagonal upper hip-to-thigh curve
-  [0.96, 0.44] // mid-upper fullness
-  [1, 0.04] // natural mid-thigh swell
-  [0.86, -0.5] // graceful taper toward knee
-  [0.68, -1] // snug knee collar
-])
+let thighLathe = latheProfile(
+  [
+    [0.46, 1] // rounded hip crown merging smoothly under belt
+    [0.82, 0.78] // smooth diagonal upper hip-to-thigh curve
+    [0.96, 0.44] // mid-upper fullness
+    [1, 0.04] // natural mid-thigh swell
+    [0.86, -0.5] // graceful taper toward knee
+    [0.68, -1] // snug knee collar
+  ]
+)
 
 let legsCHeelNozzleTurn = compose(suitHalfTurn, rotate([1, 0, 0], 14))
 

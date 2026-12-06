@@ -263,22 +263,25 @@ function gameStationLabels(catalog, labelSlot, titleSlot) = concat(
       maxWidth: (gameStationMenuLabel - 0.02)
     }
   ],
-  map(concat(map(catalog, game => game.title), ["NEW GAME"]), (title, button) => {
-    text: title
-    position [
-      gameStationMid(gameStationButtonRect(button, (length(catalog) + 1)))[0],
-      gameStationSurface,
-      gameStationMid(gameStationMenu)[1]
-    ]
-    rotation: displayReading
-    emHeight: gameStationMenuEm
-    depth: 0.0015
-    mode: "emboss"
-    material: labelSlot
-    align: "center"
-    anchor: "capMiddle"
-    maxWidth: (gameStationButtonPitch((length(catalog) + 1)) - (2 * gameStationGap))
-  })
+  map(
+    concat(map(catalog, game => game.title), ["NEW GAME"]),
+    (title, button) => {
+      text: title
+      position [
+        gameStationMid(gameStationButtonRect(button, (length(catalog) + 1)))[0],
+        gameStationSurface,
+        gameStationMid(gameStationMenu)[1]
+      ]
+      rotation: displayReading
+      emHeight: gameStationMenuEm
+      depth: 0.0015
+      mode: "emboss"
+      material: labelSlot
+      align: "center"
+      anchor: "capMiddle"
+      maxWidth: (gameStationButtonPitch((length(catalog) + 1)) - (2 * gameStationGap))
+    }
+  )
 )
 
 // The table: a thick cream cap bevelled at its rim with the glass set in it, a glowing line in the shadow under the
@@ -428,10 +431,15 @@ template gameStationPlacement(station, index) {
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
-      engage: tabletopEngagement(pitch: 62, margin: 0.12, surface: 0.02, seats: [
-        { yawDegrees: 180, setback: gameStationChairSetback }
-        { yawDegrees: 0, setback: gameStationChairSetback }
-      ])
+      engage: tabletopEngagement(
+        pitch: 62,
+        margin: 0.12,
+        surface: 0.02,
+        seats: [
+          { yawDegrees: 180, setback: gameStationChairSetback }
+          { yawDegrees: 0, setback: gameStationChairSetback }
+        ]
+      )
     }
     if (station.parent ?? null) != null {
       parent: station.parent

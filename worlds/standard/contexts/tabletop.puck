@@ -174,12 +174,18 @@ function seatStepCell(boardName, fromCell, gridColumns, gridRows, aheadStep, rig
   rightStep
 )
 
-function tabletopEngagement(radius = 2.5, pitch = 60, margin = 0.1, surface = 0, seats = [
-  { yawDegrees: 180 }
-  { yawDegrees: 0 }
-  { yawDegrees: 90 }
-  { yawDegrees: 270 }
-]) = {
+function tabletopEngagement(
+  radius = 2.5,
+  pitch = 60,
+  margin = 0.1,
+  surface = 0,
+  seats = [
+    { yawDegrees: 180 }
+    { yawDegrees: 0 }
+    { yawDegrees: 90 }
+    { yawDegrees: 270 }
+  ]
+) = {
   interaction: standardRouteInteraction(tiePriority: 1)
   distance: groundRouteDistance
   radius: radius
