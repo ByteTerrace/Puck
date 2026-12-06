@@ -148,8 +148,8 @@ puck mcp --profile operator
 `puck --version` prints the commit a CLI was built at
 (`0.1.0-alpha+<commit>`), and both it and `puck mcp --profile operator` print a
 `puck: this CLI was built at …` warning on stderr when run inside a Puck
-checkout whose HEAD is another commit. An MCP client shows that line in its
-server log. The check needs no checkout: outside one, or without git, the tool
+checkout whose HEAD is another commit that changes a build input (anything but
+Markdown, `docs/`, `worlds/` and `.claude/`). The adapter log keeps that line. The check needs no checkout: outside one, or without git, the tool
 says nothing.
 
 Without `--attach`, an unnamed call runs on the adapter's current World: the
@@ -508,7 +508,9 @@ console lines to boot ticks however long the calls take, and is waited for with
 the `puck-world` skill's
 [tick-exact debug capture](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 
-Console-backed tools advertise an output schema. Metadata is returned in `structuredContent`
+Each tool's arguments are declared once (`McpInput`, a list of `McpParameter`s): the declaration is both the input
+schema a client is shown and the parser that reads a call, so an argument the tool does not declare, a value its
+rule refuses and a missing required one are each refused by name, the same way for every tool. Console-backed tools advertise an output schema. Metadata is returned in `structuredContent`
 with a short status line in `content[0].text` (or the refusal message on error), so no payload
 is serialized twice. Null and false fields with documented defaults are omitted.
 `requestId` is omitted when no reliable host reply exists. `status` is `completed`,

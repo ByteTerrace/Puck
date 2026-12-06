@@ -245,7 +245,7 @@ compile cache:
 
 | Copy | Who runs it | How it goes stale |
 |---|---|---|
-| The global tool on `PATH` | An editor's language server, a terminal | It keeps its revision while the checkout moves. `puck --version` warns when the commit differs, even for a commit that changed no code, and the cure is a manual pack and reinstall |
+| The global tool on `PATH` | An editor's language server, a terminal | It keeps its revision while the checkout moves. `puck --version` warns when the commits since its build change a build input, and the cure is a manual pack and reinstall |
 | The checkout's `src/Puck.Cli/bin/Release` | The MCP hook, by its `puck-build-ready` stamp | A running process holds the assemblies, so the next build cannot replace them |
 | `.claude/mcp-install` | The MCP adapter, through the launcher stub | The stub follows activated builds and rolls back a build that fails to prove itself |
 | A lane's private copy | A lane's verbs | Copied by hand after every merge, by a rule in the verification skill |
