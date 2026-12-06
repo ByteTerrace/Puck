@@ -349,19 +349,13 @@ public static class UnitConversion {
             return false;
         }
 
-        converted = Scale(crossesAngleUnits: (read.Exact is null), factor: read.Factor, value: numericValue);
+        converted = Scale(factor: read.Factor, value: numericValue);
 
         return true;
     }
-    /// <summary>Returns a number times a unit's worth. A value whose angle crossed between degrees and radians rounds to
-    /// six places, so a document holds the same decimal however often it is compiled.</summary>
+    /// <summary>Returns a number times a unit's worth.</summary>
     /// <param name="value">The number.</param>
     /// <param name="factor">The unit's worth.</param>
-    /// <param name="crossesAngleUnits">Whether the worth crossed between degrees and radians, which no decimal holds
-    /// exactly.</param>
     /// <returns>The scaled number.</returns>
-    public static double Scale(double value, double factor, bool crossesAngleUnits) => (crossesAngleUnits
-        ? Math.Round(digits: 6, value: (value * factor))
-        : (value * factor)
-    );
+    public static double Scale(double value, double factor) => value * factor;
 }

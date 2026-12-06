@@ -267,7 +267,7 @@ state {
 - **`embeds(vectorRow)` modifier**: links a `Text` table (inferred from its own string cell values) to an auto-generated or explicitly paired `Vector` table, automatically embedding each text entry into vector state.
 - **Embedding literals**: `embed("text")` produces a vector operand inside rule gates and effects, resolved during transpilation against the companion `.embeddings.json` lock file produced by `puck embed`.
 
-## `for`, over an array known at compile time
+## `for`, over a sequence known at compile time
 
 ```puck
 for i in range(0, 12) {
@@ -292,9 +292,9 @@ for (leg, i) in ["front-left", "front-right", "rear-left", "rear-right"] {
 A `for` is a document-only construct—`DocumentLowering.ExpandFor` runs it while lowering and emits its body once
 per element, in place; the document carries the statements it produced and never the loop. `Item` and `Index` are
 bound as locals for the length of one iteration and are gone once it ends, so they never leak into what follows the
-loop and never collide with a `let` constant of the same name declared outside it. The sequence itself is an array
-known at compile time or the `for` is refused (PUCK044). This is distinct from a cartridge rule's `repeat`, which is
-a loop the machine runs at play time with a compile-time count in 1..255.
+loop and never collide with a `let` constant of the same name declared outside it. A `for` walks an array or a string
+known at compile time (PUCK044). String items are one Unicode scalar value each, with zero-based ordinals.
+A cartridge rule's `repeat` runs at play time with a compile-time count in 1..255.
 
 A `for` body may bind `let`s, which hold for the rest of one iteration:
 
@@ -458,14 +458,15 @@ The two evaluators fold a name differently, on purpose:
   author's decimal: `0.2617993877991494` is the value `3.141592653589793 / 12` computes, and `x * 0.2617993877991494`
   and `x * (3.141592653589793 / 12)` fold to one number. (A 16-digit literal an author did mean as an exact decimal
   becomes the nearest `double`, which agrees with it to 15 digits.) A literal stays exact through arithmetic that is
-  closed over finite decimals: a sign, `+`, `-`, `*`, a `/` whose exact
+  closed over finite decimals, including a sign, `+`, `-`, `*`, `%`, a `/` whose exact
   quotient is a finite decimal (`1 / 4`, `1 / 65536`, `0.3 / 2`), and a unit whose scale is a power of ten (`ms`,
   `cm`, `mm`, `%`) or a whole multiple (`min`, `h`). So `x * (1 / 65536)` and `x * 0.0000152587890625` fold to one
   value, as `0.1 + 0.2` and `0.3` do. A result a `decimal` would overflow on or round, a product or a conversion too
   small for its scale included, is computed in `double` instead, which keeps its magnitude. A quotient with no finite
-  decimal (`1 / 3`, `pi / 12`), a fractional remainder, a folded function and degrees into radians are always
-  computed in `double`, and the pasted digits of such a quotient are the same `double`; a
-  decimal field reads such a result at its 15 significant digits, the same on every runtime. One value has one
+  decimal (`1 / 3`, `pi / 12`) is computed in `double`. Conversion between degrees and radians multiplies
+  by the conversion factor in `double`. A decimal field reads a `double` at its 15 significant digits.
+  Remainder uses the quotient truncated toward zero, so `1.1 % 1` is exactly `0.1` and `-1.1 % 1` is
+  exactly `-0.1`. One value has one
   spelling: `1.50` lowers as `1.5`, `2.0` and `1.5e3` lower as the integers they are, and a computed double is
   written as the plain decimal of its shortest round-trip digits, never with an exponent, so `1 / 3 / 100000` writes
   the digits a literal of the same value writes, in a document and in an interpolated string alike.
@@ -538,29 +539,34 @@ cells: flatMap(["a", "b", "c"], (name, index) => [
 | Builtin | Reads | Lambda |
 |---|---|---|
 | `range(start, end)` | two whole numbers, end never below start; the integers from start up to, not including, end |—|
-| `length(value)` | an array, object, or string |—|
-| `concat(a, b, ...)` | any number of arrays or values |—|
-| `map(array, lambda)` | an array | the item, or the item and its index |
-| `flatMap(array, lambda)` | an array | the item, or the item and its index; an array result is spliced in, anything else is one item, exactly `reduce(array, [], (all, item) => concat(all, result))` |
-| `filter(array, lambda)` | an array | the item, or the item and its index; kept when the result is truthy |
-| `reduce(array, seed, lambda)` | an array and a seed | the running value and the item |
-| `distinct(array)` | an array |—|
-| `sort(array)` / `sort(array, lambda)` | an array | the item, projecting the key sorted by |
-| `groupBy(array, lambda)` | an array | the item, or the item and its index, projecting the key grouped by |
+| `length(value)` | an array, object, or string. Counts elements, properties, or Unicode scalar values, respectively |—|
+| `scalars(text)` | a string. Returns the Unicode scalar values as integers |—|
+| `concat(a, b, ...)` | any number of arrays or values. Each array is spliced and each other value contributes one item |—|
+| `map(sequence, lambda)` | an array or string | the item, or the item and its index |
+| `flatMap(sequence, lambda)` | an array or string | the item, or the item and its index. Splices an array result and appends any other result as one item |
+| `filter(sequence, lambda)` | an array or string | the item, or the item and its index. Keeps the item when the result is truthy |
+| `reduce(sequence, seed, lambda)` | an array or string, and a seed | the running value and the item |
+| `distinct(sequence)` | an array or string |—|
+| `sort(sequence)` / `sort(sequence, lambda)` | an array or string | the item, projecting the key sorted by |
+| `groupBy(sequence, lambda)` | an array or string | the item, or the item and its index, projecting the key grouped by |
 
 `distinct` keeps the first occurrence of each value and drops the rest, comparing by VALUE rather than by
 reference—two separately written `[0, 1]` literals are one element. `sort` is stable and total over a mixed
 array: numbers order before strings before booleans before everything else (arrays, objects, absence), so a
 comparison between two values with nothing in common between them is a no-op rather than a refusal that only
-fires on the second element it sees. `groupBy` yields an object keyed by the lambda's result, in first-seen key
-order, each value the array of items that produced it.
+fires on the second element it sees. `groupBy` returns an array of records in first-seen key order. Each record
+contains the string or number `key` and an `items` array. The number `1` and the string `"1"` form separate groups.
+
+A sequence can be an array or a string. String items are one Unicode scalar value each, so `length("a😀b")`
+is 3 and `map("a😀b", c => c)` yields `["a", "😀", "b"]`. The transforms above return arrays for either
+input, except `reduce`, which returns the accumulated value.
 
 `map` and `filter` pass the item and, optionally, its index; `reduce` takes the running value and the item.
 A lambda parameter shadows a constant of the same name for the length of one application.
 
 ### The list library
 
-Folds, searches and reshapes over a compile-time array. A name a rule also spells (`any`, `all`, `count`, `sum`) is
+Folds, searches and reshapes over compile-time collections. A name a rule also spells (`any`, `all`, `count`, `sum`) is
 the document builtin in a value position and the rule's fold in a rule body; a call that names an argument
 (`all(predicates: [...])`) is a vocabulary arm's, never the builtin. Arithmetic folds through the operators' own
 evaluation, so numbers add exactly and numeric arrays add element by element. The first rows are the lambda-free
@@ -576,13 +582,13 @@ second way.
 | `sum(array)` | the items added (0 for an empty array) |
 | `scan(array)` / `scan(array, lambda)` | the running totals in one pass: one more value than the array, starting at 0 and ending at the total, so `scan([3, 4, 5])` is `[0, 3, 7, 12]` and element `i` is the sum of the first `i` items. `scan(lengths)[i]` is where item `i` of a list of lengths starts |
 | `dot(a, b)` | the dot product of two numeric arrays of one length |
-| `contains(array, value)` | 1 when an item equals the value, as `==` compares, else 0 |
-| `indexOf(array, value)` / `indexOf(array, lambda)` | the position of the first item equal to the value, or whose lambda is truthy; -1 when none |
-| `find(array, lambda)` | the first item whose lambda is truthy, or `null` |
-| `zip(a, b, ...)` | the items paired by position, `zip([1, 2], [3, 4])` is `[[1, 3], [2, 4]]`; the arrays share one length |
-| `reverse(array)` | the items in the opposite order |
-| `slice(array, start, end)` | the items from `start` up to, not including, `end` (the array's end when omitted); a negative bound counts from the end and a bound past either end stops there |
-| `join(array, separator)` | the strings and numbers joined into one string, the separator (empty when omitted) between them |
+| `contains(sequence, value)` | 1 when an item equals the value, else 0. A string item is one scalar, so `contains("a😀b", "😀")` is 1 |
+| `indexOf(sequence, value)` / `indexOf(sequence, lambda)` | the zero-based position of the first item equal to the value or whose lambda is truthy. Returns -1 when none match |
+| `find(sequence, lambda)` | the first item whose lambda is truthy, or `null` |
+| `zip(a, b, ...)` | the items of two or more sequences paired by position. All sequences share one length |
+| `reverse(sequence)` | the items in the opposite order, returned as an array or string to match the input |
+| `slice(sequence, start, end)` | an array or string matching the input kind with items from `start` up to but excluding `end`. The default end is the sequence length. Negative bounds count from the end and bounds clamp to the sequence |
+| `join(sequence, separator)` | the items joined with an optional string separator. Numbers use their interpolation spelling, booleans use `true` or `false`, and `null` contributes empty text |
 | `minimum(array)`, `maximum(array)` | the smallest or largest number of a non-empty array (with two arguments, the scalar functions) |
 
 ### Passing a function
@@ -650,9 +656,10 @@ more often than its author wrote it. Anything else is refused with the fix, a ru
 
 ### Rotations, points and element-wise arithmetic
 
-A rotation is a quaternion array `[x, y, z, w]`, the spelling a shape's `rotation` holds; a point or axis is
-`[x, y, z]`. Angles are read in degrees, so `45`, `45deg` and `0.785rad` are one angle, and a value held in radians is
-written `angle * 1rad`.
+A rotation is a quaternion array `[x, y, z, w]`. A point or axis is `[x, y, z]`. Angles are read in
+degrees. Write a value held in radians as `angle * 1rad`. Each rotation passed to `compose` or `rotatePoint`
+must have a Euclidean norm within `0.001` of 1, inclusive. A refusal gives the argument and its norm.
+Both span functions require `low <= high`.
 
 | Call | Yields |
 |---|---|
@@ -668,10 +675,10 @@ written `angle * 1rad`.
 (`2 * pi * radius`); a `let`, parameter or loop variable named `pi` hides it. The inverse trigonometric functions
 answer radians, so a rotation reads one as `arcTangent2(rise, run) * 1rad`.
 
-`+`, `-`, `*` and `/` on numeric arrays work element by element: two arrays of one length pair their elements
-(`a + b`, `p * [spread, height, spread]`), and a number scales every element of an array (`2 * p`, `p * 2`,
-`p / 2`). Nested arrays recurse. Arrays of different lengths, a number added to an array, and a number divided by
-an array are refused (PUCK048 names the operator).
+`+`, `-`, `*`, `/`, and `%` pair the elements of two numeric arrays of equal length. For example,
+`[1, 2] % [2, 2]` yields `[1, 0]`. With one array, multiplication admits a number on either side and
+division and remainder admit a number on the right. Each operation uses the scalar operator's meaning,
+so `[1.1, 2] % 1` yields `[0.1, 0]`. Nested arrays recurse. Refusals name the operator (PUCK048).
 
 The builtin names apply in compile-time value positions. A call constructing a declared document arm uses that
 arm instead: `sort([3, 1, 2])` computes an array, while `transform sort(row: scores, by: [{ row: scores }])`
