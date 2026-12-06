@@ -38,4 +38,4 @@ Nothing waits on the owner's decision.
     - A design for behaviour already built moves to its decision register.
     - Each of your rulings goes into its area's decision register, marked as yours.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
-  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave.
+  - **The branch cleanup.** Every branch merged into the integration branch is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave.
