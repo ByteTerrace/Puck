@@ -1773,18 +1773,24 @@ The frame thread's CPU work, largest first:
   each named by the `[sdf.pack] long` lines (any frame-thread routine of
   10 ms or more names its steps there, `SdfLongSteps`):
   - the mesh staging repacks thousands of draw records in one frame, about
-    2 µs a record, for 6 to 16 ms a frame while the landing lasts
-    (`StageChangedDraws`; `sdf.instances.peak.rows.packed`: hand-over 5,804,
-    rebuild 5,057, pose 2,056 rows in one frame, and every record compared
-    was changed);
-  - the store's plan applies its placements on the frame thread, 25 to 60 ms
-    (`SdfMeshRegionStore.Apply`, the region's fit and growth among it);
+    2 µs a record, for 6 to 25 ms a frame while the landing lasts
+    (`StageChangedDraws`). A draw row is one chunk of a mesh, so a tile that
+    swaps tier hands over every chunk row it holds: one teleport made five
+    hand-over frames of about 4,000 rows, two free-share topology rebuilds of
+    about 5,000 (`SdfMeshDresser`, free rows past a third of the extent once
+    a tile thinned) and poses of about 1,700 rows a frame
+    (`sdf.instances.rows.packed.*`, `frames.*`);
+  - the store's plan grows the mesh region on the frame thread, 11 to 13 ms
+    a growth and up to 60 ms an apply (`SdfMeshRegionStore.Apply`,
+    `EnsureCapacity`);
   - opening a residency's upload waits 15 to 24 ms for the upload two frames
     back (`SdfWorldTables.OpenUpload`), the device behind.
 
   A world crossing lands the same way, so this is the crossing's hitch too.
-  The repack wants the rows a landing changes, not the roster; the plan's
-  apply wants its growth off the frame thread.
+  The repack wants a record a mesh rather than a chunk (the chunks a table
+  the record names, as virtual geometry's clusters are), or a per-record
+  cost a tenth of today's; the region's growth wants to leave the frame
+  thread.
 - [high] During a cold bake the frame thread waits on the bake's gate
   (`ObserveResidency` about 1.7 ms a frame, `TryTake` 0.65 ms). Attribute the
   gate's holds by site (`gate=[...]` in the done line), shorten the workers'

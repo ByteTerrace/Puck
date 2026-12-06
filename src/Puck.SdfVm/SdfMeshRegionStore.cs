@@ -488,8 +488,12 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private long NamedBytes => (m_arena.NamedWords * sizeof(uint));
     // Brings the store's own state to the arena's latest plan, clip or trim.
     private void Apply(SdfWorldTables? planner) {
+        Span<long> marks = stackalloc long[ApplySteps.Length + 1];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_arena.Changed) { m_version++; }
         ForgetArenaMeshes(planner: planner);
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         // A fit waits for the copies of moved meshes, which read words past the arena's end until they run. An arena the
         // plan emptied fits too, to the least region, so a region whose meshes all left gives its buffer back. A
         // forgetting owes a fit wherever it ran (ForgetArenaMeshes).
@@ -498,12 +502,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_fitOwed = false;
             Fit(bytes: (((ulong)m_arena.Words) * sizeof(uint)));
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_arena.Words > 0L) {
             EnsureCapacity(bytes: (((ulong)m_arena.Words) * sizeof(uint)), planner: planner);
+            marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
             Cover();
         } else {
+            marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
             m_grant.Kept();
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var mesh in m_arena.Placed) {
             if (!m_arena.Placements.TryGetValue(key: mesh, value: out var word)) { continue; }
             // A mesh placed again within one plan held another place until now: nothing of it stands at this one.
@@ -523,13 +531,21 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         }
         if (m_arena.Moved.Count > 0) { m_moveWitnesses.Clear(); }
         m_standing.Clear();
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         RefreshPages();
+        marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_arena.Changed) {
             m_refusals += m_arena.Refused.Count;
             // An owed mesh the names let go of lets its need go, and one named again takes it back.
             m_owed.Sync();
         }
+        marks[7] = System.Diagnostics.Stopwatch.GetTimestamp();
+        SdfLongSteps.Note(marks: marks, steps: ApplySteps, tag: "[sdf.pack] long apply", countName: "placed", count: m_arena.Placed.Count);
     }
+    // The parts of applying a plan its diagnostic line names: forgetting what left, fitting the region, growing it,
+    // covering the placements with backing, owing and moving the placed meshes, refreshing the pages and syncing the
+    // owed set.
+    private static readonly string[] ApplySteps = ["forget", "fit", "grow", "cover", "meshes", "pages", "sync"];
     // A placement of a mesh's words from a first word: its vertex section, triangle materials, indices and skin, in that
     // order.
     private static SdfMeshRegionMesh PlacementAt(SdfMesh mesh, int vertexWord) {
