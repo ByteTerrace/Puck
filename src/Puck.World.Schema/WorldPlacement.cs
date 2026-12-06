@@ -54,6 +54,8 @@ public sealed record WorldPrototype(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldSocket>? Sockets = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPrototypeDig? Dig = null
 ) {
+    internal const string DocumentMember = "document";
+
     // Both caches derive from Document alone. A `with` copies them, so Document's init clears them; a `with` that
     // keeps Document keeps caches that still hold.
     private CreationRig? m_rig;
@@ -62,6 +64,7 @@ public sealed record WorldPrototype(
     /// <summary>Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary
     /// canonicalizes), the author's own bytes when the world loaded it. Consumers read <see cref="EngineDocument"/>
     /// and <see cref="Rig"/>, which are normalized whichever way the row arrived.</summary>
+    [JsonPropertyName(DocumentMember)]
     public CreationDocument Document {
         get;
         init {

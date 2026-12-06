@@ -4,6 +4,8 @@ using Puck.Abstractions.Collections;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
+using Puck.Abstractions.Compilation;
+
 namespace Puck.SignedDistance;
 
 /// <summary>What an emitter hands the field graph (<see cref="SdfFieldGraph.Admit"/>): its instruction stream, the
@@ -223,7 +225,7 @@ public sealed class SdfFieldGraph {
             rows[index] = (rows[index] with { Key = key, Order = order });
         }
 
-        var nodes = new SdfInterner<object>();
+        var nodes = new StructuralInterner<object>();
         var segmentsMoved = 0;
         var instancesMoved = 0;
         // The emission index of each scheduled instance, which the reorders permute with the instances.
@@ -291,7 +293,7 @@ public sealed class SdfFieldGraph {
         words.Add(item: ((uint)(emission.GlyphAtlas >> 32)));
         words.Add(item: BitConverter.SingleToUInt32Bits(value: emission.GlyphStroke));
 
-        var root = SdfStructuralKey.Of(immediate: 0u, kind: RootKind, operands: rowKeys, type: 0u, words: words.Span);
+        var root = StructuralKey.Of(immediate: 0u, kind: RootKind, operands: rowKeys, type: 0u, words: words.Span);
 
         return new SdfFieldGraph(
             appearance: Remapped(appearance: appearance, instanceMap: instanceMap),
@@ -362,7 +364,7 @@ public sealed class SdfFieldGraph {
     // consecutive segments each composing as a hard union of one material, the same for every segment of the run, is
     // sorted. Such segments commute: the distance is their minimum, and no point can tie two of them to a material, a
     // slot or a field that differs. The stretch's rows before its first reset point stay first.
-    private static int OrderSegments(Span<Row> rows, int first, int end, SdfInterner<object> nodes) {
+    private static int OrderSegments(Span<Row> rows, int first, int end, StructuralInterner<object> nodes) {
         var scratch = ScratchContext.OfThread;
         var length = (end - first);
 
@@ -394,12 +396,12 @@ public sealed class SdfFieldGraph {
             var material = UnionMaterial(first: segmentStart, end: segmentEnd, rows: rows);
 
             for (var at = segmentStart; (at < segmentEnd); at++) { segmentKeys[(at - segmentStart)] = rows[at].Key; }
-            _ = nodes.Intern(key: SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []), make: static (_, _) => SegmentNode, state: 0);
+            _ = nodes.Intern(key: StructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []), make: static (_, _) => SegmentNode, state: 0);
             // Only a segment that may move sorts, by its rows' order keys.
             if (material >= 0) {
                 for (var at = segmentStart; (at < segmentEnd); at++) { segmentKeys[(at - segmentStart)] = rows[at].Order; }
             }
-            segments[index] = (segmentStart, segmentEnd, material, ((material >= 0) ? SdfStructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []) : default));
+            segments[index] = (segmentStart, segmentEnd, material, ((material >= 0) ? StructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []) : default));
         }
 
         var moved = 0;
@@ -703,16 +705,16 @@ public sealed class SdfFieldGraph {
             (instance.RestPoseSkin ? 16u : 0u) | (instance.Fitted ? 32u : 0u) | ((instance.Displacement is not null) ? 64u : 0u) | ((instance.Box is not null) ? 128u : 0u) |
             ((instance.Glyphs is not null) ? 256u : 0u));
         words.Add(item: unchecked((uint)instance.Slot));
-        SdfStructuralKey.AddBits(value: instance.Center, words: words);
+        StructuralKey.AddBits(value: instance.Center, words: words);
         words.Add(item: BitConverter.SingleToUInt32Bits(value: instance.Radius));
         words.Add(item: BitConverter.SingleToUInt32Bits(value: instance.Detail));
         if (instance.Box is { } box) {
-            SdfStructuralKey.AddBits(value: box.Low, words: words);
-            SdfStructuralKey.AddBits(value: box.High, words: words);
+            StructuralKey.AddBits(value: box.Low, words: words);
+            StructuralKey.AddBits(value: box.High, words: words);
         }
         if (instance.Glyphs is { } glyphs) {
-            SdfStructuralKey.AddBits(value: glyphs.Low, words: words);
-            SdfStructuralKey.AddBits(value: glyphs.High, words: words);
+            StructuralKey.AddBits(value: glyphs.Low, words: words);
+            StructuralKey.AddBits(value: glyphs.High, words: words);
             words.Add(item: BitConverter.SingleToUInt32Bits(value: glyphs.Detail));
         }
         ReadOnlySpan<IReadOnlyList<SdfInstancePart>> lists = [instance.Parts, instance.Operands];
@@ -721,8 +723,8 @@ public sealed class SdfFieldGraph {
             words.Add(item: ((uint)list.Count));
             foreach (var part in list) {
                 words.Add(item: unchecked((uint)part.Slot));
-                SdfStructuralKey.AddBits(value: part.Low, words: words);
-                SdfStructuralKey.AddBits(value: part.High, words: words);
+                StructuralKey.AddBits(value: part.Low, words: words);
+                StructuralKey.AddBits(value: part.High, words: words);
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: part.Detail));
             }
         }
@@ -735,7 +737,7 @@ public sealed class SdfFieldGraph {
 
         for (var index = 0; (index < keys.Length); index++) { keys[index] = (order ? rows[(first + index)].Order : rows[(first + index)].Key); }
 
-        return SdfStructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: words.Span);
+        return StructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: words.Span);
     }
 
     // The key of an instance at its place: its content's key with its range and its place-keyed facts, its union named
@@ -747,7 +749,7 @@ public sealed class SdfFieldGraph {
         words.Add(item: (joinsPrevious ? 1u : 0u) | (instance.JoinsPreviousObject ? 2u : 0u));
         words.Add(item: ((uint)instance.Part));
         words.Add(item: ((uint)(instance.Part >> 32)));
-        return SdfStructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: words.Span);
+        return StructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: words.Span);
     }
 
     // The appearance with each emitter face naming its instance's scheduled index; the appearance itself when no
@@ -806,23 +808,23 @@ public sealed class SdfFieldGraph {
             words.AddRange(items: MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in instruction)));
             if (m_polygons[row.Source] is var polygon and > 0) {
                 foreach (var vertex in m_emission.ConvexPolygonProfiles[(polygon - 1)].Vertices) {
-                    SdfStructuralKey.AddBits(value: vertex, words: words);
+                    StructuralKey.AddBits(value: vertex, words: words);
                 }
             }
             if (m_curves[row.Source] is var curve and > 0) {
                 var held = m_emission.SweepCurves[(curve - 1)];
 
-                SdfStructuralKey.AddBits(value: held.A, words: words);
-                SdfStructuralKey.AddBits(value: held.B, words: words);
-                SdfStructuralKey.AddBits(value: held.C, words: words);
+                StructuralKey.AddBits(value: held.A, words: words);
+                StructuralKey.AddBits(value: held.B, words: words);
+                StructuralKey.AddBits(value: held.C, words: words);
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.RadiusStart));
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.RadiusEnd));
                 words.Add(item: BitConverter.SingleToUInt32Bits(value: held.Bulge));
             }
             if (m_paths[row.Source] is var path and > 0) {
                 foreach (var edge in m_emission.Paths[(path - 1)].Edges) {
-                    SdfStructuralKey.AddBits(value: edge.A, words: words);
-                    SdfStructuralKey.AddBits(value: edge.B, words: words);
+                    StructuralKey.AddBits(value: edge.A, words: words);
+                    StructuralKey.AddBits(value: edge.B, words: words);
                     words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusA));
                     words.Add(item: BitConverter.SingleToUInt32Bits(value: edge.RadiusB));
                 }
@@ -838,14 +840,14 @@ public sealed class SdfFieldGraph {
                 words.Add(item: ((uint)ordinal));
             }
 
-            var key = SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span);
+            var key = StructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span);
 
             if ((row.Instruction.Op != SdfOp.ShapeBlend) || (row.Instruction.Material == 0u)) { return (key, key); }
             // The instruction's words lead the key's words, so the cleared instruction overwrites them in place.
             var cleared = new SdfInstructionWords(instruction: (row.Instruction with { Material = 0u }));
 
             MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in cleared)).CopyTo(destination: words.Span);
-            return (key, SdfStructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span));
+            return (key, StructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span));
         }
 
         public readonly (int InstructionIndex, Vector2[] Vertices)[] Polygons(ReadOnlySpan<int> finalOf) =>

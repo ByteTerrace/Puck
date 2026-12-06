@@ -1,21 +1,15 @@
 using System.Buffers.Binary;
-using System.IO.Hashing;
-using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Memory;
+using Puck.Maths;
 
-namespace Puck.SignedDistance;
+namespace Puck.Abstractions.Compilation;
 
 /// <summary>
-/// The structural key every SDF compiler graph interns its nodes by: a 128-bit digest of a node's kind, type and
-/// immediate, its payload words, and its operands' keys in order. Shade programs (<see cref="SdfShadeProgram"/>) and the
-/// field graph (<see cref="SdfFieldGraph"/>) both name a node this way, so a key says what a node is and never where it
-/// was written: equal subgraphs share one key, and one node, wherever they occur. A key reads its operands' keys rather
-/// than their subgraphs, so it costs its own node's words alone.
+/// The structural key of a typed graph node. It hashes the node's immediate data and its ordered child keys.
+/// Each node contributes its own words once, regardless of the size of its subgraph.
 /// </summary>
-/// <remarks>A key is a 128-bit hash, the width the mesh store keys a geometry by: two nodes of one key are taken as one
-/// node, which a collision would merge, at odds no compile reaches.</remarks>
-public static class SdfStructuralKey {
+public static class StructuralKey {
     private const int HeaderBytes = (5 * sizeof(uint));
     // The most bytes a key hashes from a stack buffer; a larger node's bytes are laid out in the calling thread's
     // scratch. Either way the node's bytes are hashed in one call.
@@ -51,37 +45,35 @@ public static class SdfStructuralKey {
         BinaryPrimitives.WriteInt32LittleEndian(destination: bytes[12..], value: words.Length);
         BinaryPrimitives.WriteInt32LittleEndian(destination: bytes[16..], value: operands.Length);
 
-        var payload = MemoryMarshal.AsBytes(span: words);
-
-        payload.CopyTo(destination: bytes[HeaderBytes..]);
-
+        var payload = bytes.Slice(HeaderBytes, words.Length * sizeof(uint));
         var keys = bytes[(HeaderBytes + payload.Length)..];
 
         if (BitConverter.IsLittleEndian) {
+            MemoryMarshal.AsBytes(span: words).CopyTo(destination: payload);
             MemoryMarshal.AsBytes(span: operands).CopyTo(destination: keys);
         } else {
+            for (var index = 0; index < words.Length; index++) {
+                BinaryPrimitives.WriteUInt32LittleEndian(destination: payload[(index * sizeof(uint))..], value: words[index]);
+            }
             for (var index = 0; (index < operands.Length); index++) {
                 BinaryPrimitives.WriteUInt128LittleEndian(destination: keys[(index * 16)..], value: operands[index]);
             }
         }
 
-        return XxHash128.HashToUInt128(source: bytes);
+        return IdentityKeyBuilder.Of(bytes);
     }
-    /// <summary>Appends a vector's components to a key's payload words, each as its bits, so a key tells apart every
-    /// value a reader can tell apart (signed zeros and NaN payloads included).</summary>
+    /// <summary>Appends the raw bits of a word-aligned payload, including signed zeros and NaN payloads.</summary>
+    /// <typeparam name="T">The payload type, whose layout contains whole words of initialized data.</typeparam>
     /// <param name="words">The payload words, a borrowed list the key is built in.</param>
-    /// <param name="value">The vector.</param>
-    public static void AddBits(ScratchList<uint> words, Vector2 value) => words.AddRange(items: MemoryMarshal.Cast<Vector2, uint>(span: new ReadOnlySpan<Vector2>(reference: in value)));
-    /// <inheritdoc cref="AddBits(ScratchList{uint}, Vector2)"/>
-    public static void AddBits(ScratchList<uint> words, Vector3 value) => words.AddRange(items: MemoryMarshal.Cast<Vector3, uint>(span: new ReadOnlySpan<Vector3>(reference: in value)));
-    /// <inheritdoc cref="AddBits(ScratchList{uint}, Vector2)"/>
-    public static void AddBits(ScratchList<uint> words, Vector4 value) => words.AddRange(items: MemoryMarshal.Cast<Vector4, uint>(span: new ReadOnlySpan<Vector4>(reference: in value)));
+    /// <param name="value">The payload to append.</param>
+    public static void AddBits<T>(ScratchList<uint> words, in T value) where T : unmanaged =>
+        words.AddRange(MemoryMarshal.Cast<T, uint>(new ReadOnlySpan<T>(in value)));
 }
 
-/// <summary>A hash-consing table: one node per <see cref="SdfStructuralKey"/>, made the first time its key is asked
-/// for and shared by every later ask. The table every SDF compiler graph interns through.</summary>
+/// <summary>A hash-consing table: one node per <see cref="StructuralKey"/>, made the first time its key is asked
+/// for and shared by every later ask. The table belongs to the graph's compile scope.</summary>
 /// <typeparam name="TNode">The graph's node.</typeparam>
-public sealed class SdfInterner<TNode> where TNode : class {
+public sealed class StructuralInterner<TNode> where TNode : class {
     private readonly Dictionary<UInt128, TNode> m_nodes = [];
 
     /// <summary>Gets the distinct nodes the table holds.</summary>
@@ -95,7 +87,7 @@ public sealed class SdfInterner<TNode> where TNode : class {
     /// <param name="state">What <paramref name="make"/> reads.</param>
     /// <param name="make">Makes the node of a key the table does not hold.</param>
     /// <returns>The one node of <paramref name="key"/>.</returns>
-    public TNode Intern<TState>(UInt128 key, TState state, Func<UInt128, TState, TNode> make) {
+    public TNode Intern<TState>(UInt128 key, TState state, Func<UInt128, TState, TNode> make) where TState : allows ref struct {
         ArgumentNullException.ThrowIfNull(argument: make);
 
         ref var node = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_nodes, key: key, exists: out var exists);

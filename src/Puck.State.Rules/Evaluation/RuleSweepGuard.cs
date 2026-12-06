@@ -102,9 +102,14 @@ internal static class RuleSweepGuard {
     private static bool Invariant(in GateToken token) => (Invariant(source: token.LeftSource) && Invariant(source: token.RightSource));
     private static bool Invariant(CompiledValueSource source) => (source.Operand is { } operand)
         ? Invariant(operand: operand)
-        : ((source.Expression is not { } program) || Invariant(program: program));
-    private static bool Invariant(CompiledProgram program) {
+        : ((source.Expression is not { } program) || Invariant(program, []));
+    private static bool Invariant(CompiledProgram program, HashSet<CompiledProgram> visited) {
+        if (!visited.Add(program)) { return true; }
         foreach (var token in program.Tokens) {
+            if (token.Operation is ExpressionOp.Let or ExpressionOp.LetRead && token.Call is { } lexical) {
+                if (!Invariant(lexical.Body, visited)) { return false; }
+                continue;
+            }
             if ((token.Fold is not null) || (token.Call is not null) || (token.Board is not null) ||
                 (token.Step is ExpressionStep.Argument or ExpressionStep.Member)) {
                 return false;
@@ -126,5 +131,5 @@ internal static class RuleSweepGuard {
     private static bool Invariant(in CompiledCellRef reference) => ((reference.Custom is null) &&
         (reference.Binding is BoundKey.None or BoundKey.Member) &&
         (reference.InnerKeyBinding is BoundKey.None or BoundKey.Member) &&
-        ((reference.Program is not { } program) || Invariant(program: program)));
+        ((reference.Program is not { } program) || Invariant(program, [])));
 }

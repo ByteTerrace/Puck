@@ -2025,8 +2025,9 @@ public static partial class DocumentLowering {
         }
     }
 
-    /// <summary>Canonicalizes a JSON node in place by sorting every object's properties ordinally and writing every
-    /// number in its one spelling (<see cref="DocumentNumberSpelling.Canonical"/>).</summary>
+    /// <summary>Canonicalizes a JSON node in place. Every object puts its <c>$type</c> discriminator first and sorts
+    /// its other properties ordinally. Arrays keep their order and numbers take their canonical spelling
+    /// (<see cref="DocumentNumberSpelling.Canonical"/>).</summary>
     /// <param name="node">The node to canonicalize; the caller owns it, and it is reordered where it stands.</param>
     /// <returns><paramref name="node"/> itself, its canonical number when it is a bare number, or
     /// <see langword="null"/> when the input was null.</returns>
@@ -2036,7 +2037,7 @@ public static partial class DocumentLowering {
     public static JsonNode? Canonicalize(JsonNode? node) {
         switch (node) {
             case JsonObject obj:
-                if (!IsOrdinallySorted(obj: obj)) {
+                if (!IsSorted(obj: obj)) {
                     var entries = new KeyValuePair<string, JsonNode?>[obj.Count];
 
                     for (var index = 0; (index < entries.Length); index++) {
@@ -2044,7 +2045,7 @@ public static partial class DocumentLowering {
                     }
                     Array.Sort(
                         array: entries,
-                        comparison: static (left, right) => string.CompareOrdinal(strA: left.Key, strB: right.Key)
+                        comparison: static (left, right) => CompareMembers(left: left.Key, right: right.Key)
                     );
                     obj.Clear();
                     foreach (var entry in entries) {
@@ -2076,14 +2077,19 @@ public static partial class DocumentLowering {
                 return DocumentNumberSpelling.Canonical(node: node);
         }
 
-        static bool IsOrdinallySorted(JsonObject obj) {
+        static bool IsSorted(JsonObject obj) {
             for (var index = 1; (index < obj.Count); index++) {
-                if (string.CompareOrdinal(strA: obj.GetAt(index: (index - 1)).Key, strB: obj.GetAt(index: index).Key) > 0) {
+                if (CompareMembers(left: obj.GetAt(index: (index - 1)).Key, right: obj.GetAt(index: index).Key) > 0) {
                     return false;
                 }
             }
 
             return true;
+        }
+
+        static int CompareMembers(string left, string right) {
+            var metadataOrder = (right == "$type").CompareTo(left == "$type");
+            return ((metadataOrder != 0) ? metadataOrder : string.CompareOrdinal(strA: left, strB: right));
         }
     }
     /// <summary>Expands a <c>for</c> block, emitting its body once per element of the sequence.</summary>
@@ -2434,6 +2440,8 @@ public static partial class DocumentLowering {
             diagnostics: scope.Diagnostics,
             sourcePath: template.DefinitionPath
         ).WithActiveTemplateParameters(names: template.Parameters.Select(selector: static parameter => parameter.Name));
+        // A template writes into the caller's document position. A module builds its own document before merging.
+        invocationScope.CurrentPointer = template.IsModule ? string.Empty : scope.CurrentPointer;
         var consumed = new HashSet<int>();
         var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");

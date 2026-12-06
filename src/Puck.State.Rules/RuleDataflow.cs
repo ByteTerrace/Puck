@@ -192,11 +192,15 @@ public static class RuleDataflow {
             var token = rule.Gate[index];
             var deadlineHere = ((deadline is not null) && (deadline.Token == index));
 
-            if (!deadlineHere || !deadline!.TickOnLeft) {
+            if (deadlineHere && deadline!.TickOnLeft) {
+                deadline.CollectTickSide(reads, facts);
+            } else {
                 token.LeftSource.CollectReads(into: reads);
                 CollectSourceFacts(into: facts, source: token.LeftSource);
             }
-            if (!deadlineHere || deadline!.TickOnLeft) {
+            if (deadlineHere && !deadline!.TickOnLeft) {
+                deadline.CollectTickSide(reads, facts);
+            } else {
                 token.RightSource.CollectReads(into: reads);
                 CollectSourceFacts(into: facts, source: token.RightSource);
             }
@@ -233,7 +237,8 @@ public static class RuleDataflow {
     }
 
     // Scheduling must see every body a firing can reach, including either arm of a choice.
-    private static void WalkExpression(CompiledExpressionToken[]? tokens, List<CellAccess>? reads, RuleNeedsBuilder? facts, bool includeKeyDependencies) {
+    private static void WalkExpression(CompiledExpressionToken[]? tokens, List<CellAccess>? reads, RuleNeedsBuilder? facts,
+        bool includeKeyDependencies, HashSet<CompiledExpressionToken[]>? visited = null) {
         foreach (var token in (tokens ?? [])) {
             if (reads is not null) {
                 token.Operand?.CollectReads(into: reads);
@@ -244,18 +249,25 @@ public static class RuleDataflow {
             if (token.Fold is { } fold) {
                 // A fold reads its whole row, including cells a rule adds after boot.
                 reads?.Add(item: new CellAccess(Key: default, RowOrdinal: fold.RowOrdinal));
-                WalkExpression(tokens: fold.Body, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
+                Body(fold.Body);
             }
             if (token.Operation != ExpressionOp.LetRead && token.Call is { } call) {
-                WalkExpression(tokens: call.Body, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
+                Body(call.Body);
                 if (call.Alternative is { } alternative) {
-                    WalkExpression(tokens: alternative, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
+                    Body(alternative);
                 }
                 if (call is CompiledLet let) {
                     foreach (var slot in let.Slots) {
-                        WalkExpression(tokens: slot.Initializer, reads: reads, facts: facts, includeKeyDependencies: includeKeyDependencies);
+                        Body(slot.Initializer);
                     }
                 }
+            }
+        }
+
+        void Body(CompiledProgram program) {
+            var body = program.Tokens;
+            if ((visited ??= []).Add(body)) {
+                WalkExpression(body, reads, facts, includeKeyDependencies, visited);
             }
         }
     }

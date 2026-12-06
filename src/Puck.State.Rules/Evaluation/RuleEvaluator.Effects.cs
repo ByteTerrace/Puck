@@ -411,9 +411,12 @@ public sealed partial class RuleEvaluator {
     // nothing: the firing is faulted, and the refusal names the source. An absence is a value the arm answers.
     private Step ReadSources(IRuleEffect arm, int start, in EffectFiring firing) {
         var sources = arm.Sources;
+        var reuse = sources.Length > 1 ? EffectSourceReuse.GetValue(sources, static items => FindEarlierSources(items)) : null;
 
         for (var position = 0; (position < sources.Length); position++) {
-            var outcome = ReadSource(source: in sources[position]);
+            // These answers are local to the source reads before this effect fires. The next effect can see its writes.
+            var earlier = reuse?[position] ?? -1;
+            var outcome = earlier >= 0 ? m_armOutcomes[start + earlier] : ReadSource(source: in sources[position]);
 
             m_armOutcomes[(start + position)] = outcome;
             if (outcome.Case == FaultCase.Faulted) {
@@ -430,6 +433,26 @@ public sealed partial class RuleEvaluator {
         }
 
         return Step.Done;
+    }
+    private static readonly Puck.Abstractions.CodeDerivedTable<EffectSource[], int[]?> EffectSourceReuse = new();
+
+    private static int[]? FindEarlierSources(EffectSource[] sources) {
+        int[]? reuse = null;
+        for (var position = 1; position < sources.Length; position++) {
+            var source = sources[position];
+            if (source.Program is null) { continue; }
+            for (var earlier = 0; earlier < position; earlier++) {
+                var previous = sources[earlier];
+                if (!ProgramReuse.SameStableSource(previous.Program, previous.ValueKind, source.Program, source.ValueKind)) { continue; }
+                if (reuse is null) {
+                    reuse = new int[sources.Length];
+                    Array.Fill(reuse, -1);
+                }
+                reuse[position] = earlier;
+                break;
+            }
+        }
+        return reuse;
     }
     private Outcome ReadSource(in EffectSource source) {
         switch (source.Kind) {

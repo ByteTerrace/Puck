@@ -603,7 +603,7 @@ public static partial class WorldDocumentEmitter {
         RerootSiblingReferences(targets: targets);
 
         return new WorldTestWorld(
-            Json: ((JsonObject)DocumentLowering.Canonicalize(node: targets[0].Json)!),
+            Json: targets[0].Json,
             Name: name,
             Subject: ((test.Declaration.Subject is { } written)
                 ? PuckPrinter.PrintExpression(expression: written)
@@ -613,7 +613,7 @@ public static partial class WorldDocumentEmitter {
             Foreign = foreign,
             Siblings = [
                 .. targets.Skip(count: 1).Select(selector: static target => new WorldTestSibling(
-                    Json: ((JsonObject)DocumentLowering.Canonicalize(node: target.Json)!),
+                    Json: target.Json,
                     Name: target.Document
                 )),
             ],

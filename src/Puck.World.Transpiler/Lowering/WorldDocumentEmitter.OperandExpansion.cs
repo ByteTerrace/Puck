@@ -199,10 +199,11 @@ public static partial class WorldDocumentEmitter {
             var reads = 0;
             var crossesFold = false;
             Count(body, inFold: false);
-            // A plain read (a row, a local) answers the same at every read of one evaluation and costs no more than a
-            // slot's read, so it is written in place however often the body reads it: `let c = count in c * c` is
-            // `count * count`. Inside a lambda a binder may hide its name, so there it keeps the slot.
-            if (((reads <= 1 || value is Syntax.SourceName) && !crossesFold) || value is Syntax.Literal || value is Syntax.BoundLetRead) {
+            // A plain read (a row, a local, a member or element of one) answers the same at every read of one evaluation,
+            // so it is written in place however often the body reads it: `let c = count in c * c` is `count * count`.
+            // A read that crosses a fold keeps the slot, since a binder inside may hide its name.
+            if ((!crossesFold && (reads <= 1 || IsPlainRead(value))) ||
+                value is Syntax.Literal or Syntax.BoundLetRead) {
                 return Replace(body);
             }
             return new Syntax.BoundLet(read, value, body);
@@ -232,6 +233,15 @@ public static partial class WorldDocumentEmitter {
             Syntax.SyntaxNode Replace(Syntax.SyntaxNode node) => ReferenceEquals(node, read)
                 ? value : Syntax.MapSourceChildren(node, Replace);
         }
+
+        // A literal or a cell addressed by names and literal keys already lowers to one read.
+        private static bool IsPlainRead(Syntax.SyntaxNode node) => Syntax.Ungrouped(node) switch {
+            Syntax.Literal or Syntax.SourceName or Syntax.SourceAtom or Syntax.SourceString => true,
+            Syntax.SourceAccess access => IsPlainRead(access.Target),
+            Syntax.SourceIndex index => IsPlainRead(index.Target) &&
+                Syntax.Ungrouped(index.Index) is Syntax.Literal or Syntax.SourceString or Syntax.SourceAtom or Syntax.SourceName,
+            _ => false,
+        };
 
         private static bool IsNameArgument(Syntax.SourceCall call, int index) {
             var name = Puck.State.ExpressionVocabulary.Canonical(call.Name);
