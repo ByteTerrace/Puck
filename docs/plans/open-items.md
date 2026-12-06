@@ -2804,13 +2804,14 @@ left worse, then the valley sectors' buried colliders.
 - [low] Carving blends collide as their composed field
   (`CreationStampEmitter.CollidesAsField`): check places relying on whole-box
   contact.
-- [high] One body walking on relieved ground costs about 1.4 ms of motion a
-  tick on the moon, against about 0.15 ms standing: the region index keeps
-  each contact sample to a few dozen instructions, so the cost is the relief
-  itself (five octaves of fixed-point noise and the pad's mask product at
-  every sample, about thirteen samples a query). At a crowd's scale that is
-  the contact budget; a sample whose relief the bounds prove flat, or a
-  relief cached per region, would answer it.
+- [high] One body walking on relieved ground costs about 0.8 to 1.0 ms of
+  motion a tick on the moon (the flat foot's axis probes included), against
+  about 0.15 ms standing: the region index keeps each contact sample to a few
+  dozen instructions, so the cost is presumably the relief itself (five
+  octaves of fixed-point noise and the pad's mask product at every sample),
+  unverified until a profile of the motion step says which. At a crowd's
+  scale that is the contact budget; a sample whose relief the bounds prove
+  flat, or a relief cached per region, would answer it.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking

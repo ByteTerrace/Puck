@@ -149,7 +149,17 @@ lift it:
    one near point sets a tier over a fifth of the horizon's arc, and a cold
    bake (about 26 million triangles, near four minutes on a six-core machine,
    the far product's derivation included) is bound by the bake's CPU stages
-   (collapse, crossings and contour), the bake's work to make cheaper. What else remains: the overlap is a share of the tile
+   (collapse, crossings and contour), the bake's work to make cheaper. A
+   smaller fixed edge is no answer: at half the edge (about 120 m, about 620
+   tiles) a cold bake had landed fewer meshes after three and a half minutes
+   with more triangles, because a large tile's fine tier is held by one
+   lattice's fine-sample budget (`SdfSampledLattice.MaxFineSamples`) while a
+   tile small enough to escape it bakes the 4 mm its nearest point asks over
+   all of it. The answer is detail that varies within the ground: tiles at
+   several edges, a parent drawn in place of its children where its demand
+   allows and never beside them ([virtual geometry](virtual-geometry.md), the
+   parent/child alternatives), with no floor baked for a tile no cut selects
+   and the far product reading one level. What else remains: the overlap is a share of the tile
    (`WorldPlacementStamper.TileOverlapShare`) rather than the coarsest tier's
    measured error, and the seam is unread in motion. Before building terrain
    tiles at scale, a dedicated terrain research round settles the
