@@ -820,10 +820,14 @@ port from and are never booted.
   following through turns, stairs, jumps and a jetpack climb, idling, evading
   a swing; hover, pulse and lead guiding, as quests, lock-on and marks write
   it; interests, threats and sounds; roster switching and one companion per
-  player with two seats; the carried torch and camera (`companionGadgets`,
-  `companionTorch`, `companionCamera`, `questWaypoints`, `companionQuest`),
-  built on the camera-subjects lane so a filming companion is that operator.
-  Remaining: the done list judged in the lab, and the torch's aim. Its beam
+  player with two seats; the carried torch (`companionGadgets`,
+  `companionTorch`, `questWaypoints`, `companionQuest`) and the companion's own
+  eye (`companionEye`). Remaining: the done list judged in the lab; the lock-on
+  sign (the companion flies to the target query's candidate before the press,
+  [play](../decisions/play.md#the-game)); the senses rule's fault in a world
+  that gives it no interests (`companion0-senses` faults every tick in the
+  gallery on its `interest` binding, a guarded read did not stop it); and the
+  torch's aim. Its beam
   keeps the flashlight's 7° downward pitch from about 1.4 m, landing about
   11 m ahead, because `faceAt` turns yaw only: the carried light needs a pitch
   aim at its target (an attached light that tracks a point, or a pitched
@@ -835,6 +839,32 @@ port from and are never booted.
   places, the camera chasing the companion, each measured as a benchmark route
   is (frame statistics, conditions, settled stamp, counted work by chapter).
   After the companion lab, the camera-subjects lane and the cinematic shot.
+- **The companion's introduction of a place** ([play](../decisions/play.md#the-game)):
+  the gallery's prototype (`worlds/gallery/introduction.puck`, `gallery.intro`)
+  flies keys interpreted from the owner's recorded rough
+  (`world.view.trace begin now`) as a centripetal Catmull-Rom path walked by
+  distance, eased gaze windows and pace changes, seen through the companion's
+  eye as a seat framing. Remaining, in order:
+  - move its path onto the engine's `curves` points form and rule reads, and
+    delete `distanceSpline` and its helpers from `worlds/standard/paths.puck`;
+  - a `puck` verb that fits keys from a recorded camera track (smoothed path,
+    gaze subjects found where the look converges), hosted by an existing
+    authoring verb if one fits;
+  - name the companion's body by its placement, not a population slot
+    (`galleryCompanionSlot`, the lab's `companionLabBodies`): grants, addon
+    requests, rule effects and the console address bodies by slot today;
+  - the guided flight has no navigation: a companion left on the slab above
+    the entrance cannot fly down to the tour's first key, so the start poses it
+    there;
+  - the hand-back: a return beat to the player's shoulder or a cut, instead of
+    the jump from the last key to the chase camera; hold the seat during the
+    tour, with a press that skips it;
+  - the south-side canopy pass brushes the tree's crowns: pass under them;
+  - once a seat framing's condition read its fallback while
+    `introSeat[0]` was 1, after a series of live reloads, until a console
+    write of the cell; not reproduced since;
+  - move it into the standard (`worlds/standard/`) with its start condition,
+    which must not fire while a benchmark route plays.
 - **Companion fly-throughs players can switch on**: entering a major place,
   a player's companion may fly through and map it. Authors mark points of
   interest (approach direction, a move such as orbit, rise past or sweep

@@ -9,11 +9,17 @@ import "../standard/visitors"
 import "../standard/flashlight"
 import "building/root"
 
-// The gallery worlds' own seat and visitor counts, and the total body capacity for a given floor selection.
+// The gallery worlds' own seat and visitor counts, the companions they fly (seat 1's, which plays the introduction
+// flight, introduction.puck), and the total body capacity for a given floor selection. Inhabited placements take the
+// highest free slots in document order, so the companion's slot is read from the running census (`world.population`,
+// `body.where`) and moves whenever an inhabited placement before it changes; the companion's grants name it by slot
+// until grants can name a body by its placement.
 let gallerySeats = 4
 let galleryVisitors = 8
 let galleryPlayers = (gallerySeats + galleryVisitors)
-function galleryWorldCapacity(floors) = (galleryPlayers + galleryStandBodies(floors))
+let galleryCompanions = 1
+let galleryCompanionSlot = 636
+function galleryWorldCapacity(floors) = ((galleryPlayers + galleryCompanions) + galleryStandBodies(floors))
 // The hand torches the gallery stocks.
 let galleryTorches = 8
 
