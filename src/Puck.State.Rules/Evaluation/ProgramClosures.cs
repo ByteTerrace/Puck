@@ -201,6 +201,18 @@ internal static class ProgramClosures {
                         Add(node: new MemberNode(), stack: stack);
 
                         continue;
+                    case ExpressionStep.Let: {
+                            var let = (CompiledLet)token.Call!;
+                            var body = Body(let.Body, kind);
+                            Add(stack, new LetNode(token.Constant, body, token.PreservesAbsence,
+                                let.Slots.Length, let.Slots.Any(static slot => slot.Kind == CellKind.Int)), body: body);
+                        }
+                        continue;
+                    case ExpressionStep.LetRead: {
+                            var initializer = Body(token.Call!.Body, kind);
+                            Add(stack, new LetReadNode(token.Constant, carrier, initializer, token.PreservesAbsence), body: initializer);
+                        }
+                        continue;
                     case ExpressionStep.Read:
                         Add(node: new ReadNode(carrier: carrier, operand: token.Operand!), stack: stack);
 
@@ -519,6 +531,65 @@ internal sealed class ArgumentNode(int slot) : ProgramNode {
         ? context.Arguments[slot]
         : Stop(context: ref context, halt: Halt.Domain));
 }
+internal struct LetAnswer {
+    public long Value;
+    public Halt Halt;
+    public bool Ready;
+}
+
+internal unsafe struct LetActivation {
+    public LetActivation* Outer;
+    public long Index;
+    public ProgramContext DeclaringContext;
+    public LetAnswer* Answers;
+    public bool HasInt;
+}
+
+internal sealed class LetNode(long index, ProgramNode body, bool preservesAbsence, int count, bool hasInt) : ProgramNode {
+    internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
+        Span<LetAnswer> answers = stackalloc LetAnswer[count];
+        answers.Clear();
+        fixed (LetAnswer* slots = answers) {
+            var scope = new LetActivation {
+                Outer = frame.LetScope, Index = index, DeclaringContext = context, Answers = slots, HasInt = hasInt,
+            };
+            frame.LetScope = &scope;
+            try {
+                var value = body.Run(ref frame, ref context);
+                if (!preservesAbsence && context.Halt == Halt.Marked) { context.Halt = Halt.None; }
+                return value;
+            } finally {
+                frame.LetScope = scope.Outer;
+            }
+        }
+    }
+}
+
+internal sealed class LetReadNode(long index, CellKind kind, ProgramNode initializer, bool preservesAbsence) : ProgramNode {
+    internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
+        var active = frame.LetScope;
+        var scope = active;
+        while (scope is not null && scope->Index != index) { scope = scope->Outer; }
+        if (scope is null) { return Stop(ref context, Halt.Domain); }
+
+        ref var answer = ref scope->Answers[kind == CellKind.Fixed && scope->HasInt ? 1 : 0];
+        if (!answer.Ready) {
+            var declaring = scope->DeclaringContext;
+            declaring.Halt = Halt.None;
+            frame.LetScope = scope->Outer;
+            try {
+                answer.Value = initializer.Run(ref frame, ref declaring);
+                answer.Halt = declaring.Halt;
+                answer.Ready = true;
+            } finally {
+                frame.LetScope = active;
+            }
+        }
+        context.Halt = !preservesAbsence && answer.Halt == Halt.Marked ? Halt.None : answer.Halt;
+        return answer.Value;
+    }
+}
+
 internal sealed class MemberNode : ProgramNode {
     internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) => (context.HasMember
         ? context.Member

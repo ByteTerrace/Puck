@@ -280,6 +280,7 @@ public class RuleCompileContext : IRuleCostContext {
     // The kind of the member the fold whose body is compiling visits, or null outside a fold body: what a key spelled
     // RuleFacts.FoldMemberKey reads.
     internal CellKind? FoldMember { get; set; }
+    internal RuleCompiler.LexicalBinding? LexicalBinding { get; set; }
 
     /// <summary>Resets the per-compile scope between rules.</summary>
     public void ClearScope() {

@@ -6040,6 +6040,48 @@
       "additionalProperties": false
     },
     "ShapeNonNullable12": {
+      "properties": {
+        "op": {
+          "enum": [
+            "Let"
+          ]
+        },
+        "index": {
+          "type": "integer"
+        },
+        "initializer": {
+          "type": "integer"
+        },
+        "body": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "index",
+        "initializer",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "ShapeNonNullable13": {
+      "properties": {
+        "op": {
+          "enum": [
+            "LetRead"
+          ]
+        },
+        "index": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "index"
+      ],
+      "additionalProperties": false
+    },
+    "ShapeNonNullable14": {
       "enum": [
         "BoardShift",
         "BoardRay",
@@ -6047,10 +6089,10 @@
         "BoardSlide"
       ]
     },
-    "ShapeNonNullable13": {
+    "ShapeNonNullable15": {
       "properties": {
         "op": {
-          "$ref": "#/$defs/ShapeNonNullable12"
+          "$ref": "#/$defs/ShapeNonNullable14"
         },
         "topology": {
           "type": "string"
@@ -6066,7 +6108,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable14": {
+    "ShapeNonNullable16": {
       "properties": {
         "op": {
           "enum": [
@@ -6083,7 +6125,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable15": {
+    "ShapeNonNullable17": {
       "properties": {
         "op": {
           "enum": [
@@ -6100,7 +6142,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable16": {
+    "ShapeNonNullable18": {
       "enum": [
         "All",
         "Any",
@@ -6110,10 +6152,10 @@
         "ArgMaximum"
       ]
     },
-    "ShapeNonNullable17": {
+    "ShapeNonNullable19": {
       "properties": {
         "op": {
-          "$ref": "#/$defs/ShapeNonNullable16"
+          "$ref": "#/$defs/ShapeNonNullable18"
         },
         "family": {
           "type": "string"
@@ -6133,7 +6175,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable18": {
+    "ShapeNonNullable20": {
       "type": "object",
       "required": [
         "zone"
@@ -6145,7 +6187,7 @@
         }
       }
     },
-    "ShapeNonNullable19": {
+    "ShapeNonNullable21": {
       "type": "object",
       "required": [
         "expression"
@@ -6157,7 +6199,7 @@
         }
       }
     },
-    "ShapeNonNullable20": {
+    "ShapeNonNullable22": {
       "anyOf": [
         {
           "type": "string"
@@ -6166,14 +6208,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable18"
+          "$ref": "#/$defs/ShapeNonNullable20"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable19"
+          "$ref": "#/$defs/ShapeNonNullable21"
         }
       ]
     },
-    "ShapeNonNullable21": {
+    "ShapeNonNullable23": {
       "type": "object",
       "required": [
         "channel"
@@ -6186,12 +6228,12 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable20"
+            "$ref": "#/$defs/ShapeNonNullable22"
           }
         }
       }
     },
-    "ShapeNonNullable22": {
+    "ShapeNonNullable24": {
       "type": "object",
       "required": [
         "binding",
@@ -6207,7 +6249,7 @@
         }
       }
     },
-    "ShapeNonNullable23": {
+    "ShapeNonNullable25": {
       "type": "object",
       "required": [
         "pool",
@@ -6235,17 +6277,17 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable21"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable22"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable23"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable24"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable25"
         }
       ]
     },
-    "ShapeNonNullable24": {
+    "ShapeNonNullable26": {
       "properties": {
         "op": {
           "enum": [
@@ -6265,7 +6307,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable25": {
+    "ShapeNonNullable27": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -6283,7 +6325,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable26": {
+    "ShapeNonNullable28": {
       "properties": {
         "$type": {
           "const": "literal"
@@ -6298,7 +6340,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable27": {
+    "ShapeNonNullable29": {
       "properties": {
         "$type": {
           "const": "embed"
@@ -6316,7 +6358,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable28": {
+    "ShapeNonNullable30": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -6324,17 +6366,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable25"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable26"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable27"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable28"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable29"
         }
       ]
     },
-    "ShapeNonNullable29": {
+    "ShapeNonNullable31": {
       "properties": {
         "op": {
           "enum": [
@@ -6344,10 +6386,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable28"
+          "$ref": "#/$defs/ShapeNonNullable30"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable28"
+          "$ref": "#/$defs/ShapeNonNullable30"
         }
       },
       "required": [
@@ -6357,7 +6399,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable30": {
+    "ShapeNonNullable32": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -6371,26 +6413,32 @@
           "$ref": "#/$defs/ShapeNonNullable11"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable13"
+          "$ref": "#/$defs/ShapeNonNullable12"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable14"
+          "$ref": "#/$defs/ShapeNonNullable13"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
+          "$ref": "#/$defs/ShapeNonNullable16"
+        },
+        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable24"
+          "$ref": "#/$defs/ShapeNonNullable19"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable29"
+          "$ref": "#/$defs/ShapeNonNullable26"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable31"
         }
       ]
     },
-    "ShapeNonNullable31": {
+    "ShapeNonNullable33": {
       "type": "object",
       "required": [
         "instructions"
@@ -6405,7 +6453,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable30",
+            "$ref": "#/$defs/ShapeNonNullable32",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -6423,7 +6471,7 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable30",
+            "$ref": "#/$defs/ShapeNonNullable32",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
@@ -6431,12 +6479,12 @@
           "description": "Gets the shared subprograms this program\u0027s Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable31"
+            "$ref": "#/$defs/ShapeNonNullable33"
           }
         }
       }
     },
-    "ShapeNonNullable32": {
+    "ShapeNonNullable34": {
       "type": "object",
       "required": [
         "zone"
@@ -6448,7 +6496,7 @@
         }
       }
     },
-    "ShapeNonNullable33": {
+    "ShapeNonNullable35": {
       "type": "object",
       "required": [
         "expression"
@@ -6460,7 +6508,7 @@
         }
       }
     },
-    "ShapeNonNullable34": {
+    "ShapeNonNullable36": {
       "anyOf": [
         {
           "type": "string"
@@ -6469,14 +6517,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable32"
+          "$ref": "#/$defs/ShapeNonNullable34"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable33"
+          "$ref": "#/$defs/ShapeNonNullable35"
         }
       ]
     },
-    "ShapeNonNullable35": {
+    "ShapeNonNullable37": {
       "type": "object",
       "required": [
         "channel"
@@ -6489,7 +6537,7 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable34"
+            "$ref": "#/$defs/ShapeNonNullable36"
           }
         }
       }
@@ -6502,13 +6550,13 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable35"
+          "$ref": "#/$defs/ShapeNonNullable37"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable22"
+          "$ref": "#/$defs/ShapeNonNullable24"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable23"
+          "$ref": "#/$defs/ShapeNonNullable25"
         }
       ]
     },
@@ -6586,7 +6634,7 @@
       "additionalProperties": false,
       "title": "ActionPredicateCompareState"
     },
-    "ShapeNonNullable36": {
+    "ShapeNonNullable38": {
       "properties": {
         "op": {
           "enum": [
@@ -6606,7 +6654,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable37": {
+    "ShapeNonNullable39": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -6624,7 +6672,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable38": {
+    "ShapeNonNullable40": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -6632,17 +6680,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable37"
+          "$ref": "#/$defs/ShapeNonNullable39"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable26"
+          "$ref": "#/$defs/ShapeNonNullable28"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable27"
+          "$ref": "#/$defs/ShapeNonNullable29"
         }
       ]
     },
-    "ShapeNonNullable39": {
+    "ShapeNonNullable41": {
       "properties": {
         "op": {
           "enum": [
@@ -6652,10 +6700,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable38"
+          "$ref": "#/$defs/ShapeNonNullable40"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable38"
+          "$ref": "#/$defs/ShapeNonNullable40"
         }
       },
       "required": [
@@ -6665,7 +6713,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable40": {
+    "ShapeNonNullable42": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -6679,26 +6727,32 @@
           "$ref": "#/$defs/ShapeNonNullable11"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable13"
+          "$ref": "#/$defs/ShapeNonNullable12"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable14"
+          "$ref": "#/$defs/ShapeNonNullable13"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
+          "$ref": "#/$defs/ShapeNonNullable16"
+        },
+        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable36"
+          "$ref": "#/$defs/ShapeNonNullable19"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable39"
+          "$ref": "#/$defs/ShapeNonNullable38"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable41"
         }
       ]
     },
-    "ShapeNonNullable41": {
+    "ShapeNonNullable43": {
       "type": "object",
       "required": [
         "instructions"
@@ -6713,7 +6767,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable40",
+            "$ref": "#/$defs/ShapeNonNullable42",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -6731,7 +6785,7 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable40",
+            "$ref": "#/$defs/ShapeNonNullable42",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
@@ -6739,12 +6793,12 @@
           "description": "Gets the shared subprograms this program\u0027s Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable41"
+            "$ref": "#/$defs/ShapeNonNullable43"
           }
         }
       }
     },
-    "ShapeNonNullable42": {
+    "ShapeNonNullable44": {
       "type": "object",
       "required": [
         "zone"
@@ -6756,7 +6810,7 @@
         }
       }
     },
-    "ShapeNonNullable43": {
+    "ShapeNonNullable45": {
       "type": "object",
       "required": [
         "expression"
@@ -6768,7 +6822,7 @@
         }
       }
     },
-    "ShapeNonNullable44": {
+    "ShapeNonNullable46": {
       "anyOf": [
         {
           "type": "string"
@@ -6777,14 +6831,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable42"
+          "$ref": "#/$defs/ShapeNonNullable44"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable43"
+          "$ref": "#/$defs/ShapeNonNullable45"
         }
       ]
     },
-    "ShapeNonNullable45": {
+    "ShapeNonNullable47": {
       "type": "object",
       "required": [
         "channel"
@@ -6797,7 +6851,7 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable44"
+            "$ref": "#/$defs/ShapeNonNullable46"
           }
         }
       }
@@ -6810,17 +6864,17 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable45"
+          "$ref": "#/$defs/ShapeNonNullable47"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable22"
+          "$ref": "#/$defs/ShapeNonNullable24"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable23"
+          "$ref": "#/$defs/ShapeNonNullable25"
         }
       ]
     },
-    "ShapeNonNullable46": {
+    "ShapeNonNullable48": {
       "properties": {
         "op": {
           "enum": [
@@ -6840,7 +6894,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable47": {
+    "ShapeNonNullable49": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -6858,7 +6912,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable48": {
+    "ShapeNonNullable50": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -6866,17 +6920,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable47"
+          "$ref": "#/$defs/ShapeNonNullable49"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable26"
+          "$ref": "#/$defs/ShapeNonNullable28"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable27"
+          "$ref": "#/$defs/ShapeNonNullable29"
         }
       ]
     },
-    "ShapeNonNullable49": {
+    "ShapeNonNullable51": {
       "properties": {
         "op": {
           "enum": [
@@ -6886,10 +6940,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable48"
+          "$ref": "#/$defs/ShapeNonNullable50"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable48"
+          "$ref": "#/$defs/ShapeNonNullable50"
         }
       },
       "required": [
@@ -6899,7 +6953,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable50": {
+    "ShapeNonNullable52": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -6913,26 +6967,32 @@
           "$ref": "#/$defs/ShapeNonNullable11"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable13"
+          "$ref": "#/$defs/ShapeNonNullable12"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable14"
+          "$ref": "#/$defs/ShapeNonNullable13"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
+          "$ref": "#/$defs/ShapeNonNullable16"
+        },
+        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable46"
+          "$ref": "#/$defs/ShapeNonNullable19"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable49"
+          "$ref": "#/$defs/ShapeNonNullable48"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable51"
         }
       ]
     },
-    "ShapeNonNullable51": {
+    "ShapeNonNullable53": {
       "type": "object",
       "required": [
         "instructions"
@@ -6947,7 +7007,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable50",
+            "$ref": "#/$defs/ShapeNonNullable52",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -6966,7 +7026,7 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable50",
+            "$ref": "#/$defs/ShapeNonNullable52",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
@@ -6974,7 +7034,7 @@
           "description": "Gets the shared subprograms this program\u0027s Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable51"
+            "$ref": "#/$defs/ShapeNonNullable53"
           }
         }
       }
@@ -15484,7 +15544,7 @@
       "additionalProperties": false,
       "title": "WorldChannelSelection"
     },
-    "ShapeNonNullable52": {
+    "ShapeNonNullable54": {
       "anyOf": [
         {
           "type": "integer"
@@ -15629,7 +15689,7 @@
       },
       "additionalProperties": false
     },
-    "ShapeNonNullable53": {
+    "ShapeNonNullable55": {
       "type": "object",
       "properties": {
         "epochTick": {

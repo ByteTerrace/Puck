@@ -567,7 +567,9 @@ where a Fixed is, whether it is written there or read through a `let`. A `let`
 therefore carries its expression, and each place that reads it gives it a kind:
 a rule operand receives the expression itself, so the rule compiler decides it
 as it decides one written in place, and a cell's value in a row of kind Int or
-Fixed folds in that kind. An element of a compile-time array or record read
+Fixed folds in that kind. A rule operand evaluates a binding once per kind,
+at the first read of that kind in each evaluation of the declaring scope.
+An element of a compile-time array or record read
 into such a place carries its expression the same way. Every place the document
 itself reads (a size, a range bound, an index) holds a real and keeps the
 document's real arithmetic, so a count computed from real geometry floors a real

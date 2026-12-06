@@ -678,14 +678,10 @@ loopItem(keys, from) * (1 - t) + loopItem(keys, from + 1) * t
 
 A document value evaluates the value once, when the body first reads it, and never if the body does not; a `let`
 in a block (a `for` body, an `if` branch, a template or a placement) is bound the same way, so an unused one costs
-nothing and one holding a lambda is a function the block calls. A rule operand holds the body with the value in place:
-a compile-time value binds as a fold's element does, and a value that reads state is written in place where the body
-reads it once or the value is a plain read. A value that reads state and that the body reads more than once becomes a
-rule local the compiler declares for it, evaluated once before the gate and effects, so `a = let t = x + 1 in t + t`
-costs what `local t = x + 1` and `a = t + t` cost. A value is not moved ahead where evaluating it early could fault
-where the author's spelling would not (a division, a remainder, a key the rule computes), inside a lambda the rule
-evaluates as it runs, or outside a rule body; there a `let … in` is refused, with the fix of a rule `local`, and a
-function's parameter is written in at each read.
+nothing and one holding a lambda is a function the block calls. A rule operand evaluates a binding when its body
+first reads it in each numeric kind, and later reads in that kind share the value, absence, or fault. A binding
+inside a row fold starts fresh for every member. Function parameters in rule operands follow the same rule.
+An authored rule `local` evaluates in the rule's binding order and can be shared across its gate and effects.
 
 ### Rotations, points and element-wise arithmetic
 

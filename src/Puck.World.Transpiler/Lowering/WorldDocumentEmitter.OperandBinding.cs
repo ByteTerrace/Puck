@@ -29,7 +29,7 @@ public static partial class WorldDocumentEmitter {
     private static JsonNode? CompileTimeRead(OperandExpressionNode operand, DocumentScope scope) =>
         new OperandBinder(scope: scope).CompileTimeRead(operand: operand);
     // The operand with its value functions inlined (OperandBinder.Inline), its folds over compile-time lists and its
-    // lets written out (OperandBinder.Expand) and what its compile-time constants decide folded (OperandBinder.Fold),
+    // lets lowered (OperandBinder.Expand) and what its compile-time constants decide folded (OperandBinder.Fold),
     // or itself when none changes it. The result names nothing but the scope's own bindings, so binding it again with
     // a fresh binder reads it the same.
     private static OperandExpressionNode FoldOperand(OperandExpressionNode operand, DocumentScope scope) {
@@ -135,7 +135,7 @@ public static partial class WorldDocumentEmitter {
         private bool IsAuthoredCallable(string name) => (!IsRuntimeName(name: name) && scope.Constants.ContainsKey(key: name) &&
             DocumentLowering.IsCallable(new IdentifierExpressionNode(name), scope));
         // A let the shared inliner expands: one binding a function, which a body calls. A let of a bare name no binding
-        // holds (a row, `let c = count in c * c`) binds that row's value, which ExpandLet writes in place.
+        // holds (a row, `let c = count in c * c`) binds that row's value through ExpandLet.
         private bool BindsCallable(Syntax.SourceLet let) => ((let.Value is not Syntax.SourceName { Quoted: false } name) || IsAuthoredCallable(name: name.Name));
         // A parameter's every bare reading becomes its argument, grouped unless the argument is a primary, so an
         // argument's operators keep their own precedence; a lambda binder or a let of the same name shadows it.
@@ -154,7 +154,7 @@ public static partial class WorldDocumentEmitter {
         };
         // An argument in a parameter's place, grouped unless it is a primary, so its operators keep their own precedence.
         private static Syntax.SyntaxNode Grouped(Syntax.SyntaxNode argument) =>
-            ((argument is Syntax.Literal or Syntax.SourceName or Syntax.SourceString or Syntax.SourceAtom or Syntax.SourceGroup or Syntax.SourceAccess or Syntax.SourceIndex or Syntax.SourceCall) ? argument : new Syntax.SourceGroup(Value: argument));
+            ((argument is Syntax.Literal or Syntax.BoundLetRead or Syntax.SourceName or Syntax.SourceString or Syntax.SourceAtom or Syntax.SourceGroup or Syntax.SourceAccess or Syntax.SourceIndex or Syntax.SourceCall) ? argument : new Syntax.SourceGroup(Value: argument));
         private static Dictionary<string, Syntax.SyntaxNode> Without(IReadOnlyDictionary<string, Syntax.SyntaxNode> arguments, string name) =>
             arguments.Where(predicate: pair => (pair.Key != name)).ToDictionary(comparer: StringComparer.Ordinal);
         private static Syntax.SyntaxNode Renumber(Syntax.SyntaxNode node, int offset) => ((offset == 0) ? node : Syntax.MapSourceAtoms(map: index => (index + offset), node: node));

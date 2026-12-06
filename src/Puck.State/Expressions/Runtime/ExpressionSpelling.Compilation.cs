@@ -12,7 +12,7 @@ public static partial class ExpressionSpelling {
         ArgumentNullException.ThrowIfNull(syntax);
 
         try {
-            program = EmitProgram(ResolveSyntax(syntax, binder: null));
+            program = EmitProgram(ResolveSyntax(NumberBindings(syntax), binder: null));
             error = string.Empty;
             return true;
         } catch (Exception failure) when (failure is SyntaxException or ArgumentException or FormatException) {
@@ -29,7 +29,7 @@ public static partial class ExpressionSpelling {
     /// <returns>Whether the key can be emitted.</returns>
     public static bool TryCompileKey(SyntaxNode syntax, out StateChannelRef key, out string error) {
         try {
-            key = ResolveSyntaxKey(syntax, binder: null);
+            key = ResolveSyntaxKey(NumberBindings(syntax), binder: null);
             error = string.Empty;
             return true;
         } catch (Exception failure) when (failure is SyntaxException or FormatException) {
@@ -68,6 +68,27 @@ public static partial class ExpressionSpelling {
         var instructions = new List<Instruction>();
         syntax.Emit(into: instructions, builder: builder);
         return new ExpressionProgram(Instructions: instructions) { Subprograms = builder.Subprograms };
+    }
+
+    private static SyntaxNode NumberBindings(SyntaxNode syntax) {
+        Dictionary<BoundLetRead, int>? active = null;
+        var next = 0;
+        return Number(syntax);
+
+        SyntaxNode Number(SyntaxNode node) {
+            if (node is BoundLet let) {
+                var index = next++;
+                var value = Number(let.Value);
+                (active ??= new(ReferenceEqualityComparer.Instance)).Add(let.Binding, index);
+                var body = Number(let.Body);
+                active.Remove(let.Binding);
+                return let with { Binding = let.Binding with { Index = index }, Value = value, Body = body };
+            }
+            if (node is BoundLetRead read && active?.TryGetValue(read, out var bound) == true) {
+                return read with { Index = bound };
+            }
+            return MapSourceChildren(node, Number);
+        }
     }
 
     private static SyntaxNode ResolveSyntax(SyntaxNode node, string? binder) => node switch {

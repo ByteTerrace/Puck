@@ -19,24 +19,6 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: scope);
         return new FunctionInliner(scope, bindsOnce: bindsOnce).Apply(expression: expression);
     }
-    /// <summary>Returns whether a <c>let</c>'s name is one <see cref="InlineFunctions"/> gave a parameter it bound once,
-    /// rather than one an author wrote: where the operand's consumer cannot evaluate the value once, it may write the
-    /// value in at each read, as the call by name it stands for would.</summary>
-    /// <param name="scope">The scope the operand is lowered in.</param>
-    /// <param name="name">The let's name.</param>
-    /// <returns><see langword="true"/> for a parameter bound once.</returns>
-    public static bool IsOnceBound(DocumentScope scope, string name) {
-        ArgumentNullException.ThrowIfNull(argument: scope);
-
-        return ((scope.Annotations.GetValueOrDefault(key: OnceBoundKey) is HashSet<string> names) && names.Contains(item: name));
-    }
-    private const string OnceBoundKey = "OnceBoundParameters";
-    private static HashSet<string> OnceBound(DocumentScope scope) {
-        if (scope.Annotations.GetValueOrDefault(key: OnceBoundKey) is not HashSet<string> names) {
-            scope.Annotations[OnceBoundKey] = names = new HashSet<string>(comparer: StringComparer.Ordinal);
-        }
-        return names;
-    }
     /// <summary>Runs one function body under its declaration's source and the shared recursion guard.</summary>
     /// <param name="call">The invocation.</param>
     /// <param name="callee">The resolved authored callable.</param>
@@ -63,7 +45,7 @@ public static partial class DocumentLowering {
     private sealed record OperandArgument(ExpressionNode Source, DocumentScope Scope, SyntaxNode[] Expanding, bool InBody, bool CaptureConstants, IReadOnlySet<string>? Shadowed)
         : DocumentBoundExpression(Source, Scope);
     private sealed class FunctionInliner(DocumentScope scope, bool inBody = false, IReadOnlySet<string>? shadowed = null, bool captureConstants = false, bool bindsOnce = false) : PuckSyntaxRewriter {
-        // The names a once-bound parameter takes in the inlined body (`x__1`), counted per thread so no two calls share one.
+        // Internal parameter names use reserved syntax that source binders cannot declare.
         [ThreadStatic]
         private static int Fresh;
 
@@ -200,15 +182,14 @@ public static partial class DocumentLowering {
             var bodyScope = BindCall(call, callee, scope, (formal, argument, lexical, isDefault) => {
                 var bound = new OperandArgument(argument, lexical, ExpandingFunctions(scope: lexical), (isDefault || inBody), (isDefault || captureConstants), (isDefault ? null : shadowed));
 
-                if (!bindsOnce || (Reads(name: formal.Name, node: callee.Body) < 2) || IsPlainRead(expression: argument) ||
+                if (!bindsOnce || Reads(name: formal.Name, node: callee.Body) < 2 ||
                     Known(expression: argument, scope: lexical, binders: (isDefault ? null : shadowed))) {
                     return bound;
                 }
                 // Read more than once and unknown to the compiler: bound once by a let around the body, which the
-                // operand's consumer evaluates once (as a rule local), under a name nothing else in the body spells.
-                var name = $"{formal.Name}__{++Fresh}";
+                // operand compiler gives lexical slots, under a name nothing else in the body spells.
+                var name = $"$argument:{++Fresh}";
 
-                OnceBound(scope: scope).Add(item: name);
                 (once ??= []).Add(item: (name, Apply(expression: bound)));
                 return new OperandArgument(new IdentifierExpressionNode(Name: name), lexical, [], false, false, null);
             });
@@ -232,14 +213,6 @@ public static partial class DocumentLowering {
             }
             return count;
         }
-        // A name, or a name read by members and literal keys: one operand read however often it is written.
-        private static bool IsPlainRead(ExpressionNode expression) => expression switch {
-            LiteralExpressionNode or ColorExpressionNode or IdentifierExpressionNode => true,
-            MemberAccessExpressionNode access => IsPlainRead(expression: access.Target),
-            IndexExpressionNode index => (IsPlainRead(expression: index.Target) && (index.Index is LiteralExpressionNode or IdentifierExpressionNode)),
-            UnitAnnotationNode annotated => IsPlainRead(expression: annotated.Value),
-            _ => false,
-        };
     }
 
     // Whether the compiler knows an expression's value in a scope: every name it reads is a literal, a constant, a

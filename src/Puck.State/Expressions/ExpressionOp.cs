@@ -355,4 +355,8 @@ public enum ExpressionOp : byte {
     /// <see cref="Puck.Maths.MultisetFingerprint.DefaultField"/>: <c>fingerprintUnion(left, right)</c> computes
     /// <c>(left · right) mod p</c> (Int).</summary>
     FingerprintUnion,
+    /// <summary>Evaluates a body with a lazily evaluated lexical binding.</summary>
+    Let,
+    /// <summary>Reads the binding in the kind selected by the reader.</summary>
+    LetRead,
 }
