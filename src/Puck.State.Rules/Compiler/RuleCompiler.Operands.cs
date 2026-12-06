@@ -690,7 +690,7 @@ public static partial class RuleCompiler {
             throw Invalid(detail: $"age must be 0..{(history.Capacity - 1)} on '{tokens[1]}'");
         }
 
-        CompiledExpressionToken[]? ageProgram = null;
+        CompiledProgram? ageProgram = null;
 
         if (!literal) {
             if (!ExpressionSpelling.TryParse(
@@ -718,7 +718,7 @@ public static partial class RuleCompiler {
             describe: name,
             operand: new HistoryOperand(
                 age: age,
-                ageProgram: (CompiledProgram?)ageProgram,
+                ageProgram: ageProgram,
                 ring: history,
                 rowOrdinal: ResolveRowOrdinal(
                     context: context,
@@ -781,7 +781,7 @@ public static partial class RuleCompiler {
             into: context.Needs,
             tokens: compiled
         );
-        targetProgram = ((CompiledProgram)compiled);
+        targetProgram = compiled;
     }
     private static ResolvedOperand ResolveOddsOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
         RefuseKeyOnReservedChannel(

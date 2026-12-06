@@ -2,29 +2,45 @@ using System.Runtime.CompilerServices;
 
 namespace Puck.State.Rules;
 
-/// <summary>A compiled postfix expression program, evaluated by <see cref="RuleExpressions.Evaluate"/> as the closure
-/// tree its tokens lower to, built once per kind the program is evaluated in and kept. The tokens are never
-/// interpreted.</summary>
-/// <remarks>
-/// <para>The tree is derived from the tokens and nothing else, so programs whose tokens are equal evaluate equally
-/// however they were built. A caller that substitutes into a token array between evaluations (the bounds enumerator,
-/// the constant folder) evaluates the span instead
-/// (<see cref="RuleExpressions.EvaluateDetached(IStateReader?, ReadOnlySpan{CompiledExpressionToken}, CellKind)"/>),
-/// which builds a tree for that one evaluation.</para>
-/// <para>A token array becomes a program only through the constructor or an explicit cast, so no evaluation wraps an
-/// array, and builds a tree, per call. Each tree is published with an interlocked exchange; two threads building one
-/// at once build the same tree and one is kept, so the program needs no lock.</para>
-/// </remarks>
+/// <summary>A compiled expression graph with a derived postfix view for analysis and a kept closure for evaluation.</summary>
 [CollectionBuilder(builderType: typeof(CompiledProgram), methodName: nameof(Create))]
 public sealed class CompiledProgram : CompiledTokens<CompiledExpressionToken> {
     private static readonly int KindCount = Enum.GetValues<CellKind>().Length;
 
     private ProgramNode?[]? m_roots;
+    private CompiledExpressionToken[]? m_view;
+    private ProgramReuse? m_reuse;
+
+    internal ProgramGraph.Node[] Nodes { get; }
+    internal CompiledProgram(ProgramGraph.Node[] nodes) => Nodes = nodes;
+    internal ProgramReuse Reuse => Volatile.Read(ref m_reuse) ?? PublishReuse();
+
+    private ProgramReuse PublishReuse() {
+        var reuse = ProgramReuse.Plan(Nodes);
+        return Interlocked.CompareExchange(ref m_reuse, reuse, null) ?? reuse;
+    }
 
     /// <summary>Initializes a new instance of the <see cref="CompiledProgram"/> class.</summary>
     /// <param name="tokens">The postfix tokens.</param>
     /// <exception cref="ArgumentNullException"><paramref name="tokens"/> is <see langword="null"/>.</exception>
-    public CompiledProgram(CompiledExpressionToken[] tokens) : base(tokens: tokens) { }
+    public CompiledProgram(CompiledExpressionToken[] tokens) {
+        ArgumentNullException.ThrowIfNull(tokens);
+        Nodes = ProgramGraph.Read(tokens);
+    }
+
+    /// <inheritdoc/>
+    public override CompiledExpressionToken[] Tokens => Volatile.Read(ref m_view) ?? PublishView();
+
+    private CompiledExpressionToken[] PublishView() {
+        var pending = new Stack<ProgramGraph.Node>(Nodes);
+        var tokens = new CompiledExpressionToken[Nodes.Sum(static node => node.Length)];
+        var index = tokens.Length;
+        while (pending.TryPop(out var node)) {
+            tokens[--index] = node.Token;
+            foreach (var child in node.Inputs) { pending.Push(child); }
+        }
+        return Interlocked.CompareExchange(ref m_view, tokens, null) ?? tokens;
+    }
 
     /// <summary>Gets the program with no tokens.</summary>
     public static CompiledProgram Empty { get; } = new(tokens: []);
@@ -56,7 +72,7 @@ public sealed class CompiledProgram : CompiledTokens<CompiledExpressionToken> {
         var index = ((int)kind);
 
         if (((uint)index) >= ((uint)roots.Length)) {
-            return ProgramClosures.Build(kind: kind, persistent: true, tokens: Tokens);
+            return ProgramClosures.Build(kind: kind, nodes: Nodes, reuse: Reuse);
         }
 
         return (Volatile.Read(location: ref roots[index]) ?? Install(index: index, kind: kind, roots: roots));
@@ -68,7 +84,7 @@ public sealed class CompiledProgram : CompiledTokens<CompiledExpressionToken> {
         return (Interlocked.CompareExchange(comparand: null, location1: ref m_roots, value: built) ?? built);
     }
     private ProgramNode Install(ProgramNode?[] roots, int index, CellKind kind) {
-        var built = ProgramClosures.Build(kind: kind, persistent: true, tokens: Tokens);
+        var built = ProgramClosures.Build(kind: kind, nodes: Nodes, reuse: Reuse);
 
         return (Interlocked.CompareExchange(comparand: null, location1: ref roots[index], value: built) ?? built);
     }

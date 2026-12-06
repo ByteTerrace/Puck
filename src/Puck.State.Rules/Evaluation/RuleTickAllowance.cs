@@ -50,7 +50,7 @@ public sealed class RuleTickAllowance {
 
     private static bool IsTransient(CompiledRule rule) => (
         (rule.Iteration is { BindsEvents: true }) ||
-        (RuleDeadline.Find(gate: rule.Gate) is { Exact: true })
+        (rule.Gate.Deadline is { Transient: true })
     );
 
     /// <summary>Gets the picoseconds of reference-device firing work one tick may charge.</summary>

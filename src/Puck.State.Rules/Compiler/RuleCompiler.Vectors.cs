@@ -399,7 +399,7 @@ public static partial class RuleCompiler {
         var components = new CompiledProgram[point.From!.Count];
 
         for (var index = 0; (index < components.Length); index++) {
-            components[index] = new CompiledProgram(tokens: CompileExpression(
+            components[index] = CompileExpression(
                 context: context,
                 expression: point.From[index],
                 kind: CellKind.Fixed,
@@ -407,7 +407,7 @@ public static partial class RuleCompiler {
                 resultKind: CellKind.Fixed,
                 ruleName: ruleName,
                 verb: $"point component {index.ToString(provider: CultureInfo.InvariantCulture)}"
-            ));
+            );
         }
 
         return new VectorPointEffect(

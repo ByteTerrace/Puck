@@ -32,7 +32,7 @@ public static partial class RuleCompiler {
         RuleExpressions.AppendFeeds(operand: operand, into: tokens);
         tokens.Add(new CompiledExpressionToken(ExpressionOp.Operand, Operand: operand, CarrierKind: operand.ValueKind));
         tokens.Add(ConversionToken(operation: conversion, input: operand.ValueKind));
-        return CompiledValueSource.FromExpression(FoldConstants(tokens.ToArray(), required), required);
+        return CompiledValueSource.FromExpression(new CompiledProgram(FoldConstants(tokens.ToArray(), required)), required);
     }
 
 }

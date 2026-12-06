@@ -476,7 +476,7 @@ public static partial class RuleCompiler {
             ? CellKind.Fixed
             : CellKind.Int
         ));
-        CompiledExpressionToken[] expression;
+        CompiledProgram expression;
         CellKind result;
 
         try {
@@ -513,7 +513,7 @@ public static partial class RuleCompiler {
         context.LocalOrdinals.Add(name, compiled.Count);
         compiled.Add(item: new CompiledRuleLocal(
             CarrierKind: kind,
-            Expression: new CompiledProgram(tokens: expression),
+            Expression: expression,
             Kind: result,
             Name: name
         ));

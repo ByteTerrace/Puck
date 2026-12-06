@@ -18,6 +18,7 @@ public ref struct EvaluationFrame {
     private bool m_timed;
     // The active lexical scopes point into the closure nodes currently on this frame's call stack.
     internal unsafe LetActivation* LetScope { get; set; }
+    internal unsafe LetAnswer* ReusedAnswers { get; set; }
 
     /// <summary>Initializes a new instance of the <see cref="EvaluationFrame"/> struct.</summary>
     /// <param name="reader">The evaluation in flight.</param>

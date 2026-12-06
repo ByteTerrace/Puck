@@ -281,6 +281,8 @@ public class RuleCompileContext : IRuleCostContext {
     // RuleFacts.FoldMemberKey reads.
     internal CellKind? FoldMember { get; set; }
     internal RuleCompiler.LexicalBinding? LexicalBinding { get; set; }
+    private ProgramGraph? m_programs;
+    internal ProgramGraph Programs => m_programs ??= new();
 
     /// <summary>Resets the per-compile scope between rules.</summary>
     public void ClearScope() {

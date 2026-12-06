@@ -934,7 +934,7 @@ public static partial class RuleCompiler {
             // leaves — and lands as 0 for zero and 1 for anything else, which the row's own write door then admits.
             var bindingScope = context.BindingScope;
             context.BindingScope = [.. bindingScope ?? [], BoundKey.Write];
-            CompiledExpressionToken[] program;
+            CompiledProgram program;
             try {
                 program = CompileExpression(
                     context: context,

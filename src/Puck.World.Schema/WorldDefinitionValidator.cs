@@ -1781,6 +1781,7 @@ public static partial class WorldDefinitionValidator {
         (WorldRuleWorkBudget Budget, IReadOnlyList<Puck.State.Rules.RuleWorkContributor> Contributors) work;
 
         try {
+            // Rules, groups and interactions intern their typed programs in this catalog's shared context.
             WorldFactsCompileContext? context = null;
             rules = ValidateRules(definition.Rules, definition, errors, ref context);
             groups = ValidateRuleGroups(definition, rules, errors, ref context);

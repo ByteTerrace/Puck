@@ -2,6 +2,8 @@ using System.Numerics;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
+using Puck.Abstractions.Compilation;
+
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgram {
@@ -169,11 +171,11 @@ public sealed partial class SdfProgram {
                 data0.X = 0f;
                 signature.Add(item: ((uint)vertices.Length));
                 foreach (var vertex in vertices) {
-                    SdfStructuralKey.AddBits(value: vertex, words: signature);
+                    StructuralKey.AddBits(value: vertex, words: signature);
                 }
             }
-            SdfStructuralKey.AddBits(value: data0, words: signature);
-            SdfStructuralKey.AddBits(value: shape.Data1, words: signature);
+            StructuralKey.AddBits(value: data0, words: signature);
+            StructuralKey.AddBits(value: shape.Data1, words: signature);
             signature.Add(item: ((domain < 0)
                 ? 0u
                 : (uint)InstructionRows[domain].Op));
@@ -182,8 +184,8 @@ public sealed partial class SdfProgram {
 
                 signature.Add(item: operation.Shape);
                 signature.Add(item: operation.Blend);
-                SdfStructuralKey.AddBits(value: operation.Data0, words: signature);
-                SdfStructuralKey.AddBits(value: operation.Data1, words: signature);
+                StructuralKey.AddBits(value: operation.Data0, words: signature);
+                StructuralKey.AddBits(value: operation.Data1, words: signature);
             }
 
             program.Add(item: new PartLeafPlan(
