@@ -23,6 +23,7 @@ using Puck.Cli.Landing;
 using Puck.Cli.Lanes;
 using Puck.Cli.Laws;
 using Puck.Cli.Locks;
+using Puck.Cli.Look;
 using Puck.Cli.Map;
 using Puck.Cli.Mcp;
 using Puck.Cli.Motion;
@@ -101,6 +102,7 @@ public static class PuckRootCommand {
             LawsCommand.Create(),
             LeaseCommand.Create(admit: HostAdmission.For(clock: clock), clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
             LocksCommand.Create(),
+            LookCommand.Create(),
             MeasureCommand.Create(clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
             McpCommand.Create(),
             MapCommand.Create(),
