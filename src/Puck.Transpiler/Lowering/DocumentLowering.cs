@@ -883,38 +883,17 @@ public static partial class DocumentLowering {
         if (BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
             return RefusedRead();
         }
-
-        var values = KeyArguments(bound: bound, call: call, callee: callee, scope: scope);
-        // A call its argument values cannot key is kept by the reads its body makes of its arguments, so its body scope,
-        // each argument bound there by need, is made before the door: a proof reads the same bindings, and an argument
-        // it evaluates is evaluated once for the proof and the call.
-        var body = ((values is null) ? BodyScope(call: call, callee: callee, scope: scope) : null);
-
-        if ((values is null) && (body is null)) {
-            return RefusedRead();
-        }
         return DocumentKeptEvaluations.Call(
-            arguments: values,
-            body: body,
+            arguments: KeyArguments(bound: bound, call: call, callee: callee, scope: scope),
             callee: callee,
             caller: scope,
-            evaluate: () => (((body ?? BodyScope(call: call, callee: callee, scope: scope)) is { } bodyScope)
+            evaluate: () => ((BodyScope(call: call, callee: callee, scope: scope) is { } body)
                 ? ((callee.Expanding is { } atBinding)
-                    ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: bodyScope), RefusedRead()), scope: scope)
-                    : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: bodyScope), RefusedRead()))
+                    ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()), scope: scope)
+                    : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()))
                 : RefusedRead()),
-            fieldKey: fieldKey,
-            written: ((values is null) ? WrittenArguments(bound: bound, call: call, callee: callee) : null)
+            fieldKey: fieldKey
         );
-    }
-    // The expression each parameter of a call is bound to, as written at the call or as the parameter's default.
-    private static ExpressionNode[] WrittenArguments(CallExpressionNode call, DocumentCallable callee, int[] bound) {
-        var written = new ExpressionNode[bound.Length];
-
-        for (var at = 0; (at < bound.Length); at++) {
-            written[at] = ((bound[at] < 0) ? callee.Parameters[at].DefaultValue! : call.Arguments[bound[at]].Value);
-        }
-        return written;
     }
     // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
     internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>

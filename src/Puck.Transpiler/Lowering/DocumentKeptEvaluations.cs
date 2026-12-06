@@ -254,21 +254,17 @@ public sealed class DocumentKeptEvaluations {
     /// declared inside a template) is evaluated as it stands. The body's evaluation never writes the source map under
     /// the caller's value: the body is not what the caller wrote there.</summary>
     /// <param name="callee">The function.</param>
-    /// <param name="arguments">The value of each parameter in order, when every argument is one whose value reading
-    /// cannot refuse; otherwise <see langword="null"/>, and the call is kept by its argument reads.</param>
+    /// <param name="arguments">The value of each parameter in order, or <see langword="null"/> when one binds a
+    /// function.</param>
     /// <param name="caller">The scope the call stands in.</param>
     /// <param name="fieldKey">The field the call's value fills.</param>
     /// <param name="evaluate">The call's evaluation: its parameters bound, its body inlined.</param>
-    /// <param name="body">The call's body scope, each parameter bound there by need, which <paramref name="evaluate"/>
-    /// evaluates in, when <paramref name="arguments"/> is <see langword="null"/>.</param>
-    /// <param name="written">The expression each parameter is bound to, when <paramref name="arguments"/> is
-    /// <see langword="null"/>.</param>
     /// <returns>The call's value, borrowed.</returns>
-    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, DocumentScope caller, string? fieldKey, Func<JsonNode?> evaluate, DocumentScope? body = null, IReadOnlyList<ExpressionNode>? written = null) {
+    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, DocumentScope caller, string? fieldKey, Func<JsonNode?> evaluate) {
         var scope = callee.Scope;
         using var cleared = DocumentLowering.ClearValueLocation(scope: scope);
 
-        if ((scope.Budget.Kept is not { } kept) || callee.Captures || (callee.Builtin is not null) ||
+        if ((arguments is null) || (scope.Budget.Kept is not { } kept) || callee.Captures || (callee.Builtin is not null) ||
             (callee.Declaration is not FunctionExpressionNode declaration) || !scope.ReadsDocumentConstants) {
             return evaluate();
         }
@@ -276,26 +272,7 @@ public sealed class DocumentKeptEvaluations {
         if (DocumentLowering.IsExpanding(function: declaration, scope: caller)) {
             return evaluate();
         }
-        if (arguments is not null) {
-            return kept.Through(arguments: arguments, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, kind: 'F', position: DocumentLowering.MemberContext(scope: scope), scope: scope);
-        }
-        // A call whose arguments are read by need is proved in its own body scope, where each parameter is bound to its
-        // argument: the record reads a parameter as the argument's declaration and its value, and the proof reads the
-        // new call's argument there, evaluating it once for the proof and the call. Each argument as written keys it, so
-        // two call sites keep apart.
-        if ((body is null) || (written is null) || !TryDigestEach(digests: out var digests, expressions: written)) {
-            return evaluate();
-        }
-        return kept.Through(arguments: digests, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, kind: 'A', position: DocumentLowering.MemberContext(scope: scope), scope: body);
-    }
-    // Each expression's digest as a key argument, or false when one has none.
-    private static bool TryDigestEach(IReadOnlyList<ExpressionNode> expressions, out JsonNode?[] digests) {
-        digests = new JsonNode?[expressions.Count];
-        for (var index = 0; (index < expressions.Count); index++) {
-            if (Digests.Of(node: expressions[index]) is not { } digest) { return false; }
-            digests[index] = JsonValue.Create(value: digest.ToString(format: "x32", provider: CultureInfo.InvariantCulture));
-        }
-        return true;
+        return kept.Through(arguments: arguments, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, kind: 'F', position: DocumentLowering.MemberContext(scope: scope), scope: scope);
     }
     /// <summary>Evaluates a document-level binding's value through the door, at no position or at
     /// <paramref name="position"/>: served from a kept evaluation that still stands, or evaluated and kept. A binding
@@ -333,7 +310,7 @@ public sealed class DocumentKeptEvaluations {
         if (m_kept.TryGetValue(key: key, value: out var variants)) {
             foreach (var variant in variants) {
                 if (Stands(budget: budget, calling: calling, kept: variant, scope: scope)) {
-                    return Serve(budget: budget, declaration: ((kind is 'F' or 'A') ? declaration : null), kept: variant);
+                    return Serve(budget: budget, declaration: ((kind == 'F') ? declaration : null), kept: variant);
                 }
             }
         }
@@ -665,19 +642,11 @@ public sealed class DocumentKeptEvaluations {
                     case FunctionExpressionNode function:
                         text.Append(value: "function(");
                         foreach (var parameter in function.Parameters) {
-                            // A parameter's unit and kind convert its argument where it is bound, so they are part of
-                            // what the function is.
-                            text.Append(value: parameter.Name).Append(value: ':').Append(value: parameter.Kind).Append(value: ':').Append(value: parameter.Unit).Append(value: '=');
+                            text.Append(value: parameter.Name).Append(value: '=');
                             if (parameter.DefaultValue is { } fallback) { text.Append(value: PuckPrinter.PrintExpression(expression: fallback)); }
                             text.Append(value: ',');
                         }
                         text.Append(value: ")=").Append(value: PuckPrinter.PrintExpression(expression: function.Body));
-                        break;
-                    // A call's argument or a block's let bound by need reads its source where it was written; its value,
-                    // which that scope decides, is a read of its own.
-                    case DocumentBoundExpression bound when DocumentLowering.IsCallArgument(expression: bound):
-                        text.Append(value: "bound:").Append(value: PuckPrinter.PrintExpression(expression: bound.Source));
-                        text.Append(value: '\0').Append(value: DocumentScope.DefinitionPathOf(value: bound.Source));
                         break;
                     case DocumentBoundExpression:
                         return null;
