@@ -146,7 +146,13 @@ public sealed class DocumentKeptEvaluations {
     // before the door stops recording it and evaluates it as it stands.
     private const int UnkeptLimit = 4;
 
+    // How many times in a row every variant of one key may fail its proof while all are held before the key is
+    // evaluated as it stands.
+    private const int MissedLimit = (MostVariants * 2);
+
     private readonly CodeDerivedCache<Key, Kept[]> m_kept;
+    // Each key whose variants, all held, last failed their proofs, by its digest, with how many times in a row.
+    private readonly ConcurrentDictionary<UInt128, int> m_missed = new();
     // Each declaration whose latest recorded evaluations were not kept, by its printed digest, with how many in a row.
     private readonly ConcurrentDictionary<UInt128, int> m_unkept = new();
 
@@ -555,7 +561,18 @@ public sealed class DocumentKeptEvaluations {
         if (m_kept.TryGetValue(key: key, value: out var variants)) {
             foreach (var variant in variants) {
                 if (Stands(body: body, budget: budget, calling: calling, kept: variant, scope: scope)) {
+                    if (m_missed.ContainsKey(key: key.Digest)) { _ = m_missed.TryRemove(key: key.Digest, value: out _); }
                     return Serve(budget: budget, declaration: ((body is not null) ? declaration : null), kept: variant);
+                }
+            }
+            // A key whose every variant fails again and again (a call in a loop, keyed by an argument as written whose
+            // value each iteration changes) would record a variant only to evict it unserved; past the limit it is
+            // evaluated as it stands, and recorded again now and then in case its calls settle.
+            if (variants.Length >= MostVariants) {
+                var missed = m_missed.AddOrUpdate(key: key.Digest, addValue: 1, updateValueFactory: static (_, run) => (run + 1));
+
+                if ((missed > MissedLimit) && ((missed % (UnkeptLimit * 64)) != 0)) {
+                    return evaluate();
                 }
             }
         }
