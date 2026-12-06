@@ -94,7 +94,7 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_adapter", "puck_capture_frame", "puck_compile", "puck_exec", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
+            ["puck_adapter", "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );
         Assert.All(
@@ -102,7 +102,7 @@ public sealed class McpInteropTests {
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
         Assert.All(
-            tools.Where(predicate: tool => (tool.Name is not ("puck_adapter" or "puck_compile" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
+            tools.Where(predicate: tool => (tool.Name is not ("puck_adapter" or "puck_compile" or "puck_library" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
             tool => Assert.True(condition: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
         );
         // A source with a parse error answers located, structured findings and the warm session's held bytes; its open

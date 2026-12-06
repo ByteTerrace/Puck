@@ -142,6 +142,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) |
 | [`puck qualify`](#puck-qualifypackage-qualification) |
 | [`puck reach`](#puck-reachspawn-and-walk-reach) |
+| [`puck library`](#puck-librarythe-standard-library) |
 | [`puck references`](#puck-referencessemantic-symbol-queries) |
 | [`puck registry`](#puck-registryworld-name-registry) |
 | [`puck scan`](#puck-scansource-sweep) |
@@ -4036,6 +4037,31 @@ puck vocabulary -h / --help   this text
 Exit codes: **0** wrote or matched, **1** drift, **2** usage error or missing
 repository root.
 
+## `puck library`—the standard library
+
+Finds what the standard library (`worlds/standard`) offers, and writes its
+reference. Both read every top-level `template`, `function` and `let` and the
+comment lines directly above each (`Puck.Transpiler.Modules.DocumentDeclarations`),
+the description an editor's hover shows.
+
+```text
+puck library search <terms…>            the declarations every term finds in a name, a comment or a path,
+                                        best first: kind, signature with defaults, source:line, first sentence
+puck library search <terms…> --in <dir> search another package's sources
+puck library search <terms…> --limit 50 print more than the default 20
+puck library reference                  write docs/reference/standard-library.md
+puck library reference --check          regenerate in memory and compare; exit 1 naming the first differing line
+```
+
+The reference lists each source's templates and functions with their
+signatures and first sentences, then its values, and counts the templates and
+functions that have no comment. The local Operator's `puck_library` tool runs the
+same search in the adapter's process.
+
+Exit codes for `search`: **0** something matched, **1** nothing did, **2** usage
+error. For `reference`: **0** wrote or matched, **1** drift or a source that does
+not parse, **2** usage error or missing repository root.
+
 ## `puck scan`—source sweep
 
 Parses every `.cs` file under `<root>` **once** (through the shared `FileWalk`,
@@ -4629,6 +4655,13 @@ nothing, reporting the verdict in the exit code alone. Exit **0** means a
 declaration matched, **1** none matched, and **2** a source that does not parse
 or resolve its imports, or a usage error. `puck declarations` and
 `puck references` answer the same questions of C# code.
+
+`lsp` serves an editor over stdin and stdout:
+
+- diagnostics, completion, formatting and code actions;
+- hover and go-to-definition, across imports;
+- signature help inside a template or function call, with the parameter the cursor fills marked and the comment above the declaration;
+- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does.
 
 `compile` requires source paths unless `--tree <root>` is supplied. With
 `--tree` and no source paths, it selects every world `.puck` source (one whose

@@ -215,6 +215,9 @@ public sealed partial class PuckLanguageServer {
         var opensStatement = ((first == start) || ((previous >= lineStart) && (text[previous] == '{')));
 
         return members.Any(predicate: member => member.Position switch {
+            // A flag modifier is written bare as well (`evicts`, `ruleOwned`), as the parser reads it
+            // (WorldDocumentVocabulary.IsBareModifier); a property's colon still marks the word as no modifier.
+            WorldMemberPosition.Modifier when (member.Kind == WorldMemberKind.Flag) => ((end >= text.Length) || (text[end] is not ':')),
             WorldMemberPosition.Modifier or WorldMemberPosition.Cell => ((end < text.Length) && (text[end] == '(')),
             WorldMemberPosition.Property => (opensStatement && (end < text.Length) && (text[end] is ':' or '[')),
             _ => false,
@@ -1609,6 +1612,7 @@ public sealed partial class PuckLanguageServer {
         return ((aStart.CompareTo(other: bEnd) <= 0) && (bStart.CompareTo(other: aEnd) <= 0));
     }
     private void HandleInitialize(JsonNode? id, JsonObject? @params) {
+        NoteWorkspace(@params: @params);
         // `initializationOptions.diagnostics`: "source" runs the source tier alone; anything else, or nothing, is full.
         m_depth = (((@params?["initializationOptions"]?["diagnostics"] is JsonValue depth) && depth.TryGetValue<string>(value: out var named) && (named == "source"))
             ? PuckDiagnosticDepth.Source
@@ -1630,6 +1634,11 @@ public sealed partial class PuckLanguageServer {
         ),
                 },
                 ["hoverProvider"] = true,
+                ["signatureHelpProvider"] = new JsonObject {
+                    ["triggerCharacters"] = new JsonArray(((JsonNode)JsonValue.Create("(")!), ((JsonNode)JsonValue.Create(",")!)),
+                    ["retriggerCharacters"] = new JsonArray(((JsonNode)JsonValue.Create(")")!)),
+                },
+                ["workspaceSymbolProvider"] = true,
                 ["definitionProvider"] = true,
                 ["codeActionProvider"] = true,
                 ["documentSymbolProvider"] = true,
@@ -1729,6 +1738,14 @@ public sealed partial class PuckLanguageServer {
                     id: id,
                     @params: @params
                 );
+                break;
+
+            case "textDocument/signatureHelp":
+                HandleSignatureHelp(id: id, @params: @params);
+                break;
+
+            case "workspace/symbol":
+                HandleWorkspaceSymbol(id: id, @params: @params);
                 break;
 
             case "textDocument/definition":
