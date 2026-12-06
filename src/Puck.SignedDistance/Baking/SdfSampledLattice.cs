@@ -3205,8 +3205,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var (ex, ey, ez) = FineCoordinates(key: EdgeEnd(axis: axis, length: length, start: start));
             var along = (((axis == 0) ? fine.X : ((axis == 1) ? fine.Y : fine.Z)) * length);
 
+            var end = Sample(x: ex, y: ey, z: ez);
+            var begin = Sample(x: x, y: y, z: z);
+
             points[row] = new Vector4(value: (m_origin + (new Vector3(x: x, y: y, z: z) * fine)), w: 1f);
-            edges[row] = SdfEdgeRoot.EdgeRow(axis: axis, endMeasured: MeasuredSample(x: ex, y: ey, z: ez), endValue: FineValue(x: ex, y: ey, z: ez), length: along, startMeasured: MeasuredSample(x: x, y: y, z: z), startValue: FineValue(x: x, y: y, z: z));
+            edges[row] = SdfEdgeRoot.EdgeRow(axis: axis, endMeasured: end.Measured, endValue: end.Value, length: along, startMeasured: begin.Measured, startValue: begin.Value);
         }
 
         return (m_points.Memory, m_surfaceEdges.Memory);
@@ -4434,14 +4437,18 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         return (float.IsNaN(f: closed) ? m_fineValues[slot] : closed);
     }
-    // Whether a fine sample's value (FineValue) was measured: a coarse sample's, or one a measured cell holds, rather than
-    // one interpolated from the samples about it.
-    private bool MeasuredSample(int x, int y, int z) => ((CoarseIndex(x: x, y: y, z: z) >= 0) || (FineSlot(x: x, y: y, z: z) >= 0));
     // A fine sample's value: the coarse sample's at a coarse position, the measured one in a measured cell, and otherwise
-    // the trilinear interpolation of its coarse cell's corners.
-    private float FineValue(int x, int y, int z) {
-        if (TrySampleValue(x, y, z, out var measured)) { return measured; }
+    // the trilinear interpolation of its coarse cell's corners. Sample also says whether it was measured (a coarse
+    // sample's, or one a measured cell holds) rather than interpolated.
+    private float FineValue(int x, int y, int z) => Sample(x: x, y: y, z: z).Value;
+    // A fine sample's value (FineValue) and whether it was measured, from one lookup of its cell.
+    private (bool Measured, float Value) Sample(int x, int y, int z) {
+        if (TrySampleValue(x, y, z, out var measured)) { return (true, measured); }
 
+        return (false, Interpolated(x: x, y: y, z: z));
+    }
+    // An unmeasured fine sample's value: the trilinear interpolation of its coarse cell's corners.
+    private float Interpolated(int x, int y, int z) {
         Span<StrideCorner> corners = stackalloc StrideCorner[8];
         var count = StrideCorners(x: x, y: y, z: z, corners: corners);
 

@@ -1737,7 +1737,7 @@ What a delivered document still costs, in proportion to the document:
   rebuild of something derivable; the graph's fix is an install that keeps
   what the resize did not change.
 - [medium] A refused mesh-region growth holds its limit
-  (`SdfMeshRegionStore.HoldsRefusedGrowth`) because the `MemoryAccount`
+  (`SdfMeshRegionStore.HoldsGrowth`) because the `MemoryAccount`
   reservation and the device admission (`GpuDeviceMemoryWork.TryAdmit`)
   disagree. Make the reservation that admits growth the one the device
   honours, and drop the plan-count fallback.
@@ -1767,6 +1767,42 @@ What an arrival and a hand-over cost:
 
 The frame thread's CPU work, largest first:
 
+- [high] An arrival stalls the frame thread while its meshes land: teleporting
+  a quarter of the way round the moon (RTX 2060, D3D12, no verdict) misses 2
+  to 7 refreshes in 1,200 frames, p99 21 to 25 ms. Making device memory blocks off the
+  frame thread took it there from 15 to 20 misses and a p99 of 33 to 42 ms
+  ([the mapped backing](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing));
+  the trace structures' compaction before builds halved the device peak
+  (4.29 to 2.19 GB). Two causes remain, named by the `[sdf.pack]` long lines
+  (a frame-thread routine of 10 ms or more names its steps there,
+  `LongSteps`):
+  - the mesh staging repacks thousands of draw records in one frame, about
+    2 µs a record, for 6 to 25 ms a frame while the landing lasts
+    (`StageChangedDraws`). A draw row is one chunk of a mesh, so a tile that
+    swaps tier hands over every chunk row it holds: one teleport made five
+    hand-over frames of about 4,000 rows, two free-share topology rebuilds of
+    about 5,000 (`SdfMeshDresser`, free rows past a third of the extent once
+    a tile thinned) and poses of about 1,700 rows a frame
+    (`sdf.instances.rows.packed.*`, `frames.*`). It is most of what is left:
+    pack frames of 13 to 35 ms after the memory fix;
+  - opening a residency's upload waits 10 to 36 ms for the upload two frames
+    back (`SdfWorldTables.OpenUpload`), and a frame's present waits up to
+    84 ms, because the GPU falls behind: the frame's own passes take 12 to
+    13 ms on the RTX 2060 (at 56 to 66 % of its clock), so an arrival's
+    bakes, relights and trace structures past that push it over the frame.
+    The background allowance wants to hold to what the frame leaves. Some
+    warm boots also wait 100 to 190 ms once. In one, that wait was a probe
+    trace job measured at 118 ms of GPU time against a 1.4 ms estimate
+    (`[sdf.gpu-work] slow sdf.world ... Probe trace origins=8192`), the
+    first trace after the trace scene's first build (897 bottoms, 13.7 M
+    triangles). Not yet told apart: the trace's own cost against a fresh
+    structure, the structure build's tail landing inside the trace's
+    timestamps, or the device paging new heaps in at first use.
+
+  A world crossing lands the same way, so this is the crossing's hitch too.
+  The repack wants a record a mesh rather than a chunk (the chunks a table
+  the record names, as virtual geometry's clusters are), or a per-record
+  cost a tenth of today's.
 - [high] During a cold bake the frame thread waits on the bake's gate
   (`ObserveResidency` about 1.7 ms a frame, `TryTake` 0.65 ms). Attribute the
   gate's holds by site (`gate=[...]` in the done line), shorten the workers'
@@ -2804,13 +2840,31 @@ left worse, then the valley sectors' buried colliders.
 - [low] Carving blends collide as their composed field
   (`CreationStampEmitter.CollidesAsField`): check places relying on whole-box
   contact.
-- [high] One body walking on relieved ground costs about 1.4 ms of motion a
-  tick on the moon, against about 0.15 ms standing: the region index keeps
-  each contact sample to a few dozen instructions, so the cost is the relief
-  itself (five octaves of fixed-point noise and the pad's mask product at
-  every sample, about thirteen samples a query). At a crowd's scale that is
-  the contact budget; a sample whose relief the bounds prove flat, or a
-  relief cached per region, would answer it.
+- [high] One body walking on relieved ground costs about 0.8 to 1.0 ms of
+  motion a tick on the moon (the flat foot's axis probes included), against
+  about 0.15 ms standing. A walking body asks about 220 point samples and 53
+  bounds walks a tick (`physics.contact.field-samples`, `field-bounds`).
+  Timed warm on the moon ground's contact lowering (`WorldSolidContact`,
+  regional, one instance), a point sample is 1.9 µs with the relief and
+  0.3 µs without, and a body-sized bounds walk splits as follows:
+  - the bare sphere: 0.65 µs, 3 instructions;
+  - the sphere with the relief: 2.1 µs, 10 instructions;
+  - the authored craters near the pad: about 3.8 µs more for about 24
+    instructions;
+  - the relief over the cratered ground: about 3.5 µs more;
+  - recording regions (`recordsRegions`): about 0.5 to 2 µs more.
+
+  So each interval instruction costs about 150 ns, whatever its kind, and
+  the whole walk is about 8.5 µs for 38 instructions. A sampled profile
+  cannot attribute it (the
+  [dotnet-performance](../../.claude/skills/dotnet-performance/SKILL.md)
+  skill says why). Timed alone, warm, `FixedInterval`'s operations cost
+  about 79 ns a quotient, 40 ns a root, 16 ns a product, 8 to 15 ns a sum
+  or difference and 5 ns a least, so an instruction is about ten of them.
+  The next steps are to count the quotients each shape's box rule takes
+  (a constant divisor could be a product by its reciprocal, widened by the
+  raw the point walk's rounding can reach), and to ask fewer bounds walks
+  a step.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking

@@ -599,6 +599,7 @@ public sealed partial class SdfMeshPathBake {
     private void Adopt(SdfProgram program) {
         if (!program.SharesField(other: m_program)) { Volatile.Write(location: ref m_field, value: (m_field + 1L)); }
         if ((m_program is not null) && !ReferenceEquals(objA: program, objB: m_program) && m_finishedOnce) { Volatile.Write(location: ref m_awaiting, value: 1); }
+        Demand.Hide(instances: program.Instances);
         SdfProgram.Exchange(held: ref m_program, next: program);
     }
     // Whether every group of a program has once been done (Prioritize), so a later program is an edit rather than the
@@ -1665,14 +1666,16 @@ public sealed partial class SdfMeshPathBake {
     private readonly PriorityQueue<Group, (int Class, float Priority, int Index)> m_takeHeap = new(comparer: new TakeOrder());
 
     // Puts the groups a take may take a lattice of into the heap by their classes and ranks. A group of a dormant form
-    // (Dormant: a form its owner keeps resident ahead of a switch, which no row draws) owes the frame nothing it shows, so
-    // it ranks with the groups the frame does not owe and an owed take passes it over: a body's resident forms bake in the
-    // background share behind everything the views draw.
+    // (Dormant: a form its owner keeps resident ahead of a switch, which no row draws) owes the frame nothing it shows and
+    // no view sees it, wherever its slots stand, so it ranks with the groups out of view that the frame does not owe and
+    // an owed take passes it over: a body's resident forms bake in the background share behind everything the views
+    // draw. Standing at the camera, it would otherwise lead every view's detail the frame does not owe.
     private void Rank(List<Group> groups, PriorityQueue<Group, (int Class, float Priority, int Index)> heap, bool owedOnly) {
         foreach (var group in groups) {
-            var owed = (OwesFrame(group: group) && !Dormant(group: group));
+            var dormant = Dormant(group: group);
+            var owed = (OwesFrame(group: group) && !dormant);
 
-            if (Offers(group: group, owedOnly: owedOnly) && (!owedOnly || owed)) { heap.Enqueue(element: group, priority: (TakeOrder.ClassOf(group: group, owed: owed), RankOf(group: group), group.Index)); }
+            if (Offers(group: group, owedOnly: owedOnly) && (!owedOnly || owed)) { heap.Enqueue(element: group, priority: (TakeOrder.ClassOf(group: group, owed: owed, seen: (group.InView && !dormant)), RankOf(group: group), group.Index)); }
         }
     }
     // A take's order: by class, then by rank (ByRank). A class puts every group in view ahead of every group out of it, as
@@ -1684,7 +1687,7 @@ public sealed partial class SdfMeshPathBake {
         private const int NotOwed = 2;
         private const int NotAdmitted = 1;
 
-        public static int ClassOf(Group group, bool owed) => ((group.InView ? 0 : OutOfView) + (owed ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted));
+        public static int ClassOf(Group group, bool owed, bool seen) => ((seen ? 0 : OutOfView) + (owed ? 0 : NotOwed) + (group.Admitted ? 0 : NotAdmitted));
         // Whether a group of the class is in view or owed to the frame.
         public static bool Urgent((int Class, float Priority, int Index) rank) => ((rank.Class & (OutOfView | NotOwed)) != (OutOfView | NotOwed));
         public int Compare((int Class, float Priority, int Index) x, (int Class, float Priority, int Index) y) =>

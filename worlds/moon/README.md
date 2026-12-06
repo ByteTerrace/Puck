@@ -128,8 +128,19 @@ seam, which starts the planet as any arrival does.
 - The crater count is held down by the bake. The moon draws tens of millions
   of triangles near the pad and a cold bake takes minutes, bound by the bake's
   CPU stages ([terrain pass](../../docs/plans/terrain-pass.md), item 1). A
-  query costs a few dozen instructions however many craters stand, so contact
-  and the camera no longer limit it.
+  contact query walks a few dozen instructions however many craters stand, but
+  each costs about 150 ns of interval arithmetic, so one walking body costs
+  about a millisecond of motion a tick, which a crowd cannot afford
+  ([open items](../../docs/plans/open-items.md), relieved ground).
+- Walking on the RTX 2060 under Direct3D 12, the probe lighting falls behind
+  the moving windows (`moving-geometry-behind:` with `scene-build`,
+  `trace-owed` and `unwritten`); the same state on other worlds is tracked in
+  the [wave](../../docs/plans/wave.md)'s lighting row. Walking over meshes
+  that have landed misses no refresh. The moon's missed refreshes come
+  while meshes land, in the first seconds after a boot or a teleport: the
+  frame thread stalls on the mesh staging, the store's plan and the upload's
+  fence ([open items](../../docs/plans/open-items.md), an arrival stalls the
+  frame thread).
 
 - The ship, its launch pad and the round trip by flight live only in the prior
   art (`experimental/debug-world/launch.puck` and `moon-route.puck`). The seam

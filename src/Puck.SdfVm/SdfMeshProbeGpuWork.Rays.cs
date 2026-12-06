@@ -154,9 +154,9 @@ internal sealed partial class SdfMeshProbeGpuWork {
         return structure;
     }
 
-    // Takes the next structure job the published scene owes, one at a time: the bottoms its geometries lack, then their
-    // compaction, each cut to the allowance by its kind's measured rate (a bottom is never split, so one costlier than the
-    // allowance goes alone); then the top level over its draws. While work is queued a job past what is left of the
+    // Takes the next structure job the published scene owes, one at a time: the compaction of the bottoms built so far,
+    // else the bottoms its geometries lack, each cut to the allowance by its kind's measured rate (a bottom is never
+    // split, so one costlier than the allowance goes alone); then the top level over its draws. While work is queued a job past what is left of the
     // allowance waits, decided before any bottom changes state. Under the gate.
     private bool TryTakeStructures(SdfWorldTables tables, SdfGpuWorkAllowance allowance, [NotNullWhen(true)] out object? job, out double estimatedSeconds) {
         job = null;
@@ -223,7 +223,14 @@ internal sealed partial class SdfMeshProbeGpuWork {
                     compacted += geometry.Count;
                 }
             }
-            if (build.Count != 0) {
+            // Compaction comes first: the top level waits for every bottom to be compacted anyway, so compacting each build
+            // job's bottoms before the next build holds the uncompacted structures to one job's worth instead of building
+            // every new bottom of an arrival uncompacted, several times its compacted size, before any is compacted.
+            if (compact.Count != 0) {
+                units = compacted;
+                foreach (var bottom in compact) { bottom.State = BottomState.Compacting; }
+                job = new StructureJob(serial: Admit(), kind: StructureKind.Compaction) { Compactions = [.. compact], Units = units };
+            } else if (build.Count != 0) {
                 if (!tables.TryProbeScene(scene: scene, placements: out var placements, meshes: out var meshes, version: out _, unplaced: out _)) { return false; }
                 var builds = new StructureJob.Build[build.Count];
 
@@ -246,10 +253,6 @@ internal sealed partial class SdfMeshProbeGpuWork {
                     bottom.State = BottomState.Building;
                 }
                 job = new StructureJob(serial: Admit(), kind: StructureKind.Bottoms) { Builds = builds, Units = units };
-            } else if (compact.Count != 0) {
-                units = compacted;
-                foreach (var bottom in compact) { bottom.State = BottomState.Compacting; }
-                job = new StructureJob(serial: Admit(), kind: StructureKind.Compaction) { Compactions = [.. compact], Units = units };
             } else if (ready) {
                 if (!allowance.Admits(seconds: topRate.SecondsOf(units: count))) {
                     estimatedSeconds = topRate.SecondsOf(units: count);

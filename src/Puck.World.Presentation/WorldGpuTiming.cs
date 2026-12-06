@@ -41,6 +41,17 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     // readings for the time span those frames covered.
     private readonly (long Frame, long Stamp)[] m_stamps = new (long Frame, long Stamp)[StampRing];
     private long m_stampedFrame = -1L;
+    // The longest host interval the operator's readout has held since timing turned on, the frame it ended, and the
+    // window around it as DescribeFrames read it once that frame's timestamps completed; a longer one replaces it.
+    private long m_spikeFrame = -1L;
+    private long m_spikeDue = -1L;
+    private double m_spikeInterval;
+    private double m_heldInterval;
+    private string? m_heldSpike;
+    // A host interval held as a spike exceeds the ring's mean interval by this factor; its window is read this many
+    // frames later, once the frames in flight have completed their timestamps.
+    private const double SpikeFactor = 1.5;
+    private const int SpikeSettleFrames = 6;
     private AdapterTelemetryRecorder? m_adapter;
     private int m_adapterOpening;
     private int m_clockWanted;
@@ -57,6 +68,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <param name="enabled">Whether timestamps are wanted.</param>
     public void Set(bool enabled) {
         SetDemand(ref m_operator, enabled, renew: true);
+        (m_spikeFrame, m_spikeDue, m_spikeInterval, m_heldInterval, m_heldSpike) = (-1L, -1L, 0d, 0d, null);
     }
     /// <summary>Sets a report recorder's timestamp demand, renewing its window on entry.</summary>
     /// <param name="required">Whether a recording is active.</param>
@@ -178,9 +190,37 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     }
 
     private void Stamp() {
-        if (probe?.Root?.Runtime?.Latest is not { } latest || (latest.Frame == m_stampedFrame)) { return; }
+        if (probe?.Root?.Runtime is not { Latest: { } latest } runtime || (latest.Frame == m_stampedFrame)) { return; }
         m_stampedFrame = latest.Frame;
         m_stamps[(int)(latest.Frame & (StampRing - 1))] = (latest.Frame, Stopwatch.GetTimestamp());
+        if (m_operator) { WatchSpike(runtime: runtime, frame: latest.Frame); }
+    }
+    // Holds the longest host interval for the operator's readout: a frame whose interval exceeds the ring's mean by
+    // SpikeFactor and the one held is read SpikeSettleFrames later, when its timestamps have completed, so a rare long
+    // frame is described with the passes and background jobs around it however long ago the readout is asked for. The
+    // readout's accessors allocate, so they run once a held spike, never every frame.
+    private void WatchSpike(RenderGraphRuntime runtime, long frame) {
+        if (m_spikeDue >= 0L) {
+            if (frame < m_spikeDue) { return; }
+
+            var text = new StringBuilder();
+
+            DescribeFrames(focus: m_spikeFrame, runtime: runtime, text: text);
+            if (text.Length > 0) { (m_heldInterval, m_heldSpike) = (m_spikeInterval, text.ToString()); }
+            m_spikeDue = -1L;
+            return;
+        }
+
+        var interval = HostIntervalMilliseconds(frame: frame);
+        var (sum, count) = (0d, 0);
+
+        for (var back = 1L; (back < StampRing); back++) {
+            var held = HostIntervalMilliseconds(frame: (frame - back));
+
+            if (!double.IsNaN(held)) { (sum, count) = ((sum + held), (count + 1)); }
+        }
+        if (double.IsNaN(interval) || (count == 0) || (interval <= (SpikeFactor * (sum / count))) || (interval <= m_heldInterval)) { return; }
+        (m_spikeFrame, m_spikeDue, m_spikeInterval) = (frame, (frame + SpikeSettleFrames), interval);
     }
 
     // Opens the adapter reader off the frame thread (a provider's library load can take long enough to hitch a frame) and
@@ -386,7 +426,10 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                 }
             }
             if (fold?.Describe() is { } idleLine) { text.Append(value: '\n').Append(value: idleLine); }
-            DescribeFrames(runtime: runtime, text: text);
+            DescribeFrames(focus: null, runtime: runtime, text: text);
+            if (m_heldSpike is { } spike) {
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nheld-spike (the longest host interval since timing turned on, {m_heldInterval:0.0} ms ending frame {m_spikeFrame}, read when its timestamps completed):").Append(value: spike);
+            }
         }
         return text.Append(value: ']').ToString();
     }
@@ -399,8 +442,9 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     // to the last, and the idle before it began, so a frame long in itself (busy and span large) reads apart from one the
     // queue began late (a large gap, the CPU or a background job holding it up). The longest frame names its passes, the
     // gap between the host's hand-over of it and of the frame before it, the host's interval between the two frames and
-    // the background jobs the queue ran from the previous frame's end to its own.
-    private void DescribeFrames(RenderGraphRuntime runtime, StringBuilder text) {
+    // the background jobs the queue ran from the previous frame's end to its own. A focus frame, when the window holds it,
+    // is described in the longest one's place (a held spike's own frame).
+    private void DescribeFrames(long? focus, RenderGraphRuntime runtime, StringBuilder text) {
         if (runtime.Latest is not { } latest) { return; }
 
         var nodes = new List<(string Name, ShaderPipelineRenderNode Node)>();
@@ -436,15 +480,19 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var gap = ((index > 0) && (frames[index - 1].Frame == (frame.Frame - 1L))) ? (frame.Start - frames[index - 1].End) : double.NaN;
 
             gaps[frame.Frame] = gap;
-            if ((frame.End - frame.Start) > (slowest.End - slowest.Start)) { slowest = frame; }
+            if ((focus is { } wanted) ? (frame.Frame == wanted) : ((frame.End - frame.Start) > (slowest.End - slowest.Start))) { slowest = frame; }
             text.Append(provider: CultureInfo.InvariantCulture, handler: $" {frame.Frame}:{frame.Busy:0.0}/{(frame.End - frame.Start):0.0}/{(double.IsNaN(gap) ? "-" : gap.ToString(format: "0.0", provider: CultureInfo.InvariantCulture))}");
+        }
+        if ((focus is { } focused) && (slowest.Frame != focused)) {
+            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nspike-frame: {focused} has no timed submission in the window (the host waited without the graph rendering it)");
+            return;
         }
 
         var previous = frames.Find(match: frame => (frame.Frame == (slowest.Frame - 1L)));
         var hostInterval = HostIntervalMilliseconds(frame: slowest.Frame);
         var submitGap = ((previous.Nodes is not null) ? ((slowest.SubmittedAt - previous.SubmittedAt) * 1000d / Stopwatch.Frequency) : double.NaN);
 
-        text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nslowest-frame: frame={slowest.Frame} busy={slowest.Busy:0.000} ms span={(slowest.End - slowest.Start):0.000} ms start-gap={Show(gaps[slowest.Frame])} ms end-to-end={Show((previous.Nodes is not null) ? (slowest.End - previous.End) : double.NaN)} ms submit-gap={Show(submitGap)} ms host-interval={Show(hostInterval)} ms nodes: {slowest.Nodes}");
+        text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{((focus is null) ? "slowest-frame" : "spike-frame")}: frame={slowest.Frame} busy={slowest.Busy:0.000} ms span={(slowest.End - slowest.Start):0.000} ms start-gap={Show(gaps[slowest.Frame])} ms end-to-end={Show((previous.Nodes is not null) ? (slowest.End - previous.End) : double.NaN)} ms submit-gap={Show(submitGap)} ms host-interval={Show(hostInterval)} ms nodes: {slowest.Nodes}");
 
         foreach (var (name, node) in nodes) {
             var passes = node.PassMillisecondsAt(renderedFrame: slowest.Frame);

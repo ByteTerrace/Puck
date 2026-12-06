@@ -73,15 +73,15 @@ public sealed class GpuQueueWork : IWorkCounterSource {
     private static readonly string[] CauseNames = ["unbatched", "batch-end", "door", "fence-wait", "external-wait", "drain", "empty-fence", "own-signal"];
     [ThreadStatic] private static GpuQueueCategory CurrentCategory;
 
-    private readonly WorkKind m_executes = Kind(name: "gpu.queue.executes");
-    private readonly WorkKind m_lists = Kind(name: "gpu.queue.lists");
-    private readonly WorkKind m_signals = Kind(name: "gpu.queue.signals");
-    private readonly WorkKind m_frames = Kind(name: "gpu.queue.frames");
-    private readonly WorkKind m_batches = Kind(name: "gpu.queue.batches");
-    private readonly WorkKind m_waits = Kind(name: "gpu.queue.waits");
-    private readonly WorkKind m_waitsReached = Kind(name: "gpu.queue.waits-reached");
-    private readonly WorkKind m_jobs = Kind(name: "gpu.queue.jobs");
-    private readonly WorkKind m_jobsLate = Kind(name: "gpu.queue.jobs.late");
+    private readonly WorkKind m_executes = WorkKind.PacingCount(name: "gpu.queue.executes");
+    private readonly WorkKind m_lists = WorkKind.PacingCount(name: "gpu.queue.lists");
+    private readonly WorkKind m_signals = WorkKind.PacingCount(name: "gpu.queue.signals");
+    private readonly WorkKind m_frames = WorkKind.PacingCount(name: "gpu.queue.frames");
+    private readonly WorkKind m_batches = WorkKind.PacingCount(name: "gpu.queue.batches");
+    private readonly WorkKind m_waits = WorkKind.PacingCount(name: "gpu.queue.waits");
+    private readonly WorkKind m_waitsReached = WorkKind.PacingCount(name: "gpu.queue.waits-reached");
+    private readonly WorkKind m_jobs = WorkKind.PacingCount(name: "gpu.queue.jobs");
+    private readonly WorkKind m_jobsLate = WorkKind.PacingCount(name: "gpu.queue.jobs.late");
     private readonly WorkKind[] m_listsBy;
     private readonly WorkKind[] m_signalsBy;
     private readonly WorkKind[] m_executesBy;
@@ -96,10 +96,10 @@ public sealed class GpuQueueWork : IWorkCounterSource {
         m_signalsBy = new WorkKind[categories];
         m_executesBy = new WorkKind[categories * causes];
         for (var category = 0; (category < categories); category++) {
-            m_listsBy[category] = Kind(name: $"gpu.queue.lists.{CategoryNames[category]}");
-            m_signalsBy[category] = Kind(name: $"gpu.queue.signals.{CategoryNames[category]}");
+            m_listsBy[category] = WorkKind.PacingCount(name:$"gpu.queue.lists.{CategoryNames[category]}");
+            m_signalsBy[category] = WorkKind.PacingCount(name:$"gpu.queue.signals.{CategoryNames[category]}");
             for (var cause = 0; (cause < causes); cause++) {
-                m_executesBy[(category * causes) + cause] = Kind(name: $"gpu.queue.executes.{CategoryNames[category]}.{CauseNames[cause]}");
+                m_executesBy[(category * causes) + cause] = WorkKind.PacingCount(name:$"gpu.queue.executes.{CategoryNames[category]}.{CauseNames[cause]}");
             }
         }
         m_kinds = [m_frames, m_batches, m_waits, m_waitsReached, m_jobs, m_jobsLate, m_executes, m_lists, m_signals, .. m_executesBy, .. m_listsBy, .. m_signalsBy];
@@ -191,7 +191,6 @@ public sealed class GpuQueueWork : IWorkCounterSource {
         m_counts.Count(m_executes);
         m_counts.Count(m_executesBy[((int)category * CauseNames.Length) + (int)cause]);
     }
-    private static WorkKind Kind(string name) => new(name: name, unit: "count", workClass: WorkClass.Pacing);
 
     /// <summary>Restores the category an <see cref="Attribute"/> call replaced.</summary>
     public readonly ref struct Scope {

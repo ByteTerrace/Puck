@@ -295,7 +295,7 @@ public sealed partial class SdfFieldEvaluator {
             var distance = ((Wide)double.MaxValue);
 
             foreach (var region in mask.Regions) {
-                var primitive = region.Primitive;
+                ref readonly var primitive = ref region.Primitive;
                 var u = (q - Uniform(value: region.Origin));
 
                 if (!region.Identity) {

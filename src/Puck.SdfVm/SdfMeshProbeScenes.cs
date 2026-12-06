@@ -208,6 +208,10 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 m_slotMisses++;
                 return false;
             }
+            // The upload opens on the frame thread, which never makes a block: a growth or a chunk the pool lacks a block
+            // for is made on the provisioning thread and refused as deferred, and the next upload tries again.
+            using var deferral = GpuMemoryProvisioning.Defer();
+
             try {
                 if (m_staged.Count == 0) {
                     // Grown first, so every word an export allocated lies inside the region before any is owed.
@@ -231,7 +235,9 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 }
                 m_region.Flush(slot: slot);
             } catch (GpuMemoryRefusedException) {
-                // What the region owes stays owed, and the next upload tries again.
+                // What the region owes stays owed, and the staged chunks stay staged, so the next upload flushes them
+                // again rather than completing chunks no copy carried.
+                takenBytes = 0L;
                 m_freeSlots.Push(item: slot);
                 m_refusals++;
                 return false;
@@ -278,6 +284,16 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
             m_unmappedBytes += ((long)release.Bytes);
             m_retired.Hold(item: release, pendingUse: () => (m_unsubmitted > 0));
         }
+        // The backing every chunk to back needs is asked for once, so a deferring thread's missing blocks are made at once.
+        var backing = 0L;
+
+        for (var index = 0; (index < chunks); index++) {
+            var offset = (index * chunk);
+            var bytes = Math.Min(val1: chunk, val2: (size - offset));
+
+            if (m_covered[index] && !m_region.IsBacked(bytes: bytes, offset: offset)) { backing += chunk; }
+        }
+        m_region.EnsureMappedRoom(bytes: backing);
         for (var index = 0; (index < chunks); index++) {
             var offset = (index * chunk);
             var bytes = Math.Min(val1: chunk, val2: (size - offset));
@@ -333,6 +349,8 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
             if (m_retired.Count > 0) { m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static item => item.Dispose()); }
             // Gives back the chunks frees left uncovered; a chunk the device refuses is backed at the next upload's fit.
             if (m_coverOwed) {
+                using var deferral = GpuMemoryProvisioning.Defer();
+
                 try { Cover(); } catch (GpuMemoryRefusedException) { m_refusals++; }
             }
         } finally {

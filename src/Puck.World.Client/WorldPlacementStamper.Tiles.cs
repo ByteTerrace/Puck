@@ -43,12 +43,12 @@ public static partial class WorldPlacementStamper {
     /// <param name="document">The creation document.</param>
     /// <param name="hidden">The shapes left out of the opaque emission; <see langword="null"/> for none.</param>
     /// <param name="transform">The stamp transform of the copy.</param>
-    /// <returns>The tiles holding surface, in grid order, or <see langword="null"/>.</returns>
+    /// <returns>The tiles holding surface, in grid order, and the copy's solid core, or <see langword="null"/>.</returns>
     /// <remarks>A shape is left out of a tile only where it cannot change the sign of the tile's field: a shape that adds
     /// solid (a union-family blend) or carves (a subtraction) whose box, grown by its blend's radius and the relief's
     /// amplitude, misses the tile's box. An intersection-family shape reaches everything accumulated before it, so it is
     /// never left out. A tile no solid-adding shape reaches holds no surface and is not emitted.</remarks>
-    internal static List<SourceTile>? SourceTilesOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform) {
+    internal static SourceTiling? SourceTilesOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform) {
         if ((document.Noise is null) || (document.Shapes is not { Count: > 0 })) { return null; }
 
         // Every emission of the scene asks again, and the surface test walks the field over thousands of boxes, so each
@@ -72,14 +72,14 @@ public static partial class WorldPlacementStamper {
     // The copies whose tiles one document keeps: a terrain stands once or a few times.
     private const int TileMemoCopies = 8;
     private sealed class TileMemo {
-        public readonly List<(CreationStampTransform Transform, bool[]? Hidden, List<SourceTile>? Tiles)> Entries = [];
+        public readonly List<(CreationStampTransform Transform, bool[]? Hidden, SourceTiling? Tiles)> Entries = [];
     }
     private static readonly Puck.Abstractions.CodeDerivedTable<CreationDocument, TileMemo> TileMemos = new();
 
     private static bool HiddenEqual(bool[]? a, bool[]? b) =>
         ((a is null) ? ((b is null) || (Array.IndexOf(array: b, value: true) < 0)) : ((b is null) ? (Array.IndexOf(array: a, value: true) < 0) : a.AsSpan().SequenceEqual(other: b)));
 
-    private static List<SourceTile>? DeriveSourceTiles(CreationDocument document, bool[]? hidden, CreationStampTransform transform) {
+    private static SourceTiling? DeriveSourceTiles(CreationDocument document, bool[]? hidden, CreationStampTransform transform) {
         if ((document.Noise is not { } relief) || (document.Shapes is not { Count: > 0 } shapes)) { return null; }
 
         var spacing = (relief.DetailSpacing() * transform.Scale);
@@ -100,86 +100,236 @@ public static partial class WorldPlacementStamper {
 
         if (VectorFunctions.MaxComponent(value: (region.High - region.Low)) <= edge) { return null; }
 
-        var overlap = new Vector3(value: (edge / TileOverlapShare));
+        var overlap = (edge / TileOverlapShare);
+        var surface = SurfaceOf(document: document, hidden: hidden, transform: transform, region: (region.Low, region.High), edge: edge, overlap: overlap);
         var tiles = new List<SourceTile>();
 
-        foreach (var (low, high) in SurfaceCells(document: document, hidden: hidden, transform: transform, region: (region.Low, region.High), edge: edge, overlap: overlap)) {
+        foreach (var (low, high) in surface.Boxes) {
             if (SourceTileOf(document: document, hidden: hidden, low: low, high: high, parts: parts, shown: shown) is { } tile) {
                 tiles.Add(item: tile);
             }
         }
 
-        return ((tiles.Count > 1) ? tiles : null);
+        return ((tiles.Count > 1) ? new SourceTiling(Tiles: tiles, Core: surface.Core) : null);
     }
-    // The tile boxes of the grid (each cell grown by the overlap and held to the region) whose field can hold surface, in
-    // grid order (z, then y, then x). The grid is anchored at the world origin, so an edit that moves the surface's box
-    // keeps every cell it still covers. A box whose field encloses no zero (SdfFieldEvaluator.TryDistanceBounds over the
-    // copy's drawn field) is wholly solid or wholly air: it draws nothing and its neighbours' closed tiles meet over it, so
-    // it is left out. The test descends an octree of cells whose edges are the tile edge's powers of two, so a box proved
-    // empty drops every tile under it at once and the walk costs about the surface's tiles, not the region's volume.
-    private static List<(Vector3 Low, Vector3 High)> SurfaceCells(CreationDocument document, bool[]? hidden, CreationStampTransform transform, (Vector3 Low, Vector3 High) region, float edge, Vector3 overlap) {
-        var field = DrawnField(document: document, hidden: hidden, transform: transform);
-        var cells = new List<(int X, int Y, int Z)>();
-        var extent = VectorFunctions.MaxComponent(value: (region.High - region.Low));
-        var level = 0;
 
-        while (((edge * (1 << level)) < extent) && (level < 20)) { level++; }
+    /// <summary>The source tiles a static relieved creation bakes as, and the solid core its copy holds about its origin,
+    /// which the first tile carries (<see cref="SdfInstanceRange.Core"/>) so the bake leaves the tiles it hides to their
+    /// floors.</summary>
+    /// <param name="Tiles">The tiles holding surface, in grid order.</param>
+    /// <param name="Core">The ball about the copy's origin certified solid, or <see langword="null"/> for none wider than a
+    /// tile.</param>
+    internal sealed record SourceTiling(List<SourceTile> Tiles, SdfSolidCore? Core);
+
+    // The fine cells one tile's edge splits into along each axis, as a shift: a tile's box is the hull of the fine cells
+    // that may hold its surface, and the core's search starts from those cells.
+    private const int FineShift = 3;
+
+    // The tiles' boxes and the copy's solid core. The grid is anchored at the world origin, so an edit that moves the
+    // surface's box keeps every cell it still covers. A box whose field encloses no zero (SdfFieldEvaluator.TryDistanceBounds
+    // over the copy's drawn field) is wholly solid or wholly air; the descent prunes it, so its cost follows the surface,
+    // not the region's volume. A tile is emitted where its own cell may hold surface, its box the hull of its fine cells that
+    // may, grown by the overlap and held to its cell grown by the overlap: its faces stand an overlap past every face the
+    // surface crosses, as the seam rule asks, and an overlap past the surface elsewhere, so the faces that close it inside
+    // the solid are no larger than the surface's own span in the cell. The core is the ball about the copy's origin that
+    // reaches no cell that may hold surface or is air (nor past the region): every point of it lies in a cell proved solid.
+    private static (List<(Vector3 Low, Vector3 High)> Boxes, SdfSolidCore? Core) SurfaceOf(CreationDocument document, bool[]? hidden, CreationStampTransform transform, (Vector3 Low, Vector3 High) region, float edge, float overlap) {
+        var field = DrawnField(document: document, hidden: hidden, transform: transform);
+        var origin = transform.Origin;
+        var fine = (edge / (1 << FineShift));
+        var extent = VectorFunctions.MaxComponent(value: (region.High - region.Low));
+        var level = FineShift;
+
+        while (((fine * (1 << level)) < extent) && (level < 24)) { level++; }
 
         var size = (1 << level);
-        var first = new Vector3(x: MathF.Floor(x: (region.Low.X / (edge * size))), y: MathF.Floor(x: (region.Low.Y / (edge * size))), z: MathF.Floor(x: (region.Low.Z / (edge * size))));
-        var last = new Vector3(x: MathF.Floor(x: (region.High.X / (edge * size))), y: MathF.Floor(x: (region.High.Y / (edge * size))), z: MathF.Floor(x: (region.High.Z / (edge * size))));
+        var first = CellOf(value: (region.Low / (fine * size)));
+        var last = CellOf(value: (region.High / (fine * size)));
+        // The tiles that may hold surface, from the coarse descent; then each tile's fine cells, apart.
+        var tileCells = new List<(int X, int Y, int Z)>();
+        var near = new Nearest();
 
-        for (var z = (int)first.Z; (z <= (int)last.Z); z++) {
-            for (var y = (int)first.Y; (y <= (int)last.Y); y++) {
-                for (var x = (int)first.X; (x <= (int)last.X); x++) {
-                    Descend(x: (x * size), y: (y * size), z: (z * size), size: size);
+        // Past the region everything is air.
+        near.Air(distance: Inside(point: origin, low: region.Low, high: region.High));
+        for (var z = first.Z; (z <= last.Z); z++) {
+            for (var y = first.Y; (y <= last.Y); y++) {
+                for (var x = first.X; (x <= last.X); x++) {
+                    Coarse(x: (x * size), y: (y * size), z: (z * size), size: size);
                 }
             }
         }
 
-        cells.Sort(comparison: static (a, b) => ((a.Z != b.Z) ? a.Z.CompareTo(value: b.Z) : ((a.Y != b.Y) ? a.Y.CompareTo(value: b.Y) : a.X.CompareTo(value: b.X))));
+        var hulls = new ((int X, int Y, int Z) Low, (int X, int Y, int Z) High)?[tileCells.Count];
+        var nearest = new Nearest[tileCells.Count];
 
-        var boxes = new List<(Vector3 Low, Vector3 High)>(capacity: cells.Count);
+        Parallel.For(fromInclusive: 0, toExclusive: tileCells.Count, body: index => {
+            var (tx, ty, tz) = tileCells[index];
+            var local = new Nearest();
+            ((int X, int Y, int Z) Low, (int X, int Y, int Z) High)? hull = null;
 
-        foreach (var (x, y, z) in cells) {
-            var (low, high) = Box(x: x, y: y, z: z, size: 1);
+            Fine(x: (tx << FineShift), y: (ty << FineShift), z: (tz << FineShift), size: (1 << FineShift), hull: ref hull, near: local);
+            hulls[index] = hull;
+            nearest[index] = local;
+        });
+        foreach (var local in nearest) { near.Join(other: local); }
 
-            boxes.Add(item: (low, high));
+        var boxes = new List<(Vector3 Low, Vector3 High)>(capacity: tileCells.Count);
+
+        for (var index = 0; (index < tileCells.Count); index++) {
+            if (hulls[index] is not { } hull) { continue; }
+
+            var (tx, ty, tz) = tileCells[index];
+            var cellLow = (new Vector3(x: tx, y: ty, z: tz) * edge);
+            var low = Vector3.Max(value1: (cellLow - new Vector3(value: overlap)), value2: ((new Vector3(x: hull.Low.X, y: hull.Low.Y, z: hull.Low.Z) * fine) - new Vector3(value: overlap)));
+            var high = Vector3.Min(value1: ((cellLow + new Vector3(value: edge)) + new Vector3(value: overlap)), value2: ((new Vector3(x: (hull.High.X + 1), y: (hull.High.Y + 1), z: (hull.High.Z + 1)) * fine) + new Vector3(value: overlap)));
+
+            low = Vector3.Max(value1: region.Low, value2: low);
+            high = Vector3.Min(value1: region.High, value2: high);
+            if ((low.X <= high.X) && (low.Y <= high.Y) && (low.Z <= high.Z)) { boxes.Add(item: (low, high)); }
         }
 
-        return boxes;
+        return (boxes, Core(field: field, near: near, origin: origin, edge: edge));
 
-        // The box of the cell at grid coordinates (x, y, z) spanning `size` tiles along each axis.
-        (Vector3 Low, Vector3 High) Box(int x, int y, int z, int size) {
-            var cell = new Vector3(x: x, y: y, z: z);
+        // The tiles under a cell `size` fine cells wide: a pruned cell offers its distance to the core when it is air, and
+        // a tile that may hold surface is kept for the fine pass.
+        void Coarse(int x, int y, int z, int size) {
+            var (low, high) = CellBox(x: x, y: y, z: z, size: size);
 
-            return (Vector3.Max(value1: region.Low, value2: ((cell * edge) - overlap)), Vector3.Min(value1: region.High, value2: (((cell + new Vector3(value: size)) * edge) + overlap)));
-        }
-        void Descend(int x, int y, int z, int size) {
-            var (low, high) = Box(x: x, y: y, z: z, size: size);
+            if ((low.X > high.X) || (low.Y > high.Y) || (low.Z > high.Z)) { return; }
 
-            if ((low.X > high.X) || (low.Y > high.Y) || (low.Z > high.Z) || !MayHoldSurface(field: field, low: low, high: high)) { return; }
-            if (size == 1) {
-                cells.Add(item: (x, y, z));
+            var sign = SignOver(field: field, low: low, high: high);
+
+            if (sign != 0) {
+                if (sign > 0) { near.Air(distance: Outside(point: origin, low: low, high: high)); }
+                return;
+            }
+            if (size == (1 << FineShift)) {
+                tileCells.Add(item: ((x >> FineShift), (y >> FineShift), (z >> FineShift)));
                 return;
             }
 
             var half = (size / 2);
 
-            for (var dz = 0; (dz < 2); dz++) {
-                for (var dy = 0; (dy < 2); dy++) {
-                    for (var dx = 0; (dx < 2); dx++) {
-                        Descend(x: (x + (dx * half)), y: (y + (dy * half)), z: (z + (dz * half)), size: half);
-                    }
+            for (var octant = 0; (octant < 8); octant++) {
+                Coarse(x: (x + (((octant & 1) != 0) ? half : 0)), y: (y + (((octant & 2) != 0) ? half : 0)), z: (z + (((octant & 4) != 0) ? half : 0)), size: half);
+            }
+        }
+        // One tile's fine cells: the hull of those that may hold surface, and the core distances of those and of air.
+        void Fine(int x, int y, int z, int size, ref ((int X, int Y, int Z) Low, (int X, int Y, int Z) High)? hull, Nearest near) {
+            var (low, high) = CellBox(x: x, y: y, z: z, size: size);
+
+            if ((low.X > high.X) || (low.Y > high.Y) || (low.Z > high.Z)) { return; }
+
+            var sign = SignOver(field: field, low: low, high: high);
+
+            if (sign != 0) {
+                if (sign > 0) { near.Air(distance: Outside(point: origin, low: low, high: high)); }
+                return;
+            }
+            if (size == 1) {
+                hull = ((hull is { } held)
+                    ? ((Math.Min(val1: held.Low.X, val2: x), Math.Min(val1: held.Low.Y, val2: y), Math.Min(val1: held.Low.Z, val2: z)), (Math.Max(val1: held.High.X, val2: x), Math.Max(val1: held.High.Y, val2: y), Math.Max(val1: held.High.Z, val2: z)))
+                    : ((x, y, z), (x, y, z)));
+                near.Surface(distance: Outside(point: origin, low: low, high: high), high: high, low: low);
+                return;
+            }
+
+            var half = (size / 2);
+
+            for (var octant = 0; (octant < 8); octant++) {
+                Fine(x: (x + (((octant & 1) != 0) ? half : 0)), y: (y + (((octant & 2) != 0) ? half : 0)), z: (z + (((octant & 4) != 0) ? half : 0)), size: half, hull: ref hull, near: near);
+            }
+        }
+        (Vector3 Low, Vector3 High) CellBox(int x, int y, int z, int size) =>
+            (Vector3.Max(value1: region.Low, value2: (new Vector3(x: x, y: y, z: z) * fine)), Vector3.Min(value1: region.High, value2: (new Vector3(x: (x + size), y: (y + size), z: (z + size)) * fine)));
+    }
+    // The core about the origin: the ball that reaches no cell left as possible surface or as air (nor past the region),
+    // found best first: the nearest cell not proved solid is halved, each half proved solid dropping out, until the
+    // nearest is air, no wider than CoreCell, or the search has spent CoreTests; its distance is the core's radius, since
+    // every cell nearer was proved solid. Null when the core is no wider than a tile's edge, which hides nothing a tile's
+    // own distance would not.
+    private static SdfSolidCore? Core(SdfFieldEvaluator field, Nearest near, Vector3 origin, float edge) {
+        var frontier = near.Frontier;
+        var tests = 0;
+        var radius = near.Floor;
+        var batch = new List<(Vector3 Low, Vector3 High)>(capacity: CoreBatch);
+        var halves = new (Vector3 Low, Vector3 High, int Sign)[(CoreBatch * 8)];
+
+        // Each round halves the nearest cells together, the halves tested in parallel: a round may halve a cell the
+        // sequential search would have stopped short of, which costs tests and never certifies less.
+        while (frontier.TryPeek(element: out var nearest, priority: out var distance) && (distance < radius)) {
+            if ((VectorFunctions.MaxComponent(value: (nearest.High - nearest.Low)) <= CoreCell) || (tests >= CoreTests)) {
+                radius = distance;
+                break;
+            }
+            batch.Clear();
+            while ((batch.Count < CoreBatch) && frontier.TryPeek(element: out var cell, priority: out var reach) && (reach < radius) && (VectorFunctions.MaxComponent(value: (cell.High - cell.Low)) > CoreCell)) {
+                batch.Add(item: frontier.Dequeue());
+            }
+
+            var count = (batch.Count * 8);
+
+            Parallel.For(fromInclusive: 0, toExclusive: count, body: index => {
+                var cell = batch[(index >> 3)];
+                var octant = (index & 7);
+                var half = (0.5f * (cell.High - cell.Low));
+                var low = (cell.Low + new Vector3(x: (((octant & 1) != 0) ? half.X : 0f), y: (((octant & 2) != 0) ? half.Y : 0f), z: (((octant & 4) != 0) ? half.Z : 0f)));
+                var high = (low + half);
+
+                halves[index] = (low, high, SignOver(field: field, low: low, high: high));
+            });
+            tests += count;
+            for (var index = 0; (index < count); index++) {
+                var (low, high, sign) = halves[index];
+
+                if (sign < 0) { continue; }
+
+                var reach = Outside(point: origin, low: low, high: high);
+
+                // Air holds a point outside the solid at its distance: no halving brings it nearer.
+                if (sign > 0) {
+                    radius = MathF.Min(x: radius, y: reach);
+                } else {
+                    frontier.Enqueue(element: (low, high), priority: reach);
                 }
             }
         }
+
+        radius *= 0.999f;
+        return ((radius > edge) && float.IsFinite(f: radius)) ? new SdfSolidCore(Center: origin, Radius: radius) : null;
     }
-    // Whether the field's enclosure over a box admits a zero; a box the field cannot enclose (a corner past its frame)
-    // may.
-    private static bool MayHoldSurface(SdfFieldEvaluator field, Vector3 low, Vector3 high) =>
-        (!field.TryDistanceBounds(lower: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: low)), upper: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: high)), distance: out var distance) ||
-        ((distance.Lower <= FixedQ4816.Zero) && (distance.Upper >= FixedQ4816.Zero)));
+    // The widest cell the core's search stops at, in metres, the most boxes it tests, and the cells one round halves.
+    private const float CoreCell = 4f;
+    private const int CoreTests = 65_536;
+    private const int CoreBatch = 32;
+    // What the descent leaves of the copy for its core: the least distance from the origin to air or past the region, and
+    // the cells that may hold surface, nearest first, which the core's search halves.
+    private sealed class Nearest {
+        public float Floor { get; private set; } = float.PositiveInfinity;
+        public PriorityQueue<(Vector3 Low, Vector3 High), float> Frontier { get; } = new();
+
+        public void Air(float distance) => Floor = MathF.Min(x: Floor, y: distance);
+        public void Surface(float distance, Vector3 low, Vector3 high) => Frontier.Enqueue(element: (low, high), priority: distance);
+        public void Join(Nearest other) {
+            Air(distance: other.Floor);
+            foreach (var (cell, distance) in other.Frontier.UnorderedItems) { Frontier.Enqueue(element: cell, priority: distance); }
+        }
+    }
+    // The distance from a point to a box, zero inside it.
+    private static float Outside(Vector3 point, Vector3 low, Vector3 high) => Vector3.Distance(value1: point, value2: Vector3.Clamp(value1: point, min: low, max: high));
+    // The distance from a point inside a box to its nearest face, zero outside it.
+    private static float Inside(Vector3 point, Vector3 low, Vector3 high) =>
+        MathF.Max(x: 0f, y: MathF.Min(x: VectorFunctions.MinComponent(value: (point - low)), y: VectorFunctions.MinComponent(value: (high - point))));
+    private static (int X, int Y, int Z) CellOf(Vector3 value) => ((int)MathF.Floor(x: value.X), (int)MathF.Floor(x: value.Y), (int)MathF.Floor(x: value.Z));
+    // The sign of the field's enclosure over a box: one where it is air throughout, minus one where solid throughout, and
+    // zero where it admits a zero or the field cannot enclose the box (a corner past its frame).
+    // The affine reading holds a blend's operands' difference narrow, so a box near a surface of many smooth-blended shapes
+    // reads a sign the interval reading leaves open.
+    private static int SignOver(SdfFieldEvaluator field, Vector3 low, Vector3 high) {
+        if (!field.TryDistanceBounds(lower: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: low)), upper: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: high)), reading: SdfBoundsReading.Affine, distance: out var distance, instructionsWalked: out _)) { return 0; }
+        if (distance.Lower > FixedQ4816.Zero) { return 1; }
+        return ((distance.Upper < FixedQ4816.Zero) ? -1 : 0);
+    }
     // The copy's drawn field (its shown shapes in one scope, its relief over their union) read as the renderer draws it,
     // for the surface test alone: it carries no palette.
     private static SdfFieldEvaluator DrawnField(CreationDocument document, bool[]? hidden, CreationStampTransform transform) {

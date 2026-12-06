@@ -533,6 +533,10 @@ public sealed class SdfGpuWork : IDisposable {
     // slot door reserves what it creates.
     private ISdfGpuWorkClient? m_recording;
     private bool m_recordingFloor;
+    // Whether the job being recorded defers block creation: a job that has consumed nothing is handed back when a
+    // placement waits for a block the provisioning thread makes (GpuMemoryProvisioning), so recording on the frame
+    // thread's wait never makes a block there; one that consumed state can no longer be handed back (Consume).
+    private bool m_recordingDefers;
     private bool m_disposed;
     private bool m_faulted;
     // The failure that faulted the service, the first, which its owner reports as it gives the service back.
@@ -1464,6 +1468,8 @@ public sealed class SdfGpuWork : IDisposable {
             try {
                 m_recording = client;
                 m_recordingFloor = client.IsFloorWork(job: job);
+                GpuMemoryProvisioning.Enter();
+                m_recordingDefers = true;
                 client.Record(job: job, recording: new SdfGpuWorkRecording(client: client, commandBuffer: commandBuffer, owner: this, recorder: recorder, slot: index));
             } catch (Exception refusal) when ((refusal is SdfGpuWorkDeferredException or GpuMemoryRefusedException) && !slot.Consumed) {
                 // Closed and never submitted: the slot's next job begins the command buffer again. Only a job that consumed
@@ -1480,6 +1486,7 @@ public sealed class SdfGpuWork : IDisposable {
                 waiting.Busy = BusySlots();
                 return false;
             } finally {
+                EndRecordingDeferral();
                 m_recording = null;
                 m_recordingFloor = false;
             }
@@ -1565,7 +1572,18 @@ public sealed class SdfGpuWork : IDisposable {
         ((IGpuReadbackBuffer)Hold(bytes: bytes, client: null, hostVisible: true, part: ReadbackPart, readback: true, sizing: GpuBufferSizing.Granule, slot: slot, usage: default));
     // Marks that the slot's job recorded something that consumes state (a region's owed words), after which handing the
     // job back would lose it.
-    internal void Consume(int slot) => m_slots[slot].Consumed = true;
+    internal void Consume(int slot) {
+        m_slots[slot].Consumed = true;
+        EndRecordingDeferral();
+    }
+    // Ends the recording's deferral of block creation (GpuMemoryProvisioning): once the job consumed state it can no
+    // longer be handed back, so a placement it still makes waits for its block on the recording thread instead of
+    // refusing.
+    private void EndRecordingDeferral() {
+        if (!m_recordingDefers) { return; }
+        m_recordingDefers = false;
+        GpuMemoryProvisioning.Exit();
+    }
     // Notes that the slot's job copied a region through the region's slot, which Poll retires once the job's fence
     // signals (GpuRegion.Retire).
     internal void NoteCopied(int slot, GpuRegion region, int regionSlot) => m_slots[slot].Regions.Add(item: (region, regionSlot));

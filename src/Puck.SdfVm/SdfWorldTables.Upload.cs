@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 
 namespace Puck.SdfVm;
@@ -46,15 +47,22 @@ public sealed partial class SdfWorldTables {
     /// <see cref="HandOffUpload"/> and <see cref="PublishUpload"/> do, for uploads handed over together), in that order,
     /// once each.</summary>
     /// <exception cref="ObjectDisposedException">The tables are disposed.</exception>
+    // The parts of opening an upload its diagnostic line names: publishing finished uploads, waiting for the upload two
+    // frames back, completing its shadow readbacks and ending the background leases on the ring slot.
+    private static readonly string[] OpenUploadSteps = ["poll", "fence", "shadows", "leases"];
+
     internal void OpenUpload() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
         );
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Upload);
+        Span<long> marks = stackalloc long[OpenUploadSteps.Length + 1];
 
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Publishes the newest upload whose fence has already signaled.
         m_work.Poll();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         var slot = ((int)(m_uploads % FrameRingSize));
 
@@ -66,10 +74,14 @@ public sealed partial class SdfWorldTables {
             m_frameFences[((int)((m_uploads - 1UL) % FrameRingSize))].Wait();
             m_completedUploads = m_uploads;
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Every earlier upload is complete, the slot's last among them: what its shadow selections read back is ready.
         m_shadows?.Completed(slot: slot);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // The flush below rewrites the slot's buffers, which a background job that leased the slot may still read.
         m_gpuWork.EndLeases(ringSlot: slot);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: OpenUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long open");
         m_uploadPreviousSlot = m_currentSlot;
         m_currentSlot = slot;
 

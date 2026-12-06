@@ -224,7 +224,7 @@ All paths are under `src/` unless stated.
 | Mesh region (per residency) | SdfWorldTables.MeshRegion.cs:217-229 | Quarter of device-local, ≤ ~4 GiB | Bounded per residency, not across residencies |
 | Every other `GpuRegion` (program tables, probe tables, probe scene, ...) | GpuRegion.cs | `MaxByteCount` only | High-water; grows, shrinks only where an owner calls `Shrink` |
 | `GpuRegion` host copies | GpuRegion.cs:394, 950, 1046, 1177 | None; `NativeMemory` outside `IAllocator` and the account | High-water |
-| `GpuMemoryPool` | Puck.Abstractions/Gpu/Device/GpuMemoryPool.cs:24 | No budget; `allocate` "throws when the device refuses" (:35-36) | High-water; frees an empty block only if it was a resource's own or the key keeps another empty one (:174-184) |
+| `GpuMemoryPool` | `Puck.Abstractions/Gpu/Device/GpuMemoryPool.cs` | No budget; `admit` throws when the account refuses and `allocate` when the device does; a deferring thread's placement is admitted there and refused as deferred while the provisioning thread makes the block | Keeps an emptied block until it stands idle `IdleSeconds` or a trim runs; a kept own block serves only a resource filling half of it |
 | `DirectXHeapArena` | Puck.DirectX/DirectXHeapArena.cs:25-55 | 64 MiB heaps (`HeapBytes`, :27) per (heap type, category, role) | High-water |
 | `VulkanMemoryArena` | Puck.Vulkan/VulkanMemoryArena.cs:18-42 | 64 MiB blocks (`BlockBytes`, :20) per (type, role, image) | High-water |
 | `GpuDeviceMemoryWork` (`memory.<backend>`) | Puck.Abstractions/Gpu/Counters/GpuDeviceMemoryWork.cs:32-81 | None: a ledger of allocated/released/peak by role | Observation only |

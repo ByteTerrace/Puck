@@ -9,9 +9,42 @@ namespace Puck.Abstractions.Gpu;
 /// swap chain are not submission fences and are not counted here.</summary>
 public static class GpuFenceBlocking {
     [ThreadStatic] private static long BlockedTicks;
+    [ThreadStatic] private static long LongestTicks;
+    [ThreadStatic] private static string? LongestSite;
+
+    // A wait at least this long records where it blocked: rare, so the stack walk it costs lands only on a stall.
+    private static readonly long SiteTicks = (Stopwatch.Frequency / 50L);
+    private const int SiteFrames = 4;
 
     /// <summary>Gets the calling thread's total blocked time so far, in <see cref="Stopwatch"/> timestamp ticks.</summary>
     public static long Blocked => BlockedTicks;
 
-    internal static void Add(long ticks) => BlockedTicks += ticks;
+    /// <summary>Takes the calling thread's longest wait of at least 20 ms since the last take, and the methods it blocked
+    /// under (the nearest frames outside the fence's own types, innermost first), then forgets it.</summary>
+    /// <returns>The wait in <see cref="Stopwatch"/> timestamp ticks and its site, or zero and <see langword="null"/>
+    /// when no wait reached 20 ms.</returns>
+    public static (long Ticks, string? Site) TakeLongest() {
+        var taken = (LongestTicks, LongestSite);
+
+        (LongestTicks, LongestSite) = (0L, null);
+        return taken;
+    }
+
+    internal static void Add(long ticks) {
+        BlockedTicks += ticks;
+        if ((ticks >= SiteTicks) && (ticks > LongestTicks)) {
+            (LongestTicks, LongestSite) = (ticks, SiteOf(trace: new StackTrace(fNeedFileInfo: false)));
+        }
+    }
+    private static string SiteOf(StackTrace trace) {
+        var names = new List<string>(capacity: SiteFrames);
+
+        foreach (var frame in trace.GetFrames()) {
+            if ((frame.GetMethod() is not { DeclaringType: { } type } method) || (type.Namespace == typeof(GpuFenceBlocking).Namespace)) { continue; }
+            names.Add(item: $"{type.Name}.{method.Name}");
+            if (names.Count == SiteFrames) { break; }
+        }
+
+        return string.Join(separator: " < ", values: names);
+    }
 }

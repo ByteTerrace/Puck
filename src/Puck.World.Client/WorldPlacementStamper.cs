@@ -701,7 +701,7 @@ public static partial class WorldPlacementStamper {
         // One source tile: an instance bounded by the tile's box whose scope holds the shapes reaching it and the relief,
         // cut by the box (an intersection inside the scope, so it cuts nothing outside it). The closing face lies inside
         // the neighbour's solid, so it takes the material of the tile's first solid shape and is never seen.
-        private void EmitSourceTile(CreationNoiseDocument relief, CreationStampTransform stampTransform, SourceTile tile) {
+        private void EmitSourceTile(CreationNoiseDocument relief, CreationStampTransform stampTransform, SourceTile tile, SdfSolidCore? core) {
             var center = ((tile.Low + tile.High) * 0.5f);
             var half = ((tile.High - tile.Low) * 0.5f);
 
@@ -709,6 +709,7 @@ public static partial class WorldPlacementStamper {
                 boundCenter: center,
                 boundRadius: (half.Length() + PlacementBoundMargin),
                 box: (tile.Low, tile.High),
+                core: core,
                 detail: ReliefDetail(detail: CreationDetail(document: creation, hidden: tile.Hidden, scale: scale), noise: relief, scale: scale),
                 parts: tile.Parts
             );
@@ -857,9 +858,9 @@ public static partial class WorldPlacementStamper {
                 // A relieved creation larger than one tile, with no text among its shapes, bakes as source tiles
                 // (SourceTilesOf), each its own group with its own tiers.
                 if (scoped && !(hasText && !textApart) && (creation.Noise is { } relief) &&
-                    (SourceTilesOf(document: creation, hidden: hiddenOpaque, transform: stampTransform) is { } tiles)) {
-                    foreach (var tile in tiles) {
-                        EmitSourceTile(relief: relief, stampTransform: stampTransform, tile: tile);
+                    (SourceTilesOf(document: creation, hidden: hiddenOpaque, transform: stampTransform) is { } tiling)) {
+                    for (var index = 0; (index < tiling.Tiles.Count); index++) {
+                        EmitSourceTile(core: ((index == 0) ? tiling.Core : null), relief: relief, stampTransform: stampTransform, tile: tiling.Tiles[index]);
                     }
                 } else {
                     // Text that stays among the shapes declares its detail through its glyphs (SdfInstanceRange.Glyphs), so it
