@@ -76,13 +76,15 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
         get {
             if (!Observes || (ceiling != WorldDisclosureTier.Replica)) { return null; }
 
+            // The audience is taken first: it brings the store's policies current, whose generation the key is spelled in.
             var audience = images.Audience(this).Text;
+            var policies = images.PolicyGeneration;
             var bodies = Bodies;
 
             // The class answered last, while every answer it was made from stands, so a steady stream allocates none.
-            return ((m_class is { } held) && held.Holds(store: images, audience: audience, bodies: bodies))
+            return ((m_class is { } held) && held.Holds(store: images, policies: policies, audience: audience, bodies: bodies))
                 ? held
-                : (m_class = new WorldDisclosureClass(store: images, audience: audience, bodies: bodies));
+                : (m_class = new WorldDisclosureClass(store: images, policies: policies, audience: audience, bodies: bodies));
         }
     }
     private WorldDisclosureClass? m_class;

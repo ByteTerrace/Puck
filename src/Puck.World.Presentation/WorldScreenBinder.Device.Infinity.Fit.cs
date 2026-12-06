@@ -15,7 +15,7 @@ public sealed partial class WorldScreenBinder {
         if ((Presenter is not { } presenter)
             || (Observations.BootEndpoint is not { } endpoint)) { return; }
         BeginInfinityConsumers(target: presenter);
-        var root = InfinityRootOf(endpoint.Mirror, WorldDefinitionLoader.BootInstanceName, 0, WorldViewGraphs.WorldInstance);
+        var root = InfinityRootOf(endpoint.Mirror, WorldDefinitionLoader.BootInstanceName, 0, WorldViewGraphs.WorldInstance, WorldSessionAccess.Everything);
 
         for (var index = 0; (index < Math.Min(val1: m_hostViewCount, val2: views.Count)); index++) {
             if (presenter.TryRoutedView(index: out _, scene: out _, view: index)) { continue; }
@@ -48,7 +48,7 @@ public sealed partial class WorldScreenBinder {
     }
     private void FitSessionSky(SessionFeed feed, List<SdfViewSnapshot> views, SdfSky sky, uint width, uint height) {
         BeginInfinityConsumers(target: feed);
-        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName);
+        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName, RootAccessOf(feed: feed));
 
         if (views.Count != 0) { FitInfinity(root, null, feed.RegistrationName, feed, views, 0, sky, width, height); }
         FitNestedCameraSkies(feed.Nested, root, null, feed, views, sky);
@@ -56,7 +56,7 @@ public sealed partial class WorldScreenBinder {
     }
     private void FitRoutedSky(WorldRoutedScene scene, List<SdfViewSnapshot> views, SdfSky sky, uint width, uint height) {
         BeginInfinityConsumers(target: scene);
-        var root = InfinityRootOf(scene.Mirror, scene.Authority, 0, name: null, routed: scene);
+        var root = InfinityRootOf(scene.Mirror, scene.Authority, 0, name: null, access: RootAccessOf(scene: scene), routed: scene);
 
         if (Presenter is { } presenter) {
             for (var index = 0; (index < m_hostViewCount); index++) {
@@ -89,7 +89,7 @@ public sealed partial class WorldScreenBinder {
         EndInfinityConsumers(target: scene);
     }
     private void FitFeedSky(SessionFeed feed, object target, List<SdfViewSnapshot> views, int index, SdfSky sky) {
-        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName);
+        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName, RootAccessOf(feed: feed));
 
         FitInfinity(root, null, feed.RegistrationName, target, views, index, sky,
             ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth)),

@@ -35,7 +35,10 @@ namespace Puck.World;
 // (InfinityResidencyOf, SessionResidencyOf): a source composing a product is charged as content delivered under
 // Everything, so none is made for a viewer handed less, and the settle releases one whose viewer's access narrows. The
 // plan routes by the same proof (SeesWhole, in ReplanInfinity and FarWindowOf), so a viewer handed less draws its world
-// as its own session delivers it, and the product's sources take it too (FarSourceOf, FarLayerSourceOf, the probe
+// as its own session delivers it. A far layer opens no session: it shows the world whose sky declares it, so it is gated
+// by what that world's mirror is handed (InfinitySource.Owner: its root's access, RootAccessOf, or the session a nested
+// world is reached through), and the sky of a world handed less never draws the product, which is keyed by instance and
+// may be built from a whole residency. The product's sources take the proof too (FarSourceOf, FarLayerSourceOf, the probe
 // ReadFarProduct makes). A world held only by another host's authority has no session here to prove it (a window or a
 // sky view onto one opens none, WorldInstanceHost.TryResolveObservedDestination), so it draws no product.
 //

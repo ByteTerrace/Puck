@@ -223,6 +223,9 @@ public sealed partial class WorldDisclosureImages {
     private StateArena? m_arena;
     private long m_policyRevision = -1;
     private long m_policyGeneration;
+    // The generation of the policies the audience keys answer (one bit a policy, AudienceText), which a policy edit
+    // advances; read after a view's audience is taken, which brings it current (WorldRecipientView.DisclosureClass).
+    internal long PolicyGeneration => m_policyGeneration;
     private StateVisibility[] m_policies = [];
     private int[] m_policyReaderRows = [];
     private int[][] m_dependencies = [];
