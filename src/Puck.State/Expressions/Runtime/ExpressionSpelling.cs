@@ -343,7 +343,7 @@ public static partial class ExpressionSpelling {
                 return new StateRead(
                     Key: state.Key?.Spelling,
                     Name: state.Name.Spelling,
-                    TypedName: ((state.Name.PoolField is null) ? null : state.Name),
+                    TypedName: state.Name.PoolField is not null || state.Name.Call?.Channel == "family" ? state.Name : null,
                     TypedKey: state.Key,
                     Quoted: (
                         string.Equals(
@@ -1243,6 +1243,12 @@ public static partial class ExpressionSpelling {
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
             into.Add(Instruction.Operand(name: Reference, key: ReferenceKey));
         internal override void PrintBare(StringBuilder into, PrintContext context) {
+            if (TypedName?.Call is { Channel: "family", Arguments: [ChannelArgument.Word family, ChannelArgument.Expression index] } &&
+                TryPrint(index.Program, 0, out var selector, context)) {
+                into.Append(PrintName(family.Text)).Append('[').Append(selector).Append(']');
+                if (Key is { } selectedKey) { PrintIndex(into, selectedKey, context); }
+                return;
+            }
             if (TypedName is { } typed) {
                 into.Append(value: typed.Spelling);
                 return;
@@ -1272,11 +1278,6 @@ public static partial class ExpressionSpelling {
                 ));
             }
             if (key is { } spelled) {
-                if (context.Source && TypedKey?.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression computed] } &&
-                    TryPrint(computed.Program, 0, out var expression, context)) {
-                    into.Append('[').Append(expression).Append(']');
-                    return;
-                }
                 if ((context.Binder is { } binder) && string.Equals(a: spelled, b: RuleFacts.FoldMemberKey, comparisonType: StringComparison.Ordinal)) {
                     into.Append(value: '[').Append(value: binder).Append(value: ']');
                     return;
@@ -1285,15 +1286,19 @@ public static partial class ExpressionSpelling {
                     into.Append(value: '.').Append(value: spelled);
                     return;
                 }
-                into.Append(value: '[');
-                AppendKey(
-                    into: into,
-                    key: spelled,
-                    brackets: true,
-                    context: context
-                );
-                into.Append(value: ']');
+                PrintIndex(into, spelled, context);
             }
+        }
+
+        private void PrintIndex(StringBuilder into, string key, PrintContext context) {
+            into.Append('[');
+            if (context.Source && TypedKey?.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression computed] } &&
+                TryPrint(computed.Program, 0, out var expression, context)) {
+                into.Append(expression);
+            } else {
+                AppendKey(into, key, brackets: true, context);
+            }
+            into.Append(']');
         }
     }
     private sealed record VectorLiteral(string Value) : SyntaxNode {

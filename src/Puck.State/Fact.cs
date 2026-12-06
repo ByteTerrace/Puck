@@ -16,15 +16,20 @@ public readonly struct Fact : IEquatable<Fact> {
     /// <summary>Initializes a new instance of the <see cref="Fact"/> struct.</summary>
     /// <param name="outcome">What the operand read answered.</param>
     /// <param name="kind">The encoding a finite reading of the same operand carries.</param>
-    public Fact(Outcome outcome, CellKind kind) {
+    public Fact(Outcome outcome, CellKind kind) : this(outcome, kind, isUnheldCell: false) { }
+
+    private Fact(Outcome outcome, CellKind kind, bool isUnheldCell) {
         Outcome = outcome;
         Kind = kind;
+        IsUnheldCell = isUnheldCell;
     }
 
     /// <summary>Gets what the operand read answered.</summary>
     public Outcome Outcome { get; }
     /// <summary>Gets the encoding a finite reading carries.</summary>
     public CellKind Kind { get; }
+    /// <summary>Gets whether the read reached a key the row does not hold.</summary>
+    public bool IsUnheldCell { get; }
 
     /// <summary>Determines whether two facts carry the same answer in the same encoding, so a reader that keeps one
     /// can tell whether a later read of the same operand answered anything else.</summary>
@@ -42,6 +47,10 @@ public readonly struct Fact : IEquatable<Fact> {
         kind: kind,
         outcome: Outcome.Absent
     );
+    /// <summary>Creates the absence of an unheld cell, whose ordinary read has a resting value of zero.</summary>
+    /// <param name="kind">The cell's encoding.</param>
+    /// <returns>The fact.</returns>
+    public static Fact UnheldCell(CellKind kind) => new(Outcome.Absent, kind, isUnheldCell: true);
     /// <summary>Creates the fact of an operand whose address computation faulted.</summary>
     /// <param name="kind">The encoding a finite reading of the same operand would carry.</param>
     public static Fact Faulted(CellKind kind) => new(

@@ -19,6 +19,19 @@ public sealed record ExpressionProgram(IReadOnlyList<Instruction> Instructions) 
     /// and caps the number of callable subprograms at <c>RuleCapacity.MaxSubprograms</c>.</summary>
     public IReadOnlyList<Subprogram> Subprograms { get; init; } = [];
 
+    /// <summary>Returns whether this program or one of its bodies contains a lexical declaration or read.</summary>
+    public bool HasLexicalInstructions() => Contains(Instructions) || Subprograms.Any(static body => Contains(body.Instructions));
+
+    private static bool Contains(IReadOnlyList<Instruction> instructions) => instructions.Any(static instruction =>
+        instruction?.Operation is ExpressionOp.Let or ExpressionOp.LetRead ||
+        instruction?.Payload is InstructionPayload.State state && (Contains(state.Name) || Contains(state.Key)));
+
+    private static bool Contains(StateChannelRef? reference) => reference?.Call?.Arguments.Any(static argument => argument switch {
+        ChannelArgument.Expression expression => expression.Program.HasLexicalInstructions(),
+        ChannelArgument.Zone zone => zone.Program.HasLexicalInstructions(),
+        _ => false,
+    }) == true;
+
     /// <inheritdoc/>
     public bool Equals(ExpressionProgram? other) => other is not null &&
         Instructions.SequenceEqual(other.Instructions) && Subprograms.SequenceEqual(other.Subprograms);

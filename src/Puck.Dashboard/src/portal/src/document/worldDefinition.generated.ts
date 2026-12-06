@@ -2052,7 +2052,7 @@ export type ExpressionProgram = {
    */
   instructions: ShapeNonNullable32[];
   /**
-   * Gets the shared subprograms this program's Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.
+   * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
   subprograms?: ShapeNonNullable33[];
   [k: string]: unknown;
@@ -2067,7 +2067,7 @@ export type ExpressionProgramNonNullable = {
    */
   instructions: ShapeNonNullable42[];
   /**
-   * Gets the shared subprograms this program's Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.
+   * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
   subprograms?: ShapeNonNullable43[];
   [k: string]: unknown;
@@ -2082,7 +2082,7 @@ export type ExpressionProgramNonNullable2 = {
    */
   instructions: ShapeNonNullable52[];
   /**
-   * Gets the shared subprograms this program's Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.
+   * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
   subprograms?: ShapeNonNullable53[];
   [k: string]: unknown;

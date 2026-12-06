@@ -138,6 +138,11 @@ public static partial class ExpressionSpelling {
             return ReadState(StateChannelRef.OfCall(new ChannelCall("zones", [new ChannelArgument.Zone(EmitProgram(ResolveSyntax(index.Index, binder)))])));
         }
         if (index.Target is SourceIndex selection && selection.Target is SourceName { Quoted: false, Name: not "$zones" } family) {
+            if (ContainsLexicalSyntax(selection.Index)) {
+                var selected = EmitProgram(ResolveSyntax(selection.Index, binder));
+                return ReadState(StateChannelRef.OfCall(new ChannelCall("family", [new ChannelArgument.Word(family.Name),
+                    new ChannelArgument.Expression(selected)])), key);
+            }
             return ReadState(StateChannelRef.OfName(FamilySelection(family, selection.Index)), key);
         }
         if (ResolveSyntax(index.Target, binder) is not StateRead target || target.ReferenceKey is not null ||
@@ -207,6 +212,9 @@ public static partial class ExpressionSpelling {
     }
 
     private static string FamilySelection(SourceName name, SyntaxNode index) => $"{name.Name}[{PrintSyntax(index, static _ => throw new SyntaxException("an unresolved atom cannot select a family member"))}]";
+
+    private static bool ContainsLexicalSyntax(SyntaxNode node) => node is BoundLetRead or BoundLet ||
+        SourceChildren(node).Any(ContainsLexicalSyntax);
 
     private static SyntaxNode ResolveSyntaxCall(SourceCall call, string? binder) {
         var name = ExpressionVocabulary.Canonical(call.Name);

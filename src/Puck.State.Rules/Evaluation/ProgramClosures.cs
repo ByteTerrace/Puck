@@ -32,7 +32,21 @@ internal struct ProgramContext {
     public int ArgumentCount;
     public long Member;
     public bool HasMember;
-    public Halt Halt;
+    private Halt m_halt;
+    public bool IsUnheldCell { readonly get; private set; }
+    public Halt Halt {
+        readonly get => m_halt;
+        set => SetHalt(value, isUnheldCell: false);
+    }
+
+    public void SetHalt(Halt halt, bool isUnheldCell) {
+        m_halt = halt;
+        IsUnheldCell = isUnheldCell;
+    }
+
+    public void ApplyAbsencePolicy(bool preservesAbsence) {
+        if (IsUnheldCell && !preservesAbsence) { Halt = Halt.None; }
+    }
 
     public static ProgramContext Start() {
         Unsafe.SkipInit(value: out ProgramContext context);
@@ -534,6 +548,7 @@ internal sealed class ArgumentNode(int slot) : ProgramNode {
 internal struct LetAnswer {
     public long Value;
     public Halt Halt;
+    public bool IsUnheldCell;
     public bool Ready;
 }
 
@@ -556,7 +571,7 @@ internal sealed class LetNode(long index, ProgramNode body, bool preservesAbsenc
             frame.LetScope = &scope;
             try {
                 var value = body.Run(ref frame, ref context);
-                if (!preservesAbsence && context.Halt == Halt.Marked) { context.Halt = Halt.None; }
+                context.ApplyAbsencePolicy(preservesAbsence);
                 return value;
             } finally {
                 frame.LetScope = scope.Outer;
@@ -580,12 +595,14 @@ internal sealed class LetReadNode(long index, CellKind kind, ProgramNode initial
             try {
                 answer.Value = initializer.Run(ref frame, ref declaring);
                 answer.Halt = declaring.Halt;
+                answer.IsUnheldCell = declaring.IsUnheldCell;
                 answer.Ready = true;
             } finally {
                 frame.LetScope = active;
             }
         }
-        context.Halt = !preservesAbsence && answer.Halt == Halt.Marked ? Halt.None : answer.Halt;
+        context.SetHalt(answer.Halt, answer.IsUnheldCell);
+        context.ApplyAbsencePolicy(preservesAbsence);
         return answer.Value;
     }
 }
@@ -618,7 +635,7 @@ internal static class FactHalts {
             case FaultCase.Finite:
                 return fact.ToRaw(kind: carrier);
             case FaultCase.Absent:
-                context.Halt = Halt.Marked;
+                context.SetHalt(Halt.Marked, fact.IsUnheldCell);
 
                 return 0L;
             case FaultCase.Forever:
