@@ -2819,13 +2819,16 @@ left worse, then the valley sectors' buried colliders.
   - recording regions (`recordsRegions`): about 0.5 to 2 µs more.
 
   So each interval instruction costs about 150 ns, whatever its kind, and
-  the whole walk is about 8.5 µs for 38 instructions. Where those 150 ns go
-  is unverified: a sampled profile cannot attribute it (the
+  the whole walk is about 8.5 µs for 38 instructions. A sampled profile
+  cannot attribute it (the
   [dotnet-performance](../../.claude/skills/dotnet-performance/SKILL.md)
-  skill says why). The next step is to time the walk's interval operations
-  alone (`FixedInterval`'s products, quotients and roots, in `Int128` with
-  directed rounding) against the instruction count. Fewer bounds walks a
-  step would answer part of it whatever they cost.
+  skill says why). Timed alone, warm, `FixedInterval`'s operations cost
+  about 79 ns a quotient, 40 ns a root, 16 ns a product, 8 to 15 ns a sum
+  or difference and 5 ns a least, so an instruction is about ten of them.
+  The next steps are to count the quotients each shape's box rule takes
+  (a constant divisor could be a product by its reciprocal, widened by the
+  raw the point walk's rounding can reach), and to ask fewer bounds walks
+  a step.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking
