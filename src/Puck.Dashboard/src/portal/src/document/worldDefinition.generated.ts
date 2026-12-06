@@ -11125,7 +11125,7 @@ export type WorldKitsSection = {
   assignment?: WorldRowAssignment | null;
 };
 
-export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillDraw | null;
+export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillStroke | WorldLatticeFillDraw | null;
 
 export type WorldLatticeFillDraw = {
   $type?: "draw";
@@ -11217,6 +11217,30 @@ export type WorldLatticeFillScatter = {
    * The hash seed, folded with the world seed.
    */
   seed?: number;
+  /**
+   * Gets the filled row's name -- compile-stamped, never authored inside a trait.
+   */
+  field?: string;
+};
+
+export type WorldLatticeFillStroke = {
+  $type?: "stroke";
+  /**
+   * The value written along the stroke's core.
+   */
+  value: number;
+  /**
+   * The core's whole width, in world units; positive.
+   */
+  width: number;
+  /**
+   * The soft edge's width beyond each side of the core, in world units; zero for a hard edge.
+   */
+  falloff?: number;
+  /**
+   * Gets the path's points in world units, only X and Z read.
+   */
+  points: [number, number, number][];
   /**
    * Gets the filled row's name -- compile-stamped, never authored inside a trait.
    */

@@ -76,16 +76,16 @@ retired.
    - The stream bed reads as a gutter with no water; the ruins as plain sculpture with no plating, seams or broken
      structure; the drill as a surveyor's tripod; the terrace's mound as poured concrete; the terrace's flowers still
      sit on pale pads.
-   - Unexplained: a pool that reads black or white by view (recheck once the lighting settles), a small black dash on
-     the meadow, and the track's stair-stepped edges.
+   - The track runs as straight slabs with sharp elbows (authoring: a swept path would curve it), and its gravel's edge
+     against the bank is ragged where the bake gives each triangle one material. The grass's clearing along it is a
+     stroke now and follows its curve.
+   - Unexplained: a pool that reads black or white by view (recheck once the lighting settles), and a small black dash
+     on the meadow.
 2. The player's minimap as a HUD panel, which waits on HUD frames showing uploaded producers (the open items).
 3. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
    of the lab's own.
 
 ## Engine gaps it meets
 
-- Scattered copies are rigid (`WorldRigidAssets`): wind is the lane's work above.
-- A lattice fill has no stroke along a path (`WorldLatticeFill` holds rectangles, noise, discs and draws), so a
-  track is painted as rectangles along its curve; a path stroke fill is the generic form.
 - The terrain pass's own gaps (aerial perspective tied to draw distance, steep-face contact) show at the far rim
   and the cliff ([the terrain pass](terrain-pass.md)).

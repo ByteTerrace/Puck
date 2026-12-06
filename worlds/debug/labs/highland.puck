@@ -377,11 +377,9 @@ prototypes {
 
 // The survey's field lattice: 2 m cells over the whole basin. `moisture` is wet in the hollow and along the stream bed
 // and dry elsewhere; `track` is one along the service track. The scatter programs read both, as the ground's paint reads
-// slope: reeds and tall grass follow the water, and nothing grows on the track.
-function highlandTrackRects(segment) = map(range(0, (ceiling((segment.run / 3)) + 1)), k =>
-  let at = (segment.a + ((segment.b - segment.a) * (k / ceiling((segment.run / 3))))) in
-  { $type: "rect", minX: (at[0] - 3), maxX: (at[0] + 3), minZ: (at[2] - 3), maxZ: (at[2] + 3), value: 1 }
-)
+// slope: reeds and tall grass follow the water, and nothing grows on the track. Each is painted with strokes, so the wet
+// ground is a soft round patch and a soft band down the bed, and the track's clearing follows its own points with a
+// metre and a half of thinning grass at each side.
 state {
   lattices [
     field(name: "highlandSurveyGrid", origin: [-150, -6, -150], cellSize: 2, width: 150, depth: 150)
@@ -396,17 +394,10 @@ state {
         min: 0
         max: 1
         simulationOnly: true
-        paint: concat(
-          [{ $type: "rect", minX: -62, maxX: -30, minZ: -26, maxZ: 2, value: 0.95 }],
-          map(highlandStream, cut => {
-            $type: "rect"
-            minX: (cut.position[0] - 5)
-            maxX: (cut.position[0] + 5)
-            minZ: (cut.position[2] - (cut.half[2] + 1))
-            maxZ: (cut.position[2] + (cut.half[2] + 1))
-            value: 0.8
-          })
-        )
+        paint [
+          { $type: "stroke", points [highlandHollow.centre, highlandHollow.centre], width: 26, falloff: 8, value: 0.95 }
+          { $type: "stroke", points: concat([highlandHollow.centre], map(highlandStream, cut => cut.position)), width: 7, falloff: 4, value: 0.8 }
+        ]
       }
     }
     row {
@@ -418,7 +409,7 @@ state {
         min: 0
         max: 1
         simulationOnly: true
-        paint: flatMap(highlandTrackSegments, segment => highlandTrackRects(segment))
+        paint [{ $type: "stroke", points: highlandTrack, width: (highlandTrackWidth + 0.6), falloff: 1.5, value: 1 }]
       }
     }
     // The survey's marks on single boulders: a cell keyed by a boulder's scatter id overrides it (-1 takes it away, a

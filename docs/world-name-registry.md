@@ -8788,6 +8788,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.world[].field.paint[][rect].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][noise].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][scatter].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
+| `state.world[].field.paint[][stroke].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][draw].generator.start` | `StateGenerator.Start` | a context key is local to its generator |
 | `state.world[].field.paint[][draw].generator.contexts[].key` | `GeneratorContext.Key` | a context key is local to its generator |
 | `state.world[].field.paint[][draw].generator.contexts[].alternatives[].token` | `GeneratorAlternative.Token` | literal text |
