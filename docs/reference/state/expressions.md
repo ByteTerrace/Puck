@@ -417,8 +417,9 @@ an absent left source cannot hide a fault in the right source
 
 After validating every token, the compiler evaluates each constant subexpression
 once, using the same evaluator that runs at firing time. That includes calls on
-literals, operations over a topology's fixed tables, and `not`, `and` and `or`
-over constants, each short-circuiting as it does when the rule fires. Reads of live state,
+literals, operations over a topology's fixed tables, and `not`, `and`, `or`,
+`?:` and `??` over constants, each running only the operand it chooses, as it
+does when the rule fires. Reads of live state,
 fold members, and call arguments stay live, as do folds themselves. A subtree
 longer than `RuleWorkBudget.MaxFoldSteps` (65,536 tokens) isn't folded; the work
 sheet prices it instead.
