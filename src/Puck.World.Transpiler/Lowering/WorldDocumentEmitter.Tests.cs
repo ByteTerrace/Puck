@@ -1001,13 +1001,14 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
-    // A test's when steps with every loop expanded, a `for`'s bound names substituted into each seat step's command.
-    private static IEnumerable<(string? World, TestStepNode Step)> WhenLines(IReadOnlyList<TestStepNode> steps, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+    // A test's when steps with every loop expanded, a `for`'s bound names substituted into each seat step's command and
+    // each `ticks` step's count read with them; Ticks is zero on every other step.
+    private static IEnumerable<(string? World, TestStepNode Step, ulong Ticks)> WhenLines(IReadOnlyList<TestStepNode> steps, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
         foreach (var step in steps) {
             switch (step) {
                 case TestWhenWorldNode addressed:
                     foreach (var seat in addressed.Steps) {
-                        yield return (addressed.World, Substituted(bound: bound, scope: scope, seat: seat));
+                        yield return (addressed.World, Substituted(bound: bound, scope: scope, seat: seat), 0UL);
                     }
 
                     break;
@@ -1029,11 +1030,15 @@ public static partial class WorldDocumentEmitter {
 
                     break;
                 case TestSeatStepNode seat:
-                    yield return (world, Substituted(bound: bound, scope: scope, seat: seat));
+                    yield return (world, Substituted(bound: bound, scope: scope, seat: seat), 0UL);
+
+                    break;
+                case TestTicksStepNode ticks:
+                    yield return (world, ticks, TickCount(bound: bound, scope: scope, ticks: ticks));
 
                     break;
                 default:
-                    yield return (world, step);
+                    yield return (world, step, 0UL);
 
                     break;
             }
@@ -1080,6 +1085,19 @@ public static partial class WorldDocumentEmitter {
         );
 
         return 0L;
+    }
+    private static ulong TickCount(TestTicksStepNode ticks, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+        if ((DocumentLowering.EvaluateValue(expr: ticks.Ticks, scope: Evaluating(bound: bound, scope: scope)) is JsonValue value) && value.TryGetValue(value: out long count) && (count > 0L)) {
+            return (ulong)count;
+        }
+
+        scope.Diagnostics.ReportError(
+            code: PuckDiagnosticCodes.TestStepInadmissible,
+            message: "'ticks' carries a whole positive number of simulation ticks known at compile time and no unit — a test's tick grid is counted in ticks, since a duration cannot say which tick a step lands on",
+            span: ticks.Ticks.Span
+        );
+
+        return 0UL;
     }
     // `{name}` in a seat step written inside a `for` is the bound element's text; `{{` and `}}` are literal braces.
     private static TestStepNode Substituted(TestSeatStepNode seat, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
@@ -1145,9 +1163,9 @@ public static partial class WorldDocumentEmitter {
         var cursor = 1UL;
         var last = 0UL;
 
-        foreach (var (addressed, step) in ((when is null) ? [] : WhenLines(bound: null, scope: scope, steps: when.Steps, world: null))) {
-            if (step is TestTicksStepNode ticks) {
-                cursor += ((ulong)ticks.Ticks);
+        foreach (var (addressed, step, ticks) in ((when is null) ? [] : WhenLines(bound: null, scope: scope, steps: when.Steps, world: null))) {
+            if (step is TestTicksStepNode) {
+                cursor += ticks;
 
                 continue;
             }

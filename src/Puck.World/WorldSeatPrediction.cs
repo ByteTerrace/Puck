@@ -67,9 +67,10 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     private const long NoBatch = long.MinValue;
 
     // One tick of a seat's predicted path, after its step: the engine tick it completed at, the last batch taken by its
-    // serial (WorldSeatSentInput.FirstSerial), the lead its batches were scheduled under and the body's pose. Its parts
+    // serial (WorldSeatSentInput.FirstSerial), the lead its batches were scheduled under and the body's pose, with the
+    // position it is drawn at (WorldBody.PresentedFixedPosition), which the seat presents. Its parts
     // (WorldPopulation.PredictedBodyParts) are kept beside it, in the seat's PathParts at the same place.
-    private readonly record struct PathTick(ulong Tick, ulong EngineTick, long Applied, long Lead, FixedVector3 Position, FixedQuaternion Orientation);
+    private readonly record struct PathTick(ulong Tick, ulong EngineTick, long Applied, long Lead, FixedVector3 Position, FixedQuaternion Orientation, FixedVector3 Shown);
 
     // Why a path's batches disagree with a replay's, counted against every correction whose batches differ.
     private enum InputCause : byte {
@@ -519,9 +520,9 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             Error: seat.Error,
             Index: route.EntityIndex,
             Orientation: tip.Orientation,
-            Position: tip.Position,
+            Position: tip.Shown,
             PreviousOrientation: previous.Orientation,
-            PreviousPosition: previous.Position,
+            PreviousPosition: previous.Shown,
             Tick: target,
             Velocity: velocity
         );
@@ -530,7 +531,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     // Counts a correction the seat's presentation shows, and arms it for the presentation to ease out (or snap, over the
     // world's smoothing bound) over the seat's lead, the time the divergence took to be answered.
     private void NotePresentedCorrection(Seat seat, in WorldPredictedBody old, in PathTick now, long lead, float maxSmoothError, int rateHz) {
-        var moved = (old.Position - now.Position);
+        var moved = (old.Position - now.Shown);
 
         if ((moved == default) && (old.Orientation == now.Orientation)) {
             return;
@@ -694,7 +695,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             }
         }
         expected.CopyTo(destination: parts);
-        seat.Path[PathIndex(tick: own.Tick)] = new PathTick(Applied: start, EngineTick: own.EngineTick, Lead: lead, Orientation: predicted.FixedOrientation, Position: predicted.FixedPosition, Tick: own.Tick);
+        seat.Path[PathIndex(tick: own.Tick)] = new PathTick(Applied: start, EngineTick: own.EngineTick, Lead: lead, Orientation: predicted.FixedOrientation, Position: predicted.FixedPosition, Shown: predicted.PresentedFixedPosition, Tick: own.Tick);
         seat.PathLive = true;
         seat.PathSource = source;
         seat.PathBody = predicted;
@@ -762,7 +763,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             }
             position = predicted.FixedPosition;
             population.PredictedBodyParts(carriers: seat.PathCarriers, index: seat.PathBodyIndex, parts: PartsAt(seat: seat, tick: tick));
-            seat.Path[PathIndex(tick: tick)] = new PathTick(Applied: applied, EngineTick: engineTick, Lead: lead, Orientation: predicted.FixedOrientation, Position: position, Tick: tick);
+            seat.Path[PathIndex(tick: tick)] = new PathTick(Applied: applied, EngineTick: engineTick, Lead: lead, Orientation: predicted.FixedOrientation, Position: position, Shown: predicted.PresentedFixedPosition, Tick: tick);
             seat.TipTick = tick;
         }
 

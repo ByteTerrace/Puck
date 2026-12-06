@@ -1296,11 +1296,14 @@ prototypes {
           // The sole stays flat on the ground however far the planted boot sits from its rest offset.
           align: 1
           when ["Grounded"]
+          // The probe starts her step height above the boot, so a boot her walk swings into a stair's next riser plants
+          // on top of its tread.
           target {
             kind: "surface"
             direction [0, -1, 0]
             reach: 0.35
             standoff: 0.025
+            lift: mothBody.stepHeight
           }
           plant {
             driver: "stride"
@@ -1327,6 +1330,7 @@ prototypes {
             direction [0, -1, 0]
             reach: 0.35
             standoff: 0.025
+            lift: mothBody.stepHeight
           }
           plant {
             driver: "stride"

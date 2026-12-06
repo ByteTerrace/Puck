@@ -303,10 +303,9 @@ public static partial class PuckParser {
         if (TryMatchKeyword(context: context, keyword: "ticks")) {
             SkipWhiteSpace(context: context);
 
-            var literal = (char.IsDigit(c: cursor.Current)
-                ? ParseNumberWithOptionalUnit(context: context)
-                : null
-            );
+            // Any count known at compile time, a `let` or a `for`'s bound name included: the emitter reads it as it
+            // reads a `repeat`'s.
+            var count = ParseExpression(context: context);
 
             if (world is { } addressed) {
                 diagnostics?.ReportError(
@@ -314,19 +313,13 @@ public static partial class PuckParser {
                     message: $"'ticks' stands inside the world block '{addressed}' — one tick grid carries the whole composed run, so a 'ticks' step is written outside every world block",
                     span: new SourceSpan(stepStart, (cursor.Offset - stepStart), stepLine, stepColumn)
                 );
-            } else if ((literal is { Value: long ticks, Unit: null }) && (ticks > 0L)) {
+            } else {
                 step = new TestTicksStepNode(
                     Column: stepColumn,
                     Length: (cursor.Offset - stepStart),
                     Line: stepLine,
                     Offset: stepStart,
-                    Ticks: ticks
-                );
-            } else {
-                diagnostics?.ReportError(
-                    code: PuckDiagnosticCodes.TestStepInadmissible,
-                    message: "'ticks' carries a whole positive number of simulation ticks and no unit — a test's tick grid is counted in ticks, since a duration cannot say which tick a step lands on",
-                    span: new SourceSpan(stepStart, (cursor.Offset - stepStart), stepLine, stepColumn)
+                    Ticks: count
                 );
             }
             ConsumeSeparator(context: context);

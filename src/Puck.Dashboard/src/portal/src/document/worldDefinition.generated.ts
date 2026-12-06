@@ -1819,6 +1819,10 @@ export type CreationEffectorTargetDocument = {
    */
   standoff?: DocumentScalar;
   /**
+   * KindSurface: how far back against Direction from the tip the probe starts, in creation units as Reach is (null = 0 — the probe starts at the tip); it still searches Reach past the tip. A tip the pose carries into a surface finds that surface's face rather than the inside of the solid: a foot that swings into a stair's next riser finds the top of its tread. Below zero, or beyond MaxLift, is refused.
+   */
+  lift?: DocumentScalar;
+  /**
    * KindBody: the population entity index whose pose is the target, fixed in the document. A body target names this or Reference, never both.
    */
   index?: number | null;

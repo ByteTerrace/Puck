@@ -721,6 +721,10 @@ let suitDrivers = concat(
   ]
 )
 
+// How far above a boot its ground probe starts: the tallest riser any suit steps up, so a boot her walk swings into a
+// stair's next riser plants on top of its tread.
+let suitFootLift = maximum(map(mothAvatar.suits, s => s.stepHeight))
+
 let suitEffectors = concat(
   [
     {
@@ -729,7 +733,7 @@ let suitEffectors = concat(
       tip: "boot-left"
       align: 1
       when ["Grounded"]
-      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072 }
+      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072, lift: suitFootLift }
       // A foot lands as its thigh reaches furthest along her travel (the thigh's sweep peaks a quarter cycle before
       // and after a half cycle) and lifts as it trails furthest behind, so it is planted ahead of her, passes under
       // her hip at mid-stance and pushes off behind; the knee's lift falls in the swing between. A stance whose ground
@@ -747,7 +751,7 @@ let suitEffectors = concat(
       tip: "boot-right"
       align: 1
       when ["Grounded"]
-      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072 }
+      target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072, lift: suitFootLift }
       plant {
         driver: "stride"
         swingWeight: 0

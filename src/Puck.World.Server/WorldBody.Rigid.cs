@@ -779,7 +779,8 @@ public sealed partial class WorldBody {
                 SourceId: WorldRigidContacts.GroundSource);
         }
 
-        DiagnosticSupport = resolution.Support;
+        // A rigid body has no flat foot: only walkable support is its.
+        DiagnosticSupport = ((resolution.Support is { Walkable: true } walkable) ? walkable : null);
 
         return new RigidSurfaceProbe(Count: written, Refused: false, ResolvedRoot: resolved);
     }

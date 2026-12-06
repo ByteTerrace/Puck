@@ -81,6 +81,9 @@ public readonly partial record struct BodyPoseSection(
 /// <param name="TetherAnchorBodyIndex">The anchor body's index, or -1 for a world-point tether.</param>
 /// <param name="TetherAnchorPointOrLocalOffset">The world point or the body-local anchor offset.</param>
 /// <param name="Kinematics">What the body's contact phase decided over its life.</param>
+/// <param name="GroundNormal">The unit normal of the walkable ground the body stood on when its last contact phase
+/// ended, or zero when it stood on none.</param>
+/// <param name="GroundLine">The line the body is drawn along over a run of steps.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyMotionSection(
     [WireSent] FixedVector3 PlanarVelocity,
@@ -132,7 +135,9 @@ public readonly partial record struct BodyMotionSection(
     [WireSent] FixedTetherConstraintState? Tether,
     [WireSent] int TetherAnchorBodyIndex,
     [WireSent] FixedVector3 TetherAnchorPointOrLocalOffset,
-    [WireSent] BodyKinematicsWitness Kinematics
+    [WireSent] BodyKinematicsWitness Kinematics,
+    [WireSent] FixedVector3 GroundNormal,
+    [WireSent] BodyGroundLine GroundLine
 ) : IContinuationSection<BodyMotionSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Motion;

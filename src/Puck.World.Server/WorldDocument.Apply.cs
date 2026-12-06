@@ -960,7 +960,7 @@ public sealed partial class WorldDocument {
 
             entries[count++] = new EntitySnapshot(
                 Index: index,
-                Position: body.Position,
+                Position: body.PresentedPosition,
                 Orientation: body.Orientation,
                 BodyColor: population.BodyColor(index: index),
                 Active: true,

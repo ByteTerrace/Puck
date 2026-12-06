@@ -860,7 +860,9 @@ context's lock and strafe) is named by an action that carries only its hook, nev
 
 The mantle is an action, as sprint, jump and the jetpack are, and needs no grip: the engine's `mantle` effect proves a
 ledge ahead of the commanded direction and a landing past it with the same proof the climb's mantle passes, and hands
-the body on at the speed it was commanding, so a run carries over the edge. The anticipation and the pull are the
+the body on at the speed it was commanding, so a run carries over the edge. A ledge is a face whose own top stands
+higher than the body's step: a face its step clears is a step, so a stair is walked a riser at a time however steeply
+its treads rise over the mantle's depth. The anticipation and the pull are the
 avatar's pose over the action's `mantling` timer.
 
 An avatar module carries presentation programs and never world rules (the owner's ruling). Its programs read the body

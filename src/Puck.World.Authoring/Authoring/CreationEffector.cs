@@ -22,6 +22,11 @@ namespace Puck.World.Authoring;
 /// <param name="Standoff"><see cref="KindSurface"/>: how far off the hit surface, along its normal, the tip is placed,
 /// in creation units as <paramref name="Reach"/> is (null = 0 — the tip lands on the surface). The thickness of a
 /// boot's sole or the gap a claw keeps.</param>
+/// <param name="Lift"><see cref="KindSurface"/>: how far back against <see cref="Direction"/> from the tip the probe
+/// starts, in creation units as <paramref name="Reach"/> is (null = 0 — the probe starts at the tip); it still searches
+/// <paramref name="Reach"/> past the tip. A tip the pose carries into a surface finds that surface's face rather than
+/// the inside of the solid: a foot that swings into a stair's next riser finds the top of its tread. Below zero, or
+/// beyond <see cref="MaxLift"/>, is refused.</param>
 /// <param name="Index"><see cref="KindBody"/>: the population entity index whose pose is the target, fixed in the
 /// document. A body target names this or <paramref name="Reference"/>, never both.</param>
 /// <param name="Offset"><see cref="KindBody"/>: the offset from that body's root (or its <see cref="Part"/>), in the
@@ -44,6 +49,7 @@ public sealed record CreationEffectorTargetDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Direction = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentScalar? Reach = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentScalar? Standoff = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentScalar? Lift = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Index = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Offset = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reference = null,
@@ -68,6 +74,8 @@ public sealed record CreationEffectorTargetDocument(
     public const float MaxReach = 8f;
     /// <summary>The largest <see cref="Standoff"/>, world units.</summary>
     public const float MaxStandoff = 1f;
+    /// <summary>The largest <see cref="Lift"/>, world units.</summary>
+    public const float MaxLift = 1f;
 
     /// <summary>Returns whether a target kind name is one this engine resolves.</summary>
     /// <param name="kind">The kind name.</param>

@@ -102,6 +102,9 @@ public sealed partial class WorldBody {
     // the document-derived field) and the body's own capsule volume (null = a volumeless kit, never solved).
     /// <summary>The authored maximum downward snap, scaled with the body.</summary>
     private FixedQ4816 GroundSnap => (m_tuning.GroundSnap * MotionFactor(m_tuning.Factors.Reach));
+    // How far below an edge the ground under the body's axis may lie for it to stand level on the edge
+    // (FixedStepUp.TryFoot): the most it steps up or snaps down.
+    private FixedQ4816 FootReach => FixedQ4816.Max(x: StepHeight, y: GroundSnap);
     // The half-angle rate SteerUp's rotor and its within-budget test both want, so accumulating it directly spares a
     // per-tick halving — see WorldBody.Step's SteerUp. Kit-authored (WorldMotion.UpTurn); see FixedUpTurnRates.
     private FixedQ4816 FieldUpTurnHalfRate => m_tuning.UpTurn.Field;

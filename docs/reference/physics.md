@@ -342,9 +342,9 @@ passing the first touch. A field collider, which is not convex, is bracketed
 against its own push alone. A body step's two snaps share one answer where the
 body has not moved between them (`WorldBody`'s `BodySupportMemo`, keyed by the
 field, the volumes' derivation, the start, orientation, up and reach). A crest removes the climb's upward velocity; a
-descent follows its surface. Jump and upward launch operations release
-grounding before integration, and a drop past the reach becomes a fall.
-The old inward-speed `groundStick` setting is removed.
+descent follows its surface. Down a stair the snap reaches as far again as the flight falls at its pitch over the step
+(`WorldBody`'s `PitchFall`), as a walk down a ramp follows its slope, so a sprint takes every riser on the ground.
+Jump and upward launch operations release grounding before integration, and a drop past the reach becomes a fall.
 
 Attached kinematic support uses the same narrowphase and walkable-normal
 test against the previous tick's geometry. Its change of position and yaw
@@ -479,8 +479,63 @@ does. What differs is the ground under the body's axis. On a face, level or slop
 the axis no deeper than its slope drops across the body's footprint; past an edge, the axis stands over the drop.
 `Stands` lowers a probe of radius `AxisProbeRadius` from the foot point through the field's own support distance and
 accepts ground within that depth. A mantle requires it of its landing (`WorldBody.TrySupportedStep`), so a top
-narrower than the landing's depth leaves the climber hanging rather than balanced on the far edge. A walking
-step-up does not: a walker keeps moving and rolls on over the kerb's near edge.
+narrower than the landing's depth leaves the climber hanging rather than balanced on the far edge.
+
+A walking body stands on an edge flat, as a foot does (`FixedStepUp.TryFoot`). Its round collider would otherwise
+sit lower on a nosing than a foot stands and meet a leaning normal, dropping the body and tilting its walk on every
+tread. When a grounded body's support is an edge, `TryFoot` reads the ground under its axis
+(`IFixedContactStep.TryAxisGround`) and decides which of three cases it is in:
+
+- **Crest.** The ground's plane passes at or above the edge: the body stands on that ground, raised to where a foot
+  stands on it, and walks along its normal. Where that ground lies below the body, as at the top of a ramp, where a
+  round collider rides above the slope under its axis, the body rests on the round of its collider over the edge and
+  walks along the round's tangent, the edge's own normal, so it rounds the top smoothly. The ground under the axis is
+  searched as deep as the steepest walkable slope through the edge falls below it across the axis, so a steep ramp's
+  top is still a crest and never a ledge.
+- **Perch.** Ground lies lower under the axis, within the body's foot reach (its axis is past a nosing, over the tread
+  below or the floor): the body is raised to stand level at the edge's top and walks level. The step reports the edge
+  as its `Foothold` and the depth of the ground under the axis as its `Drop`.
+- **Ledge.** No ground within reach: the body does not stand, and leaves the ground once its axis passes the edge.
+
+A raise that a ceiling or an unproved pair stops leaves the body where its collider rests. Both raises go to the
+support's `ContactSupportWitness.StandPoint`, the surface point its push met plus the contact skin along up, which is
+where a resting foot stands on any surface. Only support counts: the solver's support witness never takes an edge the
+body is walking into (the push's climb-blocking verdict), which is an obstruction a step-up clears, so `TryFoot`
+never steps a body up a riser on its own. The perch holds a body level whether it walks or stands still, so a body
+that stops on a stair stays on its tread rather than slipping back a step.
+
+**A walk keeps its pace across a fold in the ground.** A step is aimed along the ground it starts on, at that ground's
+share of the walk (`WorldBody.GroundPace`, the kit's `slope { climb, descend }`). Where the step crosses onto other
+ground (the foot or top of a ramp, two slopes meeting, the round of the collider over a crest), contact holds it
+along up, so the part past the fold would cross the new ground at the old ground's planar pace. `WorldBody.WalkPastFold`
+finds where the two grounds' planes meet along the heading, spends the step's time reaching the fold at the first
+ground's pace, walks the rest along the second ground at its own pace through one sweep, and settles it as a snap
+does (`FixedStepUp.TrySnap`). It keeps the result only where it stands the body on ground and leaves unproved only
+the pairs the step's own sweep did. A stair's nosings are graded by its ground line instead, so a body on an anchored line is
+not folded.
+
+**A stair is walked as a ramp of its pitch.** The body still climbs a flight by one step-up a riser and descends it by
+one snap a riser, but its speed and where it is drawn follow the flight's line through its nosings. `WorldBody`'s ground
+line (`BodyGroundLine`, carried in the body's section and on the wire) holds that line. On the first nosing the body
+perches on, `FixedStepUp.TryNextNosing` measures the flight's next nosing ahead along the heading, one riser up or
+down. Climbing, it finds the next riser's face and lowers a probe onto the tread just past it; descending, it finds the
+face under the next nosing and lowers onto the tread just short of it. The pitch between the two nosings is the line's
+grade, and each time the walk passes the measured nosing the line moves on to it and measures the next.
+
+| Kind | What it is | The walk's speed |
+|---|---|---|
+| `Pitched` | The line between two measured nosings. | Graded at the measured pitch. |
+| `Last` | The flight's last stretch: up to a climb's top nosing, or from a descent's last nosing down to the ground. | Graded at the flight's pitch. |
+| `Eased` | A lone step: its riser spread over the body's footprint. | The full walk. |
+| `Closing` | No nosing anchors it: the drawn body closes on the body at the last grade. | The full walk. |
+
+The walk reads a graded line's slope through `WorldBody.TryLineGrade`, so the kit's `slope { climb, descend }` shares
+and the walk's speed along the ground apply to a stair exactly as to a ramp of its pitch. The drawn foot point stands
+on the line by how far the axis has passed its nosing, and moves onto it at no more than twice its grade by the planar
+distance walked, so the line's ends ease in and out. A graded line runs nosing to nosing above every tread between; a
+lone step's line, or one run past its extent, keeps the drawn foot point from passing below the ground under the axis.
+The walk's pace holds across the flight's ends as across a ramp's foot and top: the line's grade is the ground the
+fold walk reads where the line grades the walk (`BodyGroundLine.WalkSlope`).
 
 Exact chamfered-box and superellipsoid contacts use GJK followed by EPA. GJK
 reduction computes triangle barycentrics from oriented areas, avoiding the

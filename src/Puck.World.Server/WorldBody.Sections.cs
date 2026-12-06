@@ -73,6 +73,8 @@ public sealed partial class WorldBody {
             TetherAnchorBodyIndex: m_tetherAnchorBodyIndex,
             TetherAnchorPointOrLocalOffset: m_tetherAnchorPointOrLocalOffset,
             Kinematics: m_kinematics,
+            GroundNormal: m_groundNormal,
+            GroundLine: m_groundLine,
             VerticalFollowerPositionRaw: m_verticalFollower.PositionRaw,
             VerticalFollowerPreviousTarget: m_verticalPreviousTarget,
             VerticalFollowerSeeded: m_verticalFollowerSeeded,
@@ -349,6 +351,8 @@ public sealed partial class WorldBody {
         m_tetherAnchorBodyIndex = motion.TetherAnchorBodyIndex;
         m_tetherAnchorPointOrLocalOffset = motion.TetherAnchorPointOrLocalOffset;
         m_kinematics = motion.Kinematics;
+        m_groundNormal = motion.GroundNormal;
+        m_groundLine = motion.GroundLine;
 
         ref readonly var clocks = ref sections.Clocks;
 
