@@ -708,8 +708,12 @@ public sealed class DocumentKeptEvaluations {
         }
         var marks = new List<Mark>();
         var nodes = 0;
+        var refused = false;
 
         Collect(node: value);
+        // A value carrying a refusal's placeholder stands for a mistake reported elsewhere, which a copy would serve as
+        // a plain value; such an evaluation is not kept.
+        if (refused) { return null; }
 
         return new Kept(
             expanded: [.. expanded],
@@ -728,6 +732,7 @@ public sealed class DocumentKeptEvaluations {
             if (written is not null) {
                 marks.Add(item: new Mark(Index: nodes, WrittenBeside: written));
             }
+            refused |= DocumentLowering.IsRefusedRead(value: node);
             nodes++;
             switch (node) {
                 case JsonArray array:
@@ -780,7 +785,9 @@ public sealed class DocumentKeptEvaluations {
                 }
                 break;
             case JsonValue scalar:
-                tag[0] = 3;
+                // A refusal's placeholder (DocumentLowering.IsRefusedRead) is no value: a read that found one finds
+                // something else than the value it stands in for, which its consumers propagate rather than read.
+                tag[0] = (byte)(DocumentLowering.IsRefusedRead(value: scalar) ? 4 : 3);
                 hash.Append(source: tag);
                 AppendScalar(hash: hash, scalar: scalar);
                 if (budget.TryGetWrittenBeside(directory: out var directory, value: scalar)) {
