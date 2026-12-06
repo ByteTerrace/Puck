@@ -299,8 +299,13 @@ public static partial class WorldDocumentEmitter {
                 EnsureEnumRegistered(enumNode: enumNode, scope: scope);
                 break;
 
-            case FlagStatementNode { Name: "solid" }:
-                // LowerPlacementRow consumes the placement's bare solid flag after lowering its members.
+            case FlagStatementNode { Name: "solid" } flag:
+                if (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is PlacementRowState placementRow) {
+                    placementRow.SawBareSolid = true;
+                    placementRow.BareSolidSpan = flag.Span;
+                } else {
+                    ReportUnrecognizedSectionStatement(admitted: "document members and described constructs", scope: scope, section: "document", stmt: flag);
+                }
                 break;
 
             case RecordDeclarationNode recordNode: {
@@ -878,9 +883,14 @@ public static partial class WorldDocumentEmitter {
         _ = DocumentLowering.At(
             context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldViewDefaults)),
             lower: () => {
-                foreach (var stmt in block.Statements) {
+                foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
+                    statements: block.Statements,
+                    scope: scope,
+                    inRuleBody: false,
+                    initializeInvocation: InitializeInvocation
+                )) {
                     ProcessViewsStatement(
-                        scope: scope,
+                        scope: stmtScope,
                         stmt: stmt,
                         viewsObj: viewsObj
                     );
@@ -1035,14 +1045,12 @@ public static partial class WorldDocumentEmitter {
             fieldKey: fieldKey,
             scope: scope
         );
-    private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope, bool isViewsContext = false) {
+    private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope) {
         DocumentLowering.ExpandTemplate(
             call: call,
             initializeInvocation: InitializeInvocation,
             scope: scope,
-            sink: (isViewsContext
-            ? ProcessViewsStatement
-            : ProcessStatement),
+            sink: ProcessStatement,
             target: target
         );
     }
@@ -1266,22 +1274,6 @@ public static partial class WorldDocumentEmitter {
         }
     }
     private static void ProcessViewsStatement(StatementNode stmt, JsonObject viewsObj, DocumentScope scope) {
-        if (stmt is ForStatementNode loop) {
-            DocumentLowering.ExpandFor(
-                loop: loop,
-                scope: scope,
-                sink: ProcessViewsStatement,
-                target: viewsObj
-            );
-
-            return;
-        }
-        if (stmt is ConditionalStatementNode branch) {
-            DocumentLowering.ExpandConditional(branch: branch, scope: scope, sink: ProcessViewsStatement, target: viewsObj);
-
-            return;
-        }
-
         if (stmt is BlockNode subBlock) {
             var subId = subBlock.Identifier.ToLowerInvariant();
 
@@ -1323,8 +1315,8 @@ public static partial class WorldDocumentEmitter {
                     scope: scope
                 );
 
-                if (subBlock.Name is not null) {
-                    seatRigObj["name"] = subBlock.Name;
+                if (DocumentLowering.ResolveBlockName(block: subBlock, scope: scope) is { Length: > 0 } rigName) {
+                    seatRigObj["name"] = rigName;
                 }
                 DocumentLowering.AssignMember(key: "seatRig", scope: scope, span: subBlock.Span, target: viewsObj, value: seatRigObj);
             } else if (subId is "seatcontrol") {
@@ -1346,7 +1338,7 @@ public static partial class WorldDocumentEmitter {
                         scope: scope
                     )
                 );
-            } else {
+            } else if (WorldCallArguments.HasMember(member: subBlock.Identifier, owner: typeof(WorldViewDefaults))) {
                 DocumentLowering.AssignMember(
                     key: subBlock.Identifier,
                     scope: scope,
@@ -1361,18 +1353,22 @@ public static partial class WorldDocumentEmitter {
                         scope: scope
                     )
                 );
+            } else {
+                ReportUnrecognizedSectionStatement(
+                    admitted: "'layout', 'graph', 'post', 'seatRig', 'seatControl' blocks and view properties",
+                    scope: scope,
+                    section: "views",
+                    stmt: subBlock
+                );
             }
-        } else if (stmt is PropertyNode prop) {
-            ProcessStatement(scope: scope, statement: prop, target: viewsObj);
-        } else if (
-            (stmt is ExpressionStatementNode exprStmt) &&
-            (exprStmt.Expression is CallExpressionNode call)
-        ) {
-            ExpandTemplateInvocation(
-                call,
-                viewsObj,
-                scope,
-                isViewsContext: true
+        } else if (stmt is PropertyNode or ExpressionStatementNode { IsUse: true }) {
+            ProcessStatement(scope: scope, statement: stmt, target: viewsObj);
+        } else {
+            ReportUnrecognizedSectionStatement(
+                admitted: "'layout', 'graph', 'post', 'seatRig', 'seatControl' blocks and view properties",
+                scope: scope,
+                section: "views",
+                stmt: stmt
             );
         }
     }

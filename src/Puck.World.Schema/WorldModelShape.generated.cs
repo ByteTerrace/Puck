@@ -3649,7 +3649,7 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.World.WorldDecisionNeighbors), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("range", typeof(global::System.Decimal), typeof(global::Puck.World.WorldDecisionNeighbors), "Range", Read | Write | Required, static value => ((global::Puck.World.WorldDecisionNeighbors)value).Range),
+                M("range", typeof(global::System.Decimal), typeof(global::Puck.World.WorldDecisionNeighbors), "Range", Read | Write | Required, static value => ((global::Puck.World.WorldDecisionNeighbors)value).Range, unit: "m"),
                 M("candidateBudget", typeof(global::System.Int32), typeof(global::Puck.World.WorldDecisionNeighbors), "CandidateBudget", Read | Write | Required, static value => ((global::Puck.World.WorldDecisionNeighbors)value).CandidateBudget),
                 M("maxCandidates", typeof(global::System.Int32), typeof(global::Puck.World.WorldDecisionNeighbors), "MaxCandidates", Read | Write | Required, static value => ((global::Puck.World.WorldDecisionNeighbors)value).MaxCandidates),
                 M("halfAngleDegrees", typeof(global::System.Decimal), typeof(global::Puck.World.WorldDecisionNeighbors), "HalfAngleDegrees", Read | Write, static value => ((global::Puck.World.WorldDecisionNeighbors)value).HalfAngleDegrees, unit: "deg"),

@@ -42,12 +42,12 @@ public static partial class WorldDocumentEmitter {
             return;
         }
 
-        var context = LowerGroupScope(
+        var context = LowerScopeHeader(
+            expanded: [],
             headerWhen: null,
             parentContext: parentContext,
             prefix: groupName,
-            scope: scope,
-            statements: []
+            scope: scope
         );
         var named = new HashSet<string>(comparer: StringComparer.Ordinal);
         var refused = false;

@@ -35,19 +35,26 @@ public static partial class WorldDocumentEmitter {
             span: block.Span
         );
 
+        var expanded = DocumentLowering.ExpandBody(
+            statements: block.Statements,
+            scope: scope,
+            inRuleBody: false,
+            initializeInvocation: InitializeInvocation
+        ).ToList();
+
         // Pre-pass: Lower spaces block first so that world block can reference declared spaces
-        foreach (var stmt in block.Statements) {
+        foreach (var (stmt, stmtScope) in expanded) {
             if (stmt is BlockNode { Identifier: "spaces", Name: null, Target: null } spacesBlock) {
                 ValidateAndLowerSpacesBlock(
                     block: spacesBlock,
-                    scope: scope,
+                    scope: stmtScope,
                     stateObj: stateObj,
                     statePointer: statePointer
                 );
             }
         }
 
-        foreach (var stmt in block.Statements) {
+        foreach (var (stmt, stmtScope) in expanded) {
             if (stmt is BlockNode { Identifier: "spaces", Name: null, Target: null }) {
                 continue;
             }
@@ -55,7 +62,7 @@ public static partial class WorldDocumentEmitter {
             if (stmt is BlockNode { Identifier: "world", Name: null, Target: null } worldBlock) {
                 LowerStateWorldBlock(
                     block: worldBlock,
-                    scope: scope,
+                    scope: stmtScope,
                     stateObj: stateObj,
                     statePointer: statePointer
                 );
@@ -67,7 +74,7 @@ public static partial class WorldDocumentEmitter {
                 var records = ((stateObj["records"] as JsonArray) ?? new JsonArray());
 
                 stateObj["records"] = records;
-                records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: DocumentJsonPointer.Child(name: "records", pointer: statePointer)), scope: scope, state: stateObj));
+                records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: DocumentJsonPointer.Child(name: "records", pointer: statePointer)), scope: stmtScope, state: stateObj));
                 continue;
             }
 
@@ -75,24 +82,24 @@ public static partial class WorldDocumentEmitter {
                 var pools = ((stateObj["pools"] as JsonArray) ?? new JsonArray());
 
                 stateObj["pools"] = pools;
-                scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pools.Count, pointer: DocumentJsonPointer.Child(name: "pools", pointer: statePointer)), span: poolNode.Span);
-                pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: scope));
+                stmtScope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pools.Count, pointer: DocumentJsonPointer.Child(name: "pools", pointer: statePointer)), span: poolNode.Span);
+                pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: stmtScope));
                 continue;
             }
             if (stmt is StatePairPoolDeclarationNode pairPoolNode) {
                 var pairPools = ((stateObj["pairPools"] as JsonArray) ?? new JsonArray());
 
                 stateObj["pairPools"] = pairPools;
-                scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pairPools.Count, pointer: DocumentJsonPointer.Child(name: "pairPools", pointer: statePointer)), span: pairPoolNode.Span);
-                pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: scope));
+                stmtScope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pairPools.Count, pointer: DocumentJsonPointer.Child(name: "pairPools", pointer: statePointer)), span: pairPoolNode.Span);
+                pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: stmtScope));
                 continue;
             }
 
             var rowsBefore = ((stateObj["world"] as JsonArray)?.Count ?? 0);
 
-            scope.CurrentPointer = statePointer;
+            stmtScope.CurrentPointer = statePointer;
             ProcessStatement(
-                scope: scope,
+                scope: stmtScope,
                 statement: stmt,
                 target: stateObj
             );
@@ -100,12 +107,12 @@ public static partial class WorldDocumentEmitter {
             // The array form composes with declaration blocks as a second writing of any section does: its rows append,
             // and a row name stays unique across every writing of `state.world` in this scope.
             if ((stmt is PropertyNode { Name: "world" } prop) && (stateObj["world"] is JsonArray written)) {
-                var seenNames = StateWorldNames(scope: scope);
+                var seenNames = StateWorldNames(scope: stmtScope);
 
                 for (var index = rowsBefore; (index < written.Count); index++) {
                     if ((written[index] is JsonObject { } row) && (row["name"] is JsonValue rowName) &&
                         rowName.TryGetValue<string>(value: out var name) && !seenNames.Add(item: name)) {
-                        scope.Diagnostics.ReportError(
+                        stmtScope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.StateDeclarationDuplicateName,
                             message: $"'state.world' declares row '{name}' more than once",
                             span: prop.Span
@@ -155,6 +162,22 @@ public static partial class WorldDocumentEmitter {
 
         return names;
     }
+    private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandStateWorld(IReadOnlyList<StatementNode> statements, DocumentScope scope) {
+        foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
+            statements: statements,
+            scope: scope,
+            inRuleBody: false,
+            initializeInvocation: InitializeInvocation
+        )) {
+            if (stmt is StateTableDeclarationNode or StateSlotDeclarationNode or StatePileDeclarationNode or StateGridDeclarationNode) {
+                foreach (var member in ExpandFamily(declaration: DocumentLowering.ResolveDeclarationName(scope: stmtScope, statement: stmt), scope: stmtScope)) {
+                    yield return member;
+                }
+                continue;
+            }
+            yield return (stmt, stmtScope);
+        }
+    }
     private static void LowerStateWorldBlock(BlockNode block, JsonObject stateObj, DocumentScope scope, string statePointer) {
         // Authoring is judged per scope: rows a `use` stamped here were authored by that module, so a block written
         // beside them appends to them rather than authoring the section twice. Declaration blocks and the array form
@@ -180,9 +203,9 @@ public static partial class WorldDocumentEmitter {
         var pendingReferences = new List<PendingStateReference>();
         var totalVectorBytes = 0L;
 
-        foreach (var (stmt, rowScope) in Expand(
-            block.Statements,
-            scope
+        foreach (var (stmt, rowScope) in ExpandStateWorld(
+            statements: block.Statements,
+            scope: scope
         )) {
             // A template that declares rows over an enum carries the enum beside them, so a call of it here declares
             // the enum as one written in the state block does.

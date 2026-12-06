@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
 
@@ -12,13 +13,95 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyDictionary<string, JsonNode?>? Properties
     );
 
+    /// <summary>Folds a rule scope or group body's shared <c>local</c>, <c>when</c> and property statements into the
+    /// context its member rules lower under.</summary>
+    private static RuleScopeContext LowerScopeHeader(
+        IReadOnlyList<(StatementNode Statement, DocumentScope Scope)> expanded,
+        string prefix,
+        PredicateNode? headerWhen,
+        DocumentScope scope,
+        RuleScopeContext? parentContext
+    ) {
+        RefuseLateLocals(statements: expanded, scope: scope, afterGate: false);
+
+        var localNames = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var localsList = new List<JsonObject>();
+
+        if (parentContext?.Locals is { Count: > 0 } parentLocals) {
+            foreach (var l in parentLocals) {
+                if (l["name"]?.ToString() is { Length: > 0 } inheritedName) {
+                    _ = localNames.Add(item: inheritedName);
+                }
+                localsList.Add(item: ((JsonObject)l.DeepClone()));
+            }
+        }
+        foreach (var (stmt, stmtScope) in expanded) {
+            if (stmt is LocalStatementNode declared) {
+                _ = localNames.Add(item: DocumentLowering.ResolveLocalName(local: declared, scope: stmtScope));
+            }
+        }
+
+        var props = new Dictionary<string, JsonNode?>(comparer: StringComparer.Ordinal);
+
+        if (parentContext?.Properties is { Count: > 0 } parentProps) {
+            foreach (var (k, v) in parentProps) {
+                props[k] = v?.DeepClone();
+            }
+        }
+
+        var combinedGate = (parentContext?.Gate?.DeepClone() as JsonObject);
+
+        using (ExpressionSpelling.WithLocals(locals: localNames)) {
+            foreach (var (stmt, stmtScope) in expanded) {
+                if (stmt is LocalStatementNode localStmt) {
+                    localsList.Add(item: LowerLocal(local: localStmt, scope: stmtScope));
+                }
+            }
+
+            if (headerWhen is not null) {
+                var headerGate = LowerPredicate(node: headerWhen, scope: scope);
+
+                if (!IsAlways(gate: headerGate)) {
+                    combinedGate = CombineGates(existing: combinedGate, newGate: headerGate);
+                }
+            }
+
+            foreach (var (stmt, stmtScope) in expanded) {
+                switch (stmt) {
+                    case WhenStatementNode whenStmt: {
+                            var bodyGate = LowerPredicate(node: whenStmt.Predicate, scope: stmtScope);
+
+                            if (!IsAlways(gate: bodyGate)) {
+                                combinedGate = CombineGates(existing: combinedGate, newGate: bodyGate);
+                            }
+                            break;
+                        }
+
+                    case PropertyNode propNode:
+                        props[propNode.Name] = LowerModelMember(
+                            holder: typeof(WorldRule),
+                            property: ZoneTableLiteral(property: propNode, scope: stmtScope),
+                            scope: stmtScope
+                        );
+                        break;
+                }
+            }
+        }
+
+        return new RuleScopeContext(
+            Locals: ((localsList.Count > 0) ? localsList : null),
+            Gate: combinedGate,
+            Prefix: prefix,
+            Properties: ((props.Count > 0) ? props : null)
+        );
+    }
+
     private static void LowerRuleScope(
         JsonObject parent,
         RuleScopeNode scopeNode,
         DocumentScope scope,
         RuleScopeContext? parentContext = null
     ) {
-        RefuseLateLocals(statements: scopeNode.Statements, scope: scope, afterGate: scopeNode.HeaderWhen is not null);
         RefuseReservedScopedName(
             name: scopeNode.Name,
             prefix: parentContext?.Prefix,
@@ -32,64 +115,33 @@ public static partial class WorldDocumentEmitter {
             scope: scope
         );
 
-        var combinedGate = (parentContext?.Gate?.DeepClone() as JsonObject);
+        var expanded = DocumentLowering.ExpandBody(
+            statements: scopeNode.Statements,
+            scope: scope,
+            inRuleBody: false,
+            initializeInvocation: InitializeInvocation
+        ).ToList();
 
-        if (scopeNode.HeaderWhen is not null) {
-            var headerGate = LowerPredicate(node: scopeNode.HeaderWhen.Predicate, scope: scope);
-
-            combinedGate = CombineGates(existing: combinedGate, newGate: headerGate);
-        }
-
-        var localsList = new List<JsonObject>();
-
-        if (parentContext?.Locals is { Count: > 0 } parentLocals) {
-            foreach (var l in parentLocals) {
-                localsList.Add(item: ((JsonObject)l.DeepClone()));
-            }
-        }
-
-        var props = new Dictionary<string, JsonNode?>(comparer: StringComparer.Ordinal);
-
-        if (parentContext?.Properties is { Count: > 0 } parentProps) {
-            foreach (var (k, v) in parentProps) {
-                props[k] = v?.DeepClone();
-            }
-        }
-
-        // Process non-rule body statements first (when, local, properties)
-        foreach (var stmt in scopeNode.Statements) {
-            switch (stmt) {
-                case WhenStatementNode whenStmt:
-                    var bodyGate = LowerPredicate(node: whenStmt.Predicate, scope: scope);
-                    combinedGate = CombineGates(existing: combinedGate, newGate: bodyGate);
-                    break;
-
-                case LocalStatementNode localStmt:
-                    localsList.Add(item: LowerLocal(local: localStmt, scope: scope));
-                    break;
-
-                case PropertyNode propNode:
-                    var loweredProp = LowerExpression(expr: propNode.Value, scope: scope, fieldKey: propNode.Name);
-                    props[propNode.Name] = loweredProp;
-                    break;
-            }
-        }
-
-        var currentContext = new RuleScopeContext(
-            Locals: ((localsList.Count > 0) ? localsList : null),
-            Gate: combinedGate,
-            Prefix: prefix,
-            Properties: ((props.Count > 0) ? props : null)
+        var currentContext = LowerScopeHeader(
+            expanded: expanded,
+            headerWhen: scopeNode.HeaderWhen?.Predicate,
+            parentContext: parentContext,
+            prefix: prefix,
+            scope: scope
         );
 
-        // Process child rules and nested scopes
-        foreach (var stmt in scopeNode.Statements) {
+        foreach (var (stmt, stmtScope) in expanded) {
             switch (stmt) {
+                case WhenStatementNode:
+                case LocalStatementNode:
+                case PropertyNode:
+                    break;
+
                 case RuleBlockNode childRule:
                     LowerRuleBlock(
                         parent: parent,
                         rule: childRule,
-                        scope: scope,
+                        scope: stmtScope,
                         scopeContext: currentContext
                     );
                     break;
@@ -98,7 +150,7 @@ public static partial class WorldDocumentEmitter {
                     LowerRuleScope(
                         parent: parent,
                         parentContext: currentContext,
-                        scope: scope,
+                        scope: stmtScope,
                         scopeNode: nestedScope
                     );
                     break;
@@ -107,7 +159,7 @@ public static partial class WorldDocumentEmitter {
                     LowerStabilizeGroup(
                         parent: parent,
                         parentContext: currentContext,
-                        scope: scope,
+                        scope: stmtScope,
                         stabilizeNode: stabilizeGroup
                     );
                     break;
@@ -116,8 +168,17 @@ public static partial class WorldDocumentEmitter {
                     LowerWorkflow(
                         parent: parent,
                         parentContext: currentContext,
-                        scope: scope,
+                        scope: stmtScope,
                         workflowNode: workflow
+                    );
+                    break;
+
+                default:
+                    ReportUnrecognizedSectionStatement(
+                        admitted: "'when', 'local', rule properties, 'rule', nested 'rules', 'stabilize' and 'workflow' blocks",
+                        scope: stmtScope,
+                        section: "rules",
+                        stmt: stmt
                     );
                     break;
             }

@@ -2858,73 +2858,178 @@ public static partial class DocumentLowering {
             written: local.Name
         ) ?? local.Name);
     }
-    /// <summary>Flattens a rule body's compile-time <c>for</c> loops into the statements they produce, each paired
-    /// with the scope its loop bindings are live in; every other statement stands in the enclosing scope.</summary>
-    /// <param name="statements">The body as written: a rule's, a step's, a branch's or a transaction's.</param>
+    /// <summary>Flattens a block or rule body's compile-time <c>let</c>, <c>if</c>, <c>for</c>, and template
+    /// invocations into the statements they produce, each paired with the scope its bindings are live in.</summary>
+    /// <param name="statements">The body as written.</param>
     /// <param name="scope">The enclosing scope.</param>
-    /// <returns>The statements in order, loops unrolled, nested loops included.</returns>
-    /// <remarks>A loop repeats locals and effects. A <c>when</c>, a <c>decision</c> or a nested <c>rule</c> inside
-    /// one is refused as <see cref="PuckDiagnosticCodes.ForRepeatsARuleMember"/> and produces nothing, since a rule
-    /// carries one of each; a field assignment is refused by <see cref="ValidateForBody"/>, and a sequence not known
-    /// at compile time by <see cref="PuckDiagnosticCodes.ForSequenceRefused"/>. Every produced statement is lowered
-    /// and priced like one written out by hand.</remarks>
-    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandBody(IReadOnlyList<StatementNode> statements, DocumentScope scope) {
+    /// <param name="inRuleBody">Whether the body stands inside a rule or effect list: <c>for</c> refuses repeated rule
+    /// members, loop/template binders shadow rule locals, and only <c>rule template</c> calls expand as templates (so
+    /// action effect calls pass through).</param>
+    /// <param name="initializeInvocation">An optional vocabulary initializer run on each template invocation.</param>
+    /// <param name="indexedTopLevel">Whether top-level <c>let</c> declarations in <paramref name="statements"/> were
+    /// already indexed lazily into <paramref name="scope"/>'s constants (as at document root or a template body).</param>
+    /// <returns>The statements in order, compile-time constructs expanded recursively.</returns>
+    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandBody(
+        IReadOnlyList<StatementNode> statements,
+        DocumentScope scope,
+        bool inRuleBody = true,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation = null,
+        bool indexedTopLevel = false
+    ) {
         ArgumentNullException.ThrowIfNull(statements);
         ArgumentNullException.ThrowIfNull(scope);
 
+        var active = scope;
+
         foreach (var statement in statements) {
-            // A rule template's call splices its body here under its bound arguments, as a `for` does its iterations.
-            if ((statement is ExpressionStatementNode { Expression: CallExpressionNode call }) && scope.Templates.TryGetValue(key: call.Name, value: out var template) && template.IsRuleBody) {
-                // The template's parameters are its body's inner bindings, above the calling rule's locals.
-                string[] binders = [.. scope.RuleBinders, .. template.Parameters.Select(selector: static parameter => parameter.Name)];
-
-                foreach (var (member, invocation) in TemplateStatements(call, scope, annotations: null, bindArgument: null, initializeInvocation: null, inRuleBody: true)) {
-                    foreach (var flattened in ExpandBody(scope: invocation.WithRuleBinders(names: binders), statements: [member])) {
-                        yield return flattened;
-                    }
-                }
-                continue;
-            }
-            if (statement is not ForStatementNode loop) {
-                yield return (statement, scope);
-
-                continue;
-            }
-
-            foreach (var member in loop.Body) {
-                if (member is WhenStatementNode or DecisionBlockNode or RuleBlockNode) {
-                    scope.Diagnostics.ReportError(
-                        code: PuckDiagnosticCodes.ForRepeatsARuleMember,
-                        message: (member switch {
-                            WhenStatementNode => DiagnosticText.Compose(
-                                fix: "Write the condition in the rule's own 'when', or in an 'if' inside the loop",
-                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'when', so a 'when' cannot be repeated"),
-                            DecisionBlockNode => DiagnosticText.Compose(
-                                fix: "Write the decision beside the loop, inside the rule",
-                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'decision', so a 'decision' cannot be repeated"),
-                            _ => DiagnosticText.Compose(
-                                fix: "Stamp rules with a 'for' outside any rule body",
-                                problem: "A 'for' inside a rule repeats its locals and effects, so it cannot repeat a nested 'rule'"),
-                        }),
-                        span: member.Span
-                    );
-                }
-            }
-
-            foreach (var (produced, iteration) in ExpandForStatements(
-                loop: loop,
-                scope: scope
-            )) {
-                if (produced is WhenStatementNode or DecisionBlockNode or RuleBlockNode) {
+            switch (statement) {
+                case ErrorStatementNode:
+                case TemplateNode:
                     continue;
-                }
 
-                foreach (var flattened in ExpandBody(
-                    scope: iteration.WithRuleBinders(names: [.. ((IEnumerable<string?>)[loop.Item, loop.Index]).OfType<string>()]),
-                    statements: [produced]
-                )) {
-                    yield return flattened;
-                }
+                case LetNode binding:
+                    if (!indexedTopLevel) {
+                        active = BindLocalLet(binding: binding, scope: active);
+                        if (inRuleBody) {
+                            active = active.WithRuleBinders(names: [binding.Name]);
+                        }
+                    }
+                    continue;
+
+                case ConditionalStatementNode branch: {
+                        using var expansion = active.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: active.SourcePath, span: branch.Span);
+                        var chosen = (IsTruthy(node: EvaluateValue(expr: branch.Condition, scope: active)) ? branch.Then : branch.Else);
+
+                        if (chosen is { Count: > 0 }) {
+                            foreach (var chosenStatement in chosen) {
+                                active.Budget.Spend(count: 1, span: chosenStatement.Span);
+                            }
+                            foreach (var produced in ExpandBody(
+                                statements: chosen,
+                                scope: active,
+                                inRuleBody: inRuleBody,
+                                initializeInvocation: initializeInvocation,
+                                indexedTopLevel: false
+                            )) {
+                                yield return produced;
+                            }
+                        }
+                        continue;
+                    }
+
+                case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call }: {
+                        var resolvedName = call.Name;
+
+                        if (active.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
+                            resolvedName = boundName;
+                        }
+                        if (inRuleBody) {
+                            if (!active.Templates.TryGetValue(key: resolvedName, value: out var ruleTemplate) || !ruleTemplate.IsRuleBody) {
+                                yield return (statement, active);
+                                continue;
+                            }
+                            string[] binders = [
+                                .. active.RuleBinders,
+                                .. ruleTemplate.Parameters.Select(selector: static parameter => parameter.Name),
+                                .. ruleTemplate.Body.Statements.OfType<LetNode>().Select(selector: static binding => binding.Name),
+                            ];
+
+                            foreach (var (member, invocation) in TemplateStatements(call, active, annotations: null, bindArgument: null, initializeInvocation: initializeInvocation, inRuleBody: true)) {
+                                if (member is LetNode or TemplateNode) {
+                                    continue;
+                                }
+                                foreach (var flattened in ExpandBody(
+                                    statements: [member],
+                                    scope: invocation.WithRuleBinders(names: binders),
+                                    inRuleBody: true,
+                                    initializeInvocation: initializeInvocation,
+                                    indexedTopLevel: false
+                                )) {
+                                    yield return flattened;
+                                }
+                            }
+                            continue;
+                        }
+
+                        foreach (var (member, invocation) in TemplateStatements(call, active, annotations: null, bindArgument: null, initializeInvocation: initializeInvocation, inRuleBody: false)) {
+                            if (member is LetNode or TemplateNode) {
+                                continue;
+                            }
+                            foreach (var flattened in ExpandBody(
+                                statements: [member],
+                                scope: invocation,
+                                inRuleBody: false,
+                                initializeInvocation: initializeInvocation,
+                                indexedTopLevel: false
+                            )) {
+                                yield return flattened;
+                            }
+                        }
+                        continue;
+                    }
+
+                case ForStatementNode loop: {
+                        if (inRuleBody) {
+                            foreach (var member in loop.Body) {
+                                if (member is WhenStatementNode or DecisionBlockNode or RuleBlockNode) {
+                                    active.Diagnostics.ReportError(
+                                        code: PuckDiagnosticCodes.ForRepeatsARuleMember,
+                                        message: (member switch {
+                                            WhenStatementNode => DiagnosticText.Compose(
+                                                fix: "Write the condition in the rule's own 'when', or in an 'if' inside the loop",
+                                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'when', so a 'when' cannot be repeated"),
+                                            DecisionBlockNode => DiagnosticText.Compose(
+                                                fix: "Write the decision beside the loop, inside the rule",
+                                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'decision', so a 'decision' cannot be repeated"),
+                                            _ => DiagnosticText.Compose(
+                                                fix: "Stamp rules with a 'for' outside any rule body",
+                                                problem: "A 'for' inside a rule repeats its locals and effects, so it cannot repeat a nested 'rule'"),
+                                        }),
+                                        span: member.Span
+                                    );
+                                }
+                            }
+                        }
+
+                        using var expansion = active.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: active.SourcePath, span: loop.Span);
+
+                        if (!ValidateForBody(loop: loop, scope: active)) {
+                            continue;
+                        }
+
+                        string[] loopBinders = (inRuleBody ? [.. ((IEnumerable<string?>)[loop.Item, loop.Index]).OfType<string>()] : []);
+
+                        foreach (var iteration in IterateForSequence(
+                            indexName: loop.Index,
+                            itemName: loop.Item,
+                            scope: active,
+                            sequenceExpr: loop.Sequence,
+                            span: loop.Span
+                        )) {
+                            foreach (var member in loop.Body) {
+                                active.Budget.Spend(count: 1, span: member.Span);
+                            }
+                            var iterScope = (inRuleBody ? iteration.WithRuleBinders(names: loopBinders) : iteration);
+                            var bodyToExpand = (inRuleBody
+                                ? loop.Body.Where(predicate: static m => (m is not (WhenStatementNode or DecisionBlockNode or RuleBlockNode))).ToList()
+                                : loop.Body);
+
+                            foreach (var flattened in ExpandBody(
+                                statements: bodyToExpand,
+                                scope: iterScope,
+                                inRuleBody: inRuleBody,
+                                initializeInvocation: initializeInvocation,
+                                indexedTopLevel: false
+                            )) {
+                                yield return flattened;
+                            }
+                        }
+                        continue;
+                    }
+
+                default:
+                    yield return (statement, active);
+                    continue;
             }
         }
     }

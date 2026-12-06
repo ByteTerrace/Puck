@@ -130,9 +130,11 @@ public static partial class WorldDocumentEmitter {
             span: block.Span
         );
 
-        foreach (var (stmt, rowScope) in Expand(
-            block.Statements,
-            scope
+        foreach (var (stmt, rowScope) in DocumentLowering.ExpandBody(
+            statements: block.Statements,
+            scope: scope,
+            inRuleBody: false,
+            initializeInvocation: InitializeInvocation
         )) {
             if (stmt is BlockNode { Identifier: "placement" } row) {
                 // The list exists once a row is written: a section that authors only its policy leaves `rows` absent, and an
@@ -205,92 +207,6 @@ public static partial class WorldDocumentEmitter {
 
         return true;
     }
-    // A section whose rows are read by a dedicated dispatcher still admits `for` and a template invocation: both
-    // are flattened to the statements they produce before the dispatcher sees them, so a generated row is
-    // indistinguishable from a written one. Flattening RECURSES, so a template may contain a loop, a loop may
-    // invoke a template, and a template may invoke another — the dispatcher never learns that any of it happened.
-    private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> Expand(IReadOnlyList<StatementNode> statements, DocumentScope scope) {
-        var active = scope;
-
-        foreach (var stmt in statements) {
-            if (stmt is LetNode binding) {
-                active = DocumentLowering.BindLocalLet(binding: binding, scope: active);
-                continue;
-            }
-            if (stmt is TemplateNode) {
-                continue;
-            }
-            foreach (var produced in ExpandOne(
-                scope: active,
-                statement: stmt
-            )) {
-                yield return produced;
-            }
-        }
-    }
-    private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandOne(StatementNode statement, DocumentScope scope) {
-        switch (statement) {
-            // The parser reported the statement it could not read where it read it; no section reports it again.
-            case ErrorStatementNode:
-            case LetNode:
-            case TemplateNode:
-                yield break;
-
-            case ConditionalStatementNode branch:
-                foreach (var (produced, active) in DocumentLowering.ExpandConditionalStatements(branch: branch, scope: scope)) {
-                    foreach (var nested in ExpandOne(scope: active, statement: produced)) {
-                        yield return nested;
-                    }
-                }
-
-                break;
-
-            case ForStatementNode loop:
-                foreach (var (produced, iteration) in DocumentLowering.ExpandForStatements(
-                    loop: loop,
-                    scope: scope
-                )) {
-                    foreach (var nested in ExpandOne(
-                        scope: iteration,
-                        statement: produced
-                    )) {
-                        yield return nested;
-                    }
-                }
-
-                break;
-
-            case ExpressionStatementNode { Expression: CallExpressionNode call } when scope.Templates.ContainsKey(key: call.Name):
-                foreach (var (produced, invocation) in DocumentLowering.ExpandTemplateStatements(
-                    call: call,
-                    initializeInvocation: InitializeInvocation,
-                    scope: scope
-                )) {
-                    foreach (var nested in ExpandOne(
-                        scope: invocation,
-                        statement: produced
-                    )) {
-                        yield return nested;
-                    }
-                }
-
-                break;
-
-            // A row declaration's computed name is settled here, the one door every row a section lowers passes, and a
-            // family becomes its members' declarations.
-            case StateTableDeclarationNode or StateSlotDeclarationNode or StatePileDeclarationNode or StateGridDeclarationNode:
-                foreach (var member in ExpandFamily(declaration: DocumentLowering.ResolveDeclarationName(scope: scope, statement: statement), scope: scope)) {
-                    yield return member;
-                }
-
-                break;
-
-            default:
-                yield return (statement, scope);
-
-                break;
-        }
-    }
     // A statement the section's grammar has no slot for would otherwise be dropped without a trace — a one-letter
     // typo in the row keyword silently loses a whole row and everything nested in it.
     private static void ReportUnrecognizedSectionStatement(string section, string admitted, StatementNode stmt, DocumentScope scope) {
@@ -312,10 +228,16 @@ public static partial class WorldDocumentEmitter {
 
     private const string PlacementRowKey = "WorldPlacementRow";
 
+    private sealed class PlacementRowState {
+        public bool SawBareSolid;
+        public SourceSpan BareSolidSpan;
+    }
+
     private static JsonObject LowerPlacementRow(BlockNode row, DocumentScope scope) {
         var outer = scope.Annotations.GetValueOrDefault(key: PlacementRowKey);
+        var state = new PlacementRowState();
 
-        scope.Annotations[PlacementRowKey] = true;
+        scope.Annotations[PlacementRowKey] = state;
         JsonObject rowObj;
 
         try {
@@ -355,16 +277,27 @@ public static partial class WorldDocumentEmitter {
             }
         }
 
-        // The bare `solid` flag (PropertyNode never carries it; ProcessStatement leaves it for this row lowering)
-        // stands in for `solid: { margin: 0 }`. PUCK028 already
-        // refused authoring both spellings on the same row; the explicit object wins when it did.
-        var sawBareSolid = row.Statements.Any(predicate: static s => (s is FlagStatementNode { Name: "solid" }));
+        // The bare `solid` flag (captured in ProcessStatement wherever it stands, including inside `if`, `for`, or
+        // templates) stands in for `solid: { margin: 0 }`. When both spellings were authored directly in the block,
+        // the parser already reported PUCK028; when one came from expansion, report PUCK028 here.
+        if (state.SawBareSolid) {
+            if (!rowObj.ContainsKey(propertyName: "solid")) {
+                rowObj["solid"] = WorldDocumentRowDefaults.BareSolid();
+            } else {
+                var directBare = row.Statements.Any(predicate: static s => (s is FlagStatementNode { Name: "solid" }));
+                var directOverride = row.Statements.Any(predicate: static s => (s is PropertyNode { Name: "solid" } or BlockNode { Identifier: "solid" }));
 
-        if (
-            sawBareSolid &&
-            !rowObj.ContainsKey(propertyName: "solid")
-        ) {
-            rowObj["solid"] = WorldDocumentRowDefaults.BareSolid();
+                if (!(directBare && directOverride)) {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.SolidSpelledTwice,
+                        message: DiagnosticText.Compose(
+                            fix: "Drop the bare 'solid' and keep the 'solid { ... }' block",
+                            problem: "A placement wrote both bare 'solid' and an explicit 'solid' override"
+                        ),
+                        span: state.BareSolidSpan
+                    );
+                }
+            }
         }
 
         // Only a row carrying its own prototypeId is a whole placement; one without it is either a basis-merge
@@ -394,9 +327,11 @@ public static partial class WorldDocumentEmitter {
             span: block.Span
         );
 
-        foreach (var (stmt, rowScope) in Expand(
-            block.Statements,
-            scope
+        foreach (var (stmt, rowScope) in DocumentLowering.ExpandBody(
+            statements: block.Statements,
+            scope: scope,
+            inRuleBody: false,
+            initializeInvocation: InitializeInvocation
         )) {
             if (stmt is BlockNode { Identifier: "prototype" } row) {
                 var rowIdx = protoArr.Count;

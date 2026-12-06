@@ -31,10 +31,10 @@ public enum WorldDecisionMode : byte {
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldDecision(
     IReadOnlyList<WorldDecisionOption> Options,
-    decimal PeriodSeconds,
+    [property: DocumentUnit("s")] decimal PeriodSeconds,
     WorldDecisionMode Mode = WorldDecisionMode.HighestScore,
     CellKind ScoreKind = CellKind.Fixed,
-    decimal CommitmentSeconds = 0,
+    [property: DocumentUnit("s")] decimal CommitmentSeconds = 0,
     decimal IncumbentBonus = 0,
     ulong Seed = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ActionPredicate? Interrupt = null,
@@ -67,5 +67,5 @@ public sealed record WorldDecisionOption(
 /// same-tick read semantics. The remaining sample rotates deterministically; it need not contain the globally best candidate.
 /// Range/cone/sight refresh only on reconsideration. Loss of the selected incarnation or its gate interrupts commitment immediately.</remarks>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldDecisionNeighbors(decimal Range, int CandidateBudget, int MaxCandidates,
-    decimal HalfAngleDegrees = 180, bool RequiresLineOfSight = false, bool RetainCurrent = false);
+public sealed record WorldDecisionNeighbors([property: DocumentUnit("m")] decimal Range, int CandidateBudget, int MaxCandidates,
+    [property: DocumentUnit("deg")] decimal HalfAngleDegrees = 180, bool RequiresLineOfSight = false, bool RetainCurrent = false);
