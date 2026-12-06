@@ -81,7 +81,16 @@ public static partial class CompileCommand {
             Console.WriteLine(value: $"  {milliseconds,10} {line.WorkUnits,10} {line.Name} x{line.Multiplier} check {line.CheckUnits} fire {line.FiringUnits}: {line.Response}");
         }
     }
+    // The typed document model's serializer metadata, configured once per process on a background thread from the first
+    // world compile on. Configuring it compiles thousands of generated metadata methods and the serializer's generic
+    // instantiations over every value type in the graph, which this unprecompiled CLI does on first use, about a third of
+    // a lab's validated compile; begun here, it runs while the root lowers and composes rather than when validation
+    // first reads the composed document.
+    private static readonly Lazy<Thread> DocumentMetadata = new(valueFactory: WorldJsonContext.StartPreparing);
+
     private static int ExecuteWorldCompilation(string source, string sourcePath, string? outputPath, ImportHandling imports, bool strict, bool validate, bool updateAssets, IDictionary<string, string>? written = null, int budgetLines = 0, Puck.State.Rules.RuleCostCalibration? ruleCalibration = null) {
+        _ = DocumentMetadata.Value;
+
         var compilation = WorldCompileSession.Shared.Compile(source, sourcePath: sourcePath, imports: imports, allowMultiple: true, updateAssets: updateAssets);
         var diagnostics = compilation.Diagnostics;
 
