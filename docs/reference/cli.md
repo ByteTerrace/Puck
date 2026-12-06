@@ -4667,7 +4667,12 @@ or resolve its imports, or a usage error. `puck declarations` and
 - diagnostics, completion, formatting and code actions;
 - hover and go-to-definition, across imports;
 - signature help inside a template or function call, with the parameter the cursor fills marked and the comment above the declaration;
-- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does.
+- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does;
+- find references, which reads the same declarations and uses as `symbol --uses` (`DocumentSymbolUses`), across the workspace's `worlds/` sources, using an open buffer's text in place of its file;
+- inlay hints:
+  - the value each computed top-level `let` in view folds to, evaluated for at most a quarter second per request;
+  - the kind a state row written without one is given, read from the buffer's last published compile;
+- rename, for templates, functions and lets. It edits the declaration and every use, or refuses when a use cannot be placed exactly. A state row or prototype is also named in strings no walk reads, so it is renamed by hand.
 
 `compile` requires source paths unless `--tree <root>` is supplied. With
 `--tree` and no source paths, it selects every world `.puck` source (one whose
