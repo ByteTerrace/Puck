@@ -54,6 +54,8 @@ public static partial class WorldDocumentEmitter {
         using (ExpressionSpelling.WithLocals(locals: localNames)) {
             foreach (var (stmt, stmtScope) in expanded) {
                 if (stmt is LocalStatementNode localStmt) {
+                    using var origin = stmtScope.EnterOrigin();
+
                     localsList.Add(item: LowerLocal(local: localStmt, scope: stmtScope));
                 }
             }
@@ -67,6 +69,8 @@ public static partial class WorldDocumentEmitter {
             }
 
             foreach (var (stmt, stmtScope) in expanded) {
+                using var origin = stmtScope.EnterOrigin();
+
                 switch (stmt) {
                     case WhenStatementNode whenStmt: {
                             var bodyGate = LowerPredicate(node: whenStmt.Predicate, scope: stmtScope);
@@ -102,15 +106,21 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         RuleScopeContext? parentContext = null
     ) {
+        var scopeName = DocumentLowering.ResolveName(
+            nameExpression: scopeNode.NameExpression,
+            scope: scope,
+            written: scopeNode.Name
+        );
+
         RefuseReservedScopedName(
-            name: scopeNode.Name,
+            name: scopeName,
             prefix: parentContext?.Prefix,
             scope: scope,
             span: scopeNode.Span
         );
 
         var prefix = PrefixedName(
-            name: scopeNode.Name,
+            name: scopeName,
             prefix: parentContext?.Prefix,
             scope: scope
         );
@@ -118,8 +128,7 @@ public static partial class WorldDocumentEmitter {
         var expanded = DocumentLowering.ExpandBody(
             statements: scopeNode.Statements,
             scope: scope,
-            inRuleBody: false,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: false
         ).ToList();
 
         var currentContext = LowerScopeHeader(
@@ -131,6 +140,8 @@ public static partial class WorldDocumentEmitter {
         );
 
         foreach (var (stmt, stmtScope) in expanded) {
+            using var origin = stmtScope.EnterOrigin();
+
             switch (stmt) {
                 case WhenStatementNode:
                 case LocalStatementNode:

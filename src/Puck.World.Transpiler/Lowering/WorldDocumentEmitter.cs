@@ -178,16 +178,21 @@ public static partial class WorldDocumentEmitter {
         scope.Annotations["ModuleAliases"] = new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance);
 
         scope.IndexDeclarations(statements: document.Statements);
-        IndexStateFamilies(statements: document.Statements, scope: scope);
         IndexInheritedEnums(document: document, enums: (inheritedEnums ?? []), scope: scope);
-        IndexTypesAndDerivedState(statements: document.Statements, scope: scope);
+        RegisterDirectEnums(statements: document.Statements, scope: scope);
+
+        var expandedRoot = ExpandRootStatements(statements: document.Statements, scope: scope, diagnostics: diagnostics);
+
+        IndexExpandedDeclarations(expandedRoot: expandedRoot, scope: scope);
         _ = DocumentLowering.At(
             context: typeof(WorldDefinition),
             lower: () => {
-                foreach (var statement in document.Statements) {
+                foreach (var (statement, stmtScope) in expandedRoot) {
+                    using var origin = stmtScope.EnterOrigin();
+
                     try {
                         ProcessStatement(
-                            scope: scope,
+                            scope: stmtScope,
                             statement: statement,
                             target: root
                         );
@@ -203,6 +208,7 @@ public static partial class WorldDocumentEmitter {
             },
             scope: scope
         );
+        ValidatePoolBindingCollisions(root: root, scope: scope);
 
         // The programs the uses lowered to keys stay out of every document until canonicalization places the rows each
         // document keeps (WorldDocumentMembers, over WorldShadeLowering.ProgramsOf), so no walk below reads them.
@@ -309,17 +315,35 @@ public static partial class WorldDocumentEmitter {
                 break;
 
             case RecordDeclarationNode recordNode: {
+                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                        ReportUnrecognizedSectionStatement(
+                            admitted: "document members (write 'record' directly at the document root or inside 'state { }')",
+                            scope: scope,
+                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
+                            stmt: recordNode
+                        );
+                        break;
+                    }
                     var state = ((target["state"] as JsonObject) ?? new JsonObject());
 
                     target["state"] = state;
                     var records = ((state["records"] as JsonArray) ?? new JsonArray());
 
                     state["records"] = records;
-                    records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var documentRoot) && ReferenceEquals(objA: target, objB: documentRoot)) ? DocumentJsonPointer.Child(index: records.Count, pointer: "/state/records") : null), scope: scope, state: state));
+                    records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: "/state/records"), scope: scope, state: state));
                     break;
                 }
 
             case StatePoolDeclarationNode poolNode: {
+                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                        ReportUnrecognizedSectionStatement(
+                            admitted: "document members (write 'pool' directly at the document root or inside 'state { }')",
+                            scope: scope,
+                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
+                            stmt: poolNode
+                        );
+                        break;
+                    }
                     var state = ((target["state"] as JsonObject) ?? new JsonObject());
 
                     target["state"] = state;
@@ -327,6 +351,26 @@ public static partial class WorldDocumentEmitter {
 
                     state["pools"] = pools;
                     pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: scope));
+                    break;
+                }
+
+            case StatePairPoolDeclarationNode pairPoolNode: {
+                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                        ReportUnrecognizedSectionStatement(
+                            admitted: "document members (write 'pairPool' directly at the document root or inside 'state { }')",
+                            scope: scope,
+                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
+                            stmt: pairPoolNode
+                        );
+                        break;
+                    }
+                    var state = ((target["state"] as JsonObject) ?? new JsonObject());
+
+                    target["state"] = state;
+                    var pairPools = ((state["pairPools"] as JsonArray) ?? new JsonArray());
+
+                    state["pairPools"] = pairPools;
+                    pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: scope));
                     break;
                 }
 
@@ -886,8 +930,7 @@ public static partial class WorldDocumentEmitter {
                 foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
                     statements: block.Statements,
                     scope: scope,
-                    inRuleBody: false,
-                    initializeInvocation: InitializeInvocation
+                    inRuleBody: false
                 )) {
                     ProcessViewsStatement(
                         scope: stmtScope,
@@ -1045,21 +1088,40 @@ public static partial class WorldDocumentEmitter {
             fieldKey: fieldKey,
             scope: scope
         );
+    private static List<(StatementNode Statement, DocumentScope Scope)> ExpandRootStatements(
+        IReadOnlyList<StatementNode> statements,
+        DocumentScope scope,
+        DiagnosticBag diagnostics
+    ) {
+        var expanded = new List<(StatementNode Statement, DocumentScope Scope)>(capacity: statements.Count);
+
+        foreach (var statement in statements) {
+            try {
+                foreach (var produced in DocumentLowering.ExpandBody(
+                    statements: [statement],
+                    scope: scope,
+                    inRuleBody: false,
+                    indexedTopLevel: true
+                )) {
+                    expanded.Add(item: produced);
+                }
+            } catch (DocumentEvaluationException error) {
+                diagnostics.Report(diagnostic: error.ToDiagnostic());
+                if ((error.Code == PuckDiagnosticCodes.EvaluationLimit) && (scope.Budget.Work >= DocumentEvaluationBudget.WorkLimit)) {
+                    break;
+                }
+            }
+        }
+
+        return expanded;
+    }
     private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope) {
         DocumentLowering.ExpandTemplate(
             call: call,
-            initializeInvocation: InitializeInvocation,
             scope: scope,
             sink: ProcessStatement,
             target: target
         );
-    }
-    // Indexes what a template body declares before the body lowers, as the document's own statements are indexed
-    // before they do, so a family, type or derived row a template declares reads the same as one written in place.
-    // Every expansion route (a template call, one inside a state section, a module `use`) indexes through here.
-    private static void InitializeInvocation(DocumentScope invocationScope, IReadOnlyList<StatementNode> statements) {
-        IndexStateFamilies(scope: invocationScope, statements: statements);
-        IndexTypesAndDerivedState(scope: invocationScope, statements: statements);
     }
     private static void ExpandModuleUse(ExpressionStatementNode statement, CallExpressionNode call, JsonObject target, DocumentScope scope, out DocumentScope? invocation) {
         var expanded = new JsonObject();
@@ -1072,19 +1134,34 @@ public static partial class WorldDocumentEmitter {
 
         using (scope.SourceMap?.PushOrigin(moduleInstance: (statement.UseAlias ?? call.Name)))
         using (scope.SourceMap?.PushIsolatedEntries()) {
+            var collected = new List<(StatementNode Statement, DocumentScope Scope)>();
+
             DocumentLowering.ExpandTemplate(
                 call,
                 expanded,
                 scope,
-                ProcessStatement,
+                (bodyStmt, _, bodyScope) => collected.Add(item: (bodyStmt, bodyScope)),
                 moduleAnnotations,
                 (parameter, value, bindingScope) => PreserveExternalReference(invocationAnnotations: moduleAnnotations, parameter: parameter, replacements: replacements, scope: bindingScope, value: value),
                 (invocationScope, statements) => {
                     expansionScope = invocationScope;
-                    InitializeInvocation(invocationScope: invocationScope, statements: statements);
+                    RegisterDirectEnums(statements: statements, scope: invocationScope);
                 }
             );
             if (expansionScope is not null) {
+                var expandedModuleStatements = ExpandRootStatements(
+                    statements: [.. collected.Select(selector: static pair => pair.Statement)],
+                    scope: expansionScope,
+                    diagnostics: scope.Diagnostics
+                );
+
+                IndexExpandedDeclarations(expandedRoot: expandedModuleStatements, scope: expansionScope);
+                foreach (var (modStmt, modScope) in expandedModuleStatements) {
+                    using var modOrigin = modScope.EnterOrigin();
+
+                    ProcessStatement(scope: modScope, statement: modStmt, target: expanded);
+                }
+                ValidatePoolBindingCollisions(root: expanded, scope: expansionScope);
                 EmitStateFamilies(root: expanded, scope: expansionScope);
                 MaterializeDeclaredEnums(root: expanded, scope: expansionScope);
             }

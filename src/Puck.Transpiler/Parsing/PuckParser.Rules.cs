@@ -89,6 +89,7 @@ public static partial class PuckParser {
         ExpressionNode? nameExpression = null;
         var nameQuoted = false;
         var name = string.Empty;
+        var nameDisplay = string.Empty;
 
         // `rule $"flip-{i}" { }`: the name is not known until lowering, so it rides the node as an expression
         // instead of a string, exactly as a block header's interpolated name does.
@@ -96,6 +97,8 @@ public static partial class PuckParser {
             (cursor.Current == '$') &&
             (cursor.PeekNext() == '"')
         ) {
+            var nameStart = cursor.Offset;
+
             if (!TryReadName(
                 admitted: NameForms.Interpolated | NameForms.String,
                 context: context,
@@ -105,8 +108,10 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: "Expected an interpolated name after 'rule'");
             }
             nameExpression = ruleName.Expression;
+            nameDisplay = context.Scanner.Buffer[nameStart..cursor.Offset];
         } else if (TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out var nameSpelling, text: out name)) {
             nameQuoted = nameSpelling.Quoted;
+            nameDisplay = name;
         } else {
             var (nLine, nCol) = GetLineAndColumn(
                 buffer: context.Scanner.Buffer,
@@ -240,7 +245,7 @@ public static partial class PuckParser {
         if (!sawEffect) {
             diagnostics?.ReportError(
                 code: PuckDiagnosticCodes.RuleWithoutEffects,
-                message: DiagnosticText.Compose(fix: "Add an effect, such as an assignment ('score += 1'), 'push', 'remove' or 'schedule', or delete the rule", problem: $"The rule '{name}' has no effect, so it can change nothing"),
+                message: DiagnosticText.Compose(fix: "Add an effect, such as an assignment ('score += 1'), 'push', 'remove' or 'schedule', or delete the rule", problem: $"The rule '{nameDisplay}' has no effect, so it can change nothing"),
                 span: new SourceSpan(
                     startOffset,
                     (cursor.Offset - startOffset),
@@ -748,7 +753,9 @@ public static partial class PuckParser {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.String, context: context, spelling: out _, text: out var name)) {
+        ExpressionNode? nameExpression = null;
+        var optionNameStart = cursor.Offset;
+        if (!TryReadName(admitted: NameForms.String | NameForms.Interpolated, context: context, spelling: out var optionSpelling, text: out var name)) {
             var (nLine, nCol) = GetLineAndColumn(
                 buffer: context.Scanner.Buffer,
                 offset: cursor.Offset
@@ -764,7 +771,11 @@ public static partial class PuckParser {
                 )
             );
             name = string.Empty;
+        } else if (optionSpelling.Expression is { } interpolated) {
+            nameExpression = interpolated;
+            name = string.Empty;
         }
+        var optionDisplay = ((nameExpression is not null) ? context.Scanner.Buffer[optionNameStart..cursor.Offset] : name);
 
         SkipWhiteSpace(context: context);
         if (!TryConsume(
@@ -773,7 +784,7 @@ public static partial class PuckParser {
         )) {
             throw CreateException(
                 context: context,
-                message: $"Expected '{{' starting body for option '{name}'"
+                message: $"Expected '{{' starting body for option '{optionDisplay}'"
             );
         }
 
@@ -811,7 +822,7 @@ public static partial class PuckParser {
         if (!sawScore) {
             diagnostics?.ReportError(
                 code: PuckDiagnosticCodes.DecisionStructure,
-                message: DiagnosticText.Compose(fix: "Add 'score <expression>' so the decision can rank the option", problem: $"The option '{name}' has no 'score'"),
+                message: DiagnosticText.Compose(fix: "Add 'score <expression>' so the decision can rank the option", problem: $"The option '{optionDisplay}' has no 'score'"),
                 span: new SourceSpan(
                     startOffset,
                     (cursor.Offset - startOffset),
@@ -828,6 +839,7 @@ public static partial class PuckParser {
             Length: len,
             Line: line,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset,
             Statements: statements
         );

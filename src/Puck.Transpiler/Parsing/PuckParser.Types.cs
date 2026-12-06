@@ -6,22 +6,25 @@ namespace Puck.Transpiler.Parsing;
 
 public static partial class PuckParser {
     private static bool TryMatchEnumKeyword(ParseContext context) =>
-        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier, context: context, keyword: "enum");
+        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "enum");
     private static bool TryMatchRecordKeyword(ParseContext context) =>
-        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier, context: context, keyword: "record");
+        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "record");
     private static bool TryMatchDeriveKeyword(ParseContext context) =>
         TryMatchKeywordFollowedByName(admitted: NameForms.Identifier, context: context, keyword: "derive");
     private static EnumDeclarationNode ParseEnumDeclaration(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var name)) {
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected an enum name after 'enum'");
         }
+        var nameExpression = nameSpelling.Expression;
+        var name = ((nameExpression is null) ? rawName : string.Empty);
+        var displayName = ((nameExpression is null) ? rawName : $"$\"{rawName}\"");
 
         SkipWhiteSpace(context: context);
         if (!TryConsume(c: '{', context: context)) {
-            throw CreateException(context: context, message: $"Expected '{{' starting enum body for '{name}'");
+            throw CreateException(context: context, message: $"Expected '{{' starting enum body for '{displayName}'");
         }
 
         var members = new List<EnumMemberNode>();
@@ -68,6 +71,7 @@ public static partial class PuckParser {
             Line: line,
             Members: members,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset
         );
     }
@@ -75,13 +79,16 @@ public static partial class PuckParser {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var name)) {
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a record name after 'record'");
         }
+        var nameExpression = nameSpelling.Expression;
+        var name = ((nameExpression is null) ? rawName : string.Empty);
+        var displayName = ((nameExpression is null) ? rawName : $"$\"{rawName}\"");
 
         SkipWhiteSpace(context: context);
         if (!TryConsume(c: '{', context: context)) {
-            throw CreateException(context: context, message: $"Expected '{{' starting record body for '{name}'");
+            throw CreateException(context: context, message: $"Expected '{{' starting record body for '{displayName}'");
         }
 
         var fields = new List<RecordFieldNode>();
@@ -151,6 +158,7 @@ public static partial class PuckParser {
             Length: len,
             Line: line,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset
         );
     }

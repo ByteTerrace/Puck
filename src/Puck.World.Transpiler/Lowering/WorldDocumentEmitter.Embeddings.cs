@@ -223,8 +223,7 @@ public static partial class WorldDocumentEmitter {
         foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
             statements: block.Statements,
             scope: scope,
-            inRuleBody: false,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: false
         )) {
             if ((stmt is BlockNode spaceBlock) && string.Equals(a: spaceBlock.Identifier, b: "space", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 if (spacesArr.Count >= 16) {
@@ -440,10 +439,10 @@ public static partial class WorldDocumentEmitter {
         var raw = new long[dimensions];
 
         for (var index = 0; (index < dimensions); index++) {
-            if (!TryReadAuthoredNumber(expr: point.Elements[index], rawBits: out raw[index])) {
+            if (!TryReadAuthoredNumber(expr: point.Elements[index], rawBits: out raw[index], scope: scope)) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.VectorLiteralInvalid,
-                    message: $"A position in {context} takes numeric literals; value {index} is not one.",
+                    message: $"A position in {context} takes numbers; value {index} is not one.",
                     span: point.Elements[index].Span
                 );
                 return null;
@@ -463,18 +462,31 @@ public static partial class WorldDocumentEmitter {
 
         return JsonValue.Create(value: StateVector.CreateUnchecked(components: components).ToBase64Url());
     }
-    // A numeric literal, optionally negated, as raw Q48.16 bits read from the author's own digits.
-    private static bool TryReadAuthoredNumber(ExpressionNode expr, out long rawBits) {
-        var negate = false;
+    // Resolves a name-taking argument (a bare name, a quoted string, an interpolated string, a `let` binding, or a
+    // template parameter) to the text it denotes.
+    internal static string? ResolveNameArgument(ExpressionNode expr, DocumentScope scope) =>
+        ((DocumentLowering.LowerValue(expr: expr, scope: scope) is JsonValue value) && value.TryGetValue<string>(value: out var text) && (text.Length > 0))
+            ? text
+            : null;
+    // Evaluates a compile-time numeric expression to raw Q48.16 bits.
+    private static bool TryReadAuthoredNumber(ExpressionNode expr, DocumentScope scope, out long rawBits) {
+        var lowered = DocumentLowering.LowerValue(expr: expr, scope: scope);
 
-        if (expr is UnaryExpressionNode { Operator: "-", Operand: var operand }) {
-            negate = true;
-            expr = operand;
-        }
-        if ((expr is LiteralExpressionNode { Unit: null, Value: long or double or decimal } literal) &&
-            FixedQ4816.TryParse(s: (literal.RawText ?? Convert.ToString(value: literal.Value, provider: CultureInfo.InvariantCulture)), provider: CultureInfo.InvariantCulture, result: out var value)) {
-            rawBits = (negate ? -value.Value : value.Value);
-            return true;
+        if (lowered is JsonValue value) {
+            if (value.TryGetValue<long>(value: out var integer) &&
+                FixedQ4816.TryParse(s: integer.ToString(provider: CultureInfo.InvariantCulture), provider: CultureInfo.InvariantCulture, result: out var fixedInt)) {
+                rawBits = fixedInt.Value;
+                return true;
+            }
+            if (value.TryGetValue<decimal>(value: out var exact) &&
+                FixedQ4816.TryParse(s: exact.ToString(provider: CultureInfo.InvariantCulture), provider: CultureInfo.InvariantCulture, result: out var fixedExact)) {
+                rawBits = fixedExact.Value;
+                return true;
+            }
+            if (value.TryGetValue<double>(value: out var number) && double.IsFinite(d: number)) {
+                rawBits = FixedQ4816.FromDouble(value: number).Value;
+                return true;
+            }
         }
 
         rawBits = 0L;
@@ -514,10 +526,8 @@ public static partial class WorldDocumentEmitter {
                     var spaceArg = (call.Arguments.FirstOrDefault(predicate: a => string.Equals(a: a.Name, b: "space", comparisonType: StringComparison.OrdinalIgnoreCase))
                                    ?? call.Arguments[1]);
 
-                    if (spaceArg.Value is LiteralExpressionNode { Value: string spVal }) {
-                        embedSpace = spVal;
-                    } else if (spaceArg.Value is IdentifierExpressionNode ident) {
-                        embedSpace = ident.Name;
+                    if (ResolveNameArgument(expr: spaceArg.Value, scope: scope) is { } resolvedSpace) {
+                        embedSpace = resolvedSpace;
                     }
                 }
 
@@ -605,13 +615,7 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
 
-        string? companionName = null;
-
-        if (embedsMod.Arguments[0].Value is IdentifierExpressionNode ident) {
-            companionName = ident.Name;
-        } else if (embedsMod.Arguments[0].Value is LiteralExpressionNode { Value: string strName }) {
-            companionName = strName;
-        }
+        var companionName = ResolveNameArgument(expr: embedsMod.Arguments[0].Value, scope: scope);
 
         if (string.IsNullOrEmpty(value: companionName) || !CellName.TryParse(candidate: companionName, name: out _, reason: out _)) {
             scope.Diagnostics.ReportError(
@@ -628,11 +632,7 @@ public static partial class WorldDocumentEmitter {
             var spaceArg = (embedsMod.Arguments.FirstOrDefault(predicate: a => string.Equals(a: a.Name, b: "space", comparisonType: StringComparison.OrdinalIgnoreCase))
                            ?? embedsMod.Arguments[1]);
 
-            if (spaceArg.Value is IdentifierExpressionNode spIdent) {
-                spaceName = spIdent.Name;
-            } else if (spaceArg.Value is LiteralExpressionNode { Value: string spStr }) {
-                spaceName = spStr;
-            }
+            spaceName = ResolveNameArgument(expr: spaceArg.Value, scope: scope);
         }
 
         if (string.IsNullOrEmpty(value: spaceName)) {
@@ -777,11 +777,8 @@ public static partial class WorldDocumentEmitter {
                         if (string.Equals(a: prop.Name, b: "from", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                             fromStr = FormatTransformOperand(expr: prop.Value, scope: scope);
                         } else if (string.Equals(a: prop.Name, b: "weight", comparisonType: StringComparison.OrdinalIgnoreCase)) {
-                            if (prop.Value is LiteralExpressionNode { Value: long wVal }) {
+                            if (DocumentNumbers.TryInteger(node: DocumentLowering.LowerValue(expr: prop.Value, scope: scope), number: out var wVal)) {
                                 weight = ((int)wVal);
-                                hasWeight = true;
-                            } else if (prop.Value is UnaryExpressionNode { Operator: "-", Operand: LiteralExpressionNode { Value: long posW } }) {
-                                weight = -((int)posW);
                                 hasWeight = true;
                             }
                         }

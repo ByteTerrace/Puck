@@ -20,15 +20,21 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         RuleScopeContext? parentContext = null
     ) {
+        var resolvedGroupName = DocumentLowering.ResolveName(
+            nameExpression: stabilizeNode.NameExpression,
+            scope: scope,
+            written: stabilizeNode.Name
+        );
+
         RefuseReservedScopedName(
-            name: stabilizeNode.Name,
+            name: resolvedGroupName,
             prefix: parentContext?.Prefix,
             scope: scope,
             span: stabilizeNode.Span
         );
 
         var groupName = PrefixedName(
-            name: stabilizeNode.Name,
+            name: resolvedGroupName,
             prefix: parentContext?.Prefix,
             scope: scope
         );
@@ -46,8 +52,7 @@ public static partial class WorldDocumentEmitter {
         var expanded = DocumentLowering.ExpandBody(
             statements: stabilizeNode.Statements,
             scope: scope,
-            inRuleBody: false,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: false
         ).ToList();
 
         var context = LowerScopeHeader(
@@ -60,6 +65,8 @@ public static partial class WorldDocumentEmitter {
         var steps = new JsonArray();
 
         foreach (var (stmt, stmtScope) in expanded) {
+            using var origin = stmtScope.EnterOrigin();
+
             switch (stmt) {
                 case WhenStatementNode:
                 case LocalStatementNode:

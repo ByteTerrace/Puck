@@ -2575,6 +2575,8 @@ public static partial class DocumentLowering {
             ? new DiagnosticRelated(Message: $"Expanded from '{templateName}' here.", SourcePath: scope.SourcePath, Span: call.Span)
             : null);
 
+        invocationScope = invocationScope.WithOriginRelated(related: useSite);
+
         using var templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 
         // The body renamed before the vocabulary indexes it, so a row a parameter names registers under the name it takes.

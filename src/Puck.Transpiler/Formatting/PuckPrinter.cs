@@ -902,7 +902,8 @@ public static partial class PuckPrinter {
                 case RuleScopeNode scope: {
                         m_builder.Append(value: "rules");
                         InlineHeader(trivia: scope.Trivia);
-                        m_builder.Append(value: ' ').Append(value: PrintName(name: scope.Name));
+                        m_builder.Append(value: ' ');
+                        if (scope.NameExpression is { } scopeNameExpr) { Expression(expression: scopeNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: scope.Name)); }
                         if (scope.HeaderWhen is not null) {
                             m_builder.Append(value: " when ");
                             Predicate(
@@ -923,7 +924,8 @@ public static partial class PuckPrinter {
                 case StabilizeGroupNode group: {
                         m_builder.Append(value: "stabilize");
                         InlineHeader(trivia: group.Trivia);
-                        m_builder.Append(value: ' ').Append(value: PrintName(name: group.Name));
+                        m_builder.Append(value: ' ');
+                        if (group.NameExpression is { } groupNameExpr) { Expression(expression: groupNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: group.Name)); }
                         if (group.Undo is { } undo) {
                             m_builder.Append(value: " undo(");
                             Expression(expression: undo, level: level);
@@ -957,7 +959,8 @@ public static partial class PuckPrinter {
                 case WorkflowNode workflow: {
                         m_builder.Append(value: "workflow");
                         InlineHeader(trivia: workflow.Trivia);
-                        m_builder.Append(value: ' ').Append(value: PrintName(name: workflow.Name));
+                        m_builder.Append(value: ' ');
+                        if (workflow.NameExpression is { } workflowNameExpr) { Expression(expression: workflowNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: workflow.Name)); }
                         if (workflow.Undo is { } undo) {
                             m_builder.Append(value: " undo(");
                             Expression(expression: undo, level: level);
@@ -975,7 +978,8 @@ public static partial class PuckPrinter {
                 case WorkflowStepNode step: {
                         switch (step.Kind) {
                             case WorkflowStepKind.Repeat: {
-                                    m_builder.Append(value: "repeatStep ").Append(value: PrintName(name: step.Name));
+                                    m_builder.Append(value: "repeatStep ");
+                                    if (step.NameExpression is { } repeatNameExpr) { Expression(expression: repeatNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: step.Name)); }
                                     if (step.UntilCondition is { } until) {
                                         m_builder.Append(value: " until ");
                                         Predicate(
@@ -999,7 +1003,8 @@ public static partial class PuckPrinter {
                                     break;
                                 }
                             default: {
-                                    m_builder.Append(value: "step ").Append(value: PrintName(name: step.Name));
+                                    m_builder.Append(value: "step ");
+                                    if (step.NameExpression is { } stepNameExpr) { Expression(expression: stepNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: step.Name)); }
                                     if (step.Skip) { m_builder.Append(value: " skip"); }
 
                                     break;
@@ -1029,7 +1034,8 @@ public static partial class PuckPrinter {
                 case OptionBlockNode option: {
                         m_builder.Append(value: "option");
                         InlineHeader(trivia: option.Trivia);
-                        m_builder.Append(value: ' ').Append(value: Quote(text: option.Name));
+                        m_builder.Append(value: ' ');
+                        if (option.NameExpression is { } optionNameExpr) { Expression(expression: optionNameExpr, level: level); } else { m_builder.Append(value: Quote(text: option.Name)); }
                         Body(
                             closing: option.Trivia.Inner,
                             level: level,
@@ -1054,7 +1060,9 @@ public static partial class PuckPrinter {
                 case EnumDeclarationNode declaration: {
                         m_builder.Append(value: "enum");
                         InlineHeader(trivia: declaration.Trivia);
-                        m_builder.Append(value: ' ').Append(value: declaration.Name).Append(value: " {");
+                        m_builder.Append(value: ' ');
+                        if (declaration.NameExpression is { } enumNameExpr) { Expression(expression: enumNameExpr, level: level); } else { m_builder.Append(value: declaration.Name); }
+                        m_builder.Append(value: " {");
                         if (
                             (declaration.Members.Count == 0) &&
                             (declaration.Trivia.Inner.Count == 0)
@@ -1085,7 +1093,9 @@ public static partial class PuckPrinter {
                 case RecordDeclarationNode declaration: {
                         m_builder.Append(value: "record");
                         InlineHeader(trivia: declaration.Trivia);
-                        m_builder.Append(value: ' ').Append(value: declaration.Name).Append(value: " {");
+                        m_builder.Append(value: ' ');
+                        if (declaration.NameExpression is { } recordNameExpr) { Expression(expression: recordNameExpr, level: level); } else { m_builder.Append(value: declaration.Name); }
+                        m_builder.Append(value: " {");
                         if (
                             (declaration.Fields.Count == 0) &&
                             (declaration.Trivia.Inner.Count == 0)
@@ -1121,7 +1131,9 @@ public static partial class PuckPrinter {
                 case StatePoolDeclarationNode pool: {
                         m_builder.Append(value: "pool");
                         InlineHeader(trivia: pool.Trivia);
-                        m_builder.Append(value: ' ').Append(value: pool.Name).Append(value: " of ").Append(value: pool.RecordName);
+                        m_builder.Append(value: ' ');
+                        if (pool.NameExpression is { } poolNameExpr) { Expression(expression: poolNameExpr, level: level); } else { m_builder.Append(value: pool.Name); }
+                        m_builder.Append(value: " of ").Append(value: pool.RecordName);
                         if (pool.Capacity is { } capacity) {
                             m_builder.Append(value: " capacity(");
                             Expression(expression: capacity, level: level);
@@ -1135,7 +1147,9 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case StatePairPoolDeclarationNode pool: {
-                        m_builder.Append(value: "pairPool ").Append(value: pool.Name).Append(value: " record ").Append(value: pool.RecordName).Append(value: " left ").Append(value: pool.LeftPool).Append(value: " right ").Append(value: pool.RightPool).Append(value: " maxLive ");
+                        m_builder.Append(value: "pairPool ");
+                        if (pool.NameExpression is { } pairNameExpr) { Expression(expression: pairNameExpr, level: level); } else { m_builder.Append(value: pool.Name); }
+                        m_builder.Append(value: " record ").Append(value: pool.RecordName).Append(value: " left ").Append(value: pool.LeftPool).Append(value: " right ").Append(value: pool.RightPool).Append(value: " maxLive ");
                         Expression(expression: pool.MaxLive, level: level);
                         m_builder.Append(value: " directed ").Append(value: (pool.Directed ? "true" : "false")).Append(value: " allowSelf ").Append(value: (pool.AllowSelf ? "true" : "false"));
                         break;

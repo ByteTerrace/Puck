@@ -133,8 +133,7 @@ public static partial class WorldDocumentEmitter {
         foreach (var (stmt, rowScope) in DocumentLowering.ExpandBody(
             statements: block.Statements,
             scope: scope,
-            inRuleBody: false,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: false
         )) {
             if (stmt is BlockNode { Identifier: "placement" } row) {
                 // The list exists once a row is written: a section that authors only its policy leaves `rows` absent, and an
@@ -330,8 +329,7 @@ public static partial class WorldDocumentEmitter {
         foreach (var (stmt, rowScope) in DocumentLowering.ExpandBody(
             statements: block.Statements,
             scope: scope,
-            inRuleBody: false,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: false
         )) {
             if (stmt is BlockNode { Identifier: "prototype" } row) {
                 var rowIdx = protoArr.Count;

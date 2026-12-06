@@ -33,14 +33,12 @@ public static partial class WorldDocumentEmitter {
             scope: scope
         ) ?? string.Empty);
 
-        // A bare identifier in the name position that is also a bound template parameter never reached Rename, so
+        // A bare identifier in the name position that is also an active template parameter never reached Rename, so
         // the rule would take the parameter's own spelling and every instantiation would mint the same name.
         if (
+            !rule.NameQuoted &&
             (rule.NameExpression is null) &&
-            IsBoundTemplateParameter(
-            name: written,
-            scope: scope
-        )
+            scope.ActiveTemplateParameters.Contains(item: written)
         ) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.RuleNameNotLiteral,
@@ -76,8 +74,7 @@ public static partial class WorldDocumentEmitter {
         var body = DocumentLowering.ExpandBody(
             statements: rule.Statements,
             scope: scope,
-            inRuleBody: true,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: true
         ).ToList();
 
         RefuseLateLocals(statements: body, scope: scope);
@@ -123,9 +120,11 @@ public static partial class WorldDocumentEmitter {
         var bindingPools = GetPoolBindingPools(scope: scope);
 
         if ((rule.PoolForEach is { } pool) && (rule.PoolBinding is { } poolBinding)) {
-            bindingPools[poolBinding] = pool;
+            var resolvedPool = ResolvePoolName(name: pool, scope: scope, span: rule.Span);
+
+            bindingPools[poolBinding] = resolvedPool;
             RefusePoolBindingRowCollision(alias: poolBinding, scope: scope, span: rule.Span);
-            obj["poolForEach"] = new JsonObject { ["pool"] = pool, ["binding"] = poolBinding };
+            obj["poolForEach"] = new JsonObject { ["pool"] = resolvedPool, ["binding"] = poolBinding };
         }
 
         if (scopeContext?.Locals is { Count: > 0 } parentLocals) {
@@ -136,6 +135,8 @@ public static partial class WorldDocumentEmitter {
         }
 
         foreach (var (stmt, stmtScope) in body) {
+            using var origin = stmtScope.EnterOrigin();
+
             switch (stmt) {
                 case WhenStatementNode when1:
                     var ruleGate = LowerPredicate(
@@ -425,8 +426,7 @@ public static partial class WorldDocumentEmitter {
         foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
             statements: decision.Statements,
             scope: scope,
-            inRuleBody: false,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: false
         )) {
             switch (stmt) {
                 case InterruptStatementNode interrupt: {
@@ -533,14 +533,14 @@ public static partial class WorldDocumentEmitter {
         return obj;
     }
     private static JsonObject LowerOptionBlock(OptionBlockNode option, DocumentScope scope, string pointer) {
-        var obj = new JsonObject { ["name"] = option.Name };
+        var optionName = DocumentLowering.ResolveName(nameExpression: option.NameExpression, scope: scope, written: option.Name);
+        var obj = new JsonObject { ["name"] = optionName };
         var effects = new JsonArray();
 
         foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
             statements: option.Statements,
             scope: scope,
-            inRuleBody: true,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: true
         )) {
             switch (stmt) {
                 case WhenStatementNode when1: {
@@ -1022,8 +1022,7 @@ public static partial class WorldDocumentEmitter {
             foreach (var (branchStmt, branchScope) in DocumentLowering.ExpandBody(
                 statements: (chosen ? decided.Then : (decided.Else ?? [])),
                 scope: scope,
-                inRuleBody: true,
-                initializeInvocation: InitializeInvocation
+                inRuleBody: true
             )) {
                 AppendExpandedEffect(effects: effects, pointer: pointer, ruleObj: ruleObj, scope: branchScope, statement: branchStmt);
             }
@@ -1048,8 +1047,7 @@ public static partial class WorldDocumentEmitter {
         foreach (var (produced, iteration) in DocumentLowering.ExpandBody(
             statements: statements,
             scope: scope,
-            inRuleBody: true,
-            initializeInvocation: InitializeInvocation
+            inRuleBody: true
         )) {
             AppendExpandedEffect(
                 effects: effects,
@@ -1228,21 +1226,68 @@ public static partial class WorldDocumentEmitter {
     }
     private static Dictionary<string, string> GetPoolBindingPools(DocumentScope scope) =>
         GetOrCreateScopeDictionary<string>(key: "WorldPoolBindingPools", scope: scope);
+    private sealed record RecordedPoolBinding(string Alias, SourceSpan Span, string? SourcePath, DiagnosticRelated? OriginRelated);
+
     private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) {
-        if (
-            !scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) ||
-            (rootNode is not JsonObject root) ||
-            (root["state"] is not JsonObject state) ||
-            (state["world"] is not JsonArray rows) ||
-            !rows.OfType<JsonObject>().Any(predicate: row => string.Equals(a: row["name"]?.ToString(), b: alias, comparisonType: StringComparison.Ordinal))
-        ) {
+        if (!scope.Annotations.TryGetValue(key: "RecordedPoolBindings", value: out var existing) || (existing is not List<RecordedPoolBinding> recorded)) {
+            recorded = [];
+            scope.Annotations["RecordedPoolBindings"] = recorded;
+        }
+        recorded.Add(item: new RecordedPoolBinding(Alias: alias, OriginRelated: scope.OriginRelated, SourcePath: scope.SourcePath, Span: span));
+    }
+
+    internal static void ValidatePoolBindingCollisions(JsonObject root, DocumentScope scope) {
+        if (!scope.Annotations.TryGetValue(key: "RecordedPoolBindings", value: out var existing) || (existing is not List<RecordedPoolBinding> recorded) || (recorded.Count == 0)) {
             return;
         }
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-            message: $"pool binding '{alias}' conflicts with a state row of the same name; choose a distinct binding so '{alias}[key]' is unambiguous",
-            span: span
-        );
+
+        var rowNames = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        if (root["state"] is JsonObject state) {
+            if (state["world"] is JsonArray rows) {
+                foreach (var row in rows.OfType<JsonObject>()) {
+                    if (row["name"]?.ToString() is { Length: > 0 } name) {
+                        _ = rowNames.Add(item: name);
+                    }
+                }
+            }
+            if (state["pools"] is JsonArray pools) {
+                foreach (var pool in pools.OfType<JsonObject>()) {
+                    if (pool["name"]?.ToString() is { Length: > 0 } name) {
+                        _ = rowNames.Add(item: name);
+                    }
+                }
+            }
+            if (state["pairPools"] is JsonArray pairPools) {
+                foreach (var pool in pairPools.OfType<JsonObject>()) {
+                    if (pool["name"]?.ToString() is { Length: > 0 } name) {
+                        _ = rowNames.Add(item: name);
+                    }
+                }
+            }
+        }
+        foreach (var catalogKey in new[] { "DeclaredRows", "DeclaredPools" }) {
+            if (scope.Annotations.TryGetValue(key: catalogKey, value: out var catalogObj) && (catalogObj is System.Collections.Immutable.ImmutableHashSet<string>.Builder builder)) {
+                foreach (var name in builder) {
+                    _ = rowNames.Add(item: name);
+                }
+            }
+        }
+
+        foreach (var entry in recorded) {
+            if (!rowNames.Contains(item: entry.Alias)) {
+                continue;
+            }
+            using var sourceGuard = (((entry.SourcePath is not null) || (entry.OriginRelated is not null))
+                ? scope.Diagnostics.PushSource(related: entry.OriginRelated, sourcePath: entry.SourcePath)
+                : null);
+
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
+                message: $"pool binding '{entry.Alias}' conflicts with a state row of the same name; choose a distinct binding so '{entry.Alias}[key]' is unambiguous",
+                span: entry.Span
+            );
+        }
     }
     private static JsonNode? LowerCompoundAssignment(CompoundAssignStatementNode compound, DocumentScope scope, JsonObject? ruleObj) {
         if ((compound.Operator == "-") && (compound.Rhs is RhsSecondsNode seconds)) {
@@ -1848,28 +1893,5 @@ public static partial class WorldDocumentEmitter {
             );
         }
         return obj;
-    }
-    // A name is a template parameter's own identifier only where that parameter is live: a document may bind the
-    // same spelling as an ordinary `let`, and a rule named after one of those is the author's literal choice.
-    private static bool IsBoundTemplateParameter(string name, DocumentScope scope) {
-        if (
-            string.IsNullOrEmpty(value: name) ||
-            !scope.Constants.ContainsKey(key: name)
-        ) {
-            return false;
-        }
-
-        foreach (var (_, template) in scope.Templates) {
-            foreach (var parameter in template.Parameters) {
-                if (string.Equals(
-                    parameter.Name,
-                    name,
-                    comparisonType: StringComparison.Ordinal
-                )) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 }

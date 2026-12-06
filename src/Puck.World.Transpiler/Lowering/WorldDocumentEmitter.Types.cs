@@ -1,4 +1,5 @@
 using Puck.Assets.Documents;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Puck.Transpiler.Ast;
@@ -27,30 +28,109 @@ public static partial class WorldDocumentEmitter {
         GetOrCreateScopeDictionary<OperandExpressionNode>(key: "WorldDerivedState", scope: scope);
     internal static Dictionary<string, string> GetOrCreateRecordPools(DocumentScope scope) =>
         GetOrCreateScopeDictionary<string>(key: "WorldRecordPools", scope: scope);
-    internal static void IndexTypesAndDerivedState(IEnumerable<StatementNode> statements, DocumentScope scope) {
-        var records = GetOrCreateRecords(scope: scope);
-        var derived = GetOrCreateDerivedState(scope: scope);
-        var recordPools = GetOrCreateRecordPools(scope: scope);
+    private const string ExpandedBlocksCacheKey = "WorldExpandedBlocks";
 
+    private sealed class ReferencePairComparer : IEqualityComparer<(BlockNode Block, DocumentScope Scope)> {
+        public static readonly ReferencePairComparer Instance = new();
+        public bool Equals((BlockNode Block, DocumentScope Scope) x, (BlockNode Block, DocumentScope Scope) y) =>
+            (ReferenceEquals(objA: x.Block, objB: y.Block) && ReferenceEquals(objA: x.Scope, objB: y.Scope));
+        public int GetHashCode((BlockNode Block, DocumentScope Scope) obj) =>
+            HashCode.Combine(value1: System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: obj.Block), value2: System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: obj.Scope));
+    }
+
+    private static Dictionary<(BlockNode Block, DocumentScope Scope), List<(StatementNode Statement, DocumentScope Scope)>> GetOrCreateExpandedBlocksCache(DocumentScope scope) {
+        if (!scope.Annotations.TryGetValue(key: ExpandedBlocksCacheKey, value: out var existing) ||
+            (existing is not Dictionary<(BlockNode Block, DocumentScope Scope), List<(StatementNode Statement, DocumentScope Scope)>> cache)) {
+            cache = new Dictionary<(BlockNode Block, DocumentScope Scope), List<(StatementNode Statement, DocumentScope Scope)>>(comparer: ReferencePairComparer.Instance);
+            scope.Annotations[ExpandedBlocksCacheKey] = cache;
+        }
+        return cache;
+    }
+
+    internal static List<(StatementNode Statement, DocumentScope Scope)> ExpandBlockCached(BlockNode block, DocumentScope scope, Func<IReadOnlyList<StatementNode>, DocumentScope, IEnumerable<(StatementNode Statement, DocumentScope Scope)>> expander) {
+        var cache = GetOrCreateExpandedBlocksCache(scope: scope);
+        var key = (block, scope);
+
+        if (cache.TryGetValue(key: key, value: out var cached)) {
+            return cached;
+        }
+        var expanded = expander(block.Statements, scope).ToList();
+
+        cache[key] = expanded;
+        return expanded;
+    }
+
+    // Registers direct top-level and `state` enums whose names are written out so compile-time `if`/`for`
+    // expressions evaluated during root expansion can read enum ordinals.
+    internal static void RegisterDirectEnums(IEnumerable<StatementNode> statements, DocumentScope scope) {
         foreach (var stmt in statements) {
             switch (stmt) {
+                case EnumDeclarationNode { NameExpression: null } enumNode:
+                    RegisterEnum(enumNode: enumNode, inherited: false, scope: scope);
+                    break;
+                case BlockNode { Identifier: "state" or "world", Name: null, Target: null } block:
+                    RegisterDirectEnums(statements: block.Statements, scope: scope);
+                    break;
+            }
+        }
+    }
+
+    internal static RecordDefinition RegisterRecord(RecordDeclarationNode recordNode, DocumentScope scope) {
+        var name = DocumentLowering.ResolveName(nameExpression: recordNode.NameExpression, scope: scope, written: recordNode.Name);
+        var records = GetOrCreateRecords(scope: scope);
+        var fieldsList = recordNode.Fields.Select(selector: static f => new RecordFieldDefinition(
+            Default: f.Default,
+            Modifiers: f.Modifiers,
+            Name: f.Name,
+            TypeName: f.TypeName,
+            Span: f.Span
+        )).ToList();
+        var definition = new RecordDefinition(Name: name, Fields: fieldsList);
+
+        records[name] = definition;
+        return definition;
+    }
+
+    internal static void RegisterPool(StatePoolDeclarationNode poolNode, DocumentScope scope) {
+        var name = DocumentLowering.ResolveName(nameExpression: poolNode.NameExpression, scope: scope, written: poolNode.Name);
+
+        GetOrCreateRecordPools(scope: scope)[name] = poolNode.RecordName;
+        RecordCatalogName(catalogName: "DeclaredPools", name: name, scope: scope);
+        RecordCatalogName(catalogName: "DeclaredRows", name: name, scope: scope);
+    }
+
+    private static void RecordCatalogName(string catalogName, string name, DocumentScope scope) {
+        if (string.IsNullOrEmpty(value: name)) {
+            return;
+        }
+        if (scope.Annotations.TryGetValue(key: catalogName, value: out var obj) && (obj is ImmutableHashSet<string>.Builder builder)) {
+            builder.Add(item: name);
+        }
+    }
+
+    // Indexes all declarations (enums, records, pools, pairPools, derived state, state.world rows & families,
+    // timeline clocks, and inherited state) AFTER expansion, so declarations inside `if`, `for`, or templates and
+    // declarations written after their references all resolve uniformly.
+    internal static void IndexExpandedDeclarations(IReadOnlyList<(StatementNode Statement, DocumentScope Scope)> expandedRoot, DocumentScope scope) {
+        var derived = GetOrCreateDerivedState(scope: scope);
+        var families = GetOrCreateStateFamilies(scope: scope);
+
+        IndexInheritedStateDeclarations(scope: scope);
+
+        foreach (var (stmt, stmtScope) in expandedRoot) {
+            using var origin = stmtScope.EnterOrigin();
+
+            IndexOneStatement(stmt: stmt, stmtScope: stmtScope);
+        }
+
+        void IndexOneStatement(StatementNode stmt, DocumentScope stmtScope) {
+            switch (stmt) {
                 case EnumDeclarationNode enumNode:
-                    RegisterEnum(
-                        enumNode: enumNode,
-                        inherited: false,
-                        scope: scope
-                    );
+                    EnsureEnumRegistered(enumNode: enumNode, scope: stmtScope);
                     break;
 
                 case RecordDeclarationNode recordNode:
-                    var fieldsList = recordNode.Fields.Select(selector: f => new RecordFieldDefinition(
-                        Default: f.Default,
-                        Modifiers: f.Modifiers,
-                        Name: f.Name,
-                        TypeName: f.TypeName,
-                        Span: f.Span
-                    )).ToList();
-                    records[recordNode.Name] = new RecordDefinition(Name: recordNode.Name, Fields: fieldsList);
+                    _ = RegisterRecord(recordNode: recordNode, scope: stmtScope);
                     break;
 
                 case DerivedStateNode deriveNode:
@@ -58,23 +138,182 @@ public static partial class WorldDocumentEmitter {
                     break;
 
                 case StatePoolDeclarationNode poolNode:
-                    recordPools[poolNode.Name] = poolNode.RecordName;
+                    RegisterPool(poolNode: poolNode, scope: stmtScope);
                     break;
 
-                case BlockNode block when ((block.Identifier == "state") || (block.Identifier == "world")):
-                    IndexTypesAndDerivedState(statements: block.Statements, scope: scope);
-                    break;
+                case StatePairPoolDeclarationNode pairPoolNode: {
+                        var pairName = DocumentLowering.ResolveName(nameExpression: pairPoolNode.NameExpression, scope: stmtScope, written: pairPoolNode.Name);
 
+                        RecordCatalogName(catalogName: "DeclaredPools", name: pairName, scope: stmtScope);
+                        RecordCatalogName(catalogName: "DeclaredRows", name: pairName, scope: stmtScope);
+                        break;
+                    }
+
+                case BlockNode { Identifier: "state", Name: null, Target: null } stateBlock: {
+                        var expandedState = ExpandBlockCached(
+                            block: stateBlock,
+                            expander: static (stmts, s) => DocumentLowering.ExpandBody(statements: stmts, scope: s, inRuleBody: false),
+                            scope: stmtScope
+                        );
+
+                        foreach (var (s, sScope) in expandedState) {
+                            using var stateOrigin = sScope.EnterOrigin();
+
+                            if (s is BlockNode { Identifier: "world", Name: null, Target: null } worldBlock) {
+                                IndexStateWorldBlock(worldBlock: worldBlock, worldScope: sScope);
+                            } else {
+                                IndexOneStatement(stmt: s, stmtScope: sScope);
+                            }
+                        }
+                        break;
+                    }
+
+                case BlockNode { Identifier: "timeline", Name: null, Target: null } timelineBlock:
+                    IndexTimelineClocks(timelineBlock: timelineBlock, scope: stmtScope);
+                    break;
+            }
+        }
+
+        void IndexStateWorldBlock(BlockNode worldBlock, DocumentScope worldScope) {
+            var expandedWorld = ExpandBlockCached(
+                block: worldBlock,
+                expander: static (stmts, s) => DocumentLowering.ExpandBody(statements: stmts, scope: s, inRuleBody: false),
+                scope: worldScope
+            );
+
+            foreach (var (wStmt, wScope) in expandedWorld) {
+                using var worldOrigin = wScope.EnterOrigin();
+
+                switch (wStmt) {
+                    case EnumDeclarationNode enumNode:
+                        EnsureEnumRegistered(enumNode: enumNode, scope: wScope);
+                        break;
+
+                    case StateTableDeclarationNode or StateSlotDeclarationNode or StatePileDeclarationNode or StateGridDeclarationNode: {
+                            var resolved = DocumentLowering.ResolveDeclarationName(scope: wScope, statement: wStmt);
+
+                            if (FamilyOf(statement: resolved) is { NameExpression: null } family) {
+                                RegisterFamily(families: families, members: family.Members, name: family.Name, scope: wScope, sizeExpr: family.Size, span: wStmt.Span);
+                                if (families.TryGetValue(key: family.Name, value: out var registered)) {
+                                    foreach (var memberName in registered.MemberNames) {
+                                        RecordCatalogName(catalogName: "DeclaredRows", name: memberName, scope: wScope);
+                                        if (IsBoolRowDeclaration(statement: resolved)) {
+                                            RecordCatalogName(catalogName: "DeclaredGates", name: memberName, scope: wScope);
+                                        }
+                                    }
+                                }
+                            } else {
+                                var rowName = (resolved switch {
+                                    StateTableDeclarationNode t => t.Name,
+                                    StateSlotDeclarationNode s => s.Name,
+                                    StatePileDeclarationNode p => p.Name,
+                                    StateGridDeclarationNode g => g.Name,
+                                    _ => string.Empty,
+                                });
+
+                                RecordCatalogName(catalogName: "DeclaredRows", name: rowName, scope: wScope);
+                                if (IsBoolRowDeclaration(statement: resolved)) {
+                                    RecordCatalogName(catalogName: "DeclaredGates", name: rowName, scope: wScope);
+                                }
+                            }
+                            break;
+                        }
+
+                    case BlockNode { Identifier: "row", Name: null, Target: null } rowBlock: {
+                            var nameProp = rowBlock.Statements.OfType<PropertyNode>().FirstOrDefault(predicate: static p => (p.Name == "name"));
+
+                            if ((nameProp is not null) && (ResolveNameArgument(expr: nameProp.Value, scope: wScope) is { } rowName)) {
+                                RecordCatalogName(catalogName: "DeclaredRows", name: rowName, scope: wScope);
+                                var kindProp = rowBlock.Statements.OfType<PropertyNode>().FirstOrDefault(predicate: static p => (p.Name == "kind"));
+
+                                if ((kindProp is not null) && string.Equals(a: ResolveNameArgument(expr: kindProp.Value, scope: wScope), b: "Bool", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                                    RecordCatalogName(catalogName: "DeclaredGates", name: rowName, scope: wScope);
+                                }
+                            }
+                            break;
+                        }
+                }
+            }
+        }
+
+        static bool IsBoolRowDeclaration(StatementNode statement) => statement switch {
+            StateSlotDeclarationNode { Kind: "Bool" } => true,
+            StateSlotDeclarationNode { Value: LiteralExpressionNode { Value: bool } } => true,
+            StateTableDeclarationNode { Kind: "Bool" } => true,
+            StatePileDeclarationNode => true,
+            StateGridDeclarationNode { Kind: "Bool" } => true,
+            _ => false,
+        };
+    }
+
+    private static void IndexInheritedStateDeclarations(DocumentScope scope) {
+        if (!scope.Annotations.TryGetValue(key: InheritedStateAnnotation, value: out var inheritedObj) || (inheritedObj is not JsonObject inheritedState)) {
+            return;
+        }
+        if (inheritedState["world"] is JsonArray rows) {
+            foreach (var row in rows.OfType<JsonObject>()) {
+                if (row["name"]?.ToString() is { Length: > 0 } name) {
+                    RecordCatalogName(catalogName: "DeclaredRows", name: name, scope: scope);
+                    if (string.Equals(a: row["kind"]?.ToString(), b: "Bool", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                        RecordCatalogName(catalogName: "DeclaredGates", name: name, scope: scope);
+                    }
+                }
+            }
+        }
+        if (inheritedState["pools"] is JsonArray pools) {
+            var recordPools = GetOrCreateRecordPools(scope: scope);
+
+            foreach (var pool in pools.OfType<JsonObject>()) {
+                if (pool["name"]?.ToString() is { Length: > 0 } name) {
+                    RecordCatalogName(catalogName: "DeclaredPools", name: name, scope: scope);
+                    RecordCatalogName(catalogName: "DeclaredRows", name: name, scope: scope);
+                    if (pool["record"]?.ToString() is { Length: > 0 } recordName) {
+                        recordPools.TryAdd(key: name, value: recordName);
+                    }
+                }
+            }
+        }
+        if (inheritedState["pairPools"] is JsonArray pairPools) {
+            foreach (var pool in pairPools.OfType<JsonObject>()) {
+                if (pool["name"]?.ToString() is { Length: > 0 } name) {
+                    RecordCatalogName(catalogName: "DeclaredPools", name: name, scope: scope);
+                    RecordCatalogName(catalogName: "DeclaredRows", name: name, scope: scope);
+                }
             }
         }
     }
 
-    // Registers an enum encountered during lowering (for example inside an expanded template or `for`) when pre-scan
+    private static void IndexTimelineClocks(BlockNode timelineBlock, DocumentScope scope) {
+        if (!scope.Annotations.TryGetValue(key: "DeclaredClockUnits", value: out var existing) || (existing is not Dictionary<string, Puck.Transpiler.Units.FieldUnit> clockUnits)) {
+            clockUnits = new Dictionary<string, Puck.Transpiler.Units.FieldUnit>(comparer: StringComparer.Ordinal);
+            scope.Annotations["DeclaredClockUnits"] = clockUnits;
+        }
+
+        foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(statements: timelineBlock.Statements, scope: scope, inRuleBody: false)) {
+            if ((stmt is PropertyNode { Name: "clocks", Value: ArrayExpressionNode array })) {
+                foreach (var element in array.Elements) {
+                    if (element is ObjectExpressionNode clockObj) {
+                        var nameProp = clockObj.Properties.FirstOrDefault(predicate: static p => (p.Name == "name"));
+
+                        if ((nameProp is not null) && (ResolveNameArgument(expr: nameProp.Value, scope: stmtScope) is { Length: > 0 } clockName)) {
+                            var isView = clockObj.Properties.Any(predicate: static p => (p.Name == "view"));
+
+                            clockUnits[clockName] = (isView ? Puck.Transpiler.Units.FieldUnit.Meters : Puck.Transpiler.Units.FieldUnit.Seconds);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Registers an enum encountered during lowering (for example inside an expanded template or `for`) when indexing
     // has not already registered it.
     private static void EnsureEnumRegistered(EnumDeclarationNode enumNode, DocumentScope scope) {
-        if (!GetOrCreateEnums(scope: scope).ContainsKey(key: enumNode.Name)) {
+        var resolved = ((EnumDeclarationNode)DocumentLowering.ResolveDeclarationName(scope: scope, statement: enumNode));
+
+        if (!GetOrCreateEnums(scope: scope).ContainsKey(key: resolved.Name)) {
             RegisterEnum(
-                enumNode: enumNode,
+                enumNode: resolved,
                 inherited: false,
                 scope: scope
             );
@@ -173,8 +412,12 @@ public static partial class WorldDocumentEmitter {
     // can say whether it holds one, so whole-document validation refuses one the composed section does not hold
     // (PUCK119, at the field): the field's `enum` member is registered at the field for that refusal to land on.
     internal static JsonObject LowerRecordDeclaration(RecordDeclarationNode declaration, JsonObject state, DocumentScope scope, string? pointer) {
+        var recordName = DocumentLowering.ResolveName(nameExpression: declaration.NameExpression, scope: scope, written: declaration.Name);
         var records = GetOrCreateRecords(scope: scope);
-        var definition = records[declaration.Name];
+
+        if (!records.TryGetValue(key: recordName, value: out var definition)) {
+            definition = RegisterRecord(recordNode: declaration, scope: scope);
+        }
         var fields = new JsonArray();
 
         foreach (var field in definition.Fields) {
@@ -185,17 +428,25 @@ public static partial class WorldDocumentEmitter {
             };
 
             if (fieldEnum is not null) {
-                fieldObj["enum"] = field.TypeName;
-                MaterializeRuntimeEnum(name: field.TypeName, state: state, scope: scope);
-                if (pointer is not null) {
-                    scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(name: "enum", pointer: DocumentJsonPointer.Child(index: fields.Count, pointer: DocumentJsonPointer.Child(name: "fields", pointer: pointer))), span: field.Span);
+                if (records.ContainsKey(key: field.TypeName)) {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.StateDeclarationNamesRecord,
+                        message: $"record '{recordName}' field '{field.Name}' names record '{field.TypeName}', and a record field holds a scalar, vector or enum value; represent relationships between records with a 'pool' or 'pairPool' instead",
+                        span: field.Span
+                    );
+                } else {
+                    fieldObj["enum"] = field.TypeName;
+                    MaterializeRuntimeEnum(name: field.TypeName, state: state, scope: scope);
+                    if (pointer is not null) {
+                        scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(name: "enum", pointer: DocumentJsonPointer.Child(index: fields.Count, pointer: DocumentJsonPointer.Child(name: "fields", pointer: pointer))), span: field.Span);
+                    }
                 }
             }
             if (field.Default is { } defaultExpr) {
                 var loweredDefault = ((kind == "Vector")
                     ? DocumentLowering.LowerValue(expr: defaultExpr, scope: scope)
                     : LowerStateScalarValue(
-                        context: $"record '{declaration.Name}' field '{field.Name}' default",
+                        context: $"record '{recordName}' field '{field.Name}' default",
                         expr: defaultExpr,
                         kind: kind,
                         scope: scope
@@ -210,7 +461,7 @@ public static partial class WorldDocumentEmitter {
                             modifier: modifier,
                             rowObj: fieldObj,
                             kind: kind,
-                            rowName: QualifiedName.Parse(text: declaration.Name).Append(member: field.Name).ToString(),
+                            rowName: QualifiedName.Parse(text: recordName).Append(member: field.Name).ToString(),
                             scope: scope
                         );
                         NormalizeRecordFixedBounds(field: fieldObj, kind: kind);
@@ -220,7 +471,7 @@ public static partial class WorldDocumentEmitter {
                         break;
                     case "advance":
                         fieldObj["advance"] = LowerStateAdvanceModifier(
-                            context: $"record field '{declaration.Name}.{field.Name}' advance",
+                            context: $"record field '{recordName}.{field.Name}' advance",
                             modifier: modifier,
                             scope: scope
                         );
@@ -228,7 +479,7 @@ public static partial class WorldDocumentEmitter {
                     default:
                         scope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
-                            message: $"record field '{declaration.Name}.{field.Name}' does not admit modifier '{modifier.Name}'",
+                            message: $"record field '{recordName}.{field.Name}' does not admit modifier '{modifier.Name}'",
                             span: modifier.Span
                         );
                         break;
@@ -238,7 +489,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         return new JsonObject {
-            ["name"] = declaration.Name,
+            ["name"] = recordName,
             ["fields"] = fields,
         };
     }
@@ -329,8 +580,10 @@ public static partial class WorldDocumentEmitter {
     }
 
     internal static JsonObject LowerPoolDeclaration(StatePoolDeclarationNode declaration, DocumentScope scope) {
+        var poolName = DocumentLowering.ResolveName(nameExpression: declaration.NameExpression, scope: scope, written: declaration.Name);
         var records = GetOrCreateRecords(scope: scope);
 
+        GetOrCreateRecordPools(scope: scope)[poolName] = declaration.RecordName;
         records.TryGetValue(key: declaration.RecordName, value: out var record);
         var capacity = 0;
 
@@ -342,7 +595,7 @@ public static partial class WorldDocumentEmitter {
             } else {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
-                    message: DiagnosticText.Compose(example: $"'pool {declaration.Name} of Record capacity(16)'", fix: "Write the capacity as a positive whole number", problem: $"The capacity of the pool '{declaration.Name}' is not a positive whole number"),
+                    message: DiagnosticText.Compose(example: $"'pool {poolName} of Record capacity(16)'", fix: "Write the capacity as a positive whole number", problem: $"The capacity of the pool '{poolName}' is not a positive whole number"),
                     span: declaration.Span
                 );
             }
@@ -358,7 +611,7 @@ public static partial class WorldDocumentEmitter {
                     if (instances[slot] is not JsonObject instance) {
                         scope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
-                            message: DiagnosticText.Compose(fix: "Write each initial entry as a block of the record's fields", problem: $"Entry {slot} of the initializer of the pool '{declaration.Name}' is not a block"),
+                            message: DiagnosticText.Compose(fix: "Write each initial entry as a block of the record's fields", problem: $"Entry {slot} of the initializer of the pool '{poolName}' is not a block"),
                             span: declaration.Span
                         );
                         continue;
@@ -371,7 +624,7 @@ public static partial class WorldDocumentEmitter {
                         if ((record is not null) && (recordField is null)) {
                             scope.Diagnostics.ReportError(
                                 code: PuckDiagnosticCodes.StateDeclarationUnknownReference,
-                                message: DiagnosticText.Compose(fix: $"Use a field the record '{declaration.RecordName}' declares", problem: $"The initializer of the pool '{declaration.Name}' names '{field}', which is not a field of the record '{declaration.RecordName}'"),
+                                message: DiagnosticText.Compose(fix: $"Use a field the record '{declaration.RecordName}' declares", problem: $"The initializer of the pool '{poolName}' names '{field}', which is not a field of the record '{declaration.RecordName}'"),
                                 span: declaration.Span
                             );
                             continue;
@@ -389,7 +642,7 @@ public static partial class WorldDocumentEmitter {
                 if ((capacity > 0) && (instances.Count > capacity)) {
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.StateDeclarationCapacityTooSmall,
-                        message: DiagnosticText.Compose(fix: $"Raise the capacity to at least {instances.Count}, or remove instances", problem: $"The pool '{declaration.Name}' has capacity {capacity}, and its initializer holds {instances.Count} instances"),
+                        message: DiagnosticText.Compose(fix: $"Raise the capacity to at least {instances.Count}, or remove instances", problem: $"The pool '{poolName}' has capacity {capacity}, and its initializer holds {instances.Count} instances"),
                         span: declaration.Span
                     );
                 }
@@ -402,14 +655,14 @@ public static partial class WorldDocumentEmitter {
         if (capacity == 0) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
-                message: DiagnosticText.Compose(example: $"'pool {declaration.Name} of Record capacity(16)'", fix: "Add 'capacity(n)' with a positive whole number", problem: $"The pool '{declaration.Name}' declares no capacity"),
+                message: DiagnosticText.Compose(example: $"'pool {poolName} of Record capacity(16)'", fix: "Add 'capacity(n)' with a positive whole number", problem: $"The pool '{poolName}' declares no capacity"),
                 span: declaration.Span
             );
             capacity = 1;
         }
 
         var pool = new JsonObject {
-            ["name"] = declaration.Name,
+            ["name"] = poolName,
             ["record"] = declaration.RecordName,
             ["capacity"] = capacity,
         };
@@ -436,14 +689,15 @@ public static partial class WorldDocumentEmitter {
     }
 
     internal static JsonObject LowerPairPoolDeclaration(StatePairPoolDeclarationNode declaration, DocumentScope scope) {
+        var pairName = DocumentLowering.ResolveName(nameExpression: declaration.NameExpression, scope: scope, written: declaration.Name);
         var value = DocumentLowering.LowerValue(expr: declaration.MaxLive, scope: scope);
 
         if ((value is not JsonValue number) || !number.TryGetValue<long>(value: out var maxLive) || (maxLive <= 0) || (maxLive > int.MaxValue)) {
-            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.StateDeclarationInvalidDefault, message: DiagnosticText.Compose(fix: "Write 'maxLive' as a positive whole number", problem: $"The 'maxLive' of the pairPool '{declaration.Name}' is not a positive whole number"), span: declaration.Span);
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.StateDeclarationInvalidDefault, message: DiagnosticText.Compose(fix: "Write 'maxLive' as a positive whole number", problem: $"The 'maxLive' of the pairPool '{pairName}' is not a positive whole number"), span: declaration.Span);
             maxLive = 1;
         }
         return new JsonObject {
-            ["name"] = declaration.Name,
+            ["name"] = pairName,
             ["record"] = declaration.RecordName,
             ["leftPool"] = declaration.LeftPool,
             ["rightPool"] = declaration.RightPool,
