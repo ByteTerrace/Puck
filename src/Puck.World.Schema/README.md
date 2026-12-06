@@ -3205,7 +3205,7 @@ eye/pivot along the curve by arc-length fraction, `Puck.World.Client`'s
 (`Puck.Physics.Motion.BodyTargetSource.CurveFollow`, `Puck.World.Server`'s
 arc advance along the three-dimensional curve over the engine ticks each
 producer step covers), a rig's `curve:<row>` wave (`WorldGaitDrivers`), and a
-rule's `curvePoint`, `curveDirection` and `curveLength` reads
+rule's `curvePoint`, `curveDirection`, `curveLength` and `curveStation` reads
 (`WorldCurveOperand`). A follower joins its curve at the station nearest where
 it stands in three dimensions when its producer is selected
 (`CompiledCurvatureSpline.NearestStationRaw`), so bodies placed along one curve

@@ -79,6 +79,7 @@ public static partial class WorldFactsVocabulary {
             $"{WorldRuleFacts.CurvePointPrefix}<curve>:x|y|z:<distance>",
             $"{WorldRuleFacts.CurveDirectionPrefix}<curve>:x|y|z:<distance>",
             $"{WorldRuleFacts.CurveLengthPrefix}<curve>",
+            $"{WorldRuleFacts.CurveStationPrefix}<curve>:<point>",
             $"{WorldRuleFacts.ChannelPrefix}<seat>|<bodyRef>:<channelName>",
             $"{WorldRuleFacts.PointerPrefix}<seat>|any:<screenIndex>|<placement>:x|y|on|press:<channelName>|region:<id>|row:<id>",
             "$contact:each:seat|device|id|phase|x|y",

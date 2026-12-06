@@ -1338,6 +1338,7 @@ public static class WorldModuleNamespace {
         (ChannelName(spelling: WorldRuleFacts.CurvePointPrefix), static read => read.CurveSample()),
         (ChannelName(spelling: WorldRuleFacts.CurveDirectionPrefix), static read => read.CurveSample()),
         (ChannelName(spelling: WorldRuleFacts.CurveLengthPrefix), static read => read.Words(from: 0)),
+        (ChannelName(spelling: WorldRuleFacts.CurveStationPrefix), static read => read.Words(from: 0)),
         (ChannelName(spelling: WorldRuleFacts.RegionPrefix), static read => read.Names(from: 0, kind: WorldNameKind.Placement)),
         // The placement carrying the net, then the reading: an engine word no module renames.
         (ChannelName(spelling: WorldRuleFacts.NetPrefix), static read => {

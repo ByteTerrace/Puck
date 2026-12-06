@@ -191,7 +191,7 @@ public enum WorldRuleRefusal : byte {
     BodyIndexMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$net:' channel does not spell '$net:<placementId>:<reading>' naming a placement that carries a net facet and a reading WorldNetVocabulary declares", kind: RefusalKind.Verdict)]
     NetMalformed,
-    [Refusal(door: "world.rule.compile", condition: "a '$curvePoint:', '$curveDirection:' or '$curveLength:' channel does not name a declared curves row that compiles, or a point or direction does not spell an axis of x, y or z and a distance expression", kind: RefusalKind.Verdict)]
+    [Refusal(door: "world.rule.compile", condition: "a '$curvePoint:', '$curveDirection:', '$curveLength:' or '$curveStation:' channel does not name a declared curves row that compiles, a point or direction does not spell an axis of x, y or z and a distance expression, or a station does not name one of the curve's points by number", kind: RefusalKind.Verdict)]
     CurveMalformed,
 }
 /// <summary>The runtime refusals only a world-owned effect arm can draw; the state-neutral ones are
