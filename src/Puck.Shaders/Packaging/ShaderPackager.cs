@@ -1128,6 +1128,7 @@ public sealed partial class ShaderPackager {
                 source: sourceText,
                 sourcePath: sourcePath
             ).SelectMany(selector: stage => plan.Definition.Variants.Select(selector: tier => ShaderCompiler.StepsOf(
+                dxilOptimization: m_compiler.DxilOptimization,
                 entryPoint: stage.EntryPoint,
                 spirvOptimization: m_compiler.SpirvOptimization,
                 stage: stage.Stage,

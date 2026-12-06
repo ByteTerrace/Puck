@@ -42,13 +42,7 @@ public readonly record struct HostStartProfile(HostStartKind Kind, string? Devic
     /// <returns>The token, or <see langword="null"/> for a missing or blank name.</returns>
     public static string? DocumentToken(string? document) => (string.IsNullOrWhiteSpace(value: document)
         ? null
-        : string.Create(length: document.Trim().Length, state: document.Trim(), action: static (span, name) => {
-            for (var index = 0; (index < span.Length); index++) {
-                var character = char.ToLowerInvariant(c: name[index]);
-
-                span[index] = ((char.IsAsciiLetterLower(c: character) || char.IsAsciiDigit(c: character) || (character is '_' or '-')) ? character : '-');
-            }
-        }));
+        : Puck.Confinement.PortablePath.NameOf(keepUnderscore: true, text: document.Trim()));
 
     /// <summary>Returns the document a World booted from a world path is measured under: the path's last name up to its
     /// first dot, as a token (<see cref="DocumentToken"/>). That is a package folder's name or a world file's stem, the same

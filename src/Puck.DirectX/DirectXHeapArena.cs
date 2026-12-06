@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.Versioning;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interop;
 using Windows.Win32.Graphics.Direct3D12;
@@ -63,16 +64,19 @@ public sealed unsafe class DirectXHeapArena {
     /// <param name="prioritized">Whether the device implements residency priorities
     /// (<see cref="GpuBackingSupport.MemoryPriority"/>), so the heaps of an owner marked in
     /// <see cref="GpuDeviceMemoryWork.Priorities"/> are set to its priority.</param>
+    /// <param name="creations">The device's creations gate, which its release closes before it frees the arena, so a
+    /// heap the provisioning thread is creating holds it (<see cref="GpuMemoryPool{TKey, TBlock}"/>); or
+    /// <see langword="null"/> for an arena freed only once no provision can run.</param>
     /// <exception cref="ArgumentNullException"><paramref name="calls"/> is <see langword="null"/>.</exception>
-    public DirectXHeapArena(IDirectXCommandCalls calls, nint device, GpuDeviceMemoryWork? memory, bool prioritized = false) {
+    public DirectXHeapArena(IDirectXCommandCalls calls, nint device, GpuDeviceMemoryWork? memory, bool prioritized = false, ReleaseGate? creations = null) {
         ArgumentNullException.ThrowIfNull(argument: calls);
 
         m_calls = calls;
         m_device = device;
         m_memory = memory;
         m_prioritized = prioritized;
-        m_pool = new(admit: Admit, allocate: Allocate, blockBytes: HeapBytes, free: (heap, _) => Free(heap: heap));
-        m_tiles = new(admit: Admit, allocate: Allocate, blockBytes: TileHeapBytes, free: (heap, _) => Free(heap: heap));
+        m_pool = new(admit: Admit, allocate: Allocate, blockBytes: HeapBytes, device: creations, free: (heap, _) => Free(heap: heap));
+        m_tiles = new(admit: Admit, allocate: Allocate, blockBytes: TileHeapBytes, device: creations, free: (heap, _) => Free(heap: heap));
         if (m_memory is not null) { m_memory.TrimRequested += Trim; }
     }
 

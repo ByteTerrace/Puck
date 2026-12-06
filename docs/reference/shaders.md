@@ -2963,10 +2963,11 @@ of a replacement is refused, with each created object disposed once and the
 installed graph still producing; the same holds for a replacement that
 publishes a float output, whose preview is part of the count, for a selection
 whose preview cannot be allocated, and for a resize. The same law runs through
-`GpuCreationFaults`, the decorator `gpu.faults` arms on a real device: every
+`GpuCreationFaults`, which `gpu.faults` arms on a real device through the
+services' door (`GpuCreationDoor`): every
 creation of every kind a replacement makes fails in turn, the refusal names
 its kind and number, disposal is exact, and the same replacement tried again
-installs. `GpuCreationFaultsLawTests` hold the decorator itself: an armed fault
+installs. `GpuCreationFaultsLawTests` hold the door's faults: an armed fault
 fires once, at the nth creation of its kind, and never reaches the device. The budget laws count the
 bytes the fake creates independently of the node. For each graph shape (the
 feedback graph with and without carried history, a float output, a buffer

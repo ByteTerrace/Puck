@@ -10,7 +10,8 @@ namespace Puck.SdfVm;
 // color, the visibility records and the samples' air it reads the grid through, and the surface transport it writes;
 // a spatial resolve also the lit image it writes, and a temporal one the reactivity, the history of the preceding frame
 // and of this one, whose color is the picture it writes in the lit image's place, and the stationary window it updates in
-// place. A temporal resolve with glass also writes the lit image for the composite.
+// place. A temporal resolve with glass also writes the lit image for the composite, and one in a view that decides a rate
+// reads the surface pass's survey of the render tiles.
 // The sky and the composite follow it, so it leaves the render to the composite to complete.
 internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageRecorder {
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
@@ -50,6 +51,10 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     private readonly int m_glassImageInput;
     private readonly int m_glassTilesInput;
     private readonly int m_glassWindowInput;
+    // The position of the rate tiles among the pass's inputs, or -1 in a view that decides no rate
+    // (SdfWorldPackage.WithRate); and, per frame slot, the rate tiles the slot's pass set binds.
+    private readonly int m_rateTilesInput;
+    private readonly IGpuBuffer?[] m_portRateTiles;
     private readonly int m_litOutput;
 
     private bool m_disposed;
@@ -65,6 +70,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_glassImageInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassImage);
         m_glassTilesInput = Array.FindIndex(array: inputs, match: SdfGlassTilesRecorder.IsTilesVersion);
         m_glassWindowInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassWindow);
+        m_rateTilesInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.RateTiles);
+        m_portRateTiles = new IGpuBuffer?[context.InFlightFrames];
         m_litOutput = Array.IndexOf(array: LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs), value: SdfWorldPackage.Parts.Lit);
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.Resolve).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
@@ -88,6 +95,14 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
 
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.UpscaleSharpness))..], value: frame.Views[index].UpscaleSharpness);
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ResolveGlassOutput))..], value: ((m_temporal && (m_litOutput >= 0)) ? 1u : 0u));
+        if (m_rateTilesInput >= 0) {
+            // The extent the surface pass's block carries where its fragment binds the rate tiles (SdfWorldPassRecorder), so
+            // sdfViewsRateDecides reads the same in both passes and the resolve reads the survey only on a frame that wrote it.
+            var rate = ((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ViewsRate));
+
+            BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + (2 * sizeof(uint)))..], value: recording.FrameWidth);
+            BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + (3 * sizeof(uint)))..], value: recording.FrameHeight);
+        }
         var set = m_sets.PassSet(slot: recording.Slot);
 
         m_work.Write(passSet: set, recording: recording);
@@ -123,14 +138,18 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         var glass = (seen
             ? (recording.Inputs[m_glassImageInput].Buffer, recording.Inputs[m_glassTilesInput].Buffer, window)
             : (tables.DummyBuffer, tables.DummyBuffer, window));
+        var rateTiles = ((m_rateTilesInput >= 0) ? recording.Inputs[m_rateTilesInput].Buffer : null) ?? tables.DummyBuffer;
 
         if (ReferenceEquals(objA: m_portTables[slot], objB: tables) && (m_portHistory[slot] == history) &&
             ReferenceEquals(objA: m_portGlass[slot].Image, objB: glass.Item1) && ReferenceEquals(objA: m_portGlass[slot].Tiles, objB: glass.Item2) &&
-            ReferenceEquals(objA: m_portGlass[slot].Window, objB: glass.Item3)) {
+            ReferenceEquals(objA: m_portGlass[slot].Window, objB: glass.Item3) && ReferenceEquals(objA: m_portRateTiles[slot], objB: rateTiles)) {
             return;
         }
 
         var bindings = m_context.Services.Bindings;
+
+        tables.WriteInterfaceBuffer(buffer: rateTiles, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.ViewsRateTiles, set: set);
+        m_portRateTiles[slot] = rateTiles;
 
         tables.WriteInterfaceBuffer(buffer: glass.Item1!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.GlassImage, set: set);
         tables.WriteInterfaceBuffer(buffer: glass.Item2!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.GlassTiles, set: set);

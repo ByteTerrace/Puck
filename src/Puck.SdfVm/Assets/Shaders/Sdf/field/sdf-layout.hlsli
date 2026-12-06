@@ -22,26 +22,26 @@ struct SdfFieldSave {
 // `maskWordIndex`/`maskWordBits` carry the enumeration across calls: the current word index and
 // its remaining (unconsumed) bits — the caller initializes them to (0xFFFFFFFFu, 0u), so the word-fetch loop below
 // wraps onto word 0 on the first call. An empty range (an instance declared around zero instructions) is skipped,
-// never surfaced.
+// never surfaced. It returns from one place (sdf-blend.hlsli says why), and mapCore calls it from one place.
 void sdfNextVisibleInstanceRange(uint instanceMaskBase, uint instanceOffset, uint instanceCount, inout uint maskWordIndex, inout uint maskWordBits, out uint segmentFirst, out uint segmentEnd, out uint instanceIndex) {
     segmentFirst = SDF_SEGMENT_NONE;
     segmentEnd = SDF_SEGMENT_NONE;
     instanceIndex = SDF_SEGMENT_NONE;
-    if (instanceCount > SDF_MAX_INSTANCES) { return; }
+    bool walkable = (instanceCount <= SDF_MAX_INSTANCES);
     uint wordCount = sdfInstanceMaskWordCount(instanceCount);
     bool hasSummary = sdfInstanceMaskHasSummary(instanceMaskBase);
 #ifdef SDF_INSTANCE_MASKS
-    if (hasSummary) {
+    if (walkable && hasSummary) {
         uint capacity;
         uint stride;
         sdfInstanceMasks.GetDimensions(capacity, stride);
         uint summaryCount = (wordCount + 31u) >> 5u;
-        if (instanceMaskBase > capacity || wordCount + summaryCount > capacity - instanceMaskBase) { return; }
+        walkable = (instanceMaskBase <= capacity) && (wordCount + summaryCount <= capacity - instanceMaskBase);
     }
 #endif
 
     [loop]
-    for (uint candidate = 0u; candidate < SDF_MAX_INSTANCES; candidate++) {
+    for (uint candidate = 0u; walkable && (candidate < SDF_MAX_INSTANCES); candidate++) {
         if ((maskWordBits == 0u) && hasSummary) {
 #ifdef SDF_INSTANCE_MASKS
             uint nextWord = (maskWordIndex + 1u);
@@ -91,19 +91,14 @@ void sdfNextVisibleInstanceRange(uint instanceMaskBase, uint instanceOffset, uin
             maskWordBits = sdfInstanceMaskWord(instanceMaskBase, maskWordIndex, instanceCount);
         }
 
-        if (maskWordBits == 0u) {
-            segmentFirst = SDF_SEGMENT_NONE;
-            segmentEnd = SDF_SEGMENT_NONE;
-            instanceIndex = SDF_SEGMENT_NONE;
-            return;
-        }
+        if (maskWordBits == 0u) { break; }
 
-        instanceIndex = ((maskWordIndex << 5u) + firstbitlow(maskWordBits));
+        uint candidateIndex = ((maskWordIndex << 5u) + firstbitlow(maskWordBits));
 
         maskWordBits &= (maskWordBits - 1u);
 
-        uint entryBase = sdfInstanceEntryOffset(instanceOffset, instanceIndex);
-        if (instanceIndex >= instanceCount || !sdfProgramRange(entryBase, SDF_BOUND_RECORD_VECTORS, 1u)) { break; }
+        uint entryBase = sdfInstanceEntryOffset(instanceOffset, candidateIndex);
+        if (candidateIndex >= instanceCount || !sdfProgramRange(entryBase, SDF_BOUND_RECORD_VECTORS, 1u)) { break; }
         // A PARKED instance (a reserved-pool slot with no live content this rebuild) packs a negative-radius sentinel in
         // its bound (SdfProgram.ParkedBoundRadius): it contributes nothing to any sample, so skip its whole segment range,
         // which makes a walk under the SDF_INSTANCE_MASK_ALL sentinel cost track LIVE content, not reserved capacity.
@@ -118,12 +113,10 @@ void sdfNextVisibleInstanceRange(uint instanceMaskBase, uint instanceOffset, uin
         if (instanceMeta.z < instanceMeta.w) {
             segmentFirst = instanceMeta.z;
             segmentEnd = instanceMeta.w;
-            return;
+            instanceIndex = candidateIndex;
+            break;
         }
     }
-    segmentFirst = SDF_SEGMENT_NONE;
-    segmentEnd = SDF_SEGMENT_NONE;
-    instanceIndex = SDF_SEGMENT_NONE;
 }
 
 // The program's LAYOUT — every offset/count mapCore needs to walk the instruction stream. There is one program per

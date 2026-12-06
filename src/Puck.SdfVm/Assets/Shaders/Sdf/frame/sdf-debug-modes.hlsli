@@ -15,10 +15,16 @@
 
 // Whether a mode composes the final image: the final image itself, and the tier and proximity views, which tint it.
 bool sdfDebugPreservesScene(uint mode) {
-    return ((mode == 0u) || (mode == SDF_DEBUG_VIEW_COLLIDERS) || (mode == SDF_DEBUG_VIEW_CONTACTS) || (mode == SDF_DEBUG_VIEW_BLOOM));
+    return or(or((mode == 0u), (mode == SDF_DEBUG_VIEW_COLLIDERS)), or((mode == SDF_DEBUG_VIEW_CONTACTS), (mode == SDF_DEBUG_VIEW_BLOOM)));
 }
 bool sdfDebugComposesFinal(uint mode) {
-    return (sdfDebugPreservesScene(mode) || (mode == SDF_DEBUG_VIEW_RATES) || (mode == SDF_DEBUG_VIEW_RATE_FLASH) || (mode == SDF_DEBUG_VIEW_PROXIMITY));
+    return or(or(sdfDebugPreservesScene(mode), (mode == SDF_DEBUG_VIEW_RATES)), or((mode == SDF_DEBUG_VIEW_RATE_FLASH), (mode == SDF_DEBUG_VIEW_PROXIMITY)));
+}
+// Whether a pixel of `viewMode` takes the final shading: the final image, the sky-cost view, which tallies what the
+// sky really costs beside it, and the tier views, which tint it.
+bool worldFinalShadingMode(int viewMode) {
+    return or(or((viewMode <= 0), (viewMode >= SDF_DEBUG_VIEW_COUNT)),
+        or((viewMode == SDF_DEBUG_VIEW_SKY_COST), sdfDebugComposesFinal((uint)viewMode)));
 }
 // The scale the views, glass and resolve passes store scene light at, in a mode whose composite composes it (lightScale,
 // SdfPhotometry.StoredLightScale): a writer multiplies its nits by it and the glass and the composite divide it out as

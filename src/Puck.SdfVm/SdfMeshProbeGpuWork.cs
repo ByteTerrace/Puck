@@ -715,7 +715,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var top = query.Top;
         var raysLayout = compute ? SdfWorldInterfaces.ProbeRelightRaysLayout : SdfWorldInterfaces.ProbeTraceRaysLayout;
         var raysSet = (top is null) ? 0 : (compute ? slot.RaysRelightSet : slot.RaysSet);
-        var traced = (top is null) ? pipeline : m_tables.Pipeline(SdfKernelSet.RaysOf(kernel: kernel));
+        var tracedKernel = (top is null) ? kernel : SdfKernelSet.RaysOf(kernel: kernel);
+        var traced = (top is null) ? pipeline : m_tables.Pipeline(tracedKernel);
         var bytes = (ulong)query.Origins.Length * (ulong)(query.CameraSample ? SdfMeshProbeRelight.CameraSampleOutputWords : query.Selection ? 1 : relight ? SdfMeshProbeRelight.ResultWords : SdfMeshProbeDepth.HitWords) * 4;
         // A relight's slices write their partial sums behind the results and the fault word, where the readback never
         // reaches (sdf-probe-relight, sdf-probe-combine).
@@ -845,9 +846,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: combine.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: combine.LayoutHandle);
             recorder.Dispatch(command, (uint)query.Origins.Length, 1, 1);
+        } else {
+            recorder.Dispatch(commandBufferHandle: command,
+                groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1);
         }
-        else { recorder.Dispatch(commandBufferHandle: command,
-            groupCountX: (uint)((query.CameraSample || query.Selection) ? query.Origins.Length : (query.Origins.Length * SdfMeshProbeDepth.HitCount).CeilingDivide(divisor: SdfMeshProbeTrace.GroupSize)), groupCountY: 1, groupCountZ: 1); }
         recording.CopyToReadback(hits, bytes + 4);
         if (!query.CacheSlots.IsEmpty) {
             // Each origin's hits land behind its cache slot's two token words, which the adopting relight's cache pass

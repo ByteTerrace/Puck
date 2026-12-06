@@ -25,6 +25,12 @@ public sealed class DirectXCommandBufferState {
     public nint Allocator;
     public nint CommandList;
 
+    /// <summary>Gets or sets the name of the compute pipeline last bound on the command list
+    /// (<see cref="DirectXPipelineLayout.Label"/>), which a dispatch's step is named for
+    /// (<see cref="DirectXGpuRecorder"/>); <see langword="null"/> after a graphics pipeline or none. Kept only while the
+    /// device records steps.</summary>
+    internal string? BoundLabel { get; set; }
+
     /// <summary>Gets or sets the framebuffer of the render pass being recorded, which its end transitions; null outside
     /// a render pass.</summary>
     public DirectXGpuFramebuffer? CurrentFramebuffer { get; set; }
@@ -43,6 +49,10 @@ public sealed class DirectXCommandBufferState {
 public sealed partial class DirectXPipelineLayout : IDisposable {
     public nint PsoHandle;
     public nint RootSignatureHandle;
+
+    /// <summary>Gets or sets the name a compute pipeline was created with
+    /// (<see cref="GpuComputePipelineDescription.Name"/>): what a dispatch of it is named as a step.</summary>
+    public string? Label;
 
     public byte[] RootSignatureBlob = [];
     public int DescriptorTableParamIndex = -1;

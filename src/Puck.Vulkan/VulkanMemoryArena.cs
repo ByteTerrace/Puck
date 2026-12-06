@@ -73,11 +73,13 @@ public sealed unsafe class VulkanMemoryArena {
     private readonly HashSet<nint> m_blocks = [];
 
     /// <summary>Initializes a new instance of the <see cref="VulkanMemoryArena"/> class.</summary>
-    /// <param name="device">The device whose memory it allocates.</param>
+    /// <param name="device">The device whose memory it allocates; a block the provisioning thread allocates holds its
+    /// creations gate (<see cref="VulkanDeviceCommands.Creations"/>), which the device's destruction closes before it
+    /// frees the arena.</param>
     public VulkanMemoryArena(VulkanDeviceCommands device) {
         m_device = device;
-        m_pool = new(admit: Admit, allocate: Allocate, blockBytes: BlockBytes, free: Free);
-        m_pages = new(admit: Admit, allocate: Allocate, blockBytes: PageBlockBytes, free: Free);
+        m_pool = new(admit: Admit, allocate: Allocate, blockBytes: BlockBytes, device: device.Creations, free: Free);
+        m_pages = new(admit: Admit, allocate: Allocate, blockBytes: PageBlockBytes, device: device.Creations, free: Free);
         if (m_device.Memory is not null) { m_device.Memory.TrimRequested += Trim; }
     }
 

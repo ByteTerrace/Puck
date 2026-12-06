@@ -83,7 +83,10 @@ file sealed unsafe class DirectXGpuSurfaceImport(IDirectXDeviceContext deviceCon
             instance: this
         );
 
-        // Before the cache: a cached resource belongs to the device it was opened on.
+        // An import may open a resource on the device, on any thread, so it holds the device; the device the hold names
+        // is the one Device reads while it stands. Before the cache: a cached resource belongs to the device it was opened
+        // on.
+        using var hold = deviceContext.HoldDevice();
         var offered = deviceContext.Device;
 
         GpuDeviceOwnership.ThrowIfOtherDevice(

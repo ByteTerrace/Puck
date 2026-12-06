@@ -73,12 +73,12 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
     private ulong m_nextFenceValue = 1UL;
     private bool m_disposed;
 
-    private DirectXGpuMappedBuffer(DirectXDeviceContext context, nint resource, ulong sizeBytes, string family) {
+    private DirectXGpuMappedBuffer(DirectXDeviceContext context, in DirectXDeviceHold hold, nint resource, ulong sizeBytes, string family) {
         m_context = context;
-        m_arena = context.HeapArena;
+        m_arena = hold.HeapArena;
         m_returnTiles = m_arena.ReturnTiles;
-        m_device = context.Device.Handle;
-        ((ID3D12Device*)m_device)->CreateFence(Flags: default, InitialValue: 0, ppFence: out ID3D12Fence* fence);
+        m_device = ((nint)hold.Device);
+        hold.Device->CreateFence(Flags: default, InitialValue: 0, ppFence: out ID3D12Fence* fence);
         m_fence = ((nint)fence);
         m_resource = resource;
         m_family = family;
@@ -138,13 +138,13 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         ArgumentNullException.ThrowIfNull(argument: context);
         GpuBufferUsages.Validate(sizeBytes: sizeBytes, usage: usage);
 
-        var device = ((ID3D12Device*)context.Device.Handle);
+        using var hold = context.HoldDevice();
 
         if (!IsSupported(context: context)) {
             return null;
         }
 
-        var calls = new DirectXDeviceCommandCalls(device: device);
+        var calls = new DirectXDeviceCommandCalls(device: hold.Device);
         var description = new D3D12_RESOURCE_DESC {
             DepthOrArraySize = 1,
             Dimension = D3D12_RESOURCE_DIMENSION.D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -169,7 +169,7 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         }
         context.Services.Naming.Name(handle: ((nint)resource), kind: GpuObjectKind.Buffer, name: in name);
 
-        return new DirectXGpuMappedBuffer(context: context, family: name.MemoryFamily(), resource: ((nint)resource), sizeBytes: sizeBytes);
+        return new DirectXGpuMappedBuffer(context: context, family: name.MemoryFamily(), hold: in hold, resource: ((nint)resource), sizeBytes: sizeBytes);
     }
 
     /// <summary>Returns whether a buffer is a reserved buffer this type created: one that lies on no heap and is
@@ -190,6 +190,14 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         if (bytes == 0UL) { return; }
 
         var (first, last) = GpuMappedChunks.Touched(bytes: bytes, chunkBytes: ChunkBytes, offset: offset);
+        // A chunk's tiles may need a new heap, a creation on the device, so the device is held while they are placed and
+        // mapped; a device that replaced this buffer's maps nothing of it.
+        using var hold = m_context.HoldDevice();
+
+        if (((nint)hold.Device) != m_device) {
+            throw new DeviceLostException(message: "The Direct3D 12 device this mapped buffer was created on has been replaced.");
+        }
+
         var arena = m_arena;
         var taken = new List<(int Chunk, DirectXTilePlacement Tiles)>();
         var wanted = 0UL;
@@ -213,7 +221,7 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         if (taken.Count == 0) { return; }
         marks[2] = Stopwatch.GetTimestamp();
 
-        var calls = DirectXDeviceCommandCalls.Of(deviceContext: m_context);
+        var calls = new DirectXDeviceCommandCalls(device: hold.Device);
         var queue = ((ID3D12CommandQueue*)m_context.CommandQueueHandle);
         var firstTiles = new uint[taken.Count];
         var tileCounts = new uint[taken.Count];

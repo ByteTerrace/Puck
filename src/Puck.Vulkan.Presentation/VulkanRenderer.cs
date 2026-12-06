@@ -48,6 +48,9 @@ public sealed class VulkanRenderer(
 
     private long? m_adapterLuid;
     private VulkanLogicalDevice? m_device;
+    // Set while RecreateDevice has torn the chain down and not yet built it again, so a read of Device without a device
+    // reports the loss (DeviceLostException) rather than a renderer that was never initialized.
+    private bool m_recovering;
     private GpuDeviceServices? m_services;
     private int m_frameSlot;
     private VulkanFramebufferSet? m_framebufferSet;
@@ -149,12 +152,21 @@ public sealed class VulkanRenderer(
         ));
     }
 
-    /// <summary>The logical device, valid after <see cref="Initialize"/>.</summary>
-    public VulkanLogicalDevice Device => (m_device ?? throw new InvalidOperationException(message: "The renderer must be initialized before its device is used."));
+    /// <summary>Gets the logical device, valid after <see cref="Initialize"/>. Any thread may read it; a creation holds
+    /// what it reads (<see cref="IVulkanDeviceContext.HoldDevice"/>).</summary>
+    /// <exception cref="DeviceLostException">The device is down for a recreation (<see cref="RecreateDevice"/>) that has
+    /// not brought one back yet.</exception>
+    /// <exception cref="InvalidOperationException">The renderer has never been initialized, or has been disposed.</exception>
+    public VulkanLogicalDevice Device => (Volatile.Read(location: ref m_device) ?? ThrowNoDevice());
     /// <summary>The Vulkan instance, valid after <see cref="Initialize"/>.</summary>
     public VulkanInstance Instance => (m_instance ?? throw new InvalidOperationException(message: "The renderer must be initialized before its instance is used."));
     /// <summary>The logical device as the shared device-context view (alias of <see cref="Device"/>).</summary>
     public VulkanLogicalDevice LogicalDevice => Device;
+
+    private VulkanLogicalDevice ThrowNoDevice() =>
+        (Volatile.Read(location: ref m_recovering)
+            ? throw new DeviceLostException(message: "The Vulkan device is down for a recreation that has not brought one back yet.")
+            : throw new InvalidOperationException(message: "The renderer must be initialized before its device is used."));
     /// <summary>The selected physical device; valid after <see cref="Initialize"/>.</summary>
     public VkPhysicalDevice PhysicalDevice => m_physicalDevice;
     /// <summary>Gets the neutral services bound to this renderer as its device context, created on the first read.
@@ -212,10 +224,11 @@ public sealed class VulkanRenderer(
                 instance: m_instance,
                 surface: m_surface
             );
-            m_device = logicalDeviceFactory.Create(
+            Volatile.Write(location: ref m_device, value: logicalDeviceFactory.Create(
                 instance: m_instance,
                 physicalDevice: m_physicalDevice
-            );
+            ));
+            Volatile.Write(location: ref m_recovering, value: false);
         } catch {
             DisposeDeviceChain();
 
@@ -225,8 +238,10 @@ public sealed class VulkanRenderer(
     // Destroys the logical device, the surface and the instance, children first, and forgets the physical device and
     // its cached LUID: a rebuilt chain may select another adapter. The one teardown of the boot chain.
     private void DisposeDeviceChain() {
+        // The device's disposal waits for the creations holding it, so m_device stays this device until none does: a
+        // creation that held it reads it again unchanged.
         m_device?.Dispose();
-        m_device = null;
+        Volatile.Write(location: ref m_device, value: null);
         m_surface?.Dispose();
         m_surface = null;
         m_instance?.Dispose();
@@ -469,6 +484,8 @@ public sealed class VulkanRenderer(
     public void RecreateDevice(NativeSurfaceBinding binding, uint width, uint height) {
         m_height = height;
         m_width = width;
+        // Until a chain is back, a read of the device on any thread is a loss, not a renderer used before its start.
+        Volatile.Write(location: ref m_recovering, value: true);
 
         // Tear the lost chain down completely — presentation resources, device, surface, AND the instance — so the
         // rebuild below re-enumerates adapters from scratch (TryWaitIdle inside DisposePresentationResources swallows the

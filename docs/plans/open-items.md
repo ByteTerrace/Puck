@@ -270,8 +270,12 @@ the full text):
   tooling branch built on the arrivals branch).
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
-  `pair-integration` checked out and builds its own work on `p2060/*` or
-  `steam/*` branches, which it pushes only when the lead asks.
+  `pair-integration` merged into its own branch (`pair-desktop-2060` on the
+  RTX 2060) or builds on `p2060/*` or `steam/*` branches, which it pushes only
+  when the lead asks.
+- **No orchestration on the RTX 2060 for now (owner):** its session does the
+  work itself, using subagents only for second opinions, reviews and
+  research, and launches no Codex, Antigravity or Claude coding lanes.
 
 **Where each partner stands:**
 - **RTX 2060:** the M1 consumer leg. Its player build takes the official
@@ -2036,6 +2040,30 @@ Next: fill the engine gaps first:
   wall. Bound a group's finest useful tier by its finest feature (a box's
   thinnest dimension, a declared detail, a glyph's stroke) and partition a
   sparse union's box, then time the moth lab's warm boot to settled detail.
+- [medium] A flat box's wall that falls just inside a sample plane is
+  contoured as a slanted wedge. The gallery's tall stained-glass bay
+  (`gallery-bay-stained`'s glass group) puts its outer panes' left wall
+  0.03 of a fine cell inside sample column 37 of its final lattice, and
+  `puck mesh audit --world worlds/gallery/gallery.puck --group
+  shape=f1c77b214122dec2f93dbcbe07c46a7e --cpu` counts 1054 folds and 1427
+  flipped triangles in one-row strips along that wall, faces turned about
+  150 degrees from the field's gradient with vertices up to 4 mm off it. The
+  light lab's pane of the same design, whose wall falls 0.2 of a cell from a
+  plane, bakes none. The lead came hides most of each strip, but every flat
+  box is exposed: find why the cells beside the wall column place their
+  vertices across the slab, and fix the contour so where a wall falls against
+  the lattice cannot fold it.
+- [medium] **Sixteenth-step scale keys may multiply meshes.** A dynamic
+  group's geometry key carries its slot scale in sixteenths of a rung
+  (`SdfMeshTier.ScaleSteps`), so bodies of one creation share a mesh only
+  within a step of about 4.4 % in size, where whole rungs shared within a
+  factor of two: a population with authored size variation can bake up to
+  sixteen times the geometries, and a slot whose scale animates re-keys at
+  every step it crosses. Count the distinct geometry keys and bakes on a
+  world with scaled, non-rigid bodies against whole rungs; if they multiply,
+  key those groups at whole rungs and keep sixteenths for rigid templates,
+  which hold one key per template at their copies' largest scale (the bake
+  would then need to know a template's slot, which it does not today).
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre axis
   at 0.1 mm (the count saturates and the endpoint wraps). Check dimensions and
   their product before indexing, and coarsen or partition a box past the
@@ -2548,25 +2576,71 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
-- [medium] **Load the D3D12 Agility SDK.** Puck creates its D3D12 device on
-  the operating system's runtime, which refuses a redistributed WARP: NuGet
-  `Microsoft.Direct3D.WARP` 1.0.23 and 1.65535.23-preview, placed beside the
-  executable, both fail `D3D12CreateDevice` with `0x887A0004`
-  (`DXGI_ERROR_UNSUPPORTED`). A redistributed WARP loads only under an Agility
-  SDK `D3D12Core`. Create the device through
-  `D3D12GetInterface(CLSID_D3D12SDKConfiguration)` and
-  `ID3D12SDKConfiguration1::CreateDeviceFactory(version, path)` in
-  `DirectXDeviceContext`; that needs no executable exports, which a .NET
-  apphost cannot carry. Ship the binaries as a vendor package under
-  [vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries). It
-  buys a current WARP for software and CI runs, and newer D3D12 features on
-  every machine. The system's WARP never finishes compiling the mesh bake's
-  value kernel (its JIT's dead-code pass is quadratic in loop-nested size);
-  if that still holds once the field walk is one loop, this is how WARP is
-  unblocked.
+- [medium] **WARP 1.0.23 keeps removing its device** (`0x887A0005`, no page
+  fault, no debug-layer message) under either runtime. In the rules lab it
+  follows the creation of `sdf-world-views-shade`; in the far-disclosure lab
+  the open queue scope was `sdf-mesh-bake`, then `shadows`, then
+  `gpu-work readback copy`, and the process ended in an access violation
+  during the fourth recovery, with the world residency's bake unfinished. The
+  rules lab recovers twice, each recovery creating every pipeline again up to
+  `sdf-world-views-shade`, and its third removal ends the process
+  in an access violation (`0xC0000005`) with no managed stack in the runtime's
+  report; a crash dump (`DOTNET_DbgEnableMiniDump`) would name the faulting
+  module.
+  Find what WARP faults on (a capture, or a dispatch replayed alone) and fix
+  the kernel or hand WARP's defect to [upstream bugs](../upstream/README.md),
+  and find the access violation in the recovery path. The system's WARP never
+  finishes compiling the mesh bake's value kernel; WARP 1.0.23 compiles it in
+  about 2 s, so these losses are what stand between a software device and a
+  baked lab. The access violations were seen before the device creation gate
+  (`GpuCreationDoor`), which stops a release freeing the device under a
+  pipeline creation in flight; read the recoveries again before treating them
+  as WARP's. A World started through `puck_world_start` is a publish, which
+  carries no `WARP/` folder (`CopyToPublishDirectory="Never"`), so its
+  software device is the system's WARP: a lab run on WARP 1.0.23 is a boot of
+  the build output until a start option carries it.
+- [low] **Feature queries under the Agility runtime**: its debug layer warns on
+  every `ID3D12Device::CheckFeatureSupport` that
+  `ID3D12Device16::CheckFeatureSupport1` supersedes it, about 75 lines a boot
+  under `--debug-layers`. Ask through `CheckFeatureSupport1` with the loaded
+  core's SDK version (`DirectXRuntime`) where the device has `ID3D12Device16`;
+  its vtable slot is a silent invariant, read from the SDK's `d3d12.h`.
+- [low] **A `puck shaders` check for short-circuit flags ahead of a
+  barrier.** The rendering skill's rule to combine dispatch-wide flags with
+  `and()` and `or()` before a groupshared fill is prose only. A check on the
+  DXIL would flag an `i1` `phi` from a short-circuit branch that dominates a
+  group barrier ([the Turing miscompile](../upstream/nvidia-turing-resolve-fill.md)),
+  reusing the control-flow and dominator reader `puck shaders loop-weight`
+  needs.
+- [parked] **The system's WARP and the field walk** ([upstream](../upstream/warp-jit-quadratic.md)):
+  the system's WARP (`d3d10warp` 10.0.26100.9818) with the one-walk field
+  walk crashes in `ID3D12CommandQueue::ExecuteCommandLists` on the first frame
+  whose views run, with heap corruption (`0xC0000374`) or an access violation,
+  and full GBV reports no messages. No look, run or measurement waits on a
+  `--software-gpu` World, and the work to make WARP compile every field walk
+  kernel quickly (folding the gradient, surface and field-view kernels' sample
+  loops into the walk, whose depth-weighted size `puck shaders loop-weight`
+  measures at 92,000 to 111,000 against the value kernel's 24,563) is not
+  scheduled. The one-walk `mapCore` stays for its hardware cost; measure the
+  bake against the build before it on the 4070. Resumes when a WARP that runs
+  the first frame exists (the row above).
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.
+- [medium] **Destroys and uses after a device release are outside the creation
+  gate.** The gate covers creations only. An object destroyed or used after its
+  device is released, such as the `GpuImageLeases` background disposer
+  (`DisposeLater`) or a `vkDestroy*` reaching an object whose device is gone,
+  is not ordered against the release, and nor is a Vulkan drain
+  (`VulkanLogicalDevice.WaitIdle`: only its fence's creation holds the device,
+  while the batch split, the sparse issue and the fence wait run unheld,
+  ordered against `Dispose` only by the drain lock around the fence's
+  destruction). Decide whether destruction and drains hold the device, or the
+  release drains every disposer first.
+- [low] **Naming outside a creation is unheld.** `DirectXGpuObjectNaming`
+  (`SetName`, `DirectXGpuObjectNaming.cs:38`) and Vulkan's
+  `vkSetDebugUtilsObjectNameEXT` (`VulkanDeviceCommands.cs:604`) run under a
+  hold only when they are called inside a creation.
 - [high] **One screen row of the main view is unwritten at some window
   sizes**: at 1600 by 900 on D3D12 a one-pixel row near y 488 reads no hit
   (`world.view.pick primary 0.3 0.5433`). Suspect a dispatch or tile cover
@@ -2713,6 +2787,16 @@ Owner: integration rendering follow-up · medium · Next: the still-view burst
 on Vulkan and at 2560 by 1440 ([verification debts](#verification-debts),
 item 1).
 
+- [medium] Unverified: a resolve that re-runs over a standing surface pass may
+  reconstruct with another frame's jitter. The resolve's signature folds in
+  terms the surface pass's does not (`UpscaleSharpness`,
+  `SdfWorldTables.ComposeSignature`), so a change to one of them alone can
+  schedule the resolve while the surface pass and its records stand; whether
+  `SdfTemporalHistory.Frames`, and with it `passGroup.jitter`, advances past
+  the phase those records were rendered at is not read. Check it by changing
+  the upscale sharpness at a converged still view and reading the resolve's
+  jitter against the records' frame; if they part, sign the resolve by what
+  its records were rendered with, or hold the jitter while they stand.
 - [medium] A one-pixel bright vertical line inside a floor reflection in the
   light lab mirror room (`view.override camera look -46 0.75 -10.5 -36 0.75
   -12.5 60`, EV 12.5), gone with reflections off; march, records and surface
@@ -4837,9 +4921,13 @@ geometry, the holodeck pool and the station shell are each usable alone.
   standard's `star` sky function).
 - [low] A grid past `TopologyCompilation.MaxCells` reaches the layout as "the
   section does not declare" the topology: name the cell ceiling.
-- [medium] The standard's deck departs from true size (`cards.puck` authors a
-  card 1.76 wide, scaled by `cardScale`): author it in real millimetres;
-  `puck mesh audit --prototype card-h-k --cpu` shows the triangles fall.
+- [medium] A card bakes defective. `puck mesh audit --world
+  worlds/debug/debug.puck --prototype card-h-k --cpu` still counts folds and
+  flipped triangles on the card's creases (the audit's rest scene bakes what a
+  World bakes). The template is now budgeted at the size it is seen: a rigid
+  asset's template rows carry the largest scale its copies draw at
+  (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
+  and geometry key read that scale. Fix the folds at that budget.
 - Spider as the table's game switch (`solitaire.puck`): 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
 - Poker: seats, computer players and the hand judge, whose hidden hands read

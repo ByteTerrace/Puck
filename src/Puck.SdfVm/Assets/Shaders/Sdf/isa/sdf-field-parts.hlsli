@@ -9,7 +9,7 @@ case SDF_OP_AXIAL_PROFILE:
 {
     float4 data1 = sdfFieldData(dataOffset, domainIndex, 1u);
     uint4 instructionHeader = domain;
-    if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { parent = sdfIsaErrorHit(); return; }
+    if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { malformed = true; break; }
     localPosition = sdfAxialProfilePoint(localPosition, SDF_INSTRUCTION_SHAPE(instructionHeader), data0.z, data0.w, data1.y, data0.x, data0.y);
     distanceScale = sdfAxialProfileDistance(distanceScale, data1.x);
     break;
@@ -17,7 +17,7 @@ case SDF_OP_AXIAL_PROFILE:
 case SDF_OP_SHEAR:
 {
     uint4 instructionHeader = domain;
-    if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { parent = sdfIsaErrorHit(); return; }
+    if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { malformed = true; break; }
     localPosition = sdfShearPoint(localPosition, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader), data0.xyz);
     break;
 }
