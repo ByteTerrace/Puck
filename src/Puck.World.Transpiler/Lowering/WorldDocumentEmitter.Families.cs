@@ -25,8 +25,43 @@ public static partial class WorldDocumentEmitter {
 
         return dict;
     }
-    internal static Dictionary<string, StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<StateFamilyInfo>(key: "StateFamilies", scope: scope);
+    // The family catalog of the scope's document: whatever reads it while an evaluation is kept reads the whole catalog
+    // (StateFamilyCatalog), since a value can depend on a family's absence as much as on its members.
+    internal static Dictionary<string, StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) {
+        var families = GetOrCreateScopeDictionary<StateFamilyInfo>(key: StateFamiliesAnnotation, scope: scope);
+
+        DocumentKeptEvaluations.NoteFact(fact: StateFamilyCatalog.Instance, scope: scope);
+        return families;
+    }
+    private const string StateFamiliesAnnotation = "StateFamilies";
+    // The family catalog as a kept evaluation's fact: every family's name, size, member names and indices, in the order
+    // they were declared.
+    private sealed class StateFamilyCatalog : IDocumentFact {
+        public static StateFamilyCatalog Instance { get; } = new();
+
+        public UInt128 Ask(DocumentScope scope) {
+            var hash = new System.IO.Hashing.XxHash128();
+
+            if (scope.Annotations.GetValueOrDefault(key: StateFamiliesAnnotation) is Dictionary<string, StateFamilyInfo> families) {
+                foreach (var (name, family) in families) {
+                    Append(text: name);
+                    Append(text: family.Size.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+                    foreach (var member in family.MemberNames) { Append(text: member); }
+                    Append(text: "|");
+                    foreach (var index in family.Indices) { Append(text: index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)); }
+                    Append(text: "\n");
+                }
+            }
+            return hash.GetCurrentHashAsUInt128();
+
+            void Append(string text) {
+                var length = text.Length;
+
+                hash.Append(source: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in length)));
+                hash.Append(source: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: text.AsSpan()));
+            }
+        }
+    }
     // What a row declaration says about the family it declares, or null for a single row.
     private sealed record FamilyDeclaration(string Name, ExpressionNode? NameExpression, ExpressionNode? Size, IReadOnlyList<FamilyMemberNode>? Members, string? MemberIndex);
 

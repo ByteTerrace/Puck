@@ -22,6 +22,19 @@ internal enum DocumentBindingRole : byte {
     Local,
 }
 
+/// <summary>A question about a compilation's state outside its bindings (a catalog the vocabulary keeps in a scope's
+/// annotations) whose answer an evaluation depends on, which a kept evaluation's proof asks again
+/// (<see cref="DocumentKeptEvaluations.NoteFact"/>).</summary>
+/// <remarks>Two facts that are equal ask the same question. A fact holds nothing of the compilation that asked it, since
+/// a record outlives its compilation.</remarks>
+public interface IDocumentFact {
+    /// <summary>Returns the answer to the question in <paramref name="scope"/>, as a digest that is equal exactly when the
+    /// answer is.</summary>
+    /// <param name="scope">The scope the question is asked in; its annotations hold what is asked about.</param>
+    /// <returns>The answer's digest.</returns>
+    UInt128 Ask(DocumentScope scope);
+}
+
 /// <summary>The clock a binding frame is stamped with when it is made: a count per thread under a prefix that names the
 /// thread, so a kept evaluation tells the frames it made (on its own thread, since it began) from every other.</summary>
 internal static class DocumentBindingSerials {
@@ -111,8 +124,12 @@ internal sealed class DocumentByNeed(long boundAt) {
 /// is never served where it would recur or overrun a limit the evaluation stayed within.
 /// </para>
 /// <para>
-/// Where the guarantee stops: a vocabulary's <see cref="IDocumentVocabulary.TryLowerValue"/> that reads compile state
-/// and answers that it lowered nothing; a compile that runs out of work budget, which may report the exhaustion at a
+/// A vocabulary that reads the compilation's state outside its bindings where an evaluation can stand (a catalog in a
+/// scope's annotations, read by <see cref="IDocumentVocabulary.TryLowerValue"/> even when it answers that it lowered
+/// nothing) notes the read as a fact (<see cref="NoteFact"/>), which the proof asks again.
+/// </para>
+/// <para>
+/// Where the guarantee stops: a vocabulary read of compile state that notes no fact; a compile that runs out of work budget, which may report the exhaustion at a
 /// different place; and the thread's stack, which no record holds. Safe for concurrent compiles.
 /// </para>
 /// </summary>
@@ -155,10 +172,13 @@ public sealed class DocumentKeptEvaluations {
         // A kept call's read of one of its own parameters' values, proved again in the new call's body scope.
         Argument,
         ArgumentAt,
+        // A question about the compilation's state outside its bindings (IDocumentFact, held as the read's position),
+        // asked again in the declaration's scope.
+        Fact,
     }
-    // One read a recorded evaluation made, as it is proved again: the name, the field and position it was read for,
-    // the field being evaluated when it was read (which decides whether a binding evaluated by the read checks its
-    // dimension), and the digest of what it found.
+    // One read a recorded evaluation made, as it is proved again: the name, the field and position it was read for (a
+    // fact read's position is the fact), the field being evaluated when it was read (which decides whether a binding
+    // evaluated by the read checks its dimension), and the digest of what it found.
     private readonly record struct Read(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) State, UInt128 Digest);
     // A read as a recording holds it, the declaration or value it found still a node.
     private readonly record struct Found(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) State, object? Node);
@@ -203,21 +223,24 @@ public sealed class DocumentKeptEvaluations {
         public int Work { get; private set; }
         public int Excluded { get; set; }
         public bool Tainted { get; set; }
+        // The annotations of the scope a kept evaluation's proof asks its facts in; null for a barrier.
+        public Dictionary<string, object?>? Annotations { get; private set; }
         public List<Found> Reads { get; } = [];
         // Each read once, by what decides its answer: a value read is memoized by the active destination too.
         public HashSet<(ReadKind Kind, string Name, string? Field, object? Position, FieldUnit? Active)> Seen { get; } = [];
         public HashSet<SyntaxNode> ExpandedNodes { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public HashSet<UInt128> ExpandedDigests { get; } = [];
 
-        public static Recorder Rent(Recorder? parent, bool barrier, long since, int work, long threshold = long.MinValue, long argumentsAt = long.MinValue, bool argumentsKeyed = false) {
+        public static Recorder Rent(Recorder? parent, bool barrier, long since, int work, long threshold = long.MinValue, long argumentsAt = long.MinValue, bool argumentsKeyed = false, Dictionary<string, object?>? annotations = null) {
             var recorder = (((Spare is { Count: > 0 } spare) ? spare.Pop() : null) ?? new Recorder());
 
-            (recorder.Parent, recorder.Barrier, recorder.Since, recorder.Work, recorder.Excluded, recorder.Tainted) = (parent, barrier, since, work, 0, false);
+            (recorder.Parent, recorder.Barrier, recorder.Since, recorder.Work, recorder.Excluded, recorder.Tainted, recorder.Annotations) = (parent, barrier, since, work, 0, false, annotations);
             (recorder.Id, recorder.Threshold, recorder.ArgumentsAt, recorder.ArgumentsKeyed) = (++NextId, threshold, argumentsAt, argumentsKeyed);
             return recorder;
         }
         public static void Return(Recorder recorder) {
             recorder.Parent = null;
+            recorder.Annotations = null;
             recorder.Reads.Clear();
             recorder.Seen.Clear();
             recorder.ExpandedNodes.Clear();
@@ -304,6 +327,27 @@ public sealed class DocumentKeptEvaluations {
                 continue;
             }
             Add(frame: frame, read: new Found(Field: field, Kind: ((position is null) ? ReadKind.Value : ReadKind.ValueAt), Name: name, Node: value, Position: position, State: DocumentLowering.FieldState));
+        }
+    }
+    /// <summary>Notes that the evaluation being lowered in <paramref name="scope"/> read the compilation's state outside
+    /// its bindings, as <paramref name="fact"/> asks it there: one of the reads of every evaluation being recorded, which
+    /// its proof asks again. An evaluation whose proof would ask in other annotations than <paramref name="scope"/>'s
+    /// cannot ask it again, so it is not kept. Asks nothing while nothing is recorded.</summary>
+    /// <param name="scope">The scope the read was made in.</param>
+    /// <param name="fact">The question the read asked.</param>
+    public static void NoteFact(DocumentScope scope, IDocumentFact fact) {
+        ArgumentNullException.ThrowIfNull(argument: scope);
+        ArgumentNullException.ThrowIfNull(argument: fact);
+        if (!Recording) { return; }
+        var threshold = long.MaxValue;
+        UInt128? answer = null;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if (!ReferenceEquals(objA: frame.Annotations, objB: scope.Annotations)) {
+                frame.Tainted = true;
+                continue;
+            }
+            Add(frame: frame, read: new Found(Field: null, Kind: ReadKind.Fact, Name: string.Empty, Node: (answer ??= fact.Ask(scope: scope)), Position: fact, State: default));
         }
     }
     private static void Add(Recorder frame, Found read) {
@@ -576,6 +620,11 @@ public sealed class DocumentKeptEvaluations {
                         return false;
                     }
                     break;
+                case ReadKind.Fact:
+                    if (((IDocumentFact)read.Position!).Ask(scope: scope) != read.Digest) {
+                        return false;
+                    }
+                    break;
                 case ReadKind.Value or ReadKind.Argument: {
                         using var state = DocumentLowering.InFieldState(state: read.State);
                         var asked = ((read.Kind == ReadKind.Argument) ? body : scope);
@@ -642,20 +691,25 @@ public sealed class DocumentKeptEvaluations {
         // its parameters were bound. The clock advances, so a binding made after this record began is never mistaken
         // for one made before it.
         var since = ((argumentsAt != long.MinValue) ? argumentsAt : DocumentBindingSerials.Next());
-        var frame = Recorder.Rent(argumentsAt: argumentsAt, argumentsKeyed: keyed, barrier: false, parent: Top, since: since, work: budget.Work);
+        var frame = Recorder.Rent(annotations: scope.Annotations, argumentsAt: argumentsAt, argumentsKeyed: keyed, barrier: false, parent: Top, since: since, work: budget.Work);
         var depths = budget.BeginPeaks();
-        JsonNode? value;
+        JsonNode? value = null;
+        var finished = false;
 
         Top = frame;
+        // A failure is cleaned up in a finally, never caught and thrown again: each rethrow nests a dispatch of its own
+        // on the stack, so a chain of recorded bindings failing deep down would overflow the stack it unwinds.
         try {
             value = evaluate();
-        } catch {
-            Top = frame.Parent;
-            budget.EndPeaks(start: depths);
-            Recorder.Return(recorder: frame);
-            // An evaluation that failed inside one being recorded leaves that one's record without what followed.
-            Taint();
-            throw;
+            finished = true;
+        } finally {
+            if (!finished) {
+                Top = frame.Parent;
+                budget.EndPeaks(start: depths);
+                Recorder.Return(recorder: frame);
+                // An evaluation that failed inside one being recorded leaves that one's record without what followed.
+                Taint();
+            }
         }
         Top = frame.Parent;
         var (nesting, expansion) = budget.EndPeaks(start: depths);
@@ -696,6 +750,9 @@ public sealed class DocumentKeptEvaluations {
                     break;
                 case ReadKind.Absent:
                     digest = default;
+                    break;
+                case ReadKind.Fact:
+                    digest = (UInt128)found.Node!;
                     break;
                 default:
                     digest = ValueDigest(budget: budget, node: (JsonNode?)found.Node);
