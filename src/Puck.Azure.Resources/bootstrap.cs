@@ -6,7 +6,7 @@
 #:package Azure.ResourceManager.Authorization@1.1.7
 #:package Azure.ResourceManager.ManagedServiceIdentities@1.4.1
 #:package Azure.ResourceManager.Resources@1.12.0
-#:package Microsoft.Graph@6.10.0
+#:package Microsoft.Graph@6.12.0
 #:package Microsoft.Kiota.Abstractions@2.2.0
 #:package Microsoft.TeamFoundationServer.Client@20.256.2
 #:package Microsoft.VisualStudio.Services.Client@20.256.2

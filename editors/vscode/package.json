@@ -245,9 +245,9 @@
         ]
     },
     "dependencies": {
-        "vscode-languageclient": "11.0.0",
+        "vscode-languageclient": "11.0.1",
         "vscode-oniguruma": "^2.0.1",
-        "vscode-textmate": "^9.3.2"
+        "vscode-textmate": "^9.4.1"
     },
     "description": "IntelliSense, diagnostics, hover, formatting, and syntax highlighting for the Puck DSL (.puck).",
     "devDependencies": {
