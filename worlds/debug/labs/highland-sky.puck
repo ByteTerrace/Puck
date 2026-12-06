@@ -1,0 +1,15 @@
+// The highland's afternoon: the standard's day cycle held at half past three, its heading turned so the sun stands in
+// the south-west at the height a late summer afternoon reaches. The long light rakes the basin's relief and the
+// cliff's south face takes its warmth while the ledges' backs fall into the teal shade. A day a hundred times the debug world's length
+// keeps the light still while the place is iterated on. A fragment of its own, as ../still-noon.puck is, since the
+// cycle authors `render` and an array-form `state.world`.
+
+import "../../standard/skies"
+
+dayCycle(daySeconds: 86400, start: 15.5, noonElevation: 58, heading: 180, cloudiness: 0.35)
+
+// The lab's sky mode (lab-time.puck) holds this clock.
+exports {
+  reads [day]
+  actions [day]
+}

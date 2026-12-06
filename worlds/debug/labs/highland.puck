@@ -1,0 +1,282 @@
+// The highland lab (README.md): Puck's procedural generation in one place, a remote upland basin part-way through being
+// surveyed. A layered cliff of slate and teal-grey rock closes the basin to the north, its sheer steps over grassy
+// ledges; a meadow floor runs south from its foot; a damp hollow in the west sends a stream bed south; the basin's far
+// rim stands out to the horizon. Boot it with `--world worlds/debug/labs/highland.puck`.
+//
+// The world's frame: yaw 0 faces -Z, north, toward the cliff; +X is east. The hero spawn stands on the meadow's south
+// side looking at the cliff.
+
+schema: "puck.world.definition.v1"
+documentId: "highland"
+
+import "stage" defaults
+import "lab-standard"
+import "highland-sky"
+import "../../standard/camera"
+import "../../standard/skies"
+import "../../standard/terrain"
+import "../../standard/scatter"
+import "../../standard/styles"
+import "lab-kit"
+
+metadata {
+  title: "Highland lab"
+  description: "A remote upland basin built by Puck's procedural generation: a layered cliff, a meadow floor, a damp hollow and its stream bed, and a far rim streamed to the horizon."
+}
+
+// ---- The treatment ----
+
+// The cel style every highland material wears: the standard's band with a cool teal shade, so a ledge's back and a
+// boulder's underside read as held colour a step below the lit paint rather than as darkness.
+let highlandStyle = celStyle with {
+  threshold: 0.1
+  softness: 0.2
+  shadowTint [0.34, 0.5, 0.58]
+  restore: 0.5
+  form: 0.5
+}
+
+// The ground's paint, laid by slope and altitude in world space. The meadow is golden-green; the ledges above 6 m, out
+// in the wind and the sun, are a paler, drier gold. The scree slopes between 26 and 38 degrees are grey-brown, and past
+// 38 degrees is slate: the cliff's faces and the stream bed's banks. A thin rust layer every 4.2 m marks the stacked
+// flows on whatever is steep. Band edges are near-hard, so a slope reads as a painted band and not a blur.
+let highlandTurf = "#8E9E4A"
+let highlandBands = [
+  terrainBand("#B4B062", amount: 0.75, slope: [0 - terrainOpen, 24], slopeWidth: 4, altitude: [6, terrainOpen], altitudeWidth: 1.5)
+  terrainBand("#8B8672", amount: 0.85, slope: [26, 38], slopeWidth: 3)
+  terrainBand("#5D6F77", amount: 1, slope: [38, terrainOpen], slopeWidth: 3)
+  terrainBand("#9A5A43", amount: 0.8, slope: [44, terrainOpen], slopeWidth: 4, altitude: [0, 0.55], altitudeWidth: 0.1, period: 4.2)
+]
+let highlandBreakup = { scale: 0.035, jitter [4, 0.6, 0.015], variation: 0.1, seed: 5501 }
+let highlandGroundRow = celPaint(
+  terrainMaterial({ color: highlandTurf, roughness: 0.95, specular: 0.02 }, highlandBands, breakup: highlandBreakup, world: 1),
+  highlandStyle
+)
+
+// ---- The ground ----
+
+// The basin's floor stands at y 0 over x -150..150 and z -150..150. The cliff rises in three steps behind each other
+// from z -62, each step a run of chunky blocks whose tops are grassy ledges and whose south faces are sheer. A block's
+// height, set-back and turn vary along the step (`highlandBlock`), so the cliff's foot zigzags into buttresses and
+// bays and no two ledges line up. Three slender pinnacles stand off the cliff's foot to the east, where an old slip
+// left them. The hollow is a bowl cut west of the meadow, and the stream bed a chain of shallow rounded troughs
+// meandering from its lip to the south-west. The outpost's terrace and the hollow's floor are kept out of the relief,
+// so they stand where their shapes put them.
+let highlandHollow = { label: "hollow", centre [-46, 1.6, -12], radii [15, 3.8, 13] }
+let highlandStream = [
+  { label: "stream-1", position [-50, -0.5, 3], half [2.6, 1, 6], rotation: rotate([0, 1, 0], 8), rounding: 0.9 }
+  { label: "stream-2", position [-53, -0.55, 13], half [2.7, 1, 6], rotation: rotate([0, 1, 0], 34), rounding: 0.9 }
+  { label: "stream-3", position [-55, -0.6, 24], half [2.8, 1, 7], rotation: rotate([0, 1, 0], 2), rounding: 0.9 }
+  { label: "stream-4", position [-60, -0.65, 36], half [2.9, 1, 7], rotation: rotate([0, 1, 0], 38), rounding: 0.9 }
+  { label: "stream-5", position [-63, -0.7, 50], half [3, 1, 9], rotation: rotate([0, 1, 0], 12), rounding: 0.9 }
+]
+let highlandTerrace = { position [38, 5.6, -50], half [16, 0.6, 9] }
+// The cliff's steps: each runs west to east at `z` with `blocks` blocks about `top` metres high and `depth` deep.
+let highlandSteps = [
+  { tier: 0, z: -74, top: 11, depth: 12, blocks: 8, phase: 0.0 }
+  { tier: 1, z: -94, top: 21, depth: 13, blocks: 7, phase: 1.7 }
+  { tier: 2, z: -116, top: 33, depth: 18, blocks: 6, phase: 3.1 }
+]
+// Block `k` of a step: spread over x -120..120, its height, set-back and turn varied by slow sines of its index, its
+// foot sunk two metres so the relief never lifts it off the floor.
+function highlandBlock(step, k) = let span = (240 / step.blocks) in
+let x = ((-120 + (span * (k + 0.5))) + (5 * sine((((k * 2.3) + step.phase) * 1rad)))) in
+let height = (step.top + (3.5 * sine((((k * 1.7) + (step.phase * 1.3)) * 1rad)))) in
+{
+  label: $"cliff-{step.tier}-{k}"
+  position [x, ((height / 2) - 2), (step.z + (5 * sine((((k * 1.3) + step.phase) * 1rad))))]
+  half [((span / 2) + 4), ((height / 2) + 2), step.depth]
+  rotation: rotate([0, 1, 0], (9 * sine((((k * 2.9) + step.phase) * 1rad))))
+}
+let highlandCliff = flatMap(highlandSteps, step => map(range(0, step.blocks), k => highlandBlock(step, k)))
+let highlandPinnacles = [
+  { label: "pinnacle-1", position [72, 6, -60], scale [3.6, 9, 3.2], rotation: rotate([0, 0, 1], 4) }
+  { label: "pinnacle-2", position [82, 8, -64], scale [2.8, 11, 2.6], rotation: rotate([1, 0, 0], -3) }
+  { label: "pinnacle-3", position [90, 4.5, -58], scale [3.2, 6.5, 3.4], rotation: rotate([0, 0, 1], -6) }
+]
+
+prototypes {
+  prototype "highland-ground" {
+    document {
+      name: "highland-ground"
+      schema: "puck.creation.v2"
+      palette [highlandGroundRow]
+      noise {
+        frequency: 0.03
+        amplitude: 3
+        octaves: 5
+        gain: 0.5
+        lacunarity: 2
+        seed: 7319
+        masks [
+          {
+            fade: 6
+            shapes: concat(
+              [
+                {
+                  type: "Superellipsoid"
+                  name: "hollow"
+                  exponent: 2
+                  position: highlandHollow.centre
+                  scale: highlandHollow.radii
+                }
+                { type: "Box", name: "terrace", position: highlandTerrace.position, scale: highlandTerrace.half }
+              ],
+              map(highlandStream, cut => {
+                type: "Box"
+                name: cut.label
+                rounding: cut.rounding
+                position: cut.position
+                scale: cut.half
+                rotation: cut.rotation
+              })
+            )
+          }
+        ]
+      }
+      shape Box "floor" {
+        material: 0
+        position [0, -2, 0]
+        scale [150, 2, 150]
+      }
+      for block in highlandCliff {
+        shape Box $"{block.label}" {
+          material: 0
+          rounding: 1.6
+          position: block.position
+          scale: block.half
+          rotation: block.rotation
+        }
+      }
+      for pinnacle in highlandPinnacles {
+        shape Superellipsoid $"{pinnacle.label}" {
+          material: 0
+          exponent: 3
+          position: pinnacle.position
+          scale: pinnacle.scale
+          rotation: pinnacle.rotation
+        }
+      }
+      shape Box "terrace" {
+        material: 0
+        rounding: 1.2
+        position: (highlandTerrace.position + [0, -3, 0])
+        scale: (highlandTerrace.half + [0, 3, 0])
+      }
+      shape Superellipsoid "hollow" {
+        blend: Subtraction
+        smooth: 0.45
+        exponent: 2
+        material: 0
+        position: highlandHollow.centre
+        scale: highlandHollow.radii
+      }
+      for cut in highlandStream {
+        shape Box $"{cut.label}" {
+          blend: Subtraction
+          smooth: 0.45
+          material: 0
+          rounding: cut.rounding
+          position: cut.position
+          scale: cut.half
+          rotation: cut.rotation
+        }
+      }
+    }
+  }
+}
+
+// The far rim: sectors of a ring of walls 210 m to 260 m out, each its own creation (terrain.puck's sector frame), so
+// each bakes as its own group and the basin closes on every side the cliff does not.
+let highlandRim = [
+  { label: "rim-east", compass: 90, foot: 210, peak: 46, radial: 60, across: 120 }
+  { label: "rim-south", compass: 180, foot: 230, peak: 34, radial: 60, across: 150 }
+  { label: "rim-west", compass: 270, foot: 215, peak: 52, radial: 60, across: 130 }
+  { label: "rim-north-east", compass: 40, foot: 240, peak: 64, radial: 50, across: 90 }
+  { label: "rim-north-west", compass: 320, foot: 245, peak: 70, radial: 50, across: 100 }
+]
+
+prototypes {
+  for rim in highlandRim {
+    prototype $"highland-{rim.label}" {
+      document {
+        name: $"highland-{rim.label}"
+        schema: "puck.creation.v2"
+        palette [highlandGroundRow]
+        terrainRelief(seed: (9100 + rim.compass), amplitude: 4, frequency: 0.012)
+        terrainMass(rim.label, rim.foot, rim.peak, rim.radial, rim.across, exponent: 3)
+        terrainFloorCut(top: (rim.peak + 20))
+      }
+    }
+  }
+}
+
+placements {
+  // The basis's own floor gives way to the basin's.
+  placement "floor" {
+    $drop: true
+  }
+  placement "highland-ground" {
+    prototype: "highland-ground"
+    position [0, 0, 0]
+    solid
+    grip {
+      holdable: true
+    }
+  }
+  for rim in highlandRim {
+    placement $"highland-{rim.label}" {
+      prototype: $"highland-{rim.label}"
+      position [0, 0, 0]
+      yawDegrees: sectorYaw(rim.compass)
+      solid
+    }
+  }
+}
+
+// ---- Places, cameras and air ----
+
+// Each place stands south of its subject, facing it.
+let highlandPlaces = [
+  { id: "hero", position [0, 0.4, 30], yaw: 0 }
+  { id: "cliff-foot", position [-4, 0.4, -40], yaw: 0 }
+  { id: "hollow", position [-40, 0.4, 14], yaw: 20 }
+  { id: "terrace", position [38, 6.4, -36], yaw: 0 }
+]
+spawnPoints: map(highlandPlaces, p => { id: p.id, position: p.position, yawDegrees: p.yaw })
+
+bodies {
+  seatSpawns [hero]
+}
+
+// The fixed views: the whole basin from the south, the cliff's steps close, the hollow and its stream bed, the
+// terrace, and the far rim across the meadow.
+let highlandCameras = [
+  { name: "highland-overview", eye [10, 16, 70], target [0, 6, -60], fov: 1 }
+  { name: "highland-cliff", eye [24, 6, -30], target [-6, 10, -86], fov: 0.9 }
+  { name: "highland-hollow", eye [-26, 6, 20], target [-50, 0, -10], fov: 0.9 }
+  { name: "highland-terrace", eye [60, 12, -20], target [36, 6, -52], fov: 0.9 }
+  { name: "highland-rim", eye [-20, 4, 40], target [120, 20, 120], fov: 0.9 }
+]
+
+cameras: map(highlandCameras, camera => lookCamera(camera.name, camera.eye, camera.target, camera.fov))
+
+views {
+  for camera in highlandCameras {
+    cameraLayout(camera.name)
+  }
+}
+
+commands [
+  goCommand(
+    help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace).",
+    home: "hero"
+  )
+]
+
+render {
+  farDistance: 520
+  atmosphere {
+    clearDayAir()
+  }
+}
