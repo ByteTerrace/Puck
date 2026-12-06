@@ -32,11 +32,11 @@ metadata {
 // The cel style every highland material wears: the standard's band with a cool teal shade, so a ledge's back and a
 // boulder's underside read as held colour a step below the lit paint rather than as darkness.
 let highlandStyle = celStyle with {
-  threshold: 0.1
-  softness: 0.2
-  shadowTint [0.34, 0.5, 0.58]
-  restore: 0.5
-  form: 0.5
+  threshold: 0.3
+  softness: 0.05
+  shadowTint [0.36, 0.54, 0.62]
+  restore: 0.55
+  form: 0.2
 }
 
 // The ground's paint, laid by slope and altitude in world space. The meadow is golden-green; the ground above 6 m, out

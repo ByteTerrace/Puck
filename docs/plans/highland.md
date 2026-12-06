@@ -69,8 +69,11 @@ retired.
    - The cliff reads as stacked boxes: long continuous flows of varied thickness, columnar jointing within each face
      instead of block cells, partings that follow each flow and stay off the pinnacles, teal in the slate, tapered
      jagged pinnacles, and a talus apron at every foot. Black slots show between some blocks.
-   - The treatment does not show: the cel band and its teal shadow are barely visible on the meadow, the cliff, the
-     boulders and the ruins. One boulder silhouette at one scale repeats, with moss on its side faces.
+   - The treatment barely showed because the lab's own style was nearly continuous (a 0.1 threshold, 0.2 softness and
+     half the cosine's form kept); the engine's band is sound (an extreme style bands every face). The style now bands
+     at 0.3 over 0.05 with a teal shade, which reads on faces turned from the sun; under the low south-west sun on
+     south faces few faces are, so the light's direction and the sky's share of the light are the next lever. One
+     boulder silhouette at one scale repeats, with moss on its side faces.
    - The far rim's sectors read as giant boulders: two or three layered ridgelines with broken silhouettes, foothills
      out of the meadow and stronger haze a layer; the clouds are smudges.
    - The stream bed reads as a gutter with no water; the ruins as plain sculpture with no plating, seams or broken
