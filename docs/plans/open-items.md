@@ -2768,15 +2768,13 @@ left worse, then the valley sectors' buried colliders.
 - [low] Carving blends collide as their composed field
   (`CreationStampEmitter.CollidesAsField`): check places relying on whole-box
   contact.
-- [high] A relieved creation's contact and query field walk every shape at
-  every sample: `WorldColliderSet.ReliefCollider` partitions only unrelieved
-  creations, and the presentation's `WorldQueryField` takes the creation
-  whole. On the moon (about two hundred craters, about four hundred shapes)
-  the chase camera's clearance cast costs about 6 ms of each frame while
-  walking, and the body's motion about 1.6 ms a tick. The bake already
-  answers which shapes reach a region (`WorldPlacementStamper.SourceTilesOf`'s
-  hidden shapes); contact and queries should read that answer, each tile
-  intersected with its box so the union keeps the zero set exact.
+- [high] One body walking on relieved ground costs about 1.4 ms of motion a
+  tick on the moon, against about 0.15 ms standing: the region index keeps
+  each contact sample to a few dozen instructions, so the cost is the relief
+  itself (five octaves of fixed-point noise and the pad's mask product at
+  every sample, about thirteen samples a query). At a crowd's scale that is
+  the contact budget; a sample whose relief the bounds prove flat, or a
+  relief cached per region, would answer it.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking

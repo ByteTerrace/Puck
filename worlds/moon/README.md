@@ -17,7 +17,7 @@ so the package's day (`systemDay*`) and `sunTurn` stay out of the importer's sco
 | File | What it holds |
 |---|---|
 | [frame.puck](frame.puck) | The system: where the moon stands against the planet, both pulls, the seam derived from them, the shared sun and day, and `moonView`, the sky layer a planet shows the moon with |
-| [surface.puck](surface.puck) | The cratered shell, divided into source tiles by the bake, its craters and regolith, and the pad at the north pole |
+| [surface.puck](surface.puck) | The cratered ball, divided into source tiles by the bake, its craters and regolith, and the pad at the north pole |
 | [formations.puck](formations.puck) | The basalt: an arch, spires and columns at named sites, and the boulders strewn over the ground |
 | [moon.puck](moon.puck) | The world: its pull and tides, the pad, the frame that sends each traveller back, the beacon, its sky and exposure, and the rows that follow the planet |
 | [link.puck](link.puck) | What a linking world writes: `moonEntry`, the moon as its portal library names it, and `moonDoor`, a gilt frame wired to it |
@@ -125,12 +125,11 @@ seam, which starts the planet as any arrival does.
 
 ## What it does not do yet
 
-- The crater count is held down by two engine limits. A source tile bakes at
-  the one tier its nearest point asks, and the moon's relief makes tiles
-  about 220 m across, so the tile under the pad bakes finest throughout
-  ([terrain pass](../../docs/plans/terrain-pass.md), item 1); and contact and
-  camera queries walk every crater at every sample
-  ([open items](../../docs/plans/open-items.md)). More craters wait on both.
+- The crater count is held down by the bake. The moon draws tens of millions
+  of triangles near the pad and a cold bake takes minutes, bound by the bake's
+  CPU stages ([terrain pass](../../docs/plans/terrain-pass.md), item 1). A
+  query costs a few dozen instructions however many craters stand, so contact
+  and the camera no longer limit it.
 
 - The ship, its launch pad and the round trip by flight live only in the prior
   art (`experimental/debug-world/launch.puck` and `moon-route.puck`). The seam

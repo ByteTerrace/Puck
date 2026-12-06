@@ -95,9 +95,6 @@ let moonCraters = map(
   (crater, i) => (((crater.label == "tycho") or (roundUnit(5501, i) < 0.28)) ? (crater with { ejecta: moonFresh }) : crater)
 )
 
-// How much rock lies under the ground. The deepest bowl stays inside the shell.
-let moonShell = 80
-
 // The regolith: silver-lilac powder in the sun over violet shade, a deeper lilac on crater floors and walls, what stands
 // over the plain paler, broken by a slow mottling so no plain is one flat value; a young crater's ejecta is paler and
 // cooler still. Pocks under a metre, two sizes of them, tilt its light (shadePocks). Painted without ink. The pad's stone
@@ -174,12 +171,6 @@ template moonGround() {
   }
   for crater in moonCraters {
     terrainCrater(crater, moonRadius, material: moonRegolith)
-  }
-  shape Sphere "hollow" {
-    blend: Subtraction
-    material: moonRegolith
-    position [0, 0, 0]
-    scale [(moonRadius - moonShell), (moonRadius - moonShell), (moonRadius - moonShell)]
   }
 }
 

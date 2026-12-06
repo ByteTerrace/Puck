@@ -17,7 +17,7 @@ namespace Puck.World.Client;
 /// <para>
 /// A build stamps the delivered definition's placements and screens on the thread pool, while the field it replaces stays
 /// published; the caller adopts it (<see cref="Adopt"/>) on the thread that requests builds, and the rebuild that came due
-/// while it ran starts then. One build runs at a time, since each reuses this field's builders and palettes. A build that
+/// while it ran starts then. One build runs at a time, since each reuses this field's builders. A build that
 /// failed leaves no field and says why on <c>world.presentation-field</c>.
 /// </para>
 /// <para>
@@ -37,10 +37,9 @@ namespace Puck.World.Client;
 public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = null, string? world = null) {
     private readonly Action<WorldQueryField?>? m_publish = publish;
     private readonly string m_narrated = ((world is null) ? "" : $"'{world}' ");
-    // The emission storage and palettes each build reuses; one build runs at a time.
+    // The emission storage each build reuses; one build runs at a time.
     private readonly SdfProgramBuilder m_builder = new();
     private readonly SdfProgramBuilder m_respondingBuilder = new();
-    private readonly WorldStaticPalettes m_palettes = new();
     // Each placement exclusion narrated, so a rebuild repeats none of them.
     private readonly HashSet<(string Placement, string Reason)> m_reported = [];
     private static readonly WaitReason BuildWait = new(Subsystem: "world.presentation-field", WaitsFor: "the first query field build");
@@ -131,7 +130,6 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             }
         }
 
-        var palettes = m_palettes;
         var respondingBuilder = m_respondingBuilder;
 
         // The build records what it reads of the document on its own thread, which the next delivery is judged by.
@@ -140,7 +138,6 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             definition: definition,
             faces: faces,
             fixedPart: held,
-            palettes: palettes,
             respondingBuilder: respondingBuilder
         ), inputs: out var read) with { Document = definition, Faces = faces, Inputs = read, KeptFixed = (held is not null) });
         Adopt();
@@ -192,12 +189,11 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
     // it so missing surface targets cannot be mistaken for a probe or rig problem.
     private void ReportUnavailable(Exception exception) => WorldClientDiagnostics.Report(channel: "world.presentation-field", text: $"{m_narrated}unavailable; camera clearance and surface effectors have no query field: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
 
-    // The build's pool half: the fixed part, unless one is held (the definition's solid placements that do not respond and
-    // its screens, over whatever the caller emitted into the builder), then the responding part, each a program and its
-    // evaluator. The query reads no material, so the placements bake the document's own colors rather than a live state
-    // mirror's, which the frame thread moves. A refusal is returned for the adopting thread to report, with the placements
+    // The build's pool half: the fixed part, unless one is held (the definition's solid placements that do not respond, as
+    // their contact lowering, and its screens, over whatever the caller emitted into the builder), then the responding
+    // part, each a program and its evaluator. A refusal is returned for the adopting thread to report, with the placements
     // the field excluded.
-    private static Build BuildParts(SdfProgramBuilder? builder, SdfFieldEvaluator? fixedPart, WorldDefinition definition, IReadOnlyList<WorldScreen> faces, WorldStaticPalettes palettes, SdfProgramBuilder respondingBuilder) {
+    private static Build BuildParts(SdfProgramBuilder? builder, SdfFieldEvaluator? fixedPart, WorldDefinition definition, IReadOnlyList<WorldScreen> faces, SdfProgramBuilder respondingBuilder) {
         var excluded = new List<(WorldPlacement Placement, string Reason)>();
 
         try {
@@ -231,13 +227,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             }
 
             if (fixedPart is null) {
-                WorldPlacementStamper.EmitStatic(
-                    builder: builder!,
-                    definition: definition,
-                    creations: definition.Creations,
-                    placements: fixedPlacements!,
-                    palettes: palettes
-                );
+                WorldPlacementStamper.EmitContact(builder: builder!, definition: definition, placements: fixedPlacements!);
                 // The faces the caller reconciled this delivery against, so the field's screen slabs are the ones its frame
                 // composes, less the glass of every door.
                 WorldStaticSceneEmit.Emit(
@@ -253,7 +243,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
 
             if (responding is { Count: > 0 }) {
                 respondingBuilder.Clear();
-                WorldPlacementStamper.EmitStatic(builder: respondingBuilder, definition: definition, creations: definition.Creations, placements: responding, palettes: palettes);
+                WorldPlacementStamper.EmitContact(builder: respondingBuilder, definition: definition, placements: responding);
                 respondingPart = WorldQueryField.PartOf(builder: respondingBuilder);
             }
 

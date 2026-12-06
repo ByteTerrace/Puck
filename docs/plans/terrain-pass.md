@@ -134,14 +134,18 @@ lift it:
    closing face takes the palette slot of the first shape that adds solid to
    it. The tile's edge follows the relief's spacing
    (`WorldPlacementStamper.TileReliefCells`); a placement does not yet declare
-   it. A tile bakes at the one tier its nearest point asks, so a coarse
-   relief's wide tile draws the eye's tier over all its ground: the moon's
-   relief makes tiles about 220 m across, and the tile under the pad bakes at
-   the finest tier throughout, most of the moon's tens of millions of
-   triangles. One fixed smaller edge is no answer: at 64 m the moon asks
-   thousands of groups and their per-group cost swamps a cold bake. Tiles need
-   to split by demand (fine tiles near the eye, merged ones far off), each
-   level its own group. What else remains: the overlap is a share of the tile
+   it. Only a tile whose box can hold surface is emitted: the copy's drawn
+   field's enclosure over the box must admit a zero, tested down an octree of
+   cells so a box proved wholly solid or wholly air drops every tile under it
+   (`WorldPlacementStamper.SurfaceCells`). The tile size is not what a large
+   terrain's bake costs: on the moon (about 220 m tiles) a 64 m edge raised
+   the groups from under five hundred to about 2,600 and slowed a cold bake,
+   while the triangles stayed in the tens of millions, since the half-pixel
+   demand rule asks centimetre cells out to about 180 m whatever the tiling. A
+   cold bake there is bound by the CPU stages (collapse, crossings and contour
+   held several hundred worker-seconds against about twelve of GPU), which is
+   the bake's work to make cheaper, with the demand rule's error budget
+   ([virtual geometry](virtual-geometry.md)). What else remains: the overlap is a share of the tile
    (`WorldPlacementStamper.TileOverlapShare`) rather than the coarsest tier's
    measured error, and the seam is unread in motion. Before building terrain
    tiles at scale, a dedicated terrain research round settles the
