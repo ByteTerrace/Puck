@@ -30,9 +30,9 @@ public static class PuckSyntaxTrivia {
         // What the most recent `List` found on its container's opening-delimiter line, read right after that call.
         private string? m_opening;
         private int m_expressionDepth;
-        private BodyTrivia? m_body;
+        private BodyTrivia m_body;
 
-        private sealed class BodyTrivia(SyntaxTrivia trivia) {
+        private struct BodyTrivia(SyntaxTrivia trivia) {
             public SyntaxTrivia Trivia = trivia;
             public int Close = -1;
         }
@@ -48,7 +48,7 @@ public static class PuckSyntaxTrivia {
             ((children.Count == 0) ? children : [.. children.Select(selector: child => ((TNode)Visit(node: child)))]);
 
         IReadOnlyList<TNode> ISyntaxMap.Body<TNode>(SyntaxNode parent, IReadOnlyList<TNode> children, SyntaxNode? after, bool alternate) {
-            var frame = m_body!;
+            var frame = m_body;
             var start = after is null ? parent.Offset : Math.Max(parent.Offset, ContentEnd(after));
             var limit = ContentEnd(parent);
             int open;
@@ -69,6 +69,7 @@ public static class PuckSyntaxTrivia {
                 frame.Trivia = frame.Trivia with { Header = Header(start, open), Inner = inner, Opening = m_opening };
                 frame.Close = close;
             }
+            m_body = frame;
             return items;
         }
 
@@ -528,11 +529,12 @@ public static class PuckSyntaxTrivia {
 
                 default: {
                         var previous = m_body;
-                        var frame = new BodyTrivia(statement.Trivia);
-                        m_body = frame;
+                        m_body = new BodyTrivia(statement.Trivia);
                         try {
                             var mapped = (StatementNode)statement.MapChildren(this);
-                            return (StatementNode)mapped.WithTrivia(frame.Trivia);
+                            return ReferenceEquals(mapped.Trivia, m_body.Trivia)
+                                ? mapped
+                                : (StatementNode)mapped.WithTrivia(m_body.Trivia);
                         } finally {
                             m_body = previous;
                         }
@@ -643,6 +645,40 @@ public static class PuckSyntaxTrivia {
                             Arguments = arguments,
                             Trivia = call.Trivia with { Inner = inner, Opening = m_opening, MultiLine = SpansLines(call), BeforeToken = Comments(call.Offset, open) },
                         });
+                    }
+                case FunctionExpressionNode function: {
+                        var body = VisitExpression(function.Body);
+                        var name = m_tokens.SkipTrivia(NameEnd(function.Offset));
+                        var open = FindNext(NameEnd(name), '(', body.Offset);
+                        var close = MatchDelimiter(open);
+                        if (close < 0) { return function with { Body = body }; }
+                        var (parameters, inner) = List(function.Parameters, open + 1, close, VisitParameter);
+                        return function with {
+                            Parameters = parameters,
+                            Body = body,
+                            Trivia = function.Trivia with {
+                                Header = Comments(function.Offset, name),
+                                BeforeToken = Comments(NameEnd(name), open),
+                                AfterToken = Comments(close + 1, body.Offset),
+                                Inner = inner,
+                                Opening = m_opening,
+                            },
+                        };
+                    }
+                case LambdaExpressionNode lambda: {
+                        var body = VisitExpression(lambda.Body);
+                        var open = lambda.Offset < m_source.Length && m_source[lambda.Offset] == '(' ? lambda.Offset : -1;
+                        var close = MatchDelimiter(open);
+                        var headEnd = close < 0 ? NameEnd(lambda.Offset) : close + 1;
+                        var arrow = m_tokens.SkipTrivia(headEnd);
+                        return lambda with {
+                            Body = body,
+                            Trivia = lambda.Trivia with {
+                                Header = close < 0 ? [] : Comments(open + 1, close),
+                                BeforeToken = Comments(headEnd, arrow),
+                                AfterToken = Comments(arrow + 2, body.Offset),
+                            },
+                        };
                     }
                 case BinaryExpressionNode binary:
                     return binary with {

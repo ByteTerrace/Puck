@@ -1338,6 +1338,7 @@ public static partial class PuckParser {
             ) {
                 cursor.Advance(count: 2);
                 var target = ResolveRowRef(
+                    context: context,
                     diagnostics: diagnostics,
                     span: rowRefSpan,
                     text: rowRefText
@@ -1363,6 +1364,7 @@ public static partial class PuckParser {
             if (cursor.Current == '=') {
                 cursor.Advance();
                 var target = ResolveRowRef(
+                    context: context,
                     diagnostics: diagnostics,
                     span: rowRefSpan,
                     text: rowRefText
@@ -1392,6 +1394,7 @@ public static partial class PuckParser {
             ) is { } compound) {
                 cursor.Advance(count: compound.Length);
                 var target = ResolveRowRef(
+                    context: context,
                     diagnostics: diagnostics,
                     span: rowRefSpan,
                     text: rowRefText
@@ -2015,7 +2018,7 @@ public static partial class PuckParser {
         var (line, column) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: start);
 
         if (TryReadRowRefSpanRaw(context: context, span: out var span, text: out var text)) {
-            return ResolveRowRef(diagnostics: diagnostics, span: span, text: text);
+            return ResolveRowRef(context: context, diagnostics: diagnostics, span: span, text: text);
         }
         if (!TryReadBackquotedName(context: context, name: out var name) && !TryReadName(admitted: NameForms.String, context: context, spelling: out _, text: out name)) {
             throw CreateException(context: context, message: message);

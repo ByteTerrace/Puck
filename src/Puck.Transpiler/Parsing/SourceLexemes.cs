@@ -18,6 +18,7 @@ public static class SourceLexemes {
 
     internal sealed class Index {
         private readonly Dictionary<int, Token> m_tokens = [];
+        private readonly List<Token> m_comments = [];
         private readonly Dictionary<int, int> m_closes = [];
         private readonly Dictionary<int, int> m_triviaStarts = [];
 
@@ -31,7 +32,8 @@ public static class SourceLexemes {
 
         public string Source { get; }
         public Dictionary<int, DelimitedList> Lists { get; } = [];
-        public IEnumerable<Token> Comments => m_tokens.Values.Where(static token => token.IsComment).OrderBy(static token => token.Start);
+        public IReadOnlyList<Token> Comments => m_comments;
+        public bool HasComment(int start, int end) => m_comments.Exists(token => token.Start >= start && token.End <= end);
         public Token At(int offset) => m_tokens.TryGetValue(offset, out var token) ? token : default;
         public int Close(int open) => m_closes.TryGetValue(open, out var close) ? close : -1;
         public int TriviaStart(int end) => m_triviaStarts.TryGetValue(end, out var start) ? start : end;
@@ -93,6 +95,7 @@ public static class SourceLexemes {
         }
 
         public void Record(Token token) {
+            if (token.IsComment && !m_tokens.ContainsKey(token.Start)) { m_comments.Add(token); }
             m_tokens[token.Start] = token;
             if (token is { Kind: Kind.BlockComment, Closed: false }) {
                 throw Fault(token.Start, "A block comment opened with '/*' needs a closing '*/'.", PuckDiagnosticCodes.UnclosedComment, 2);

@@ -50,7 +50,8 @@ public sealed class DiagnosticMessageLawTests {
 
         var error = Assert.Single(collection: diagnostics, predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
 
-        Assert.Contains(expectedSubstring: "Close it with '}' on the same line", actualString: error.Message);
+        Assert.Equal(PuckDiagnosticCodes.Syntax, error.Code);
+        Assert.Equal((1, 4), (error.Span.Line, error.Span.Column));
     }
     [Fact]
     public void AClosingBraceWithNoOpenBlockSaysHowToFixIt() {

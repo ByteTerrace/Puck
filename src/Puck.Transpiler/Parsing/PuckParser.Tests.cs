@@ -141,6 +141,7 @@ public static partial class PuckParser {
             Line: cellLine,
             Offset: cellStart,
             Target: ResolveRowRef(
+            context: context,
             diagnostics: diagnostics,
             span: rowSpan,
             text: rowText

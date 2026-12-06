@@ -3,7 +3,6 @@ using Puck.Assets.Documents;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
-using Puck.Transpiler.Lowering;
 
 namespace Puck.Transpiler.Parsing;
 
@@ -94,27 +93,18 @@ public static partial class PuckParser {
             offset: start
         );
 
-        // A row named by an interpolated string (`$"hand{s}"`) is a target as the literal name is.
-        var interpolated = ((cursor.Current == '$') && (cursor.PeekNext() == '"'));
-
-        if (!TryReadName(admitted: (interpolated ? NameForms.Interpolated : NameForms.Extended), context: context, spelling: out _, text: out _)) {
+        var tokens = Tokens(context);
+        if (tokens.At(start) is { Kind: SourceLexemes.Kind.String, Interpolated: true } atom) {
+            cursor.Advance(atom.End - start);
+        } else if (!TryReadName(context, NameForms.Extended, out _, out _)) {
             text = string.Empty;
             span = default;
             return false;
         }
 
         while (!cursor.Eof) {
-            if (cursor.Current == '[') {
-                var depth = 0;
-
-                do {
-                    if (cursor.Current == '[') {
-                        depth++;
-                    } else if (cursor.Current == ']') {
-                        depth--;
-                    }
-                    cursor.Advance();
-                } while (!cursor.Eof && (depth > 0));
+            if (cursor.Current == '[' && tokens.Close(cursor.Offset) is var close && close >= 0) {
+                cursor.Advance(close + 1 - cursor.Offset);
             } else if (cursor.Current == '.') {
                 var dotPos = cursor.Position;
 
@@ -141,7 +131,7 @@ public static partial class PuckParser {
     /// <c>ExpressionSpelling.TryParse</c>, requiring exactly one <c>State</c> token (PUCK003 otherwise; PUCK002 when
     /// the span does not even parse). The token's own <c>Name</c>/<c>Key</c> become the result — the parser never
     /// re-derives that split itself.</summary>
-    private static RowRefNode ResolveRowRef(string text, SourceSpan span, DiagnosticBag? diagnostics) {
+    private static RowRefNode ResolveRowRef(ParseContext context, string text, SourceSpan span, DiagnosticBag? diagnostics) {
         // `row[$"…"]` computes its key at lowering, as the same atom does in a read; the row is resolved alone.
         if (
             !text.StartsWith(comparisonType: StringComparison.Ordinal, value: "$\"") &&
@@ -151,12 +141,15 @@ public static partial class PuckParser {
         ) {
             var keyText = text[(open + 1)..^1];
             var row = ResolveRowRef(
+                context: context,
                 diagnostics: diagnostics,
                 span: span,
                 text: text[..open]
             );
 
-            if (TryParseKeyAtom(atom: out var atom, text: keyText)) {
+            var start = span.Offset + open + 1;
+            var keySpan = Tokens(context).Span(start, start + keyText.Length);
+            if (CreateOperand(context, keyText, keySpan).Atoms is [{ Value: { } atom }]) {
                 return new RowRefNode(
                     row.Name,
                     keyText,
@@ -170,7 +163,7 @@ public static partial class PuckParser {
         }
         // Any other target an interpolated string spells (its row, or a key that reads one, as in
         // `sealed[zone($"hand{s}", first)]`) is resolved whole as the operand it is, as the same text read is.
-        if (text.Contains(comparisonType: StringComparison.Ordinal, value: "$\"") && (CreateOperand(text: text, form: DocumentValueForm.Expression) is { Syntax: { } } computed)) {
+        if (text.Contains(comparisonType: StringComparison.Ordinal, value: "$\"") && (CreateOperand(context, text, span) is { Syntax: { } } computed)) {
             return new RowRefNode(
                 text,
                 null,
@@ -261,24 +254,10 @@ public static partial class PuckParser {
             span.Length,
             span.Line,
             span.Column,
-            Operand: (text.Contains(value: '[') ? CreateOperand(text: text, form: DocumentValueForm.Expression) with {
-                Offset = span.Offset,
-                Length = span.Length,
-                Line = span.Line,
-                Column = span.Column,
-            } : null)
+            Operand: text.Contains('[') ? CreateOperand(context, text, span) : null
         );
     }
-    // A key that does not read as one interpolated string falls back to the ordinary resolution, which reports it.
-    private static bool TryParseKeyAtom(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out InterpolatedStringNode? atom) {
-        try {
-            atom = (ParseExpression(source: text) as InterpolatedStringNode);
-        } catch (PuckParseException) {
-            atom = null;
-        }
 
-        return (atom is not null);
-    }
     /// <summary>Reads and eagerly resolves a row reference in the unconditional contexts (<c>remove</c>,
     /// <c>schedule</c>) where nothing else could follow the keyword. The whole operand span is
     /// captured, not just a name and its brackets, so text that is an expression rather than a row reference is
@@ -301,6 +280,7 @@ public static partial class PuckParser {
         }
 
         rowRef = ResolveRowRef(
+            context,
             text,
             new SourceSpan(
                 start,
@@ -314,30 +294,14 @@ public static partial class PuckParser {
     }
     private static bool TryReadBackquotedName(ParseContext context, out string name) {
         var cursor = context.Scanner.Cursor;
-
-        if (
-            cursor.Eof ||
-            (cursor.Current != '`')
-        ) {
+        var token = Tokens(context).At(cursor.Offset);
+        if (token is not { Kind: SourceLexemes.Kind.Backquoted, Closed: true }) {
             name = string.Empty;
             return false;
         }
-        cursor.Advance();
-        var start = cursor.Offset;
-
-        while (
-            !cursor.Eof &&
-            (cursor.Current != '`')
-        ) {
-            cursor.Advance();
-        }
-        if (cursor.Eof) {
-            name = string.Empty;
-            return false;
-        }
-        name = context.Scanner.Buffer[start..cursor.Offset];
-        cursor.Advance();
-        return (name.Length > 0);
+        name = context.Scanner.Buffer[(token.Start + 1)..(token.End - 1)];
+        cursor.Advance(token.End - token.Start);
+        return name.Length > 0;
     }
     private static string? LongestMatchingPunctuation(string buffer, int offset, string[] candidates) {
         foreach (var candidate in candidates) {
@@ -391,10 +355,11 @@ public static partial class PuckParser {
         return null;
     }
     // A bare statement ends at punctuation or the next physical line after its trailing trivia.
-    private static bool AtEndOfLogicalStatement(ParseContext context, int offset) {
+    private static bool AtEndOfLogicalStatement(ParseContext context, int offset, bool expressionClosers = false) {
         var tokens = Tokens(context);
         var next = tokens.SkipTrivia(offset);
-        return next >= tokens.Source.Length || tokens.HasLineBreak(offset, next) || tokens.Source[next] is '}' or ';' or ',';
+        return next >= tokens.Source.Length || tokens.HasLineBreak(offset, next) || tokens.Source[next] is '}' or ';' or ',' ||
+            (expressionClosers && tokens.Source[next] is ')' or ']');
     }
 
     private static bool ContinuesOnDeeperIndentedLine(ParseContext context, int offset, int keywordColumn) {

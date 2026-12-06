@@ -729,8 +729,12 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case LetNode { Value: FunctionExpressionNode function } declaration: {
-                        m_builder.Append(value: "function ").Append(value: declaration.Name);
-                        PrintParameters(level: level, parameters: function.Parameters);
+                        m_builder.Append("function");
+                        InlineGap(function.Trivia.Header, level);
+                        m_builder.Append(' ').Append(declaration.Name);
+                        InlineGap(function.Trivia.BeforeToken, level);
+                        PrintParameters(function.Parameters, level, function.Trivia);
+                        InlineGap(function.Trivia.AfterToken, level);
 
                         var body = function.Body;
 
@@ -1829,6 +1833,12 @@ public static partial class PuckPrinter {
         }
         // `level` is the line's own, which a broken `and`/`or` chain continues one level in from.
         private void Predicate(PredicateNode predicate, bool parenthesize, int level = 0) {
+            if (predicate.Trivia.CommentedOperand is { } authored) {
+                if (parenthesize) { m_builder.Append('('); }
+                OperandText(authored, level, enclose: !parenthesize);
+                if (parenthesize) { m_builder.Append(')'); }
+                return;
+            }
             switch (predicate) {
                 case ComparisonPredicateNode comparison: {
                         if ((comparison.Comparator == "!=") &&

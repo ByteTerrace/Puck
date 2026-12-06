@@ -106,13 +106,5 @@ public static partial class PuckParser {
             .Where(static token => token is { Kind: SourceLexemes.Kind.String, Interpolated: true })
             .Select(static token => (token.Start, token.End - token.Start))];
 
-    // Where the string literal that opens at the offset closes, or -1 when none opens there or it never closes.
-    private static int StringLiteralEnd(string buffer, int offset) {
-        var quote = (((buffer[offset] == '$') && ((offset + 1) < buffer.Length)) ? (offset + 1) : offset);
 
-        if (buffer[quote] != '"') {
-            return -1;
-        }
-        return SourceLexemes.End(buffer, offset);
-    }
 }

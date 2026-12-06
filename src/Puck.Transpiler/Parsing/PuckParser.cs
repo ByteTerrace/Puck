@@ -952,10 +952,8 @@ public static partial class PuckParser {
             }
         }
 
-        throw CreateException(context: context, message: DiagnosticText.Compose(
-                fix: $"Check what follows '{firstId}': a block takes a name and '{{', a property takes ':' or '='",
-                problem: $"The text after '{firstId}' does not form a statement"
-            ));
+        throw Tokens(context).Fault(afterFirstIdOffset,
+            $"A property named '{firstId}' needs ':' or '=' before its value. For a named block, follow the block name with '{{'.");
     }
     // `for item in sequence { … }` and `for (item, index) in sequence { … }`.
     // `body` parses one statement of the loop's body where the loop stands somewhere other than a document block,
@@ -1791,8 +1789,19 @@ public static partial class PuckParser {
 
         return true;
     }
-    private static bool TryMatchRowKeyword(ParseContext context, string keyword) =>
-        TryMatchKeywordFollowedByName(context, keyword, NameForms.Identifier | NameForms.Interpolated | NameForms.String, acrossLines: true);
+    private static bool TryMatchRowKeyword(ParseContext context, string keyword) {
+        if (TryMatchKeywordFollowedByName(context, keyword, NameForms.Identifier | NameForms.Interpolated | NameForms.String, acrossLines: true)) {
+            return true;
+        }
+        var cursor = context.Scanner.Cursor;
+        var saved = cursor.Position;
+        if (!TryMatchKeyword(context, keyword)) { return false; }
+        var tokens = Tokens(context);
+        var next = tokens.SkipTrivia(cursor.Offset);
+        if (next == tokens.Source.Length || tokens.Source[next] is '}' or ',' or ';') { return true; }
+        cursor.ResetPosition(saved);
+        return false;
+    }
 
     private static bool TryMatchKeywordFollowedByName(ParseContext context, string keyword, NameForms admitted, bool acrossLines = false) {
         var cursor = context.Scanner.Cursor;
@@ -1962,7 +1971,7 @@ public static partial class PuckParser {
 
             // The compile-time grammar reads ahead for an operator, so it may already stand past a line break: it
             // read the whole member when a line ended behind it or a terminator stands in front of it.
-            if (EndsMemberValue(Tokens(context), Tokens(context).TriviaStart(cursor.Offset))) {
+            if (AtEndOfLogicalStatement(context, Tokens(context).TriviaStart(cursor.Offset), expressionClosers: true)) {
                 return parsed;
             }
         } catch (PuckParseException error) {
@@ -1989,17 +1998,12 @@ public static partial class PuckParser {
 
         return parsed!;
     }
-    private static bool EndsMemberValue(SourceLexemes.Index tokens, int offset) {
-        var next = tokens.SkipTrivia(offset);
-        return next >= tokens.Source.Length || tokens.HasLineBreak(offset, next) || tokens.Source[next] is ',' or '}' or ')' or ']' or ';';
-    }
-
     // An interpolation can stand alone or supply one atom to an operand.
     private static bool IsWholeStringOrContainer(ParseContext context, int offset) {
         var tokens = Tokens(context);
         return offset < tokens.Source.Length &&
             (tokens.Source[offset] is '"' or '[' or '{' ||
-            (tokens.At(offset) is { Kind: SourceLexemes.Kind.String } token && EndsMemberValue(tokens, token.End)));
+            (tokens.At(offset) is { Kind: SourceLexemes.Kind.String } token && AtEndOfLogicalStatement(context, token.End, expressionClosers: true)));
     }
 
     private static readonly Puck.Abstractions.CodeDerivedTable<string, int[]> LineStartsCache = new();

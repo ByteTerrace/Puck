@@ -192,65 +192,7 @@ public static partial class PuckPrinter {
 
                 return;
             }
-            if (!array.Trivia.MultiLine && !everyLine && !HasListComments(array.Trivia, array.Elements)) {
-                m_builder.Append(value: '[');
-                for (var index = 0; (index < array.Elements.Count); index++) {
-                    if (index > 0) { m_builder.Append(value: ", "); }
-                    Expression(
-                        expression: array.Elements[index],
-                        level: level
-                    );
-                }
-                m_builder.Append(value: ']');
-
-                return;
-            }
-            // The author's own line breaks decide where the rows fall, so a board written eight to a row keeps its
-            // rows and a list written one to a line keeps its lines. One the printer breaks takes an element a line,
-            // as an author writes a list of blocks: the line break separates two elements.
-            m_builder.Append(value: '[');
-            if (array.Trivia.Opening is not null) { m_builder.Append(value: ' ').Append(value: array.Trivia.Opening); }
-            for (var index = 0; (index < array.Elements.Count); index++) {
-                var element = array.Elements[index];
-                var breaks = (everyLine || element.Trivia.OnNewLine || (element.Trivia.Leading.Count > 0));
-                var joins = (
-                    !everyLine &&
-                    ((index + 1) < array.Elements.Count) &&
-                    !(array.Elements[(index + 1)].Trivia.OnNewLine || (array.Elements[(index + 1)].Trivia.Leading.Count > 0))
-                );
-
-                if (
-                    (index > 0) &&
-                    !breaks
-                ) {
-                    m_builder.Append(value: ", ");
-                }
-                if (breaks) {
-                    EndLine();
-                    Leading(
-                        level: (level + 1),
-                        trivia: element.Trivia
-                    );
-                    Indent(level: (level + 1));
-                }
-                Expression(
-                    expression: element,
-                    level: (level + 1)
-                );
-                if (!joins && element.Trivia.Separated && !everyLine) {
-                    m_builder.Append(value: ',');
-                }
-                if (element.Trivia.Trailing is not null) {
-                    m_builder.Append(value: ' ').Append(value: element.Trivia.Trailing);
-                }
-            }
-            EndLine();
-            Inner(
-                level: (level + 1),
-                trivia: array.Trivia
-            );
-            Indent(level: level);
-            m_builder.Append(value: ']');
+            WriteCollection(array.Elements, array.Trivia, level, '[', ']', everyLine, Expression);
         }
         // An object literal reads each key as a name whatever it spells, so its properties print as a plain block's.
         private void Object(ObjectExpressionNode @object, int level) {
@@ -271,62 +213,47 @@ public static partial class PuckPrinter {
             var everyLine = (commented && !@object.Trivia.MultiLine) ||
                 (!@object.Trivia.MultiLine && !FitsOnOneLine(print: () => Object(level: level, @object: @object)));
 
-            if (!@object.Trivia.MultiLine && !everyLine) {
-                m_builder.Append(value: "{ ");
-                for (var index = 0; (index < @object.Properties.Count); index++) {
-                    if (index > 0) { m_builder.Append(value: ", "); }
-                    Property(
-                        level: level,
-                        property: @object.Properties[index],
-                        objectMember: true
-                    );
-                }
-                m_builder.Append(value: " }");
+            WriteCollection(@object.Properties, @object.Trivia, level, '{', '}', everyLine,
+                (property, indent) => Property(property, indent, objectMember: true));
+        }
 
+        private void WriteCollection<TNode>(IReadOnlyList<TNode> items, SyntaxTrivia trivia, int level, char open, char close, bool everyLine,
+            Action<TNode, int> write) where TNode : SyntaxNode {
+            m_builder.Append(open);
+            if (!trivia.MultiLine && !everyLine && !HasListComments(trivia, items)) {
+                if (open == '{') { m_builder.Append(' '); }
+                for (var index = 0; index < items.Count; index++) {
+                    if (index > 0) { m_builder.Append(", "); }
+                    write(items[index], level);
+                }
+                if (close == '}') { m_builder.Append(' '); }
+                m_builder.Append(close);
                 return;
             }
-            m_builder.Append(value: '{');
-            if (@object.Trivia.Opening is not null) { m_builder.Append(value: ' ').Append(value: @object.Trivia.Opening); }
-            for (var index = 0; (index < @object.Properties.Count); index++) {
-                var property = @object.Properties[index];
-                var breaks = (everyLine || property.Trivia.OnNewLine || (property.Trivia.Leading.Count > 0));
-                var joins = (
-                    !everyLine &&
-                    ((index + 1) < @object.Properties.Count) &&
-                    !(@object.Properties[(index + 1)].Trivia.OnNewLine || (@object.Properties[(index + 1)].Trivia.Leading.Count > 0))
-                );
 
-                if (
-                    (index > 0) &&
-                    !breaks
-                ) {
-                    m_builder.Append(value: ", ");
-                }
+            if (trivia.Opening is { } opening) { m_builder.Append(' ').Append(opening); }
+            for (var index = 0; index < items.Count; index++) {
+                var item = items[index];
+                var breaks = StartsLine(item);
+                var joins = index + 1 < items.Count && !StartsLine(items[index + 1]);
+
                 if (breaks) {
                     EndLine();
-                    Leading(
-                        level: (level + 1),
-                        trivia: property.Trivia
-                    );
-                    Indent(level: (level + 1));
+                    Leading(trivia: item.Trivia, level: level + 1);
+                    Indent(level + 1);
+                } else if (index > 0) {
+                    m_builder.Append(", ");
                 }
-                Property(
-                    level: (level + 1),
-                    property: property,
-                    objectMember: true
-                );
-                if (!joins && property.Trivia.Separated && !everyLine) { m_builder.Append(value: ','); }
-                if (property.Trivia.Trailing is not null) {
-                    m_builder.Append(value: ' ').Append(value: property.Trivia.Trailing);
-                }
+                write(item, level + 1);
+                if (!joins && item.Trivia.Separated && !everyLine) { m_builder.Append(','); }
+                if (item.Trivia.Trailing is { } trailing) { m_builder.Append(' ').Append(trailing); }
             }
             EndLine();
-            Inner(
-                level: (level + 1),
-                trivia: @object.Trivia
-            );
-            Indent(level: level);
-            m_builder.Append(value: '}');
+            Inner(trivia: trivia, level: level + 1);
+            Indent(level);
+            m_builder.Append(close);
+
+            bool StartsLine(TNode item) => everyLine || item.Trivia.OnNewLine || item.Trivia.Leading.Count > 0;
         }
 
         private static bool HasListComments<T>(SyntaxTrivia trivia, IReadOnlyList<T> items) where T : SyntaxNode =>
@@ -524,15 +451,21 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case LambdaExpressionNode lambda: {
-                        if (lambda.Parameters.Count == 1) {
+                        if (lambda.Parameters.Count == 1 && lambda.Trivia.Header.Count == 0) {
                             m_builder.Append(value: lambda.Parameters[0]);
                         } else {
-                            m_builder.Append(value: '(').Append(value: string.Join(
+                            m_builder.Append('(');
+                            InlineGap(lambda.Trivia.Header, level);
+                            if (lambda.Trivia.Header.Count > 0) { m_builder.Append(' '); }
+                            m_builder.Append(value: string.Join(
                                 separator: ", ",
                                 values: lambda.Parameters
                             )).Append(value: ')');
                         }
-                        m_builder.Append(value: " => ");
+                        InlineGap(lambda.Trivia.BeforeToken, level);
+                        m_builder.Append(" =>");
+                        InlineGap(lambda.Trivia.AfterToken, level);
+                        m_builder.Append(' ');
                         Expression(
                             expression: lambda.Body,
                             level: level
