@@ -523,6 +523,7 @@ internal static class WorldCompiler {
             ) &&
             (content is not null) &&
             session.TryComposeBytes(
+                contentPin: out _,
                 document: content,
                 json: out var composed,
                 path: resolved,

@@ -84,6 +84,7 @@ public static partial class PuckLinter {
             (catalogSource is null) &&
             !WorldSemanticValidator.TryComposeWorld(
                 catalogFingerprint: catalogFingerprint,
+                chain: out _,
                 composed: out catalogSource,
                 diagnostics: diagnostics,
                 loweredJson: document,

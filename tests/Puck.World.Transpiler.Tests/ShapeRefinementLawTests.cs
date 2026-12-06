@@ -23,6 +23,7 @@ public sealed class ShapeRefinementLawTests {
 
         var diagnostics = new DiagnosticBag();
         var composed = WorldSemanticValidator.TryComposeWorld(
+            chain: out _,
             composed: out var tree,
             diagnostics: diagnostics,
             loweredJson: compiled.RequireJson(),
