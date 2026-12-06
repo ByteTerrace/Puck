@@ -1454,9 +1454,9 @@ public static partial class WorldDecompiler {
     // closed call during compilation.
     private static string? PrintableExpression(JsonNode? node) =>
         (node is JsonObject { } program) && (program["instructions"] is JsonArray) &&
-        (WorldExpressionJson.SourceText(node: node) is { Length: > 0 } text) &&
+        (SourceExpression(node) is { Length: > 0 } text) &&
         ExpressionSpelling.TryParseSyntax(text: text, atoms: [], syntax: out _, error: out _) &&
-        JsonNode.DeepEquals(node1: node, node2: WorldExpressionJson.Node(text: BindSourceOperand(text: text)))
+        JsonNode.DeepEquals(node1: node, node2: ExpressionProgramJsonConverter.ToNode(BindSourceOperand(text: text, locals: DecompileLocals(node))))
             ? text
             : null;
     // An argument is printed in its one spelling: a name, a key, an expression and a closed word bare, text quoted.

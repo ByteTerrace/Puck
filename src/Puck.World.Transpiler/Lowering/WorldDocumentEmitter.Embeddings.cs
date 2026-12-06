@@ -825,13 +825,8 @@ public static partial class WorldDocumentEmitter {
             } else if (string.Equals(a: arg.Name, b: "from", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 if (arg.Value is ArrayExpressionNode values) {
                     foreach (var value in values.Elements) {
-                        from.Add(item: WorldExpressionJson.Node(
-                            diagnostics: scope.Diagnostics,
-                            text: DocumentExpression(text: BindOperand(
-                                operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(expression: value, form: DocumentValueForm.Expression),
-                                scope: scope
-                            ))
-                        ));
+                        from.Add(ExpressionProgramJsonConverter.ToNode(BindOperand(
+                            Puck.Transpiler.Parsing.PuckParser.CreateOperand(value, DocumentValueForm.Expression), scope)));
                     }
                 } else {
                     scope.Diagnostics.ReportError(
@@ -1029,7 +1024,7 @@ public static partial class WorldDocumentEmitter {
 
         if (expr is LiteralExpressionNode { Value: string literalText }) { return literalText; }
         var operand = Puck.Transpiler.Parsing.PuckParser.CreateOperand(expr, DocumentValueForm.Expression);
-        return BindOperand(operand, scope);
+        return ExpressionSpelling.Print(BindOperand(operand, scope));
     }
     private static string? GetStringOrIdent(ExpressionNode? expr, DocumentScope scope) => expr switch {
         LiteralExpressionNode { Value: string s } => s,

@@ -44,7 +44,7 @@ public static partial class WorldDocumentEmitter {
             row["attribute"] = attribute;
         }
         if (pattern.Value is { } value) {
-            row["value"] = BindOperand(operand: value, scope: scope);
+            row["value"] = Puck.State.ExpressionProgramJsonConverter.ToNode(BindOperand(value, scope));
         }
         if (pattern.MaximumStates is { } budget) {
             row["maxStates"] = budget;

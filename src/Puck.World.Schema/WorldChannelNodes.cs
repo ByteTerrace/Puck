@@ -20,14 +20,10 @@ public delegate void WorldNameVisitor(JsonObject holder, string jsonName, JsonNo
 /// <returns>The name to write in its place, or <see langword="null"/> to leave it as written.</returns>
 public delegate string? WorldNameRespelling(WorldNameField site, WorldNameKind? kind, string name, JsonObject? holder);
 
-/// <summary>The one crossing between a document's <see cref="StateChannelRef"/> members and the colon spelling a
-/// lowering or a decompile works in: a document holds a reserved channel as a call node, and text that builds or
-/// prints a document holds it as <see cref="StateChannelRef.Spelling"/>.</summary>
-/// <remarks>Both directions run over <see cref="WorldModuleNamespace.Visit"/>, so they reach exactly the members the
-/// document model types as a <see cref="StateChannelRef"/> and no member list is kept beside the model. An
-/// expression's operands are the exception: <see cref="ExpressionProgramJsonConverter"/> reads and writes a program
-/// whole, nodes included, so neither direction touches one. <see cref="ChannelSpelling"/> reads and writes both forms,
-/// so lower-then-raise is the identity over every reference a document can hold.</remarks>
+/// <summary>Adapts a document's typed channel references for name visitors and decompilation.</summary>
+/// <remarks>The decompiler visits registered channel fields through <see cref="WorldModuleNamespace.Visit"/>.
+/// <see cref="ExpressionProgramJsonConverter"/> keeps the channels of an expression program inside the program
+/// for its own printer.</remarks>
 public static class WorldChannelNodes {
     private static bool Holds(WorldNameField field, Type memberType) => (
         ((Nullable.GetUnderlyingType(nullableType: memberType) ?? memberType) == typeof(StateChannelRef)) &&
@@ -56,28 +52,6 @@ public static class WorldChannelNodes {
     /// <param name="spelling">The colon spelling.</param>
     /// <returns>The node.</returns>
     public static JsonNode Node(string spelling) => StateChannelRefJsonConverter.ToNode(value: StateChannelRef.Parse(spelling: spelling));
-    /// <summary>Rewrites every <see cref="StateChannelRef"/> member that still holds its colon spelling into the node
-    /// the document holds, in place. A plain name stays the string it is.</summary>
-    /// <param name="document">The lowered document, or a subtree of one.</param>
-    /// <param name="type">The model type <paramref name="document"/> holds.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="type"/> is <see langword="null"/>.</exception>
-    public static void Lower(JsonNode? document, Type type) {
-        ArgumentNullException.ThrowIfNull(argument: type);
-
-        WorldModuleNamespace.Visit(
-            node: document,
-            type: type,
-            visitor: static (holder, jsonName, value, field, memberType) => {
-                if (
-                    Holds(field: field, memberType: memberType) &&
-                    (value is JsonValue leaf) &&
-                    leaf.TryGetValue<string>(value: out var spelling)
-                ) {
-                    holder[propertyName: jsonName] = Node(spelling: spelling);
-                }
-            }
-        );
-    }
     /// <summary>Rewrites every <see cref="StateChannelRef"/> member that holds a reserved call node into its colon
     /// spelling, in place: the form a decompile prints from and a name rewrite reads. Typed pool fields stay
     /// structural.</summary>
