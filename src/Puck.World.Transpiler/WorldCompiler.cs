@@ -64,6 +64,9 @@ public sealed record WorldCompilation(
     public SourceAcknowledgements Acknowledgements { get; init; } = SourceAcknowledgements.None;
     /// <summary>Gets whether a document was lowered and nothing refused it.</summary>
     public bool Success => (!Diagnostics.HasErrors && ((Json is not null) || (Worlds.Count > 0)));
+    /// <summary>Gets the schema the source declared (<see cref="Document"/>'s), or <see langword="null"/> when it
+    /// declared none or did not parse; a compilation served from a held one carries it without its tree.</summary>
+    public string? Schema { get => (field ?? Document?.Schema); init; }
     /// <summary>Gets what the compiled tree declares about the documents it emits (<see cref="WorldSourceDeclaration"/>),
     /// the same reading the name index takes from a parse alone; <see langword="null"/> when the source did not
     /// parse.</summary>

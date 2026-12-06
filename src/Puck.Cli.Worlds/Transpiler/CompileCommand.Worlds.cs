@@ -131,10 +131,14 @@ public static partial class CompileCommand {
     private static (WorldCompilation Compilation, DiagnosticBag Diagnostics, WorldOutput[] Outputs, WorldCompiledSource? SourceCompilation) CompileWorld(string source, string sourcePath, ImportHandling imports, bool validate, bool updateAssets, int budgetLines, Puck.State.Rules.RuleCostCalibration? ruleCalibration) {
         _ = DocumentMetadata.Value;
 
-        var compilation = WorldCompileSession.Shared.Compile(source, sourcePath: sourcePath, imports: imports, allowMultiple: true, updateAssets: updateAssets);
+        // A compile whose every input is unchanged since the last is served whole; refreshing an asset lock reads the
+        // assets afresh, so it compiles.
+        var compilation = (updateAssets
+            ? WorldCompileSession.Shared.Compile(source, sourcePath: sourcePath, imports: imports, allowMultiple: true, updateAssets: true)
+            : WorldCompileSession.Shared.CompileHeld(allowMultiple: true, imports: imports, source: source, sourcePath: sourcePath));
         var diagnostics = compilation.Diagnostics;
 
-        CompilationMeasurement.Note(path: sourcePath, work: compilation.EvaluationWork);
+        CompilationMeasurement.Note(done: (compilation.EvaluationWork - compilation.KeptWork), path: sourcePath, work: compilation.EvaluationWork);
 
         var sourceCompilation = (compilation.Success ? WorldCompiledSource.From(compilation: compilation) : null);
         // One output per document name the source emits (WorldCompilation.DocumentNames): each world a composition
