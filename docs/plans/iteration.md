@@ -57,12 +57,15 @@ Serving merges a copy of the overlay, registers the moved entries, replays the j
 
 **Invariant and enforcer.** An expansion is served only when its key matches and every read in its record answers the same, asked again in order in the scope it stands in. Everything it wrote is in its record. `DocumentKeptEvaluations.Through` and its proof (`Stands`) enforce the reads. The overlay and the journal are the only writes an expansion being recorded can make: a direct write to the target or to the shared source map marks it unkept.
 
-**Order of the work.** A warm `puck compile` of an unchanged root is already served whole (`WorldCompileSession.CompileHeld`); what remains is the edit that changes something:
+**Order of the work.** `WorldDocumentView` is the door the expansion's reads of the document pass. What remains:
 
-1. Route the emitter's reads of the document being built through one accessor. Today about twenty sites read `WorldDocumentRoot` directly (declared clocks for units, the state section, embeddings), and several compare their target with it by reference (`ReferenceEquals(target, WorldDocumentRoot)` for root-only statements). An expansion writing into an overlay would see neither. The accessor answers from the target with the overlay over it, and records the digest of each member read.
-2. Bind a call's or a template's arguments so a record can read them. A parameter is a binding the evaluation made itself, so reading its value marks the record unkept today (`DocumentKeptEvaluations.NoteValue`). A read of a parameter becomes an argument read, proved by evaluating the new call's argument where the call wrote it. The argument's memo (`LazyArgument`) is made before the proof and handed to the evaluation, so a proof that fails costs no second evaluation and reports nothing twice.
-3. Build the overlay door for template calls, using the module-use isolation the emitter already has.
-4. Widen the records to template-scope reads and locals, with the scope rule above, and key calls by the argument reads of step 2 rather than by argument values.
+1. Bind a call's and a template's arguments before the door, so a record reads its parameters in a scope made before it.
+   - For a call, make its body scope (`DocumentLowering.BodyScope`) before `DocumentKeptEvaluations.Call`, and prove it there.
+   - For a template, split `DocumentLowering.TemplateStatements` into the invocation it binds (argument validation, units, the invocation scope) and the statements it yields.
+   - A proof must evaluate a by-need argument in the context the body would read it in: the functions being expanded, which `InlineCall` and `ExpandAsBound` set before the body runs. A first build proved the argument before that context existed. It then served calls wrongly across the sources of one session: `worlds/standard/water.puck` reported recursion and `worlds/standard/shading.puck` a `with` over a non-object. A one-process `puck compile --validate` of every root is the check.
+2. Give the emitter's compile-wide state one write door: generated names, declared rows and enums, discovered embeddings, pool bindings and composition declarations. Each is a mutable object in `DocumentScope.Annotations`, written in place, so no recorder can see an expansion write it. The door is a journal an expansion's record holds and a served expansion replays.
+3. Build the overlay door for template calls on `WorldDocumentView`: the target with the overlay over it for reads, each member read noted. Use the module-use isolation the emitter already has for the overlay and its source-map entries.
+4. Widen the records to template-scope reads and locals, with the scope rule above.
 
 *Check:*
 
