@@ -213,27 +213,8 @@ internal static class PuckHoverInfo {
             : $"\n\n{description}"));
     }
 
-    private static string? Comments(string source, SyntaxNode node) {
-        var lines = source[..node.Offset].Split('\n');
-        var comments = new List<string>();
-
-        for (var index = (lines.Length - 2); (index >= 0); --index) {
-            var line = lines[index].Trim();
-
-            if (!line.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: "//"
-            )) {
-                break;
-            }
-            comments.Add(item: line[2..].TrimStart(trimChar: '/').Trim());
-        }
-        comments.Reverse();
-        return string.Join(
-            separator: "\n",
-            values: comments
-        );
-    }
+    // The comment above a declaration, read as every reader of declarations reads it.
+    private static string? Comments(string source, SyntaxNode node) => Puck.Transpiler.Modules.DocumentDeclarations.CommentAbove(offset: node.Offset, source: source);
     private static string Describe(string source, SyntaxNode node, string title) => Card(
         title,
         Slice(

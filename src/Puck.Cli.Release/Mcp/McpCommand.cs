@@ -180,6 +180,32 @@ public static class McpCommand {
             }
         }
     }
+    // The standard library's declarations, indexed once per change to its sources: the newest write time and the file
+    // count stand for the tree, so an edit, an added file or a deleted one indexes it again.
+    private static (DateTime Newest, int Files, IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> Declarations)? HeldLibrary;
+    private static readonly Lock LibraryGate = new();
+
+    // One puck_library search over the checkout's standard library.
+    private static OperatorLibraryAnswer SearchLibrary(string checkout, string query, int limit) {
+        var directory = Path.Combine(path1: checkout, path2: "worlds", path3: "standard");
+        var files = new DirectoryInfo(path: directory).EnumerateFiles(searchPattern: "*.puck", searchOption: SearchOption.AllDirectories).ToArray();
+        var newest = ((files.Length == 0) ? DateTime.MinValue : files.Max(selector: static file => file.LastWriteTimeUtc));
+        IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> declarations;
+
+        lock (LibraryGate) {
+            if ((HeldLibrary is not { } held) || (held.Newest != newest) || (held.Files != files.Length)) {
+                HeldLibrary = (newest, files.Length, Puck.Cli.Library.LibraryCommand.Index(directory: directory).Declarations);
+            }
+            declarations = HeldLibrary.Value.Declarations;
+        }
+        var terms = query.Split(separator: ' ', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        return new OperatorLibraryAnswer(
+            Matches: [.. Puck.Transpiler.Modules.DocumentDeclarations.Search(declarations: declarations, limit: limit, terms: terms).Select(selector: static match => new OperatorLibraryMatch(
+                Kind: match.Kind, Line: match.Span.Line, Path: match.Path, Signature: match.Signature, Summary: match.Summary))],
+            Searched: declarations.Count
+        );
+    }
     // One puck_compile check: the source resolved against the adapter's checkout, compiled and validated as
     // `puck compile --validate` does, its findings located for the caller.
     private static OperatorCompileAnswer CheckSource(string checkout, string source, bool validate) {
@@ -267,8 +293,11 @@ public static class McpCommand {
             // waits for the host admission `puck lease` and the gate wait on.
             var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
             var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
-            // puck_compile runs this process's compiler, whose one compile session stays warm across calls.
-            var compile = ((checkout is null) ? null : new OperatorCompile(Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate)));
+            // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls.
+            var language = ((checkout is null) ? null : new OperatorLanguage(
+                Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate),
+                Search: (query, limit) => SearchLibrary(checkout: checkout, limit: limit, query: query)
+            ));
 
             // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
             // lands on standard error instead of corrupting a reply.
@@ -278,7 +307,7 @@ public static class McpCommand {
             // is following that directory.
             await OperatorMcpServer
                 .RunAsync(
-                compile: compile,
+                language: language,
                 target: (((attachmentPath is null) || string.Equals(a: attachmentPath, b: "latest", comparisonType: StringComparison.OrdinalIgnoreCase))
                     ? Path.GetTempPath()
                     : attachmentPath),
