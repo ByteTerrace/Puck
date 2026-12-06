@@ -2097,7 +2097,13 @@ the extra shutdown ticks). Executable build reuse is reported separately.
 A worker process stays alive across its scenarios (the first boot in a process
 pays the one-time start-up; later boots are cheaper) and boots each scenario
 through the normal World composition root into a fresh native host with its own
-state directory. No authority, clock, session allocator, guest memory, client
+state directory. The CLI runs one batch per worker (`--test-batch`). The local
+Operator's `puck_test` runs the same verb on workers it keeps serving between
+calls (`--test-serve`, `TestWorkers.Held`), so a later call reuses their compiled
+code and kept evaluations. A worker retires when the World's sources change, after
+ten idle minutes, or with the adapter. Each batch on a kept worker is admitted
+as work inside that standing process: its reservation lasts for the batch alone,
+and the worker's own growth is not counted beside it (`HostReservationSink`). No authority, clock, session allocator, guest memory, client
 input producer or schedule carries from one scenario to the next. Reproduction
 requires a capturable starting checkpoint. Native dependency validation,
 singleton identity in child scopes and caller ownership of supplied singleton
@@ -4661,7 +4667,9 @@ or resolve its imports, or a usage error. `puck declarations` and
 - diagnostics, completion, formatting and code actions;
 - hover and go-to-definition, across imports;
 - signature help inside a template or function call, with the parameter the cursor fills marked and the comment above the declaration;
-- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does.
+- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does;
+- find references, which reads the same declarations and uses as `symbol --uses` (`DocumentSymbolUses`), across the workspace's `worlds/` sources, using an open buffer's text in place of its file;
+- rename, for templates, functions and lets. It edits the declaration and every use, or refuses when a use cannot be placed exactly. A state row or prototype is also named in strings no walk reads, so it is renamed by hand.
 
 `compile` requires source paths unless `--tree <root>` is supplied. With
 `--tree` and no source paths, it selects every world `.puck` source (one whose

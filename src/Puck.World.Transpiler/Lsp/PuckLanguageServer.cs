@@ -1639,6 +1639,8 @@ public sealed partial class PuckLanguageServer {
                     ["retriggerCharacters"] = new JsonArray(((JsonNode)JsonValue.Create(")")!)),
                 },
                 ["workspaceSymbolProvider"] = true,
+                ["referencesProvider"] = true,
+                ["renameProvider"] = new JsonObject { ["prepareProvider"] = true },
                 ["definitionProvider"] = true,
                 ["codeActionProvider"] = true,
                 ["documentSymbolProvider"] = true,
@@ -1746,6 +1748,18 @@ public sealed partial class PuckLanguageServer {
 
             case "workspace/symbol":
                 HandleWorkspaceSymbol(id: id, @params: @params);
+                break;
+
+            case "textDocument/references":
+                HandleReferences(id: id, @params: @params);
+                break;
+
+            case "textDocument/prepareRename":
+                HandlePrepareRename(id: id, @params: @params);
+                break;
+
+            case "textDocument/rename":
+                HandleRename(id: id, @params: @params);
                 break;
 
             case "textDocument/definition":

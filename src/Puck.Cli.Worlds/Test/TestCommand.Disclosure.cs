@@ -155,7 +155,7 @@ public static partial class TestCommand {
             ExitAfterSeconds = ((int)Math.Ceiling(a: LegCeiling(exportTick: schedule.ExportTick, rateHz: schedule.RateHz).TotalSeconds)),
             CacheDirectory = ((cacheDirectory is null) ? null : Path.GetFullPath(path: cacheDirectory)),
             Disclosure = new WorldDisclosureLeg(Fuzz: fuzz, From: from, Observer: fixture.Observer, Sessions: sessions, Script: (fixture.Script ?? []), Steps: leg.Variant.Steps, Until: until, Variant: leg.Variant.Name),
-        })]);
+        })], runner: TestWorkers.OneShot);
 
         Console.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"disclosure: {legs.Length} world(s) in {Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s"));
         var transcripts = new WorldDisclosureTranscript[legs.Length];

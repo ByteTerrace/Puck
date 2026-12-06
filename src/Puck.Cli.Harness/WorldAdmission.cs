@@ -27,7 +27,7 @@ public static class WorldAdmission {
     public static IDisposable WaitInProcess(string step, CancellationToken cancellationToken = default) {
         IDisposable? reservation = null;
 
-        if (!TryAdmitAsync(bound: null, cancellationToken: cancellationToken, device: false, heavySuite: false, kind: HostStartKind.HeadlessWorld, reserve: true, stage: null, step: step, reserved: (held => reservation = held)).GetAwaiter().GetResult()) {
+        if (!TryAdmitAsync(bound: null, cancellationToken: cancellationToken, device: false, heavySuite: false, kind: HostStartKind.HeadlessWorld, reserve: true, stage: null, step: step, reserved: new HostReservationSink(Receive: held => reservation = held)).GetAwaiter().GetResult()) {
             throw new HostAdmissionRefusedException(step: step);
         }
 
@@ -89,10 +89,10 @@ public static class WorldAdmission {
     /// <param name="stage">Receives what the wait is on, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Stops the wait.</param>
     /// <param name="checkout">The start's checkout, or null for the current checkout.</param>
-    /// <param name="reserved">Receives the reservation of a start that runs inside this process (<see cref="HostAdmit"/>), or
-    /// <see langword="null"/>.</param>
+    /// <param name="reserved">Receives the reservation of a start that runs in a process that already stands
+    /// (<see cref="HostReservationSink"/>), or <see langword="null"/>.</param>
     /// <returns><see langword="true"/> once admitted; <see langword="false"/> when the bound passed first.</returns>
-    internal static Task<bool> TryAdmitAsync(string step, bool device, bool heavySuite, HostStartProfile kind, TimeSpan? bound, bool reserve, Action<string>? stage, CancellationToken cancellationToken, string? checkout = null, Action<IDisposable>? reserved = null) {
+    internal static Task<bool> TryAdmitAsync(string step, bool device, bool heavySuite, HostStartProfile kind, TimeSpan? bound, bool reserve, Action<string>? stage, CancellationToken cancellationToken, string? checkout = null, HostReservationSink? reserved = null) {
         if (Installed is not { } admit) { return Task.FromResult(result: true); }
 
         checkout ??= (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root) ? root : Environment.CurrentDirectory);
