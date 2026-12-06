@@ -314,7 +314,7 @@ template shellWalls(level, has) {
     )
     // The wing's slabs reach out over its walls to their outer faces, so its walls stand between them, from the slab
     // below to the one above, rather than through their edges; the openings keep their height above the storey's base.
-    for wing in ((level >= wingLevel) ? [1] : []) {
+    if level >= wingLevel {
       let wingBase = galleryFloor[level]
       let wingRise = (wingBase - (galleryStorey * level))
       wallAlongX(

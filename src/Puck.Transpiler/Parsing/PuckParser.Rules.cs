@@ -19,9 +19,10 @@ public static partial class PuckParser {
     // `in` closes a `schedule <row> in <delay>` row reference; nothing else terminates one but the statement itself.
     private static readonly HashSet<string> ScheduleStopKeywords = new(comparer: StringComparer.Ordinal) { "in" };
 
-    // The names a block declares with `local` at its own depth, read ahead of the block's statements because a gate
-    // may read a local declared after it. A local of an enclosing scope stays in force.
-    private static HashSet<string> DeclaredLocals(string buffer, int offset, IReadOnlySet<string>? outer) {
+    // The names a block declares with `local` at its own depth (or inside nested rule-body `if`/`for` blocks when
+    // `nested` is true), read ahead of the block's statements because a gate may read a local declared after it. A
+    // local of an enclosing scope stays in force.
+    private static HashSet<string> DeclaredLocals(string buffer, int offset, IReadOnlySet<string>? outer, bool nested = false) {
         var names = new HashSet<string>(
             collection: (outer ?? (IEnumerable<string>)Array.Empty<string>()),
             comparer: StringComparer.Ordinal
@@ -45,7 +46,7 @@ public static partial class PuckParser {
                     break;
                 }
             } else if (
-                (depth == 1) &&
+                (nested ? (depth >= 1) : (depth == 1)) &&
                 (character == 'l') &&
                 (string.CompareOrdinal(
                     indexA: index,
@@ -77,10 +78,10 @@ public static partial class PuckParser {
 
         return names;
     }
-    private static IDisposable ReadRuleLocals(ParseContext context) {
+    private static IDisposable ReadRuleLocals(ParseContext context, bool nested = false) {
         var parser = (PuckParseContext)context;
         var previous = parser.RuleLocals;
-        parser.RuleLocals = DeclaredLocals(context.Scanner.Buffer, context.Scanner.Cursor.Offset, previous);
+        parser.RuleLocals = DeclaredLocals(context.Scanner.Buffer, context.Scanner.Cursor.Offset, previous, nested: nested);
         return new RestoreParseLocals(parser, previous);
     }
     private sealed record RestoreParseLocals(PuckParseContext Context, IReadOnlySet<string>? Previous) : IDisposable {
@@ -88,7 +89,7 @@ public static partial class PuckParser {
     }
 
     private static RuleBlockNode ParseRuleBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
-        using var locals = ReadRuleLocals(context);
+        using var locals = ReadRuleLocals(context, nested: true);
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
@@ -260,17 +261,19 @@ public static partial class PuckParser {
             Statements: statements
         ) { NameQuoted = nameQuoted };
     }
-    // Whether a rule-body statement fires something: an effect, a decision, or a compile-time `for` whose body
-    // does. A loop over an empty sequence still counts, since only lowering knows the sequence.
+    // Whether a rule-body statement fires something: an effect, a decision, or a compile-time `for` or `if` whose
+    // branch does. A loop over an empty sequence or an untaken branch still counts, since only lowering knows them.
     private static bool CarriesEffect(StatementNode statement) => statement switch {
+        IfStatementNode branch => (branch.Then.Any(predicate: CarriesEffect) || (branch.Else?.Any(predicate: CarriesEffect) == true)),
         EffectStatementNode or ExpressionStatementNode or DecisionBlockNode => true,
         ForStatementNode loop => loop.Body.Any(predicate: CarriesEffect),
         _ => false,
     };
-    // Whether a rule-body statement only declares: a local, a compile-time `let`, or a compile-time `for` of them.
+    // Whether a rule-body statement only declares: a local, a compile-time `let`, or a `for`/`if` of them.
     private static bool DeclaresOnly(StatementNode statement) => statement switch {
         LocalStatementNode or LetNode => true,
         ForStatementNode loop => loop.Body.All(predicate: DeclaresOnly),
+        IfStatementNode branch => (branch.Then.All(predicate: DeclaresOnly) && (branch.Else?.All(predicate: DeclaresOnly) != false)),
         _ => false,
     };
 
@@ -381,6 +384,18 @@ public static partial class PuckParser {
             );
         }
 
+        if (TryMatchBodyKeyword(context: context, keyword: "if", opening: opening)) {
+            return ParseIfStatement(
+                body: static (bodyContext, bodyDiagnostics) => ParseRuleBodyStatement(context: bodyContext, diagnostics: bodyDiagnostics),
+                col: col,
+                context: context,
+                diagnostics: diagnostics,
+                line: line,
+                rule: true,
+                startOffset: startOffset
+            );
+        }
+
         // A compile-time `for` in a rule body repeats locals as well as effects, so its body is read as a rule
         // body's; `for each` is the pool iteration an effect statement spells.
         var beforeFor = cursor.Position;
@@ -422,7 +437,7 @@ public static partial class PuckParser {
             context: context,
             message: DiagnosticText.Compose(
                 fix: "A rule body holds 'local', 'when', 'if', 'for' and effect statements; check for a missing '}' or a misspelled keyword",
-                problem: $"Unexpected token '{cursor.Current}' inside a rule body"
+                problem: $"Unexpected token {DescribeTokenAt(context: context)} inside a rule body"
             )
         );
     }
@@ -786,7 +801,7 @@ public static partial class PuckParser {
                 fix: option
                     ? "An option body holds 'when', 'score' and effect statements; check for a missing '}' or a misspelled keyword"
                     : "A decision body holds 'option' blocks and the decision's own settings; check for a missing '}' or a misspelled keyword",
-                problem: $"Unexpected token '{cursor.Current}' inside {(option ? "an option" : "a 'decision'")} body"));
+                problem: $"Unexpected token {DescribeTokenAt(context: context)} inside {(option ? "an option" : "a 'decision'")} body"));
     }
     /// <summary>Tries to parse one effect statement (§2): <c>push</c>, <c>remove</c>,
     /// <c>schedule</c>, <c>transform</c>, <c>transaction</c>, a <c>row[key] (= | +=) rhs</c> cell assignment, or a
@@ -903,7 +918,7 @@ public static partial class PuckParser {
                 return ParseForStatement(
                     body: (bodyContext, bodyDiagnostics) => (ParseEffectStatement(context: bodyContext, diagnostics: bodyDiagnostics, insideTransaction: insideTransaction) ?? throw CreateException(
                         context: bodyContext,
-                        message: $"Expected an effect statement inside a 'for', found '{bodyContext.Scanner.Cursor.Current}'"
+                        message: $"Expected an effect statement inside a 'for', found {DescribeTokenAt(context: bodyContext)}"
                     )),
                     col: col,
                     context: context,
@@ -1310,7 +1325,9 @@ public static partial class PuckParser {
             !cursor.Eof &&
             (cursor.Current != '}')
         ) {
-            statements.Add(item: RequiredEffect(context, diagnostics, insideTransaction));
+            if (RecoverBodyStatement(context: context, diagnostics: diagnostics, parse: (input, bag, _, _, _) => RequiredEffect(input, bag, insideTransaction)) is { } statement) {
+                statements.Add(item: statement);
+            }
             ConsumeSeparator(context: context);
             SkipWhiteSpace(context: context);
         }
@@ -1318,7 +1335,7 @@ public static partial class PuckParser {
     }
     private static StatementNode RequiredEffect(ParseContext context, DiagnosticBag? diagnostics, bool insideTransaction) =>
         ParseEffectStatement(context, diagnostics, insideTransaction) ??
-            throw CreateException(context: context, message: $"Expected an effect statement, found '{context.Scanner.Cursor.Current}'");
+            throw CreateException(context: context, message: $"Expected an effect statement, found {DescribeTokenAt(context: context)}");
     // `repeat Count as name { ... }`.
     private static RepeatStatementNode ParseRepeatStatement(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, bool insideTransaction) {
         var cursor = context.Scanner.Cursor;

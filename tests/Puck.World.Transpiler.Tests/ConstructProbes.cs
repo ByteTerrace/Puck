@@ -230,6 +230,14 @@ internal static class ConstructProbes {
                 Pointer: "/state/world/0",
                 Source: Doc(body: "state {\n    enum Element { Nothing Air }\n    world {\n        table recipe: Element {\n            a = Air\n        }\n    }\n}")
             ),
+            new(
+                Pointer: "/state/world/0",
+                Source: Rows(body: """
+                            table rich: Fixed ruleOwned gatesDrive cellVisibility domain(keys) dynamics(row: ease) cycle(word: [0], power: 1, output: Step, ticksPerStep: 1) draw(source: die, timing: Event) field(initial: 0, min: 0, max: 1) visibility(readers: ["seat1"]) knowledge(source: s, mask: m) phase(sequence: 0) phaseOf(turn) valuesFrom(board) inverse(tokens: t, codes: c) verdict(gate: "ok", status: status) witness(verdictRow) follows(destination: "peer") {
+                                a = 1 dynamics(row: ease) cycle(word: [0], power: 1, output: Step, ticksPerStep: 1) visibility(readers: ["seat1"]) observation(tick: 0, visible: false)
+                            }
+                    """)
+            ),
         ],
         ["slot"] = [
             new(
@@ -243,6 +251,10 @@ internal static class ConstructProbes {
             new(
                 Pointer: "/state/world/0",
                 Source: Doc(body: "state {\n    enum Element { Nothing Air }\n    world {\n        slot left: Element = Air\n    }\n}")
+            ),
+            new(
+                Pointer: "/state/world/0",
+                Source: Rows(body: "        slot tracked: Fixed = 0 ruleOwned domain(slot) dynamics(row: ease) cycle(word: [0], power: 1, output: Step, ticksPerStep: 1) draw(source: die, timing: Event) visibility(readers: [\"seat1\"]) phaseOf(turn) witness(verdictRow) follows(destination: \"peer\")")
             ),
         ],
         ["pool"] = [new(
@@ -276,7 +288,7 @@ internal static class ConstructProbes {
                             a = 1
                             b = 2
                         }
-                        pile stock of deck capacity(2) {
+                        pile stock of deck capacity(2) ruleOwned cellVisibility visibility(readers: ["seat1"]) phaseOf(turn) follows(destination: "peer") {
                             a
                             b
                         }
@@ -290,17 +302,13 @@ internal static class ConstructProbes {
                 },
                 Pointer: "/state/world/0",
                 Source: Rows(body: """
-                            grid board dimensions(width: 2, depth: 2) wrap(Both) cellSize(2) origin(1, 0, 1) band(0.5) empty(-1) bounds(-1..9, overflow: Saturate) positions(ordinals) {
+                            grid board dimensions(width: 2, depth: 2) wrap(Both) cellSize(2) origin(1, 0, 1) band(0.5) empty(-1) bounds(-1..9, overflow: Saturate) positions(ordinals) ruleOwned cellVisibility visibility(readers: ["seat1"]) knowledge(source: s, mask: m) phaseOf(turn) follows(destination: "peer") {
                                 "0" = 1
                             }
                             table deck {
                                 a = 1
                             }
-                            row {
-                                name: "ordinals"
-                                kind: Int
-                                domain: keysOf(row: deck)
-                            }
+                            table ordinals: Int domain(keysOf(row: deck))
                     """)
             ),
             new(

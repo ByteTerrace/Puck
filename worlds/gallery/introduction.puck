@@ -245,30 +245,9 @@ template galleryIntroduction(
       // The seat a tour frames, keyed by its body: the framing below reads it.
       table introSeat
       // The gaze, eased for the camera through the `gaze` response; rules read the gaze as written.
-      row {
-        name: $"intro{owner}GazeX"
-        kind: "Fixed"
-        dynamics {
-          row: $"intro{owner}-gaze"
-        }
-        value: $"{firstAhead[0]}"
-      }
-      row {
-        name: $"intro{owner}GazeY"
-        kind: "Fixed"
-        dynamics {
-          row: $"intro{owner}-gaze"
-        }
-        value: $"{firstAhead[1]}"
-      }
-      row {
-        name: $"intro{owner}GazeZ"
-        kind: "Fixed"
-        dynamics {
-          row: $"intro{owner}-gaze"
-        }
-        value: $"{firstAhead[2]}"
-      }
+      slot $"intro{owner}GazeX": Fixed = firstAhead[0] dynamics(row: $"intro{owner}-gaze")
+      slot $"intro{owner}GazeY": Fixed = firstAhead[1] dynamics(row: $"intro{owner}-gaze")
+      slot $"intro{owner}GazeZ": Fixed = firstAhead[2] dynamics(row: $"intro{owner}-gaze")
     }
   }
 

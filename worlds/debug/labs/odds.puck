@@ -103,27 +103,12 @@ state {
     bagDrawTableState(prefix: "deck", deckGenerator: "valueDeck", targetDefault: 18)
 
     // Table 3: Closed-form expectation search (cell 1 = guaranteed 13, cell 2 = roll 4d6 with exact expectation 14).
-    row {
-      name: "wagerBoard"
-      kind: "Int"
-      domain {
-        $type: "cellsOf"
-        topology: "wagerTrack"
-        empty: 0
-      }
-    }
+    table wagerBoard: Int domain(cellsOf(topology: wagerTrack, empty: 0))
     table wagerPiece {
       choice = 0
     }
-    row {
-      name: "wagerRoll"
-      kind: "Int"
-      capacity: 1
-      cells [{ key: "sum", value: 0 }]
-      draw {
-        source: "d6"
-        timing: "Event"
-      }
+    table wagerRoll: Int capacity(1) draw(source: d6, timing: Event) {
+      sum = 0
     }
     slot wagerTurn = 0
     slot wagerVerdict = 0

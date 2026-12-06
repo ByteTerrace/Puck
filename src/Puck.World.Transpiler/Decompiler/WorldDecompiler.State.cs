@@ -5,6 +5,7 @@ using Puck.Assets.Documents;
 using Puck.Maths;
 using Puck.State;
 using Puck.Transpiler.Formatting;
+using Puck.Transpiler.Lowering;
 using Puck.Transpiler.Parsing;
 using Puck.World.Transpiler.Embeddings;
 using Puck.World.Transpiler.Vocabulary;
@@ -240,7 +241,7 @@ public static partial class WorldDecompiler {
                         line += $" space({FormatValue(indentLevel: 0, node: space)})";
                     }
                     if (field["advance"] is JsonObject advance) {
-                        line += $" advance(perSecond: {FormatStateRate(advance: advance)})";
+                        line += $" {FormatAdvanceModifier(advance: advance)}";
                     }
                     if (field["default"] is { } value) {
                         line += $" = {FormatCellValue(enumName: field["enum"]?.ToString(), enums: enums, node: value)}";
@@ -461,10 +462,20 @@ public static partial class WorldDecompiler {
                 }
             }
 
+            var inferredKeys = (
+                row.ContainsKey(propertyName: "capacity") ||
+                (row["phase"] is JsonObject) ||
+                ((row["cells"] as JsonArray) is { Count: > 1 }) ||
+                (((row["cells"] as JsonArray) is { Count: 1 } oneCell) && ((oneCell[0] as JsonObject)?["key"]?.ToString() != "$value"))
+            );
+
             AppendStateRowModifiers(
                 header: header,
                 includeCapacity: true,
+                indentLevel: indentLevel,
+                keyword: "table",
                 kind: kind,
+                omitDomainKeys: !inferredKeys,
                 row: row
             );
 
@@ -500,7 +511,7 @@ public static partial class WorldDecompiler {
                 ))}");
 
                 if (cellObj["advance"] is JsonObject cellAdvance) {
-                    line.Append(value: $" advance(perSecond: {FormatStateRate(advance: cellAdvance)})");
+                    line.Append(value: $" {FormatAdvanceModifier(advance: cellAdvance)}");
                 }
                 if (
                     (cellObj["behavior"] is JsonValue behaviorVal) &&
@@ -509,6 +520,11 @@ public static partial class WorldDecompiler {
                 ) {
                     line.Append(value: " behavior(none)");
                 }
+                AppendCellObjectModifiers(
+                    indentLevel: (indentLevel + 1),
+                    line: line,
+                    cellObj: cellObj
+                );
 
                 sb.AppendLine(value: line.ToString());
             }
@@ -532,6 +548,8 @@ public static partial class WorldDecompiler {
             AppendStateRowModifiers(
                 header: header,
                 includeCapacity: false,
+                indentLevel: indentLevel,
+                keyword: "slot",
                 kind: kind,
                 row: row
             );
@@ -549,7 +567,80 @@ public static partial class WorldDecompiler {
         ? capacity.ToString(provider: CultureInfo.InvariantCulture)
         : node?.ToString()
     );
-    private static void AppendStateRowModifiers(StringBuilder header, JsonObject row, string kind, bool includeCapacity) {
+    private static readonly HashSet<string> SpecializedRowModifiers = new(comparer: StringComparer.Ordinal) {
+        "capacity", "bounds", "advance", "space", "embeds",
+        "dimensions", "wrap", "cellSize", "origin", "band", "empty", "positions",
+    };
+    private static readonly HashSet<string> StateDomainArms = new(comparer: StringComparer.Ordinal) {
+        "slot", "keys", "keysOf", "cellsOf", "ring", "tally", "window",
+    };
+
+    private static string FormatAdvanceModifier(JsonObject advance) {
+        var numerator = (((advance["perSecondNumerator"] is JsonValue nv) && nv.TryGetValue<long>(value: out var n))
+            ? n
+            : 0L
+        );
+        var denominator = (((advance["perSecondDenominator"] is JsonValue dv) && dv.TryGetValue<long>(value: out var d))
+            ? d
+            : 1L
+        );
+
+        return (CanExpressRateAsLiteral(denominator: denominator, numerator: numerator)
+            ? $"advance(perSecond: {FormatStateRate(advance: advance)})"
+            : $"advance(perSecondNumerator: {numerator.ToString(provider: CultureInfo.InvariantCulture)}, perSecondDenominator: {denominator.ToString(provider: CultureInfo.InvariantCulture)})"
+        );
+    }
+    private static void AppendObjectModifier(StringBuilder target, string name, JsonObject obj, Type? modelType, int indentLevel) {
+        if (obj.Count == 0) {
+            target.Append(value: $" {name}()");
+
+            return;
+        }
+
+        var args = new List<string>(capacity: obj.Count);
+
+        foreach (var (k, v) in obj) {
+            var form = ((modelType is null) ? WorldArgumentForm.Unclassified : WorldCallArguments.Classify(member: k, owner: modelType));
+            var memberType = ((modelType is null) ? null : WorldCallArguments.MemberType(member: k, owner: modelType));
+
+            args.Add(item: $"{PuckPrinter.PrintPropertyName(level: 0, name: k)}: {FormatFieldArgument(context: memberType, form: form, indentLevel: indentLevel, node: v)}");
+        }
+
+        target.Append(value: $" {name}({string.Join(separator: ", ", values: args)})");
+    }
+    private static void AppendCellObjectModifiers(StringBuilder line, JsonObject cellObj, int indentLevel) {
+        if (!WorldConstructs.Table.TryGet(construct: out var tableConstruct, enclosing: "world", keyword: "table")) {
+            return;
+        }
+
+        foreach (var member in tableConstruct!.Members) {
+            if ((member.Position != WorldMemberPosition.Cell) || member.Required || (member.Name is "advance" or "behavior") || (member.DocumentKeys.Count != 1)) {
+                continue;
+            }
+
+            var key = member.DocumentKeys[0];
+
+            if (cellObj[key] is JsonObject obj) {
+                AppendObjectModifier(
+                    indentLevel: indentLevel,
+                    modelType: WorldDocumentWalker.MemberType(name: key, owner: typeof(StateCell)),
+                    name: member.Name,
+                    obj: obj,
+                    target: line
+                );
+            }
+        }
+    }
+    private static void AppendStateRowModifiers(
+        StringBuilder header,
+        JsonObject row,
+        string keyword,
+        string kind,
+        int indentLevel,
+        bool includeCapacity,
+        bool omitDomainKeys = false,
+        bool omitInverse = false
+    ) {
         if (
             includeCapacity &&
             DocumentNumbers.TryInteger(
@@ -560,16 +651,6 @@ public static partial class WorldDecompiler {
             header.Append(value: $" capacity({capacity})");
         }
 
-        if (
-            (row["evicts"] is JsonValue evictsVal) &&
-            evictsVal.TryGetValue<bool>(value: out var evicts) &&
-            evicts
-        ) {
-            header.Append(value: " evicts");
-        }
-
-        // Always printed for a Vector row, never left to the document's single-space default: the kind is inferred
-        // from a `space(...)` modifier's own presence, so an omitted one would decompile as some other kind.
         if (
             (kind == "Vector") &&
             (row["space"] is JsonValue spaceVal) &&
@@ -601,7 +682,60 @@ public static partial class WorldDecompiler {
         }
 
         if (row["advance"] is JsonObject rowAdvance) {
-            header.Append(value: $" advance(perSecond: {FormatStateRate(advance: rowAdvance)})");
+            header.Append(value: $" {FormatAdvanceModifier(advance: rowAdvance)}");
+        }
+
+        if (!WorldConstructs.Table.TryGet(construct: out var construct, enclosing: "world", keyword: keyword)) {
+            return;
+        }
+
+        foreach (var member in construct!.Members) {
+            if (
+                (member.Position != WorldMemberPosition.Modifier) ||
+                SpecializedRowModifiers.Contains(item: member.Name) ||
+                (omitInverse && (member.Name == "inverse")) ||
+                (member.DocumentKeys.Count != 1)
+            ) {
+                continue;
+            }
+
+            var key = member.DocumentKeys[0];
+
+            if (!row.TryGetPropertyValue(propertyName: key, jsonNode: out var node) || (node is null)) {
+                continue;
+            }
+
+            switch (member.Kind) {
+                case WorldMemberKind.Flag when (node is JsonValue boolVal) && boolVal.TryGetValue<bool>(value: out var flag) && flag:
+                    header.Append(value: $" {member.Name}");
+                    break;
+                case WorldMemberKind.Reference when (node is JsonValue refVal) && refVal.TryGetValue<string>(value: out var targetName) && (targetName.Length > 0):
+                    header.Append(value: $" {member.Name}({DocumentLowering.BareSpelling(form: DocumentValueForm.Name, written: targetName)})");
+                    break;
+                case WorldMemberKind.Value when node is JsonObject obj:
+                    if (key == "domain") {
+                        var domainType = obj["$type"]?.ToString();
+
+                        if (omitDomainKeys && (obj.Count == 1) && (domainType == "keys")) {
+                            break;
+                        }
+                        if ((obj.Count == 1) && (domainType is "keys" or "slot")) {
+                            header.Append(value: $" domain({domainType})");
+                        } else {
+                            header.Append(value: $" domain({FormatValue(context: typeof(StateDomain), indentLevel: indentLevel, node: obj)})");
+                        }
+                        break;
+                    }
+
+                    AppendObjectModifier(
+                        indentLevel: indentLevel,
+                        modelType: WorldDocumentWalker.MemberType(name: key, owner: typeof(WorldStateRow)),
+                        name: member.Name,
+                        obj: obj,
+                        target: header
+                    );
+                    break;
+            }
         }
     }
     private static string FormatStateScalarLiteral(JsonNode? node, string kind, string? space = null, EmbeddingLock? embeddings = null) {
@@ -757,27 +891,84 @@ public static partial class WorldDecompiler {
 
         return (reduced == 1L);
     }
-    private static bool CanSugarAdvance(JsonObject advance) {
-        if (advance.Count != 2) {
-            return false;
-        }
-        if (
-            (advance["perSecondNumerator"] is not JsonValue nv) ||
-            !nv.TryGetValue<long>(value: out var numerator)
-        ) {
-            return false;
-        }
-        if (
-            (advance["perSecondDenominator"] is not JsonValue dv) ||
-            !dv.TryGetValue<long>(value: out var denominator)
-        ) {
+    private static bool CanSugarAdvance(JsonObject advance) => (
+        (advance.Count == 2) &&
+        (advance["perSecondNumerator"] is JsonValue nv) &&
+        nv.TryGetValue<long>(value: out _) &&
+        (advance["perSecondDenominator"] is JsonValue dv) &&
+        dv.TryGetValue<long>(value: out var denominator) &&
+        (denominator > 0L)
+    );
+    private static bool CanSugarRowModifiers(JsonObject row, string keyword, bool omitInverse = false) {
+        if (!WorldConstructs.Table.TryGet(construct: out var construct, enclosing: "world", keyword: keyword)) {
             return false;
         }
 
-        return CanExpressRateAsLiteral(
-            denominator: denominator,
-            numerator: numerator
-        );
+        foreach (var member in construct!.Members) {
+            if (
+                (member.Position != WorldMemberPosition.Modifier) ||
+                SpecializedRowModifiers.Contains(item: member.Name) ||
+                (omitInverse && (member.Name == "inverse")) ||
+                (member.DocumentKeys.Count != 1)
+            ) {
+                continue;
+            }
+
+            var key = member.DocumentKeys[0];
+
+            if (!row.TryGetPropertyValue(propertyName: key, jsonNode: out var node)) {
+                continue;
+            }
+
+            switch (member.Kind) {
+                case WorldMemberKind.Flag:
+                    if ((node is not JsonValue boolVal) || !boolVal.TryGetValue<bool>(value: out var flag) || !flag) {
+                        return false;
+                    }
+                    break;
+                case WorldMemberKind.Reference:
+                    if ((node is not JsonValue refVal) || !refVal.TryGetValue<string>(value: out var target) || (target.Length == 0)) {
+                        return false;
+                    }
+                    break;
+                case WorldMemberKind.Value:
+                    if (node is not JsonObject obj) {
+                        return false;
+                    }
+                    if (key == "domain") {
+                        if (
+                            (obj["$type"] is not JsonValue typeVal) ||
+                            !typeVal.TryGetValue<string>(value: out var domainType) ||
+                            !StateDomainArms.Contains(item: domainType) ||
+                            !PrintsAsCall(obj: obj)
+                        ) {
+                            return false;
+                        }
+                    }
+                    break;
+            }
+        }
+
+        return true;
+    }
+    private static bool CanSugarCellModifiers(JsonObject cellObj) {
+        if (!WorldConstructs.Table.TryGet(construct: out var tableConstruct, enclosing: "world", keyword: "table")) {
+            return false;
+        }
+
+        foreach (var member in tableConstruct!.Members) {
+            if ((member.Position != WorldMemberPosition.Cell) || member.Required || (member.Name is "advance" or "behavior") || (member.DocumentKeys.Count != 1)) {
+                continue;
+            }
+
+            var key = member.DocumentKeys[0];
+
+            if (cellObj.TryGetPropertyValue(propertyName: key, jsonNode: out var node) && (node is not JsonObject)) {
+                return false;
+            }
+        }
+
+        return true;
     }
     // The whole row must be representable without loss — every member spellable as a modifier, every cell
     // spellable as `key = value [modifier]*`, and every `advance` rate spellable as one literal.
@@ -825,22 +1016,24 @@ public static partial class WorldDecompiler {
         var hasCapacity = row.ContainsKey(propertyName: "capacity");
         var hasCells = (row["cells"] is JsonArray);
         var hasValue = row.ContainsKey(propertyName: "value");
+        var hasPhase = (row["phase"] is JsonObject);
 
         if (hasValue && hasCells) {
             return false;
         }
 
-        var domainObj = (row["domain"] as JsonObject);
-        var domainIsKeys = (
-            (domainObj is not null) &&
-            (domainObj.Count == 1) &&
-            (domainObj["$type"] is JsonValue domainType) &&
-            domainType.TryGetValue<string>(value: out var domainTypeName) &&
-            (domainTypeName == "keys")
-        );
+        string? domainTypeName = null;
 
-        if (row.ContainsKey(propertyName: "domain") && !domainIsKeys) {
-            return false;
+        if (row.ContainsKey(propertyName: "domain")) {
+            if (
+                (row["domain"] is not JsonObject domainObj) ||
+                (domainObj["$type"] is not JsonValue domainType) ||
+                !domainType.TryGetValue<string>(value: out domainTypeName) ||
+                !StateDomainArms.Contains(item: domainTypeName) ||
+                !PrintsAsCall(obj: domainObj)
+            ) {
+                return false;
+            }
         }
 
         var cells = (hasCells
@@ -855,20 +1048,21 @@ public static partial class WorldDecompiler {
             return false;
         }
 
-        var inferredKeys = (hasCapacity || (cells.Count > 1) || ((cells.Count == 1) && ((cells[0] as JsonObject)?["key"]?.ToString() != "$value")));
+        var inferredKeys = (hasCapacity || hasPhase || (cells.Count > 1) || ((cells.Count == 1) && ((cells[0] as JsonObject)?["key"]?.ToString() != "$value")));
 
-        // The lowering spells a keys domain only where inference would otherwise read a slot, so a stored domain
-        // round-trips only when it matches that rule exactly.
-        if (
-            domainIsKeys
-                ? inferredKeys
-                : (hasCells && !inferredKeys)
-        ) {
+        if ((domainTypeName is null) && hasCells && !inferredKeys) {
+            return false;
+        }
+        if ((domainTypeName == "slot") && (hasCells || hasCapacity || hasPhase)) {
+            return false;
+        }
+        if ((domainTypeName is not null) && (domainTypeName != "slot") && hasValue) {
             return false;
         }
 
-        isTable = (inferredKeys || domainIsKeys);
+        isTable = (inferredKeys || ((domainTypeName is not null) && (domainTypeName != "slot")));
 
+        var keyword = (isTable ? "table" : "slot");
         var allowed = (isTable
             ? TableNodeKeys
             : SlotNodeKeys
@@ -878,6 +1072,10 @@ public static partial class WorldDecompiler {
             if (!allowed.Contains(item: k)) {
                 return false;
             }
+        }
+
+        if (!CanSugarRowModifiers(keyword: keyword, row: row)) {
+            return false;
         }
 
         if (
@@ -931,6 +1129,9 @@ public static partial class WorldDecompiler {
                     (cellObj["advance"] is JsonObject cellAdvance) &&
                     !CanSugarAdvance(advance: cellAdvance)
                 ) {
+                    return false;
+                }
+                if (!CanSugarCellModifiers(cellObj: cellObj)) {
                     return false;
                 }
             }
@@ -990,6 +1191,9 @@ public static partial class WorldDecompiler {
                 return false;
             }
         }
+        if (!CanSugarRowModifiers(keyword: "pile", row: row)) {
+            return false;
+        }
 
         // A pile always lowers its body to a cells array, so a row without one has no pile spelling.
         if (row["cells"] is not JsonArray pileCells) {
@@ -1023,12 +1227,14 @@ public static partial class WorldDecompiler {
         var name = (row["name"]!.ToString());
         var header = new StringBuilder(value: $"{indent}pile {name} of {tokenRow}");
 
-        if (DocumentNumbers.TryInteger(
-            node: row["capacity"],
-            number: out var capacity
-        )) {
-            header.Append(value: $" capacity({capacity})");
-        }
+        AppendStateRowModifiers(
+            header: header,
+            includeCapacity: true,
+            indentLevel: indentLevel,
+            keyword: "pile",
+            kind: "Bool",
+            row: row
+        );
 
         var cells = ((row["cells"] as JsonArray) ?? []);
 
@@ -1214,9 +1420,7 @@ public static partial class WorldDecompiler {
         var hasCells = (row["cells"] is JsonArray);
         var hasInverse = (row["inverse"] is JsonObject);
 
-        // `grid` inference reads its authored cells; an empty Bool grid has no source kind signal and must retain the
-        // explicit row representation rather than coming back as an Int grid.
-        if (!hasCells && (kind == "Bool")) {
+        if (!CanSugarRowModifiers(keyword: "grid", omitInverse: true, row: row)) {
             return false;
         }
 
@@ -1346,7 +1550,10 @@ public static partial class WorldDecompiler {
         AppendStateRowModifiers(
             header: header,
             includeCapacity: false,
+            indentLevel: indentLevel,
+            keyword: "grid",
             kind: kind,
+            omitInverse: true,
             row: row
         );
 

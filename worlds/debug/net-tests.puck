@@ -64,21 +64,9 @@ state {
     slot netReached = 0
     slot netHeld = 0
     // Deflections, in metres.
-    row {
-      name: "netDeepest"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "netFarthest"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "netHanging"
-      kind: Fixed
-      value: "0"
-    }
+    slot netDeepest: Fixed = 0
+    slot netFarthest: Fixed = 0
+    slot netHanging: Fixed = 0
   }
 }
 

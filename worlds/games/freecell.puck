@@ -68,16 +68,7 @@ template freecellState(count) {
     pile $"{zone}"[count] of solitaireCards capacity((k < 4) ? 1 : ((k < 8) ? 13 : 19))
   }
 
-  row {
-    name: "solitaireFreecellStream"
-    kind: "Int"
-    draw {
-      generator {
-        source: "StreamDraw"
-      }
-      timing: "Event"
-    }
-  }
+  slot solitaireFreecellStream: Int draw(generator: { source: StreamDraw }, timing: Event)
 }
 
 // The game's rules, once in the world whatever the number of tables. Whether a column's last card takes the moving card

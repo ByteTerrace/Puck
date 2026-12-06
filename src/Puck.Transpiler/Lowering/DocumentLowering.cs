@@ -2975,13 +2975,18 @@ public static partial class DocumentLowering {
     /// <param name="initializeInvocation">An optional vocabulary initializer run on each template invocation.</param>
     /// <param name="indexedTopLevel">Whether top-level <c>let</c> declarations in <paramref name="statements"/> were
     /// already indexed lazily into <paramref name="scope"/>'s constants (as at document root or a template body).</param>
+    /// <param name="foldIf">Optional fold of a rule-body <see cref="IfStatementNode"/>'s condition, run once per
+    /// <c>if</c>: when it answers a choice, the chosen branch expands in place; otherwise the node is yielded for runtime
+    /// lowering with its condition replaced by the fold's residual and marked
+    /// <see cref="IfStatementNode.ConditionFolded"/>, so nothing folds it a second time.</param>
     /// <returns>The statements in order, compile-time constructs expanded recursively.</returns>
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandBody(
         IReadOnlyList<StatementNode> statements,
         DocumentScope scope,
         bool inRuleBody = true,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation = null,
-        bool indexedTopLevel = false
+        bool indexedTopLevel = false,
+        Func<PredicateNode, DocumentScope, (bool? Chosen, PredicateNode? Residual)>? foldIf = null
     ) {
         ArgumentNullException.ThrowIfNull(statements);
         ArgumentNullException.ThrowIfNull(scope);
@@ -3006,12 +3011,35 @@ public static partial class DocumentLowering {
                             statements: [produced],
                             scope: chosen,
                             inRuleBody: inRuleBody,
-                            initializeInvocation: initializeInvocation
+                            initializeInvocation: initializeInvocation,
+                            foldIf: foldIf
                         )) {
                             yield return flattened;
                         }
                     }
                     continue;
+
+                case IfStatementNode { ConditionFolded: false } branch when (foldIf is not null): {
+                        var (decided, residual) = foldIf(branch.Condition, active);
+
+                        if (decided is { } chosen) {
+                            using var expansion = active.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: active.SourcePath, span: branch.Span);
+
+                            foreach (var flattened in ExpandBody(
+                                statements: (chosen ? branch.Then : (branch.Else ?? [])),
+                                scope: active,
+                                inRuleBody: inRuleBody,
+                                initializeInvocation: initializeInvocation,
+                                foldIf: foldIf
+                            )) {
+                                yield return flattened;
+                            }
+                            continue;
+                        }
+
+                        yield return ((residual is null) ? branch : (branch with { Condition = residual, ConditionFolded = true }), active);
+                        continue;
+                    }
 
                 case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call }: {
                         var resolvedName = call.Name;
@@ -3039,7 +3067,8 @@ public static partial class DocumentLowering {
                                     scope: invocation.WithRuleBinders(names: binders),
                                     inRuleBody: true,
                                     initializeInvocation: initializeInvocation,
-                                    indexedTopLevel: false
+                                    indexedTopLevel: false,
+                                    foldIf: foldIf
                                 )) {
                                     yield return flattened;
                                 }
@@ -3056,7 +3085,8 @@ public static partial class DocumentLowering {
                                 scope: invocation,
                                 inRuleBody: false,
                                 initializeInvocation: initializeInvocation,
-                                indexedTopLevel: false
+                                indexedTopLevel: false,
+                                foldIf: foldIf
                             )) {
                                 yield return flattened;
                             }
@@ -3097,7 +3127,8 @@ public static partial class DocumentLowering {
                                 statements: [produced],
                                 scope: (inRuleBody ? iteration.WithRuleBinders(names: loopBinders) : iteration),
                                 inRuleBody: inRuleBody,
-                                initializeInvocation: initializeInvocation
+                                initializeInvocation: initializeInvocation,
+                                foldIf: foldIf
                             )) {
                                 yield return flattened;
                             }

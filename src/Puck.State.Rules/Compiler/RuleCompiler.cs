@@ -14,7 +14,6 @@ public static partial class RuleCompiler {
         ? "binds inside "
         : "inside ")}{entry.Scope}")
     );
-    private static readonly string[] CoreSpellings = [RuleFacts.Tick, $"{RuleFacts.ReducePrefix}<op>:<row>"];
 
     /// <summary>Compiles one rule. Does not check name presence or uniqueness — that is <see cref="CompileAll"/>'s
     /// job, the one caller with a sibling list to check against. Sets and clears the context's per-compile scope.</summary>
@@ -233,7 +232,7 @@ public static partial class RuleCompiler {
                 throw new RuleException(detail: "a rule may declare either 'forEach' or 'poolForEach', not both", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
             }
             if (!CellName.TryParse(candidate: poolIteration.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null)) {
-                throw new RuleException(detail: $"'poolForEach' names no declared pool '{poolIteration.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: rule.Name);
+                throw new RuleException(detail: $"'poolForEach' names no declared pool '{poolIteration.Pool}'{PoolSuggestion(context: context, name: poolIteration.Pool.Spelling)}", refusal: RuleRefusal.StateRowUnknown, ruleName: rule.Name);
             }
             try {
                 _ = context.PushInstanceBinding(name: poolIteration.Binding, pool: pool);
@@ -978,24 +977,34 @@ public static partial class RuleCompiler {
         }
     }
 
-    private static string ReservedChannels(RuleCompileContext context) {
-        var spellings = new List<string>(collection: CoreSpellings);
-
-        foreach (var family in context.Vocabulary.Operands) {
-            spellings.AddRange(collection: family.Spellings);
-        }
-
-        return string.Join(
-            separator: ", ",
-            values: spellings.Select(selector: static spelling => $"'{spelling}'")
+    private static string NameSuggestion(IEnumerable<string> candidates, string name) {
+        var suggestion = Puck.Assets.Documents.DocumentNearestNames.Suggestion(
+            candidates: candidates,
+            name: name
         );
+
+        return ((suggestion.Length > 0) ? $".{suggestion}" : string.Empty);
     }
+    private static string RowSuggestion(string name, RuleCompileContext context) => NameSuggestion(
+        candidates: context.Rows.Where(predicate: static row => !row.Generated).Select(selector: static row => row.Name.Value),
+        name: name
+    );
+    private static string PoolSuggestion(string name, RuleCompileContext context, bool? pairOnly = null) => NameSuggestion(
+        candidates: context.Catalog.Pools
+            .Where(predicate: pool => (pairOnly is null) || (pool.IsPair == pairOnly.Value))
+            .Select(selector: static pool => pool.Name.Value),
+        name: name
+    );
+    private static string TableSuggestion(string name, RuleCompileContext context) => NameSuggestion(
+        candidates: context.Tables.Select(selector: static table => table.Name),
+        name: name
+    );
     private static StateRowDeclaration ResolveRequiredRow(string name, string ruleName, RuleCompileContext context, bool requireKeyed, Enum malformed, string channel, bool requireNumeric = false) {
         ArgumentNullException.ThrowIfNull(argument: context);
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"'{channel}' names row '{name}', which the document does not declare",
+            detail: $"'{channel}' names row '{name}', which the document does not declare{RowSuggestion(context: context, name: name)}",
             refusal: malformed,
             ruleName: ruleName
         ));
