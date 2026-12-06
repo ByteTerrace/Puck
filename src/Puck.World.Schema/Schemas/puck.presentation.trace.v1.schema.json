@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "puck.presentation.trace.v1",
+  "x-puck": {
+    "schemaVersion": "puck.presentation.trace.v1",
+    "generator": "Puck.World.WorldSchema"
+  },
+  "title": "Puck presentation trace (puck.presentation.trace.v1)",
+  "description": "An immutable finite presentation observation, with timing separate from compared semantic samples.",
+  "type": [
+    "object",
+    "null"
+  ],
+  "properties": {
+    "firstTick": {
+      "description": "The first requested tick.",
+      "type": "integer"
+    },
+    "lastTick": {
+      "description": "The last requested tick.",
+      "type": "integer"
+    },
+    "measureFirstTick": {
+      "description": "The first measured tick after warmup.",
+      "type": "integer"
+    },
+    "sampleCount": {
+      "description": "The number of distinct ticks observed.",
+      "type": "integer"
+    },
+    "complete": {
+      "description": "Whether coverage is exact, unique and ordered.",
+      "type": "boolean"
+    },
+    "missing": {
+      "description": "Requested ticks never observed.",
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "duplicateTicks": {
+      "description": "Ticks observed more than once.",
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "outOfOrderTicks": {
+      "description": "Ticks observed after a higher tick.",
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "elapsedMilliseconds": {
+      "description": "Monotonic interval from the first measured sample to the last requested sample.",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "samples": {
+      "description": "The first semantic sample of each observed tick, in tick order.",
+      "type": "array",
+      "items": {
+        "description": "Public derived inputs of one actually composed frame; bit patterns preserve exact floating-point values.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "tick": {
+            "description": "The delivered authority tick.",
+            "type": "integer"
+          },
+          "clockWhole": {
+            "description": "The actual presentation clock\u0027s whole engine tick.",
+            "type": "integer"
+          },
+          "clockFractionBits": {
+            "description": "The clock fraction\u0027s double bit pattern as hexadecimal.",
+            "type": "string"
+          },
+          "timeBits": {
+            "description": "The presentation seconds\u0027 float bits.",
+            "type": "integer"
+          },
+          "deltaBits": {
+            "description": "The effective presentation interval\u0027s float bits.",
+            "type": "integer"
+          },
+          "alphaBits": {
+            "description": "The effective interpolation fraction\u0027s float bits.",
+            "type": "integer"
+          },
+          "scope": {
+            "description": "The presenting logical authority.",
+            "type": "string"
+          },
+          "documentId": {
+            "description": "The authored document identity.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "program": {
+            "description": "The current immutable program\u0027s content signature.",
+            "type": "string"
+          },
+          "views": {
+            "description": "The actual camera/framing inputs\u0027 signature.",
+            "type": "string"
+          },
+          "transforms": {
+            "description": "The actual public pose/copy/clip inputs\u0027 signature.",
+            "type": "string"
+          },
+          "viewCount": {
+            "description": "The actual number of views.",
+            "type": "integer"
+          },
+          "transformCount": {
+            "description": "The actual number of dynamic-transform rows.",
+            "type": "integer"
+          },
+          "tickLocked": {
+            "description": "Whether the frame pins presentation to completed ticks.",
+            "type": "boolean"
+          },
+          "convergesLighting": {
+            "description": "Whether the frame requires synchronous lighting convergence.",
+            "type": "boolean"
+          },
+          "width": {
+            "description": "The actual render width.",
+            "type": "integer"
+          },
+          "height": {
+            "description": "The actual render height.",
+            "type": "integer"
+          },
+          "meshInstanceCount": {
+            "description": "The actual rigid-copy roster size.",
+            "type": "integer"
+          },
+          "meshAssetSlotCount": {
+            "description": "The actual shared asset slot count.",
+            "type": "integer"
+          },
+          "hostDrawCount": {
+            "description": "The actual host-supplied mesh draw count before bake dressing.",
+            "type": "integer"
+          },
+          "unsupportedIdentityCount": {
+            "description": "Identity values without a semantic encoding; nonzero prevents equivalence qualification.",
+            "type": "integer"
+          },
+          "seconds": {
+            "description": "Gets the seconds from arming to this frame on the presentation\u0027s monotonic clock, the one a recording\u0027s video frames are stamped on.",
+            "type": "number"
+          },
+          "mark": {
+            "description": "Gets the label of the mark this tick carries (Mark), empty for an unnamed one, or null when none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "camera": {
+            "description": "Gets the recorded seat\u0027s composed camera, or null when the seat resolved no view this frame.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "eye": {
+                "description": "The eye as x, y, z.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "forward": {
+                "description": "The unit direction the camera renders along as x, y, z.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "up": {
+                "description": "The unit up of the camera basis as x, y, z.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "target": {
+                "description": "The point the camera was aimed at as x, y, z.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "fieldOfView": {
+                "description": "The vertical field of view, in radians.",
+                "type": "number"
+              },
+              "view": {
+                "description": "The seat\u0027s mode, first or third.",
+                "type": "string"
+              },
+              "source": {
+                "description": "What supplied the camera: seat, framing or override.",
+                "type": "string"
+              },
+              "camera": {
+                "description": "Gets the named camera supplying the view, or null.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "framing": {
+                "description": "Gets the framing row the seat holds, or null.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "eye",
+              "forward",
+              "up",
+              "target",
+              "fieldOfView",
+              "view",
+              "source"
+            ],
+            "title": "WorldPresentationCamera"
+          }
+        },
+        "required": [
+          "tick",
+          "clockWhole",
+          "clockFractionBits",
+          "timeBits",
+          "deltaBits",
+          "alphaBits",
+          "scope",
+          "documentId",
+          "program",
+          "views",
+          "transforms",
+          "viewCount",
+          "transformCount",
+          "tickLocked",
+          "convergesLighting",
+          "width",
+          "height",
+          "meshInstanceCount",
+          "meshAssetSlotCount",
+          "hostDrawCount",
+          "unsupportedIdentityCount"
+        ],
+        "title": "WorldPresentationSample"
+      }
+    },
+    "unsupportedIdentityTypes": {
+      "description": "Host identity types with no public semantic encoding; such samples cannot qualify equivalence.",
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "schema": {
+      "description": "Gets the document schema tag, SchemaVersion.",
+      "type": "string",
+      "const": "puck.presentation.trace.v1"
+    },
+    "seat": {
+      "description": "Gets the one-based seat whose composed camera each sample keeps.",
+      "type": "integer"
+    },
+    "framesOffered": {
+      "description": "Gets how many frames the presentation offered while the observation was armed, whichever tick they presented: zero means no frame composed at all, while a count with no samples means every frame presented a tick outside the window (see LastOfferedTick).",
+      "type": "integer"
+    },
+    "lastOfferedTick": {
+      "description": "Gets the tick the latest offered frame presented, or null when none was offered.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "firstTick",
+    "lastTick",
+    "measureFirstTick",
+    "sampleCount",
+    "complete",
+    "missing",
+    "duplicateTicks",
+    "outOfOrderTicks",
+    "elapsedMilliseconds",
+    "samples",
+    "unsupportedIdentityTypes"
+  ]
+}

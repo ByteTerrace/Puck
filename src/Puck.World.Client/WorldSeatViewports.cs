@@ -32,6 +32,9 @@ public readonly record struct WorldSeatView(
     /// rather than at the cursor. Published with the camera it describes, so a cast never pairs one frame's camera with
     /// another view's aim.</summary>
     public bool AimsByEye { get; init; }
+    /// <summary>Gets the vertical field of view of <see cref="Camera"/>, in radians: the one reading
+    /// <c>world.view.camera</c> and a presentation observation (<c>world.view.trace</c>) both report.</summary>
+    public float VerticalFieldOfView => (2f * MathF.Atan(x: Camera.TanHalfFieldOfView));
 }
 /// <summary>Where a client-pixel pointer position lies relative to one seat's view.</summary>
 public enum WorldSeatPointerPlace : byte {

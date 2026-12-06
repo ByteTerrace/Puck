@@ -4077,8 +4077,7 @@ private-install activation measurement.
 - [low] Operator writes still fire the `mutation.applied` cue; `world.grants`
   and `world.affordances` answer in one long line `puck_exec` cannot narrow.
 - Wanted next, each on an existing hook: a batch capture answering with a
-  contact sheet (`ConsoleControlSession.CaptureAsync`); camera tracks in
-  recordings (`WorldSeatCameraCommandModule.Fields`); compact state diffs with
+  contact sheet (`ConsoleControlSession.CaptureAsync`); compact state diffs with
   `world.state.hash` as the equality check.
 
 ### Tests (suspended)
