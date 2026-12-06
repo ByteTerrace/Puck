@@ -7417,6 +7417,7 @@ public static partial class WorldModelShape {
                 M("when", typeof(global::Puck.World.BindableScalar), typeof(global::Puck.World.WorldSeatFraming), "When", Read | Write | Required, static value => ((global::Puck.World.WorldSeatFraming)value).When, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
                 M("near", typeof(global::System.Single), typeof(global::Puck.World.WorldSeatFraming), "Near", Read | Write, static value => ((global::Puck.World.WorldSeatFraming)value).Near),
                 M("look", typeof(global::System.Boolean), typeof(global::Puck.World.WorldSeatFraming), "Look", Read | Write, static value => ((global::Puck.World.WorldSeatFraming)value).Look),
+                M("hideRadius", typeof(global::System.Single), typeof(global::Puck.World.WorldSeatFraming), "HideRadius", Read | Write, static value => ((global::Puck.World.WorldSeatFraming)value).HideRadius),
             ],
             []),
         T(typeof(global::Puck.World.WorldSeatGyro), true, JsonTypeInfoKind.Object, null,

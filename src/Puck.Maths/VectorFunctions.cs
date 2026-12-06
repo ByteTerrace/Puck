@@ -266,6 +266,19 @@ public static class VectorFunctions {
 
         return new Quaternion(vectorPart: (axis * (sine / length)), scalarPart: cosine);
     }
+    /// <summary>Turns one direction toward another about the shortest arc between them: the spherical blend of two
+    /// directions, whose angle changes evenly with the amount where a straight blend's would bunch toward the middle.</summary>
+    /// <param name="from">The direction at <paramref name="amount"/> zero, of any non-zero length.</param>
+    /// <param name="to">The direction at <paramref name="amount"/> one, of any non-zero length.</param>
+    /// <param name="amount">The fraction of the turn, in <c>[0, 1]</c>.</param>
+    /// <returns>The unit direction <paramref name="amount"/> of the way from <paramref name="from"/> to
+    /// <paramref name="to"/> (<see cref="ShortestArc"/> scaled by <see cref="ScaleTurn"/>); the normalized
+    /// <paramref name="from"/> when the two align or either has no direction, and <see cref="Vector3.UnitY"/> when
+    /// <paramref name="from"/> has none.</returns>
+    public static Vector3 TurnToward(Vector3 from, Vector3 to, float amount) => NormalizeOr(
+        fallback: Vector3.UnitY,
+        value: Vector3.Transform(rotation: ScaleTurn(fraction: amount, turn: ShortestArc(from: from, to: to)), value: from)
+    );
     /// <summary>Creates the rotation that carries the local axes onto an orthonormal right, up and forward basis: local
     /// +X onto <paramref name="right"/>, +Y onto <paramref name="up"/> and +Z onto <paramref name="forward"/>, under
     /// <see cref="System.Numerics"/>' row-vector <see cref="Vector3.Transform(Vector3, Quaternion)"/>.</summary>

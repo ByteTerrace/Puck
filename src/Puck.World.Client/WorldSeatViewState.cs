@@ -189,6 +189,21 @@ public sealed class WorldSeatViewState {
     /// <summary>Gets the last frame's opacity for the body's stamp in this seat's own view: the lesser of what the chase
     /// eye's clearance and first-person transition left and what a held framing left (<see cref="WorldSeatFramings.Hide"/>).</summary>
     public float BodyOpacity { get { lock (m_gate) { return MathF.Min(x: m_clearance.BodyOpacity, y: Framings.BodyOpacity); } } }
+    /// <summary>Gets the one body this seat's view fades at the last frame and its opacity: the body a held framing's eye
+    /// is entering (<see cref="WorldSeatFramings.SubjectBody"/>) while it stands nearer hidden than the seat's own, else
+    /// the seat's own body (an entity index of -1) at <see cref="BodyOpacity"/>. A view fades one body: a camera leaving
+    /// its own head for another body's eye is near only one of them at a time.</summary>
+    public (int Body, float Opacity) Fade {
+        get {
+            lock (m_gate) {
+                var own = MathF.Min(x: m_clearance.BodyOpacity, y: Framings.BodyOpacity);
+
+                return (((Framings.SubjectBody >= 0) && (Framings.SubjectOpacity < own))
+                    ? (Framings.SubjectBody, Framings.SubjectOpacity)
+                    : (-1, own));
+            }
+        }
+    }
 
     // The rig's authored pitch, for the live-pitch clamp: a BOUND pitch has no single authored value, so the clamp
     // is taken about the rest angle.

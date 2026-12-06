@@ -9,6 +9,9 @@ public sealed partial class WorldFramePresenter {
     // (WorldSessionMirror.PresentationSecondsAt), the one clock a session view of this world reads too. Everything of
     // the world that moves over time moves on it, so it all stops while the world is paused.
     private double m_worldSeconds;
+    // How far m_worldSeconds advanced this frame, in seconds: the step of whatever eases between things the world
+    // places, so it keeps time with the poses it blends.
+    private float m_worldFrameSeconds;
     private WorldPresentationStep m_worldStep;
     private FrameCaptureRequest? m_convergence;
     private SdfFrame? m_convergedFrame;
@@ -66,6 +69,7 @@ public sealed partial class WorldFramePresenter {
         }
 
         m_worldSeconds = worldSeconds;
+        m_worldFrameSeconds = (converging ? 0f : worldDeltaSeconds);
         if (converging) {
             deltaSeconds = 0f;
             worldDeltaSeconds = 0f;

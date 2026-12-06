@@ -16729,6 +16729,10 @@ export type WorldSeatFraming = {
    * Whether the seat's live look turns the row's program, as it turns a camera mode's: its orbits add the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a first-person view the player runs about in). false, the default, holds the program at its authored angles.
    */
   look?: boolean;
+  /**
+   * The radius, in world units, about the root of the body the program's anchor names (an entity subject) within which that body fades from the seat's view as the camera's eye nears it: solid from twice the radius out, gone at the radius. A camera that eases onto another body's own eye passes through that body dissolved, never cut open by the near plane. While the camera eases onto the row from beyond three times the radius, its look holds on that body, so the camera flies into it with it in frame and takes up the program's own look as it passes inside. Zero, the default, fades nothing and eases the look straight onto the program's. Non-negative.
+   */
+  hideRadius?: number;
 };
 
 export type WorldSeatGyro = {

@@ -1,11 +1,13 @@
 using System.Numerics;
+using Puck.Maths;
 using Puck.SdfVm.Views;
 
 namespace Puck.World.Client;
 
 /// <summary>
 /// A seat camera's eased move onto a framing and back: while a framing is supplied the camera eases from its ordinary
-/// eye and target toward the framing's (<see cref="WorldFramingEase"/>), and once none is supplied it eases back from
+/// eye and look toward the framing's (<see cref="WorldFramingEase"/>), its eye along the straight line between them and
+/// its look turning about the shortest arc between the two directions, and once none is supplied it eases back from
 /// the last framing it held. The board view, a seat framing row and any other framing that replaces the chase camera
 /// for a while blend through this one step. Presentation only.
 /// </summary>
@@ -32,9 +34,14 @@ public sealed class WorldEasedFraming(bool preserveLookOnRelease = false) {
     /// <param name="eye">The camera's eye, blended in place.</param>
     /// <param name="target">The camera's target, blended in place.</param>
     /// <param name="fieldOfView">The camera's vertical field of view, in radians, blended in place.</param>
+    /// <param name="subject">The body the framing's eye lives inside, if any: its centre and the radius within which
+    /// the eye counts as inside it, in world units. While the eye stands beyond three times that radius the look the
+    /// ease turns toward holds on the body, so the camera flies into it with it in frame, and it gives way to the
+    /// framing's own look as the eye closes to within the radius, a band wide enough that the turn reads as a settle
+    /// rather than a snap at the speed an eye closes on its body.</param>
     /// <returns>The camera's near-plane distance, in world units: zero for the seat's own camera, the framing's once
     /// framed, and the blend between while easing.</returns>
-    public float Apply((Vector3 Eye, Vector3 Target, float Near, float FieldOfView)? framing, in SdfCameraDynamics dynamics, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
+    public float Apply((Vector3 Eye, Vector3 Target, float Near, float FieldOfView)? framing, in SdfCameraDynamics dynamics, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView, (Vector3 Center, float Radius)? subject = null) {
         if (framing is { } held) {
             m_eye = held.Eye;
             m_target = held.Target;
@@ -67,7 +74,20 @@ public sealed class WorldEasedFraming(bool preserveLookOnRelease = false) {
         if (preserveLookOnRelease && (framing is null)) {
             target = (eye + gaze);
         } else {
-            target = Vector3.Lerp(value1: target, value2: m_target, amount: weight);
+            // The look turns from the camera's own toward the framing's by the same weight the eye moves by, about the
+            // shortest arc between them, at the length the two looks blend to. Blending the two targets as points
+            // instead whips the look round wherever the moving eye passes near them.
+            var framed = (m_target - m_eye);
+            var reach = float.Lerp(value1: gaze.Length(), value2: framed.Length(), amount: weight);
+
+            if ((framing is not null) && (subject is { } body) && (body.Radius > 0f)) {
+                var toBody = (body.Center - eye);
+                var entered = VectorFunctions.Smoothstep(edge0: (3f * body.Radius), edge1: body.Radius, x: toBody.Length());
+
+                framed = VectorFunctions.TurnToward(amount: entered, from: toBody, to: framed);
+            }
+
+            target = (eye + (VectorFunctions.TurnToward(amount: weight, from: gaze, to: framed) * reach));
             if (preserveLookOnRelease) {
                 HeldDirection = (target - eye);
             }
