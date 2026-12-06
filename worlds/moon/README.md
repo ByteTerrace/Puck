@@ -134,8 +134,10 @@ seam, which starts the planet as any arrival does.
   ([open items](../../docs/plans/open-items.md), relieved ground).
 - Walking on the RTX 2060 under Direct3D 12, the probe lighting falls behind
   the moving windows (`moving-geometry-behind:` with `scene-build`,
-  `trace-owed` and `unwritten`). The worst frames wait up to 19 ms on the
-  device's fences, against about 12 ms of steady frame work. The same state
+  `trace-owed` and `unwritten`). The worst frames wait up to 35 ms on the
+  device's fences, against about 12 ms of steady frame work, and no frame
+  pass `world.gpu-timing` lists takes more than 6.5 ms. So the bursts are
+  background work on the queue, not yet attributed by a capture. The same state
   on other worlds is tracked in the [wave](../../docs/plans/wave.md)'s
   lighting row.
 
