@@ -2829,9 +2829,9 @@ public static partial class DocumentLowering {
     /// <param name="initializeInvocation">An optional vocabulary initializer run on each template invocation.</param>
     /// <param name="indexedTopLevel">Whether top-level <c>let</c> declarations in <paramref name="statements"/> were
     /// already indexed lazily into <paramref name="scope"/>'s constants (as at document root or a template body).</param>
-    /// <param name="foldIf">Optional folder for rule-body <see cref="IfStatementNode"/> conditions: when it returns
-    /// <c>(null, chosen)</c>, the chosen branch expands in place; otherwise the node is yielded with its folded
-    /// residual condition.</param>
+    /// <param name="foldIf">Optional predicate for rule-body <see cref="IfStatementNode"/> conditions: when it returns
+    /// a <see cref="bool"/>, the chosen branch expands in place; when it returns <see langword="null"/>, the node is
+    /// yielded unchanged for runtime lowering.</param>
     /// <returns>The statements in order, compile-time constructs expanded recursively.</returns>
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandBody(
         IReadOnlyList<StatementNode> statements,
@@ -2839,7 +2839,7 @@ public static partial class DocumentLowering {
         bool inRuleBody = true,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation = null,
         bool indexedTopLevel = false,
-        Func<PredicateNode, DocumentScope, (PredicateNode? Gate, bool Constant)>? foldIf = null
+        Func<PredicateNode, DocumentScope, bool?>? foldIf = null
     ) {
         ArgumentNullException.ThrowIfNull(statements);
         ArgumentNullException.ThrowIfNull(scope);
@@ -2873,9 +2873,7 @@ public static partial class DocumentLowering {
                     continue;
 
                 case IfStatementNode branch when (foldIf is not null): {
-                        var (residual, chosen) = foldIf(branch.Condition, active);
-
-                        if (residual is null) {
+                        if (foldIf(branch.Condition, active) is { } chosen) {
                             using var expansion = active.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: active.SourcePath, span: branch.Span);
 
                             foreach (var flattened in ExpandBody(
@@ -2890,7 +2888,7 @@ public static partial class DocumentLowering {
                             continue;
                         }
 
-                        yield return ((ReferenceEquals(objA: residual, objB: branch.Condition) ? branch : (branch with { Condition = residual })), active);
+                        yield return (branch, active);
                         continue;
                     }
 

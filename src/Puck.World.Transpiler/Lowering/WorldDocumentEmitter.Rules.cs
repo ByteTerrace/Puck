@@ -103,7 +103,7 @@ public static partial class WorldDocumentEmitter {
                 statements: rule.Statements,
                 scope: scope,
                 inRuleBody: true,
-                foldIf: FoldGate
+                foldIf: TryFoldCompileTimeIf
             )) {
                 if (item.Statement is LocalStatementNode declared) {
                     _ = localNames.Add(item: DocumentLowering.ResolveLocalName(local: declared, scope: item.Scope));
@@ -424,6 +424,13 @@ public static partial class WorldDocumentEmitter {
             scope.Annotations[Key] = new RuleLocalHoists();
             return new Restore(Outer: outer, Scope: scope);
         }
+        // Temporarily hides active hoists while probing whether an `if` condition folds at compile time.
+        public static IDisposable Suspend(DocumentScope scope) {
+            var outer = scope.Annotations.GetValueOrDefault(key: Key);
+
+            _ = scope.Annotations.Remove(key: Key);
+            return new Restore(Outer: outer, Scope: scope);
+        }
         // Declares a local holding `expression`, named after `name` and unlike every local the rule has, and returns
         // its name.
         public string Declare(string name, string expression) {
@@ -650,7 +657,7 @@ public static partial class WorldDocumentEmitter {
             statements: option.Statements,
             scope: scope,
             inRuleBody: true,
-            foldIf: FoldGate
+            foldIf: TryFoldCompileTimeIf
         )) {
             switch (stmt) {
                 case WhenStatementNode when1: {
@@ -754,6 +761,21 @@ public static partial class WorldDocumentEmitter {
     });
     // Whether a lowered gate is the one a constant decides true, which reads nothing and holds always.
     private static bool IsAlways(JsonObject gate) => ((gate["$type"]?.ToString() == "all") && (gate["predicates"] is JsonArray { Count: 0 }));
+    // Decides whether a rule-body `if` folds at compile time without mutating or hoisting a runtime condition:
+    // if FoldGate folds the condition to a constant, its diagnostics (if any) are forwarded and the chosen branch
+    // expands in place; otherwise the node passes through untouched so AppendExpandedEffect folds and hoists it once
+    // under RuleLocalHoists in effect order.
+    private static bool? TryFoldCompileTimeIf(PredicateNode condition, DocumentScope scope) {
+        using var suspend = RuleLocalHoists.Suspend(scope: scope);
+        var probe = new DiagnosticBag();
+        var (residual, chosen) = FoldGate(node: condition, scope: scope.WithDiagnostics(diagnostics: probe));
+
+        if (residual is not null) {
+            return null;
+        }
+        scope.Diagnostics.AddRange(diagnostics: probe);
+        return chosen;
+    }
     // The gate with its constants folded, or null and the constant truth it folds to.
     private static (PredicateNode? Gate, bool Constant) FoldGate(PredicateNode node, DocumentScope scope) {
         switch (node) {
@@ -1226,14 +1248,36 @@ public static partial class WorldDocumentEmitter {
     // an effects array.
     // Lowers one statement of an effect list onto the end of `effects`, whose own pointer is `pointer`, and maps
     // the element to its span. Compile-time `for` and compile-time `if` have already been expanded by
-    // `DocumentLowering.ExpandBody(..., foldIf: FoldGate)`, so any `IfStatementNode` arriving here is a runtime
-    // conditional whose `Condition` is already folded.
+    // `DocumentLowering.ExpandBody(..., foldIf: TryFoldCompileTimeIf)`, so any `IfStatementNode` arriving here is a
+    // runtime conditional whose condition folds and hoists once under active RuleLocalHoists.
     private static void AppendExpandedEffect(JsonArray effects, StatementNode statement, DocumentScope scope, string pointer, JsonObject? ruleObj, PredicateNode? runtimeIfCondition = null) {
         var element = DocumentJsonPointer.Child(index: effects.Count, pointer: pointer);
 
-        if (((statement is IfStatementNode conditional)
-            ? LowerIf(condition: conditional.Condition, ifStmt: conditional, pointer: element, ruleObj: ruleObj, scope: scope)
-            : LowerEffectStatement(pointer: element, ruleObj: ruleObj, runtimeIfCondition: runtimeIfCondition, scope: scope, stmt: statement)) is { } lowered) {
+        if (statement is IfStatementNode conditional) {
+            var (test, chosen) = FoldGate(node: conditional.Condition, scope: scope);
+
+            if (test is null) {
+                foreach (var (branchStmt, branchScope) in DocumentLowering.ExpandBody(
+                    statements: (chosen ? conditional.Then : (conditional.Else ?? [])),
+                    scope: scope,
+                    inRuleBody: true,
+                    foldIf: TryFoldCompileTimeIf
+                )) {
+                    AppendExpandedEffect(effects: effects, pointer: pointer, ruleObj: ruleObj, runtimeIfCondition: runtimeIfCondition, scope: branchScope, statement: branchStmt);
+                }
+                return;
+            }
+            var loweredIf = LowerIf(condition: test, ifStmt: conditional, pointer: element, ruleObj: ruleObj, scope: scope);
+
+            scope.SourceMap?.Register(
+                jsonPointer: element,
+                span: statement.Span
+            );
+            effects.AppendNode(item: loweredIf);
+            return;
+        }
+
+        if (LowerEffectStatement(pointer: element, ruleObj: ruleObj, runtimeIfCondition: runtimeIfCondition, scope: scope, stmt: statement) is { } lowered) {
             scope.SourceMap?.Register(
                 jsonPointer: element,
                 span: statement.Span
@@ -1248,7 +1292,7 @@ public static partial class WorldDocumentEmitter {
             statements: statements,
             scope: scope,
             inRuleBody: true,
-            foldIf: FoldGate
+            foldIf: TryFoldCompileTimeIf
         )) {
             AppendExpandedEffect(
                 effects: effects,
