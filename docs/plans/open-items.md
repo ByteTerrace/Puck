@@ -1769,9 +1769,10 @@ The frame thread's CPU work, largest first:
 
 - [high] An arrival stalls the frame thread while its meshes land: teleporting
   a quarter of the way round the moon (RTX 2060, D3D12, warm cache, no
-  verdict) gave 15 to 16 missed refreshes in 1,200 frames. Three causes,
-  each named by the `[sdf.pack] long` lines (any frame-thread routine of
-  10 ms or more names its steps there, `SdfLongSteps`):
+  verdict) gave 15 to 20 missed refreshes in 1,200 frames. Three causes,
+  each named by the `[sdf.pack]`, `[d3d12.mapped]` and `[d3d12.heap]` long
+  lines (a frame-thread routine of 10 ms or more names its steps there,
+  `LongSteps`):
   - the mesh staging repacks thousands of draw records in one frame, about
     2 µs a record, for 6 to 25 ms a frame while the landing lasts
     (`StageChangedDraws`). A draw row is one chunk of a mesh, so a tile that
@@ -1780,17 +1781,21 @@ The frame thread's CPU work, largest first:
     about 5,000 (`SdfMeshDresser`, free rows past a third of the extent once
     a tile thinned) and poses of about 1,700 rows a frame
     (`sdf.instances.rows.packed.*`, `frames.*`);
-  - the store's plan grows the mesh region on the frame thread, 11 to 13 ms
-    a growth and up to 60 ms an apply (`SdfMeshRegionStore.Apply`,
-    `EnsureCapacity`);
+  - the store's plan grows its mapped mesh region on the frame thread, 10 to
+    82 ms a growth (`SdfMeshRegionStore.Apply`, `EnsureCapacity`). Mapping
+    the new chunks costs 0.1 to 3.5 ms; the rest is creating the tile heaps
+    they are placed in (`DirectXHeapArena`): `ID3D12Device::CreateHeap` takes
+    10 to 66 ms for a 4 MB heap with 534 MB of the 6 GB budget free, and
+    `D3D12_HEAP_FLAG_CREATE_NOT_ZEROED` did not shorten it. The heaps want
+    creating ahead of need on a worker (the device is free-threaded), so a
+    growth only places and maps;
   - opening a residency's upload waits 15 to 24 ms for the upload two frames
     back (`SdfWorldTables.OpenUpload`), the device behind.
 
   A world crossing lands the same way, so this is the crossing's hitch too.
   The repack wants a record a mesh rather than a chunk (the chunks a table
   the record names, as virtual geometry's clusters are), or a per-record
-  cost a tenth of today's; the region's growth wants to leave the frame
-  thread.
+  cost a tenth of today's.
 - [high] During a cold bake the frame thread waits on the bake's gate
   (`ObserveResidency` about 1.7 ms a frame, `TryTake` 0.65 ms). Attribute the
   gate's holds by site (`gate=[...]` in the done line), shorten the workers'
