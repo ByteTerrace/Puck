@@ -28,7 +28,7 @@ public sealed unsafe class DirectXHeapArena {
     /// <summary>The bytes of a shared heap.</summary>
     public const ulong HeapBytes = (64UL << 20);
     /// <summary>The bytes of a heap kept for tiles (<see cref="PlaceTiles"/>): a few of a mapped buffer's chunks, so a heap
-    /// empties, and is freed, once those few are unmapped. A buffer gives chunks back scattered across the heaps that
+    /// empties, and is freed once idle, once those few are unmapped. A buffer gives chunks back scattered across the heaps that
     /// backed them, and a heap holding many chunks strands most of what a shrink returns.</summary>
     public const ulong TileHeapBytes = (4UL << 20);
 
@@ -162,6 +162,16 @@ public sealed unsafe class DirectXHeapArena {
     /// holds, which only <see cref="PlaceTiles"/> takes. A heap is freed only once every run in it is returned, so tiles
     /// returned from many heaps leave this room behind them.</summary>
     public ulong SpareTileBytes => m_tiles.FreeBytes(key: TileKey);
+    /// <summary>Makes sure the heaps kept for tiles hold <paramref name="bytes"/> unplaced before a reserved buffer places
+    /// a burst of runs, on a thread that defers block creation (<see cref="GpuMemoryProvisioning.Defer"/>): when they do
+    /// not, the heaps the shortfall needs are made on the provisioning thread and the burst is refused as deferred
+    /// (<see cref="GpuMemoryPool{TKey, TBlock}.EnsureRoom"/>). On any other thread it does nothing.</summary>
+    /// <param name="bytes">The bytes of the runs the burst places.</param>
+    /// <param name="family">The family the runs are named to, whose reservation pays for a heap the burst makes.</param>
+    /// <exception cref="GpuMemoryRefusedException">The room is being made, or the last heap made for tiles was
+    /// refused.</exception>
+    /// <exception cref="ObjectDisposedException">The arena was retired (<see cref="FreeAll"/>).</exception>
+    public void EnsureTileRoom(ulong bytes, string family) => m_tiles.EnsureRoom(bytes: bytes, key: TileKey, payer: family);
     /// <summary>Places a run of 64 KiB tiles a reserved buffer maps (<see cref="DirectXGpuMappedBuffer"/>): a range of a
     /// default-heap buffer heap kept for tiles alone, admitted and counted as any heap is, and named to the family in the
     /// counts. The caller maps it and gives it back through <see cref="ReturnTiles"/> once no queue reads it.</summary>
@@ -183,7 +193,8 @@ public sealed unsafe class DirectXHeapArena {
         )
     );
     /// <summary>Gives back a run of tiles <see cref="PlaceTiles"/> placed, once no queue reads it: its name leaves the
-    /// counts and its range returns to its heap, which the arena frees when it empties. A retired arena takes nothing
+    /// counts and its range returns to its heap, which the pool frees once it has stood empty for
+    /// <see cref="GpuMemoryPool{TKey, TBlock}.IdleSeconds"/>. A retired arena takes nothing
     /// back.</summary>
     /// <param name="tiles">The run's placement.</param>
     public void ReturnTiles(DirectXTilePlacement tiles) {
@@ -249,7 +260,7 @@ public sealed unsafe class DirectXHeapArena {
         // A refused priority leaves the heap at the default, which is a working heap.
         if ((key.Priority != GpuResidencyPriority.Normal) && m_calls.SetResidencyPriority(pageable: heap, priority: key.Priority)) { m_memory?.CountPrioritized(bytes: checked((long)request.Bytes)); }
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-        LongSteps.Note(marks: marks, steps: AllocateSteps, source: "Puck.DirectX", tag: "[d3d12.heap] long create", countName: "bytes", count: checked((long)request.Bytes));
+        LongSteps.Note(marks: marks, steps: AllocateSteps, source: "Puck.DirectX", tag: $"[d3d12.heap] long create on {Thread.CurrentThread.Name ?? "an unnamed thread"}", countName: "bytes", count: checked((long)request.Bytes));
 
         return ((nint)heap);
     }

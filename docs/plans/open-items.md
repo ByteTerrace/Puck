@@ -1768,10 +1768,13 @@ What an arrival and a hand-over cost:
 The frame thread's CPU work, largest first:
 
 - [high] An arrival stalls the frame thread while its meshes land: teleporting
-  a quarter of the way round the moon (RTX 2060, D3D12, warm cache, no
-  verdict) gave 15 to 20 missed refreshes in 1,200 frames. Three causes,
-  each named by the `[sdf.pack]`, `[d3d12.mapped]` and `[d3d12.heap]` long
-  lines (a frame-thread routine of 10 ms or more names its steps there,
+  a quarter of the way round the moon (RTX 2060, D3D12, no verdict) misses 2
+  refreshes in 1,200 frames, p99 21 ms. Making device memory blocks off the
+  frame thread took it there from 15 to 20 misses and a p99 of 33 to 42 ms
+  ([the mapped backing](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing));
+  the trace structures' compaction before builds halved the device peak
+  (4.29 to 2.19 GB). Two causes remain, named by the `[sdf.pack]` long lines
+  (a frame-thread routine of 10 ms or more names its steps there,
   `LongSteps`):
   - the mesh staging repacks thousands of draw records in one frame, about
     2 µs a record, for 6 to 25 ms a frame while the landing lasts
@@ -1780,15 +1783,8 @@ The frame thread's CPU work, largest first:
     hand-over frames of about 4,000 rows, two free-share topology rebuilds of
     about 5,000 (`SdfMeshDresser`, free rows past a third of the extent once
     a tile thinned) and poses of about 1,700 rows a frame
-    (`sdf.instances.rows.packed.*`, `frames.*`);
-  - the store's plan grows its mapped mesh region on the frame thread, 10 to
-    82 ms a growth (`SdfMeshRegionStore.Apply`, `EnsureCapacity`). Mapping
-    the new chunks costs 0.1 to 3.5 ms; the rest is creating the tile heaps
-    they are placed in (`DirectXHeapArena`): `ID3D12Device::CreateHeap` takes
-    10 to 66 ms for a 4 MB heap with 534 MB of the 6 GB budget free, and
-    `D3D12_HEAP_FLAG_CREATE_NOT_ZEROED` did not shorten it. The heaps want
-    creating ahead of need on a worker (the device is free-threaded), so a
-    growth only places and maps;
+    (`sdf.instances.rows.packed.*`, `frames.*`). It is most of what is left:
+    pack frames of 13 to 35 ms after the memory fix;
   - opening a residency's upload waits 15 to 24 ms for the upload two frames
     back (`SdfWorldTables.OpenUpload`), the device behind, and in two of
     five warm boots once for about 190 ms. Which GPU work ran that long is

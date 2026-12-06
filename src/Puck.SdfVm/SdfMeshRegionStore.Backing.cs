@@ -10,11 +10,15 @@ public sealed partial class SdfMeshRegionStore {
     // mesh is placed in words the region could not be grown to hold. A mapped region's grant reserves the chunks it
     // backs; the chunks inside its size that an earlier fit gave back (Cover) hold no device bytes, so they widen the
     // words the arena may place without widening the reservation, and backing one again is admitted by the ledger when a
-    // placement needs it. While a refused growth holds (HoldsRefusedGrowth), the arena is held to what the region holds
-    // instead, and the grant presses the bakes' budgets to it, so no plan places a mesh the region was just refused
-    // room for.
+    // placement needs it. While a held growth holds (HoldsGrowth), the arena is held to what the region holds instead,
+    // so no plan places a mesh the region has no room for yet; when memory was refused rather than only deferred, the
+    // grant also presses the bakes' budgets to it.
     private void PrepareLimit() {
-        if (HoldsRefusedGrowth()) {
+        if (HoldsGrowth()) {
+            if (m_heldGrowthDeferred) {
+                SetArenaLimit(limitBytes: m_region.ByteCount);
+                return;
+            }
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.RefusalHolds);
             SetArenaLimit(limitBytes: m_grant.HoldStanding(limitBytes: m_region.ByteCount));
             return;
@@ -33,28 +37,36 @@ public sealed partial class SdfMeshRegionStore {
 
         m_arena.SetLimit(heldBytes: ((held == long.MaxValue) ? null : ((ulong)held)), limitBytes: ((ulong)limitBytes));
     }
-    // A growth the account or the device refused (EnsureCapacity): the bytes the region held then, the pool's room and
-    // the grant's releases at the refusal, and the plans prepared since. Asking again for room just refused costs a
-    // refused allocation, a clip and the meshes' placements every plan, so the region holds what it has until something
-    // that could make room happens: the region changed size, a replaced buffer was released, the pool's room grew, a
-    // trim ran, or RefusedGrowthPlans plans passed (memory another owner gave back reaches no event here).
-    private long m_refusedGrowthBytes = -1L;
-    private long m_refusedGrowthRoom;
-    private long m_refusedGrowthReleases;
-    private int m_refusedGrowthPlans;
+    // A growth the account or the device refused, or deferred for blocks the provisioning thread is making
+    // (EnsureCapacity, GpuMemoryProvisioning): the bytes the region held then, the pool's room, the grant's releases and
+    // the device's spare chunk bytes at the time, and the plans prepared since. Asking again for room just refused costs
+    // a refused allocation, a clip and the meshes' placements every plan, so the region holds what it has until
+    // something that could make room happens: the region changed size, a replaced buffer was released, the pool's room
+    // or the spare chunk bytes grew (a deferred growth's blocks landed), a trim ran, or the hold's plans passed (memory
+    // another owner gave back reaches no event here). A deferred hold is short: past it the growth is asked again, and a
+    // provision the device refused meanwhile turns into an ordinary refusal.
+    private long m_heldGrowthBytes = -1L;
+    private bool m_heldGrowthDeferred;
+    private long m_heldGrowthRoom;
+    private long m_heldGrowthReleases;
+    private long m_heldGrowthSpare;
+    private int m_heldGrowthPlans;
     private const int RefusedGrowthPlans = 240;
+    private const int DeferredGrowthPlans = 30;
 
-    private void RefuseGrowth(long heldBytes) {
-        m_refusedGrowthBytes = heldBytes;
-        m_refusedGrowthRoom = m_grant.Room;
-        m_refusedGrowthReleases = m_grant.Releases;
-        m_refusedGrowthPlans = 0;
+    private void HoldGrowth(bool deferred) {
+        m_heldGrowthBytes = m_region.ByteCount;
+        m_heldGrowthDeferred = deferred;
+        m_heldGrowthRoom = m_grant.Room;
+        m_heldGrowthReleases = m_grant.Releases;
+        m_heldGrowthSpare = m_region.MappedSpareBytes;
+        m_heldGrowthPlans = 0;
     }
-    private bool HoldsRefusedGrowth() {
-        if (m_refusedGrowthBytes < 0L) { return false; }
-        if ((m_region.ByteCount != m_refusedGrowthBytes) || (m_grant.Releases != m_refusedGrowthReleases) ||
-            (++m_refusedGrowthPlans > RefusedGrowthPlans) || (m_grant.Room > m_refusedGrowthRoom)) {
-            m_refusedGrowthBytes = -1L;
+    private bool HoldsGrowth() {
+        if (m_heldGrowthBytes < 0L) { return false; }
+        if ((m_region.ByteCount != m_heldGrowthBytes) || (m_grant.Releases != m_heldGrowthReleases) || (m_grant.Room > m_heldGrowthRoom) ||
+            (m_region.MappedSpareBytes > m_heldGrowthSpare) || (++m_heldGrowthPlans > (m_heldGrowthDeferred ? DeferredGrowthPlans : RefusedGrowthPlans))) {
+            m_heldGrowthBytes = -1L;
             return false;
         }
         return true;
@@ -132,9 +144,12 @@ public sealed partial class SdfMeshRegionStore {
     // The chunks a fit visits: those the arena's counts crossed since the last fit, and those a fit could not back.
     private readonly List<int> m_coverCandidates = [];
     private readonly List<int> m_refusedChunks = [];
-    // Whether the latest fit left a covered chunk unbacked because the device refused it, which the fit is tried again
-    // for at every service and a mesh named ahead in such a chunk is refused ahead for (RefusesAhead).
+    // Whether the latest fit left a covered chunk unbacked, which the fit is tried again for at every service, and whether
+    // that was only a wait for blocks the provisioning thread is making. A mesh named ahead in such a chunk is refused
+    // ahead (RefusesAhead) only when memory was refused; while the backing is only deferred the mesh it replaces keeps
+    // its draws.
     private bool m_backingRefused;
+    private bool m_backingDeferred;
 
     // Fits a mapped region's chunks to its placements, the one place its interior backing follows the arena: a chunk
     // that holds a placed mesh's words is backed, and one that holds none is given back behind its readers, so a
@@ -145,9 +160,14 @@ public sealed partial class SdfMeshRegionStore {
     // the device refuses to back leaves the meshes there owed, their rows absent: the fit then forgets the meshes no
     // name holds, whose chunks go back, and is tried again at every service until it backs them, since the chunks it
     // gave back leave the pool only once their readers retire.
+    // A chunk the pool has no block for is not backed on the frame thread: the block is made on the provisioning thread
+    // and the chunk is tried again at the next service (m_backingDeferred), with nothing forgotten for it.
     private void Cover() {
         if (!m_region.Mapped || (m_coveredVersion == m_version)) { return; }
-        if (!TryCover() && ForgetUnused()) { _ = TryCover(); }
+
+        using var deferral = GpuMemoryProvisioning.Defer();
+
+        if (!TryCover() && !m_backingDeferred && ForgetUnused()) { _ = TryCover(); }
     }
     // One fit of the chunks to the placements, giving back every chunk no placement covers before backing any it now
     // covers; false when the device refused a chunk. A fit visits only the chunks whose count crossed zero since the
@@ -193,18 +213,45 @@ public sealed partial class SdfMeshRegionStore {
                 Replaced(newBytes: ((ulong)size), replaced: m_region.UnmapRange(bytes: bytes, offset: offset));
             }
         }
+        // The backing every chunk to back needs is asked for once, so blocks a deferring thread lacks are made all at once
+        // rather than one each service.
+        var backing = 0L;
+
+        foreach (var index in candidates) {
+            if ((index >= chunks) || !Covered(index: index)) { continue; }
+            var offset = (index * chunk);
+            var bytes = Math.Min(val1: chunk, val2: (size - offset));
+
+            if (!m_region.IsBacked(bytes: bytes, offset: offset)) { backing += chunk; }
+        }
+        // Once the room is refused, or a chunk's backing waits for a block, the chunks left wait for the next service.
+        var waiting = false;
+
+        m_backingDeferred = false;
+        try {
+            m_region.EnsureMappedRoom(bytes: backing);
+        } catch (GpuMemoryRefusedException refusal) {
+            m_grant.Kept(refused: !refusal.Deferred);
+            m_backingDeferred = refusal.Deferred;
+            refused = waiting = true;
+        }
         foreach (var index in candidates) {
             if ((index >= chunks) || !Covered(index: index)) { continue; }
             var offset = (index * chunk);
             var bytes = Math.Min(val1: chunk, val2: (size - offset));
 
             if (m_region.IsBacked(bytes: bytes, offset: offset)) { continue; }
+            if (waiting) {
+                m_refusedChunks.Add(item: index);
+                continue;
+            }
             try {
                 m_region.MapRange(bytes: bytes, offset: offset);
-            } catch (GpuMemoryRefusedException) {
-                m_grant.Kept(refused: true);
+            } catch (GpuMemoryRefusedException refusal) {
+                m_grant.Kept(refused: !refusal.Deferred);
                 refused = true;
                 m_refusedChunks.Add(item: index);
+                if (refusal.Deferred) { m_backingDeferred = waiting = true; }
                 continue;
             }
             Replaced(newBytes: ((ulong)size), replaced: GpuMappedRelease.None);
@@ -254,13 +301,15 @@ public sealed partial class SdfMeshRegionStore {
         IDisposable replaced;
 
         try {
-            replaced = m_region.Grow(byteCount: ((long)grown));
-        } catch (GpuMemoryRefusedException) {
-            m_grant.Kept(refused: true);
+            // The plan runs on the frame thread, which never makes a block: one the pool lacks is made on the
+            // provisioning thread, and the growth waits for it (HoldGrowth).
+            using (GpuMemoryProvisioning.Defer()) { replaced = m_region.Grow(byteCount: ((long)grown)); }
+        } catch (GpuMemoryRefusedException refusal) {
+            m_grant.Kept(refused: !refusal.Deferred);
             SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Clips);
             m_arena.Clip(limitBytes: current);
             ForgetArenaMeshes(planner: planner);
-            RefuseGrowth(heldBytes: m_region.ByteCount);
+            HoldGrowth(deferred: refusal.Deferred);
 
             return;
         }

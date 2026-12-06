@@ -54,7 +54,9 @@ For a rare long frame:
 
 - `world.gpu-timing`'s `held-spike` keeps the longest host interval since the readout turned on, with its GPU frames around it. A large `start-gap` with frames of ordinary length means the CPU held the queue.
 - `host.frames` names the worst iterations' parts, and a fence wait of 20 ms or more names its `fence-site`.
-- Any frame-thread step of the pack that runs 10 ms or more writes an `[sdf.pack] long` line to stderr naming its sub-steps (`SdfLongSteps`). The steps covered are the residencies' packs, the mesh staging, the store's plan and apply, and an upload's open, record, close and serve.
+- Any frame-thread step of the pack that runs 10 ms or more writes an `[sdf.pack] long` line to stderr naming its sub-steps (`LongSteps`). The steps covered are the residencies' packs, the mesh staging, the store's plan and apply, and an upload's open, record, close and serve; `[d3d12.mapped] long map` and `[d3d12.heap] long create on <thread>` name a mapped growth's and a heap creation's.
+
+The frame thread never makes a device memory block: a frame-thread path that creates GPU memory and can wait a frame enters `GpuMemoryProvisioning.Defer()` and handles the deferred refusal (`GpuMemoryRefusedException.Deferred`) by asking again later. `world.counters gpu.blocks` shows blocks made on the placing thread against the provisioning thread. [The mapped backing](../../../docs/rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)
 
 Read registers and spills from the driver's own statistics:
 

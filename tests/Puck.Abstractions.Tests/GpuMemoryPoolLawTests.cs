@@ -5,8 +5,8 @@ namespace Puck.Abstractions.Tests;
 /// <summary>
 /// Laws for <see cref="GpuMemoryPool{TKey, TBlock}"/> over numbered fake blocks: a stale copy of a returned placement is
 /// refused even once its offset holds another resource, which stays live; a bind that throws gives its range back; a
-/// key keeps one empty shared block and frees a second, and a resource's own block goes when it empties; retirement
-/// frees every block once, takes nothing back and places nothing.
+/// resource's own block goes when it empties, and emptied shared blocks are kept until a trim (or their idle time,
+/// which the provisioning thread keeps); retirement frees every block once, takes nothing back and places nothing.
 /// </summary>
 public sealed class GpuMemoryPoolLawTests {
     private const ulong Block = 1024UL;
@@ -65,20 +65,26 @@ public sealed class GpuMemoryPoolLawTests {
         Assert.Equal(expected: 1, actual: pool.Blocks);
     }
     [Fact]
-    public void AKeyKeepsOneEmptySharedBlockAndAnOwnBlockGoesWhenItEmpties() {
+    public void EmptiedSharedBlocksAreKeptUntilATrimAndAnOwnBlockGoesWhenItEmpties() {
         var (pool, log) = Pool();
         var a = Place(key: 0, pool: pool, size: Block);
         var b = Place(key: 0, pool: pool, size: 512UL);
         var c = Place(key: 0, pool: pool, size: 512UL);
         var d = Place(key: 0, pool: pool, size: 512UL);
 
-        // An own block (past half a block) goes as it empties; of two empty shared blocks, the second goes.
+        // An own block (past half a block) goes as it empties; emptied shared blocks stay for reuse.
         pool.Return(placement: a);
         pool.Return(placement: b);
         pool.Return(placement: c);
         pool.Return(placement: d);
-        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 1024", "alloc 3 1024", "free 1", "free 3"]);
-        Assert.Equal(expected: 1, actual: pool.Blocks);
+        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 1024", "alloc 3 1024", "free 1"]);
+        Assert.Equal(expected: 2, actual: pool.Blocks);
+        // A placement reuses a kept block rather than making one.
+        pool.Return(placement: Place(key: 0, pool: pool, size: 512UL));
+        Assert.Equal(expected: 4, actual: log.Count);
+        pool.Trim();
+        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 1024", "alloc 3 1024", "free 1", "free 3", "free 2"]);
+        Assert.Equal(expected: 0, actual: pool.Blocks);
     }
     [Fact]
     public void RetirementFreesEveryBlockOnceTakesNothingBackAndPlacesNothing() {

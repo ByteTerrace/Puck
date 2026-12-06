@@ -121,6 +121,8 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
     public ulong MappedBytes => m_mapped;
     /// <inheritdoc/>
     public ulong SpareBytes => m_arena.SpareTileBytes;
+    /// <inheritdoc/>
+    public void EnsureRoom(ulong bytes) => m_arena.EnsureTileRoom(bytes: bytes, family: m_family);
 
     /// <summary>Creates a reserved buffer with no tile mapped, where the device has reserved resources at tier 2 or above
     /// (tier 1 leaves an unmapped tile's reads undefined).</summary>
@@ -190,6 +192,13 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         var (first, last) = GpuMappedChunks.Touched(bytes: bytes, chunkBytes: ChunkBytes, offset: offset);
         var arena = m_arena;
         var taken = new List<(int Chunk, DirectXTilePlacement Tiles)>();
+        var wanted = 0UL;
+
+        for (var chunk = first; (chunk <= last); chunk++) {
+            if (m_chunks[chunk] is null) { wanted += (TilesOf(chunk: chunk) * TileBytes); }
+        }
+        // A thread that defers block creation asks for every heap the burst lacks at once, before it takes any run.
+        arena.EnsureTileRoom(bytes: wanted, family: m_family);
 
         // Every run is placed before any is mapped, so a refusal gives back what it took and maps nothing.
         try {

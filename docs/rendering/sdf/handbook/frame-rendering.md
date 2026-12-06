@@ -1877,6 +1877,25 @@ live ones for release at their last return, reached through
 `IGpuMemoryOwners.TrimRequested`, and released residencies retire through
 `GpuDeviceRetirement` on `GpuRetirementQueue`.
 
+The frame thread never makes a device memory block. A native block allocation
+(`ID3D12Device::CreateHeap`, `vkAllocateMemory`) takes 10 to 66 ms on an RTX
+2060 near its budget, so the paths that run on the frame thread and can wait a
+frame defer block creation (`GpuMemoryProvisioning.Defer`): the store's growth
+and fit, the probe scenes' upload, and a background job's recording until it
+consumes state. There, a placement the pool has no room for is refused as
+deferred (`GpuMemoryRefusedException.Deferred`) while the provisioning thread
+makes the block, and the caller asks again once it lands. A mapped growth asks
+for all the room its burst of chunks needs at once (`GpuMemoryPool.EnsureRoom`,
+`IGpuMappedBuffer.EnsureRoom`). A deferral holds the store's growth to what the
+region holds without pressing the bakes' budgets, and a mesh named ahead keeps
+the draws of the mesh it replaces until its chunk is backed. Every pool makes a
+block off its lock, so a slow allocation holds up no other thread's placement.
+An emptied shared block is kept for reuse until it has stood empty for
+`GpuMemoryPool.IdleSeconds` or a trim runs, so the resources an arrival frees
+and places reuse blocks rather than making and freeing them.
+`world.counters gpu.blocks` counts blocks made on the placing thread and on the
+provisioning thread, deferred placements and releases by cause.
+
 A mapped destination (`IGpuMappedBuffer`) is created through
 `IGpuBufferFactory.TryCreateMapped`. On Direct3D 12 that is
 `DirectXGpuMappedBuffer`, available at reserved resources tier 2 or above: one

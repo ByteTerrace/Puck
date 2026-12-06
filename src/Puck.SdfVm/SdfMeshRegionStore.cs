@@ -722,7 +722,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         lock (m_gate) { return (RefusesAheadOne(mesh: mesh) || ((mesh.GeometrySource is { } source) && RefusesAheadOne(mesh: source))); }
     }
     private bool RefusesAheadOne(SdfMesh mesh) {
-        return (m_arena.AheadRefused.Contains(item: mesh) || (m_backingRefused && m_arena.Placements.TryGetValue(key: mesh, value: out var word) &&
+        return (m_arena.AheadRefused.Contains(item: mesh) || (m_backingRefused && !m_backingDeferred && m_arena.Placements.TryGetValue(key: mesh, value: out var word) &&
             !m_region.IsBacked(bytes: (((long)SdfMeshRegion.PlacedWordsOf(mesh: mesh)) * sizeof(uint)), offset: (((long)word) * sizeof(uint)))));
     }
     /// <summary>Gets how many meshes draws name that the arena refuses under its limit.</summary>
@@ -841,7 +841,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                     // A trim lets no published mesh's planes go before their idle window (SdfMesh.IdleSeconds): the reads
                     // that follow a landing (the irradiance scene's build, the trace judge, a coarser product's bake)
                     // would restore them at once, so an early release frees nothing and costs a store read and decode.
-                    m_refusedGrowthBytes = -1L;
+                    m_heldGrowthBytes = -1L;
                     _ = ForgetUnused();
                     // A mapped region gives the forgotten meshes' chunks back now, under the pressure that asked.
                     m_version++;

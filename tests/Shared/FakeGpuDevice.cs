@@ -980,6 +980,7 @@ internal sealed class FakeGpuDevice :
         public GpuBufferPages Pages { get; } = new(bytes: checked((long)Math.Max(sizeBytes, sizeof(uint))), writable: false);
         public ulong SizeBytes => sizeBytes;
         public ulong SpareBytes => 0UL;
+        public void EnsureRoom(ulong bytes) { }
 
         public void Dispose() => creation?.Release();
         public void Map(ulong offset, ulong bytes) { }

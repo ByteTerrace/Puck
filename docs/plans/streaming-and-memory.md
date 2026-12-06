@@ -1114,7 +1114,7 @@ this order, and each step is honest about which amount it moves:
 
 Compaction, where a store is fragmented, takes its room from the workspace
 class reserved in advance, never from the pool it is trying to relieve. The
-backend pool's kept empty block (`GpuMemoryPool`) is released by the same
+backend pool's kept empty blocks (`GpuMemoryPool`) are released by the same
 pressure, through that pool, not through a second trimming allocator.
 Rows remain published during physical compaction: queue order excludes reads
 between copy-out and copy-back. Page generations guard writes and publication;
@@ -2226,10 +2226,12 @@ pages too. A page still intersecting a live range stays mapped, even if most
 of its bytes are empty. A renewed request during retirement takes a new
 generation after the unmap completes; it cannot resurrect the old ticket.
 
-Add pressure trimming to `GpuMemoryPool` itself. Under pressure its normally
-kept empty block is released, and a block that empties when a pending unmap
-finishes is released too: the trim request persists through the pending
-retirements. No live placement is freed by this trim. Microsoft explicitly
+`GpuMemoryPool` trims itself under pressure
+([the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)):
+its kept empty blocks are released, a block that empties when a pending unmap
+finishes is released too, since the trim request persists through the pending
+retirements, and a block the provisioning thread lands after the trim is
+freed. No live placement is freed by this trim. Microsoft explicitly
 distinguishes unmapping from [destroying heaps to reclaim
 residency](https://learn.microsoft.com/en-us/windows/win32/direct3d12/residency).
 Vulkan likewise requires freeing the actual memory allocation. Therefore

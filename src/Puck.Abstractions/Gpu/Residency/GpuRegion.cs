@@ -1413,6 +1413,15 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// (<see cref="IGpuMappedBuffer.SpareBytes"/>), which only a mapped region's growth takes; zero for a region whose
     /// destination is not mapped.</summary>
     public long MappedSpareBytes => ((m_destination is IGpuMappedBuffer mapped) ? ((long)mapped.SpareBytes) : 0L);
+    /// <summary>Makes sure the device holds backing for <paramref name="bytes"/> of chunks before a mapped region backs
+    /// many ranges in turn (<see cref="MapRange"/>), on a thread that defers block creation: one request for all of them
+    /// (<see cref="IGpuMappedBuffer.EnsureRoom"/>). Does nothing for a region that is not mapped.</summary>
+    /// <param name="bytes">The bytes of the chunks the region is about to back.</param>
+    /// <exception cref="GpuMemoryRefusedException">The backing is being made
+    /// (<see cref="GpuMemoryRefusedException.Deferred"/>), or the device's last block for chunks was refused.</exception>
+    public void EnsureMappedRoom(long bytes) {
+        if ((bytes > 0L) && (m_destination is IGpuMappedBuffer mapped)) { mapped.EnsureRoom(bytes: ((ulong)bytes)); }
+    }
 
     /// <summary>Returns whether every chunk a range of a mapped region touches holds backing.</summary>
     /// <param name="offset">The range's first byte.</param>
