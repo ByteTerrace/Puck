@@ -102,8 +102,10 @@ public sealed partial class WorldBody {
                 ((contactResolution.GroundNormal == FixedVector3.Zero) || FieldHoldsOn(normal: contactResolution.GroundNormal))
             );
             DiagnosticSupport = contactResolution.Support;
+            // Ground holds a standing body along its up, as the contact's own push does, so the planar motion it drives
+            // stays as it drives it, down a slope as up one; only its rise or fall follows the ground.
             if (m_grounded && m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel) {
-                resolvedVelocity = resolvedVelocity.RejectFrom(unitAxis: contactResolution.GroundNormal);
+                resolvedVelocity = resolvedVelocity.ProjectOntoPlaneAlong(unitAxis: scratch.Up, unitNormal: contactResolution.GroundNormal);
             }
 
             // Under SurfaceFollowing, a standing body's up is the SURFACE it stands on, not the direction its field
