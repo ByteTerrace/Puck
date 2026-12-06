@@ -47,7 +47,7 @@ can act from this section and [Next](#next) alone.
 composition, the `.puck` language's quality and ergonomics, and general
 health, where every bug or fundamental flaw found is fixed at its cause with
 the engine's long-term health and performance in mind
-([AGENTS.md](../../AGENTS.md#change-is-the-default)). The current wave's goals
+([AGENTS.md](../../AGENTS.md#the-focus)). The current wave's goals
 are in [the wave plan](wave.md). Within the focus:
 
 1. **The ship path, part of networking:** [the release](#the-release) on

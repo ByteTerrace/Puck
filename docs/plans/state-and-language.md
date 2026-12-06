@@ -44,7 +44,7 @@ Wave 1 (`with`, `function`, compound assignment, one expression language, one br
 
 ### S11 — Ergonomic is optimal
 
-The owner's ruling ([AGENTS.md](../../AGENTS.md#puck-is-pre-release)): cost
+The owner's ruling ([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)): cost
 follows what a document means, never how it is spelled, and every spelling
 lowers to one canonical form. An audit of the debug world's sources listed the
 gaps; this package holds the designs the owner chose and what they leave open.

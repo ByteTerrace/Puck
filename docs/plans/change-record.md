@@ -4,7 +4,7 @@ Several systems each work out what changed since they last looked: the GPU
 tables, the shadows, the indirect light, the bake, navigation and the
 authority's install. The owner's rule is that one mechanism answers a shared
 question in its home and every consumer reads it
-([AGENTS.md](../../AGENTS.md#how-code-is-written)). This plan is that answer
+([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)). This plan is that answer
 for "what changed since my endpoint": the questions it covers, the one door
 each change passes, how a consumer that skipped frames still reads every
 change, and what each of the systems the [system map](system-map.md#what-changed)
