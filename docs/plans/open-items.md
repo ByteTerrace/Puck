@@ -2894,6 +2894,11 @@ look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
 steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
 caldera water's first proof, then the per-milestone review across every place.
 
+- [low] The moth lab's look stage draws its lamps as bare dark boxes hanging in
+  the air (`moth-stage-lamps` in `worlds/debug/labs/moth.puck`), so they read
+  as stray cubes. Give them fixtures: a can on a floor stand for the key and
+  fill, a rod from the roof for the rims and the washers' cluster, each kept
+  out of the stage cameras' frames.
 - [medium] The motion studio's metric grid (`motion-studio-grid` in
   `worlds/debug/labs/motion-studio.puck`) is geometry: strips a few
   centimetres wide and proud of the floor, whose edges the bake facets, so the
