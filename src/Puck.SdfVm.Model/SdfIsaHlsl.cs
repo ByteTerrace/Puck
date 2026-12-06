@@ -277,7 +277,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SWEEP_SAMPLES", value: SdfFieldEvaluator.SweepSamples);
         declarations.Count(name: "SDF_SWEEP_ROUNDS", value: SdfFieldEvaluator.SweepRounds);
         declarations.Count(name: "SDF_ELLIPSE_ROOT_STEPS", value: SdfFieldEvaluator.EllipseRootSteps);
-        declarations.Section(title: "The mesh bake's lettering stroke rule (sdfGlyph): the cells a thickened stroke aims for, the fewest it may span before the glyph bakes as its ink box, and the share of a glyph's distance band a widening may reach.");
+        declarations.Section(title: "The mesh bake's lettering stroke rule (sdfGlyph): the cells a thickened stroke aims for, the fewest it may span before the tier leaves the glyph out, and the share of a glyph's distance band a widening may reach.");
         declarations.Real(name: "SDF_GLYPH_THICKEN_CELLS", value: SdfProgramBuilder.GlyphThickenCells);
         declarations.Real(name: "SDF_GLYPH_HOLD_CELLS", value: SdfProgramBuilder.GlyphHoldCells);
         declarations.Real(name: "SDF_GLYPH_WIDEN_SHARE", value: SdfProgramBuilder.GlyphWidenShare);

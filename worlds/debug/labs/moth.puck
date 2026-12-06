@@ -100,9 +100,9 @@ let mothFrames = [
   { id: "terrain-ramps-low", eye [44.5, 5.4, 1], target [44.5, 1.8, -15.5], fov: 0.9 }
   { id: "terrain-ramps-steep", eye [56.5, 6.5, 1], target [56.5, 2.3, -15.5], fov: 0.9 }
   { id: "terrain-stairs", eye [70, 5.6, 0], target [70, 2.2, -16], fov: 0.75 }
-  { id: "jump", eye [84, 10, 8], target [86, 1, -30], fov: 1.1 }
+  { id: "jump", eye [89, 8, 3], target [86, 1.5, -30], fov: 0.85 }
   { id: "climb", eye [118, 3, 2], target [114, 1.8, -14], fov: 0.9 }
-  { id: "flight", eye [130, 16, 40], target [130, 16, -14], fov: 0.9 }
+  { id: "flight", eye [143, 11, 27], target [130, 15, -14], fov: 0.95 }
   { id: "camera", eye [153, 4, 4], target [148, 1.5, -20], fov: 1 }
   { id: "suits", eye [27, 4.5, 47], target [20, 1.2, 32], fov: 0.9 }
 ]
@@ -225,7 +225,8 @@ rule "look-turntable-rate" {
 }
 
 interText()
-labFloor(halfX: 158, halfZ: 85, color: "#777777")
+// Wide enough that no station's overview frame reaches its edge: the camera station's corridor stands at x 152.
+labFloor(halfX: 185, halfZ: 85, color: "#777777")
 
 // The basis's own floor is dropped for the grey card the stage stands on.
 placements {
@@ -285,18 +286,19 @@ maximum(map(range(1, length(ends)), k => ((ends[k] - ends[k - 1]) - 1)))
 // the lab's sans averages about 0.64 em a character, spaces included.
 function boardWidthFor(characters, em) = ((characters * em * 0.64) + 0.6)
 
-// A board `height` metres tall, its middle `y` above the floor at `x`, `z` and its face toward +Z, the way each overview
-// camera looks, on two posts to the floor. Its text is `em` metres tall, a line to each `\n`, and it is as wide as its
-// longest line needs (at least 2 m) unless `width` says otherwise, so no line wraps past its edge.
-function mothBoard(text, x, z, y, width = null, height = 0.8, em = 0.42) = {
+// A board, its middle `y` above the floor at `x`, `z` and its face toward +Z, the way each overview camera looks, on two
+// posts to the floor. Its text is `em` metres tall, a line to each `\n`, and it is as wide as its longest line needs (at
+// least 2 m) and as tall as its lines (at least 0.8 m) unless `width` or `height` says otherwise, so no line wraps past
+// its edge or prints below it.
+function mothBoard(text, x, z, y, width = null, height = null, em = 0.42) = let lines = (count(scalars(text), c => (c == 10)) + 1) in {
   text: text
   x: x
   z: z
   y: y
   width: (width ?? maximum(2, boardWidthFor(longestLine(text), em)))
-  height: height
+  height: (height ?? maximum(0.8, ((lines * 1.25 * em) + 0.3)))
   em: em
-  lines: (count(scalars(text), c => (c == 10)) + 1)
+  lines: lines
 }
 // A group's banner: its title over a line saying what the group shows, at one size for every banner in the lab.
 let mothBannerEm = 0.55
@@ -360,7 +362,8 @@ let mothSigns = [
     note: "Climb the stairs and run the platforms: jump, jump again, dash. The ledges beside them are for pulling up."
   }
   {
-    id: "climb", at [116.5, 0, -10.5], yaw: 0, title: "CLIMB"
+    // West of the face, clear of the overview camera's line to it from the south-east.
+    id: "climb", at [110.5, 0, -10.5], yaw: 0, title: "CLIMB"
     note: "A short face to scale and stand on. The big wall is in the climbing lab."
   }
   {
@@ -368,7 +371,8 @@ let mothSigns = [
     note: "Press F to switch her jetpack on, then rise, hover and land on the decks at 10, 20 and 30 m."
   }
   {
-    id: "camera", at [150.5, 0, -10.5], yaw: 0, title: "CAMERA"
+    // West of the corridor's mouth, clear of the overview camera's line into it from the south-east.
+    id: "camera", at [144.5, 0, -10.5], yaw: 0, title: "CAMERA"
     note: "A narrow corridor, a low ceiling and pillars. Walk through and look at how the camera copes."
   }
 ]
@@ -1037,7 +1041,8 @@ prototypes {
         half: 3,
         runs: concat(
           map(mothDeckHeights, h => floorText($"{h} m", [0, (h + 0.212), (0 - (mothPylonHalf + 0.6))], 1.1, 4.5)),
-          [floorText("F: JETPACK ON AND OFF", [0, 0.012, (mothPylonHalf - 2.4)], 0.7, 8)]
+          // Behind her start line, where she stands nowhere over it and the overview camera reads it past her.
+          [floorText("F: JETPACK\nON AND OFF", [0, 0.012, (mothPylonHalf + 2.2)], 0.7, 8)]
         )
       )
     }
@@ -1146,9 +1151,9 @@ placements {
 let mothSuitsAt = mothStation("suits")
 let mothSuitForms = [
   { label: "HER BODY\nmantle 1.5 m\nclimb, swim", x: -6, material: mothStone }
-  { label: "MECH SUIT\nmantle 1.9 m, air jump\ndash, jetpack", x: -2, material: mothOrange }
-  { label: "SCOUT SUIT\nmantle 2.2 m, 6 m/s jump\ndash, quick climb", x: 2, material: mothTeal }
-  { label: "BELL SUIT\nmantle 1.9 m, air jump\ndash, central jetpack", x: 6, material: mothOrange }
+  { label: "MECH SUIT\nmantle 1.9 m\nair jump, dash\njetpack", x: -2, material: mothOrange }
+  { label: "SCOUT SUIT\nmantle 2.2 m\n6 m/s jump, dash\nquick climb", x: 2, material: mothTeal }
+  { label: "BELL SUIT\nmantle 1.9 m\nair jump, dash\ncentral jetpack", x: 6, material: mothOrange }
 ]
 let mothSuitLedges = [1.4, 2]
 
@@ -1185,9 +1190,7 @@ prototypes {
             x: form.x,
             z: -5.2,
             y: 1.9,
-            width: 2.6,
-            height: 1.2,
-            em: 0.28
+            em: 0.26
           )),
           map(mothSuitLedges, (h, k) => mothBoard(text: $"{h} m", x: ((k * 6) - 3), z: -12, y: (h + 0.9)))
         )

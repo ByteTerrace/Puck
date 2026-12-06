@@ -56,12 +56,15 @@ Puck.Confinement!Puck.Confinement.ConfinedTreeEntry.get_Path`0()String instance
 Puck.Abstractions!Puck.Abstractions.Gpu.GpuMemoryReading
 Puck.Abstractions!Puck.Abstractions.Gpu.GpuMemorySegment
 Puck.Abstractions!Puck.Abstractions.Gpu.GpuSegmentReading
+Puck.Abstractions!Puck.Abstractions.Memory.AllocatorStatistics
 Puck.Abstractions!Puck.Abstractions.Memory.IAllocatorStatistics [layout]
+Puck.Abstractions!Puck.Abstractions.Memory.IAllocatorStatistics.ReadStatistics`0()Puck.Abstractions.Memory.AllocatorStatistics instance
 Puck.Abstractions!Puck.Abstractions.Memory.IAllocatorStatistics.ReturnThreadPages`0(Boolean)Void instance
 Puck.Abstractions!Puck.Abstractions.Memory.PhysicalMemory [layout]
 Puck.Hosting!<PrivateImplementationDetails> [layout]
 Puck.Hosting!Puck.Hosting.HostMemory
 Puck.Hosting!Puck.Hosting.Jobs.MemoryAccount
+Puck.Hosting!Puck.Hosting.Jobs.MemoryPeakSplit
 Puck.Hosting!Puck.Hosting.Jobs.MemorySegmentLimit
 """;
 }
