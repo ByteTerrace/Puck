@@ -647,12 +647,12 @@ rule "token-absent" {
 
 // W7: the left side reads an empty pile's endpoint, absent; the right side is still read, and its fault wins.
 rule "absent-left-fault" {
-  when not (tokens[zone(emptyDeck, last)] + 0) == cards[1 / a]
+  when not tokens[zone(emptyDeck, last)] == cards[1 / a]
   mode: Level
   fired.absentLeft += 1
 }
 rule "absent-left-absent" {
-  when not (tokens[zone(emptyDeck, last)] + 0) == cards[b]
+  when not tokens[zone(emptyDeck, last)] == cards[b]
   mode: Level
   control.absentLeft += 1
 }

@@ -441,7 +441,7 @@ template gameStationPlacement(station, index) {
         ]
       )
     }
-    if (station.parent ?? null) != null {
+    if not isAbsent(station.parent) {
       parent: station.parent
     }
     position: station.at

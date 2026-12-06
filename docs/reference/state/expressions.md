@@ -221,7 +221,8 @@ relational comparison, `|`, `^`, `&`, shifts, `+` and `-`, then `*`,
 `/`, and `%`, then the prefix `-` and `~`. Every level but the ternary's is the
 `Binding` column of `ExpressionOperators`, which the document parser reads too. Literals are decimals (`12`, `0.25`) or
 hexadecimal masks (`0xFF00`), and a leading minus folds into the literal. A
-spelling is at most 16,384 characters and nests at most 256 levels deep.
+spelling is at most 16,384 characters and nests at most 256 levels deep. A run
+of operators of one level (`a + b - c + …`) is one level however long it is.
 
 > [!TIP]
 > Bit operators bind above comparisons: `mask & 1 == 1` reads as
@@ -416,7 +417,9 @@ an absent left source cannot hide a fault in the right source
 
 After validating every token, the compiler evaluates each constant subexpression
 once, using the same evaluator that runs at firing time. That includes calls on
-literals and operations over a topology's fixed tables. Reads of live state,
+literals, operations over a topology's fixed tables, and `not`, `and`, `or`,
+`?:` and `??` over constants, each running only the operand it chooses, as it
+does when the rule fires. Reads of live state,
 fold members, and call arguments stay live, as do folds themselves. A subtree
 longer than `RuleWorkBudget.MaxFoldSteps` (65,536 tokens) isn't folded; the work
 sheet prices it instead.

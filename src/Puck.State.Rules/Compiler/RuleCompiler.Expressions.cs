@@ -6,7 +6,7 @@ public static partial class RuleCompiler {
     // a program computes: the tokens of each such program stand in front of the operand's own token, so the program
     // that reads the operand evaluates its addresses on its own stack, and a skipped operand evaluates none of them.
     private static CompiledExpressionToken[] ShortCircuit(CompiledExpressionToken[] tokens) {
-        if (!tokens.Any(predicate: static token => (DeferredOperands(operation: token.Operation) || ((token.Operand is { } operand) && (RuleExpressions.FeedCount(operand: operand) > 0))))) { return tokens; }
+        if (!tokens.Any(predicate: static token => (Deferred(operation: token.Operation) || ((token.Operand is { } operand) && (RuleExpressions.FeedCount(operand: operand) > 0))))) { return tokens; }
         var stack = new Stack<List<CompiledExpressionToken>>();
 
         foreach (var token in tokens) {
@@ -16,7 +16,7 @@ public static partial class RuleCompiler {
             for (var index = (arity - 1); (index >= 0); index--) { operands[index] = stack.Pop(); }
             var result = ((arity == 0) ? [] : operands[0]);
 
-            if (DeferredOperands(operation: token.Operation)) {
+            if (Deferred(operation: token.Operation)) {
                 var firstBody = ((token.Operation == ExpressionOp.Not) ? 0 : 1);
                 var call = CallBody(name: token.Operation.ToString(), arity: firstBody, body: new(tokens: operands[firstBody].ToArray()),
                     alternative: ((arity == 3) ? new CompiledProgram(tokens: operands[2].ToArray()) : null));
@@ -37,8 +37,6 @@ public static partial class RuleCompiler {
             stack.Push(item: result);
         }
         return stack.Pop().ToArray();
-
-        static bool DeferredOperands(ExpressionOp operation) => operation is ExpressionOp.Not or ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Select or ExpressionOp.Coalesce;
 
         static CompiledSubprogram CallBody(string name, int arity, CompiledProgram body, CompiledProgram? alternative = null) => new(
             Name: name, Arity: arity, Body: body, Steps: Math.Max(RuleWorkBudget.Steps(tokens: body), RuleWorkBudget.Steps(tokens: alternative)), Alternative: alternative);
@@ -208,6 +206,7 @@ public static partial class RuleCompiler {
         var count = 0;
         var depth = 0;
         var output = new CompiledExpressionToken[tokens.Length];
+        var folded = false;
 
         foreach (var token in tokens) {
             var arity = RuleExpressions.Arity(token: in token);
@@ -216,8 +215,14 @@ public static partial class RuleCompiler {
                 : starts[(depth - arity)]
             );
             // A read of live state, of a fold member, or of a call's own operand has no value at compile time, and
-            // neither does a fold over a family.
-            var constant = ((token.Fold is null) && (token.Operation is not (ExpressionOp.Operand or ExpressionOp.Member or ExpressionOp.Argument)));
+            // neither does a fold over a family. A conditional operation carries the operands it may skip as bodies
+            // (ShortCircuit), constant when nothing in either reads; a body is a computation to fold even where the
+            // token consumes nothing from the stack.
+            var deferred = ((token.Call is not null) && Deferred(operation: token.Operation));
+            var constant = ((token.Fold is null) && (token.Operation is not (ExpressionOp.Operand or ExpressionOp.Member or ExpressionOp.Argument)) &&
+                (!deferred || (ReaderFree(argumentsBound: false, tokens: token.Call!.Body.Tokens) &&
+                ((token.Call.Alternative is not { } alternative) || ReaderFree(argumentsBound: false, tokens: alternative.Tokens)))));
+            var computes = ((arity != 0) || deferred);
 
             for (var argument = (depth - arity); (argument < depth); argument++) {
                 constant &= constants[argument];
@@ -246,7 +251,7 @@ public static partial class RuleCompiler {
             // stays in the program, where the work sheet prices it like any other.
             if (
                 constant &&
-                (arity != 0) &&
+                computes &&
                 (RuleWorkBudget.Steps(tokens: output.AsSpan(
                     length: (count - start),
                     start: start
@@ -256,7 +261,7 @@ public static partial class RuleCompiler {
             }
             if (
                 constant &&
-                (arity != 0)
+                computes
             ) {
                 constant = RuleExpressions.EvaluateDetached(
                     kind: kind,
@@ -273,6 +278,7 @@ public static partial class RuleCompiler {
                         CarrierKind: ((token.Operation is ExpressionOp.Select or ExpressionOp.Coalesce) ? token.CarrierKind : null),
                         Operation: ExpressionOp.Constant
                     );
+                    folded = true;
                 }
             }
 
@@ -280,11 +286,21 @@ public static partial class RuleCompiler {
             starts[depth++] = start;
         }
 
-        return ((count == tokens.Length)
+        // A body folds one token into one constant, so the length alone does not say whether anything folded.
+        return ((!folded && (count == tokens.Length))
             ? tokens
             : output[..count]
         );
     }
+    // Whether a body reads nothing a running rule supplies: no live state, fold member or fold at any depth, and no
+    // argument except inside a function's body, whose call supplies it.
+    private static bool ReaderFree(CompiledExpressionToken[] tokens, bool argumentsBound) => tokens.All(predicate: token =>
+        ((token.Fold is null) && (token.Operation is not (ExpressionOp.Operand or ExpressionOp.Member)) && (argumentsBound || (token.Operation != ExpressionOp.Argument)) &&
+        ((token.Call is not { } call) || (ReaderFree(argumentsBound: (argumentsBound || !Deferred(operation: token.Operation)), tokens: call.Body.Tokens) &&
+        ((call.Alternative is not { } alternative) || ReaderFree(argumentsBound: argumentsBound, tokens: alternative.Tokens))))));
+    // The operations whose operands ShortCircuit defers into call bodies, so only the operand the operation chooses runs.
+    private static bool Deferred(ExpressionOp operation) =>
+        (operation is ExpressionOp.Not or ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Select or ExpressionOp.Coalesce);
     // Which operand an operation by its identity element leaves: true for the first (`x + 0`), false for the second
     // (`0 + x`), null when neither constant operand is the identity in the operation's carrier, where one is the raw
     // the carrier encodes 1 as. Only an operation that is exact on every finite value is listed.

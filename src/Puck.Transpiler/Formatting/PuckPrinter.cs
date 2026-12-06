@@ -1926,8 +1926,9 @@ public static partial class PuckPrinter {
             if (parenthesize || broken) { m_builder.Append(value: ')'); }
         }
         private static int Precedence(ExpressionNode @operator) => (@operator switch {
-            UnaryExpressionNode { Operator: "not" } => PuckParser.InfixLevel(symbol: "not"),
+            UnaryExpressionNode { Operator: "not" } or PrefixChainExpressionNode { Operator: "not" } => PuckParser.InfixLevel(symbol: "not"),
             BinaryExpressionNode binary => PuckParser.InfixLevel(symbol: binary.Operator),
+            ChainExpressionNode chain => PuckParser.InfixLevel(symbol: chain.Operators[0]),
             RangeExpressionNode => PuckParser.RangeLevel,
             ConditionalExpressionNode => PuckParser.ConditionalLevel,
             LambdaExpressionNode or LetExpressionNode => 0,

@@ -272,7 +272,7 @@ template panelPlacements(panels) {
   for panel in panels {
     placement $"{panel.id}-panel" {
       prototype: "panel-stand"
-      if (panel.parent ?? null) != null {
+      if not isAbsent(panel.parent) {
         parent: panel.parent
       }
       position: facingPoint(panel, [0, 0, 0])
@@ -281,7 +281,7 @@ template panelPlacements(panels) {
     }
     placement $"{panel.id}-panel-screen" {
       prototype: $"{panel.id}-panel-0"
-      if (panel.parent ?? null) != null {
+      if not isAbsent(panel.parent) {
         parent: panel.parent
       }
       position: facingPoint(panel, [0, 0, 0])

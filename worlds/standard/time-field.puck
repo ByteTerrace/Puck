@@ -207,17 +207,17 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
         timeFieldMask[into] += pow(2, i)
       }
     }
-    for t in filter(reaching, t => ((t.slowdown ?? null) != null)) {
+    for t in filter(reaching, t => not isAbsent(t.slowdown)) {
       if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and t.slowdown < timeFieldSlow[into] {
         timeFieldSlow[into] = t.slowdown
       }
     }
-    for t in filter(reaching, t => ((t.duration ?? null) != null)) {
+    for t in filter(reaching, t => not isAbsent(t.duration)) {
       if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and (timeNow + t.duration) > timeFieldUntil[into] {
         timeFieldUntil[into] = timeNow + t.duration
       }
     }
-    for t in filter(reaching, t => ((t.cooldown ?? null) != null)) {
+    for t in filter(reaching, t => not isAbsent(t.cooldown)) {
       if timeInside(t.at[0], t.at[1], t.at[2], t.reach, cx, cy, cz) and (timeNow + t.cooldown) > timeFieldReady[$each] {
         timeFieldReady[$each] = timeNow + t.cooldown
       }

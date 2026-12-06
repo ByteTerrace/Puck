@@ -516,6 +516,10 @@ public static partial class DocumentLowering {
                     return CallFunction(call: call, callee: callee, fieldKey: fieldKey, scope: scope);
                 }
 
+            // An absence test answers whether its read finds anything, as the left side of `??` does.
+            case CallExpressionNode absence when IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: (absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null), name: absence.Name):
+                return EvaluateAbsence(read: absence.Arguments[0].Value, scope: scope);
+
             case FunctionExpressionNode function:
                 return Refuse(
                     scope: scope,
@@ -616,6 +620,12 @@ public static partial class DocumentLowering {
                     fieldKey: fieldKey,
                     scope: scope
                 );
+
+            case ChainExpressionNode chain:
+                return EvaluateChain(chain: chain, fieldKey: fieldKey, scope: scope);
+
+            case PrefixChainExpressionNode prefixes:
+                return EvaluatePrefixes(fieldKey: fieldKey, prefixes: prefixes, scope: scope);
 
             // The condition reads as a truth value, and only the arm it selects is lowered, so an arm the condition
             // rules out is never evaluated.
@@ -936,7 +946,7 @@ public static partial class DocumentLowering {
                     lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
                         form: member.Form,
                         scope: member.Scope,
-                        value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                        value: LowerValue(expr: Operand(form: member.Form, scope: member.Scope, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
                     ),
                     state: member
                 ),
@@ -1007,13 +1017,15 @@ public static partial class DocumentLowering {
     // The vocabulary classifies a member after parsing. Convert its syntax structurally, preserving explicit
     // grouping and atom identity. An array lowers element by element at the same position. A name or a key the
     // compile-time grammar computes (`possess: map(range(0, seats), slot => $"seat-{slot}")`) is that value, never
-    // operand text: only a value expression reads state.
-    private static ExpressionNode Operand(ExpressionNode value, DocumentValueForm form) => (value switch {
+    // operand text: only a value expression reads state. So is the call of a function the document declares
+    // (`parent: displayParent(display)`), which means what its body evaluates to, as it does in any other value.
+    private static ExpressionNode Operand(ExpressionNode value, DocumentValueForm form, DocumentScope scope) => (value switch {
         _ when (form is not (DocumentValueForm.Name or DocumentValueForm.Key or DocumentValueForm.Expression)) => value,
         OperandExpressionNode operand => (operand with { Form = form }),
-        ArrayExpressionNode array => OperandElements(array: array, form: form),
+        ArrayExpressionNode array => OperandElements(array: array, form: form, scope: scope),
         LiteralExpressionNode { Value: string } or InterpolatedStringNode or ObjectExpressionNode or IdentifierExpressionNode { Name: "null" } => value,
-        CallExpressionNode call when ((form != DocumentValueForm.Expression) && ComputesAtCompileTime(call: call)) => value,
+        CallExpressionNode call when ((form != DocumentValueForm.Expression) &&
+            (ComputesAtCompileTime(call: call) || (!call.IsBuiltin && (CallableNamed(name: call.Name, scope: scope) is { Builtin: null })))) => value,
         _ => Parsing.PuckParser.CreateOperand(expression: value, form: form),
     });
     // Whether a call is a collection builtin the document evaluates. A builtin that shares its name with a rule's own
@@ -1041,8 +1053,8 @@ public static partial class DocumentLowering {
         );
     }
     // Its own method so the closure is built only for an array, never for every member value on the way past.
-    private static ArrayExpressionNode OperandElements(ArrayExpressionNode array, DocumentValueForm form) =>
-        (array with { Elements = [.. array.Elements.Select(selector: element => Operand(form: form, value: element))] });
+    private static ArrayExpressionNode OperandElements(ArrayExpressionNode array, DocumentValueForm form, DocumentScope scope) =>
+        (array with { Elements = [.. array.Elements.Select(selector: element => Operand(form: form, scope: scope, value: element))] });
 
     /// <summary>Refuses every argument of <paramref name="call"/> that is not written in its one spelling.</summary>
     /// <param name="call">The call.</param>
@@ -1552,24 +1564,61 @@ public static partial class DocumentLowering {
     /// <param name="index">The zero-based index when <paramref name="member"/> is a component name.</param>
     /// <returns><see langword="true"/> when <paramref name="member"/> is <c>x</c>, <c>y</c>, <c>z</c> or <c>w</c>.</returns>
     public static bool TryComponentIndex(string member, out int index) {
-        index = ((member.Length == 1) ? "xyzw".IndexOf(value: member[0]) : -1);
+        index = ((member.Length == 1) ? ComponentNames.IndexOf(value: member[0]) : -1);
 
         return (index >= 0);
     }
+    // The component names in index order: `.x` reads element 0.
+    private const string ComponentNames = "xyzw";
     // The operand is lowered under the SAME fieldKey, so a unit inside it converts against the field the sign is
     // written for; the sign is then applied to the converted number.
-    private static JsonNode? EvaluateUnary(UnaryExpressionNode un, DocumentScope scope, string? fieldKey) {
-        var operand = EvaluateValue(
-            un.Operand,
-            scope,
-            fieldKey
-        );
+    private static JsonNode? EvaluateUnary(UnaryExpressionNode un, DocumentScope scope, string? fieldKey) =>
+        ApplyUnary(operand: EvaluateValue(un.Operand, scope, fieldKey), @operator: un.Operator, scope: scope, span: un.Span);
+    // A run of one prefix operator applies it once per writing, innermost first, over its operand evaluated once.
+    private static JsonNode? EvaluatePrefixes(PrefixChainExpressionNode prefixes, DocumentScope scope, string? fieldKey) {
+        var value = EvaluateValue(prefixes.Operand, scope, fieldKey);
 
+        for (var index = 0; (index < prefixes.Count); index++) {
+            value = ApplyUnary(operand: value, @operator: prefixes.Operator, scope: scope, span: prefixes.Span);
+        }
+        return value;
+    }
+    // A run of one operator level folds left to right as the operations it stands for (ChainExpressionNode.Link), each
+    // operator applied by the one binary fold, and `and`/`or` stop where what is folded so far decides them.
+    private static JsonNode? EvaluateChain(ChainExpressionNode chain, DocumentScope scope, string? fieldKey) {
+        var value = EvaluateValue(expr: chain.Operands[0], scope: scope, fieldKey: fieldKey);
+
+        for (var index = 0; (index < chain.Operators.Count); index++) {
+            var symbol = chain.Operators[index];
+
+            if (symbol is "and" or "or") {
+                if (IsRefusedRead(value: value)) { return value; }
+                var truth = IsTruthy(node: value);
+
+                if (ShortCircuits(left: truth, symbol: symbol)) {
+                    value = JsonValue.Create(value: (truth ? 1L : 0L));
+                    continue;
+                }
+                var right = EvaluateValue(expr: chain.Operands[index + 1], scope: scope, fieldKey: fieldKey);
+
+                value = (IsRefusedRead(value: right) ? right : JsonValue.Create(value: (IsTruthy(node: right) ? 1L : 0L)));
+                continue;
+            }
+            value = ApplyBinary(
+                bin: chain.Link(index: index, left: chain.Operands[index]),
+                leftNode: value,
+                rightNode: EvaluateValue(expr: chain.Operands[index + 1], scope: scope, fieldKey: fieldKey),
+                scope: scope
+            );
+        }
+        return value;
+    }
+    private static JsonNode? ApplyUnary(JsonNode? operand, string @operator, SourceSpan span, DocumentScope scope) {
         if (IsRefusedRead(value: operand)) { return operand; }
-        if (un.Operator == "not") { return JsonValue.Create(value: (IsTruthy(node: operand) ? 0L : 1L)); }
+        if (@operator == "not") { return JsonValue.Create(value: (IsTruthy(node: operand) ? 0L : 1L)); }
         operand = TruthAsNumber(value: operand);
 
-        if (un.Operator == "~") {
+        if (@operator == "~") {
             if (
                 !DocumentNumbers.TryInteger(
                     node: operand,
@@ -1589,7 +1638,7 @@ public static partial class DocumentLowering {
                     fix: "Use a whole number the compiler can compute",
                     problem: "'~' takes a signed 64-bit whole number known at compile time, and its operand is not one"
                 ),
-                    span: un.Span
+                    span: span
                 );
             }
 
@@ -1601,16 +1650,16 @@ public static partial class DocumentLowering {
             number: out var integer
         )) {
             if (
-                (un.Operator == "-") &&
+                (@operator == "-") &&
                 (integer == long.MinValue)
             ) {
                 throw new DocumentEvaluationException(
                     "Integer negation exceeds the signed 64-bit range.",
-                    un.Span,
+                    span,
                     PuckDiagnosticCodes.InvalidValue
                 );
             }
-            return JsonValue.Create(((un.Operator == "-")
+            return JsonValue.Create(((@operator == "-")
                 ? -integer
                 : integer));
         }
@@ -1618,7 +1667,7 @@ public static partial class DocumentLowering {
             node: operand,
             number: out var exact
         )) {
-            return DocumentNumberSpelling.ExactNode(number: ((un.Operator == "-")
+            return DocumentNumberSpelling.ExactNode(number: ((@operator == "-")
                 ? -exact
                 : exact));
         }
@@ -1633,15 +1682,15 @@ public static partial class DocumentLowering {
                 fix: "Apply it to a number",
                 problem: "A unary numeric operator ('-' or '+') is applied to a value that is not a number"
             ),
-                span: un.Span
+                span: span
             );
         }
 
         return NumberNode(
-            value: ((un.Operator == "-")
+            value: ((@operator == "-")
             ? -number
             : number),
-            span: un.Span
+            span: span
         );
     }
 

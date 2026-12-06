@@ -414,7 +414,9 @@ whether it is written dotted, indexed, in a cell or in a rule operand. A member 
 whose first part names nothing in scope (`look.fill` with no `look`); none of them is ever read as `null` or as its own
 text. A read that may find nothing says so with `??`: `look.title ?? "untitled"` is the member when the object holds it
 and the right side when it does not, and an absent member anywhere along the read (`zone.arc.radius ?? 0`) reads the
-right side. A presence test is the same read: `(look.parent ?? null) != null`.
+right side. The rule language's absence test answers the same question of such a read: `isAbsent(look.parent)` is 1
+when the read finds nothing and 0 when it finds a value, so `not isAbsent(look.parent)` is the presence test, in a
+document value, a cell and a rule operand alike.
 
 In a rule, a list the compiler knows indexed by a value the rule reads as it runs (`windows[stage]`) is the choice
 chain it stands for, `stage == 0 ? windows[0] : stage == 1 ? windows[1] : …`, written out and priced as the same
@@ -575,7 +577,7 @@ fires on the second element it sees. `groupBy` returns an array of records in fi
 contains the string or number `key` and an `items` array. The number `1` and the string `"1"` form separate groups.
 
 A sequence can be an array or a string. String items are one Unicode scalar value each, so `length("a😀b")`
-is 3 and `map("a😀b", c => c)` yields `["a", "😀", "b"]`. The transforms above return arrays for either
+is 3, `"a😀b"[1]` is `"😀"`, and `map("a😀b", c => c)` yields `["a", "😀", "b"]`. The transforms above return arrays for either
 input, except `reduce`, which returns the accumulated value.
 
 `map` and `filter` pass the item and, optionally, its index; `reduce` takes the running value and the item.
@@ -746,6 +748,10 @@ Write `a > b and b > c` to compare successive values, or `(a > b) > c` to compar
 the first comparison's numeric result. Bitwise operators bind tighter than comparisons:
 `x & 1 == 0` means `(x & 1) == 0`. They read signed 64-bit integers; a shift counts 0 to 63.
 `a ?? b` yields `a` when it is present, otherwise `b`.
+
+A run of operators of one level written without parentheses (`1 + 1 + … + 1`, `a and b and c`) and a run of one
+prefix operator (`not not ready`) are one level of nesting however long they are, so no length of run is refused as
+nesting; parentheses and the operands' own expressions nest as written.
 
 A document value, a cell and a rule operand evaluate an expression by one set of rules. A condition the compiler
 knows evaluates only the arm it takes (`(k == 0) ? 0 : xs[k - 1]` never reads `xs[-1]`), and in a rule the untaken

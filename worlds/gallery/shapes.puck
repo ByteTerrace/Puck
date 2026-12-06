@@ -279,7 +279,7 @@ function displaySpawn(id, display) = ({
   id: id
   position: displayPoint(display, displayStand)
   yawDegrees: (((display.yaw + 180) % 360) + gallerySpawnTurn)
-} with (((display.parent ?? null) == null) ? {} : { parent: display.parent }))
+} with (isAbsent(display.parent) ? {} : { parent: display.parent }))
 function stationSpawns(displays) = concat(
   map(displays, display => displaySpawn($"display-{display.id}", display)),
   map(galleryCatalog, entry => displaySpawn(entry.name, stationHome(displays, entry)))
@@ -1473,7 +1473,7 @@ template displayPlacements(displays = galleryDisplays) {
   for (display, index) in displays {
     placement $"display-{display.id}-plinth" {
       prototype: "gallery-display"
-      if (display.parent ?? null) != null {
+      if not isAbsent(display.parent) {
         parent: display.parent
       }
       position [display.x, displayFloor(display), display.z]
@@ -1483,7 +1483,7 @@ template displayPlacements(displays = galleryDisplays) {
     }
     placement $"display-{display.id}-screen" {
       prototype: $"gallery-screen-{display.id}"
-      if (display.parent ?? null) != null {
+      if not isAbsent(display.parent) {
         parent: display.parent
       }
       position [display.x, displayFloor(display), display.z]
@@ -1507,7 +1507,7 @@ template displayPlacements(displays = galleryDisplays) {
   for display in displays {
     placement $"display-{display.id}" {
       prototype: galleryCatalog[displayDefault(display)].name
-      if (display.parent ?? null) != null {
+      if not isAbsent(display.parent) {
         parent: display.parent
       }
       position [display.x, (displayFloor(display) + displayExhibitDrop), display.z]
@@ -1667,7 +1667,7 @@ function galleryIndexOf(name) = indexOf(map(galleryCatalog, entry => entry.name)
 function learnSizeBy(name) = $"state.learnSize.{galleryIndexOf(name)}"
 // A blend exhibit whose scrub sets the softness binds its shape's `smooth` to the scrubbed amount (learnAmount); the others
 // keep their authored radius.
-function learnSoftness(entry) = (((learnSubjectOf(learnExhibitOf(entry.id)).scrub ?? null) == null) ? entry.smooth :
+function learnSoftness(entry) = (isAbsent(learnSubjectOf(learnExhibitOf(entry.id)).scrub) ? entry.smooth :
   $"state.learnAmount.{galleryIndexOf(entry.id)}")
 let learnCentre = [0, 1.2, 0]
 

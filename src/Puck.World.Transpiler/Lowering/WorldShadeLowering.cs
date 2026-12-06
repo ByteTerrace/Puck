@@ -315,6 +315,7 @@ internal sealed class WorldShadeLowering {
         bool Append(ExpressionNode expression, DocumentScope scope) {
             using var evaluation = scope.Budget.Enter(span: expression.Span);
 
+            expression = Pairwise(expression: expression);
             switch (expression) {
                 case ArrayExpressionNode composed:
                     text.Append(value: '[');
@@ -685,7 +686,15 @@ internal sealed class WorldShadeLowering {
             throw new DocumentEvaluationException(error.Message, expression.Span, error.Code);
         }
     }
+    // A shade program's operations take two operands or one, so a run of one operator level or one prefix operator is
+    // read as the operations it stands for.
+    private static ExpressionNode Pairwise(ExpressionNode expression) => (expression switch {
+        ChainExpressionNode chain => chain.ToBinary(),
+        PrefixChainExpressionNode prefixes => prefixes.ToUnary(),
+        _ => expression,
+    });
     private SdfShadeExpression ExpressionCore(ExpressionNode expression, DocumentScope scope, SdfShadeType? expected) {
+        expression = Pairwise(expression: expression);
         switch (expression) {
             case Bound bound:
                 var expectedKey = (expected ?? 0);
@@ -897,6 +906,7 @@ internal sealed class WorldShadeLowering {
     }
     // What a shade program has no word for, named: the construct as written, and the nearest spelling it admits.
     private static SdfShadeException Unwritable(ExpressionNode expression) {
+        expression = Pairwise(expression: expression);
         var (what, fix) = expression switch {
             LambdaExpressionNode => ("a function written inline", "Name it with 'function' and call it by name, or pass it where a function, a template or 'gradient' takes one"),
             ObjectExpressionNode or WithExpressionNode => ("a record", "Records are compile-time data: read one member of a structural parameter or a 'let', such as 'pen.width', and write no record in a phase"),

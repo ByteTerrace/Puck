@@ -269,6 +269,10 @@ public static partial class DocumentLowering {
                 return Known(expression: unary.Operand, scope: scope, binders: binders);
             case BinaryExpressionNode binary:
                 return (Known(expression: binary.Left, scope: scope, binders: binders) && Known(expression: binary.Right, scope: scope, binders: binders));
+            case ChainExpressionNode chain:
+                return chain.Operands.All(predicate: operand => Known(expression: operand, scope: scope, binders: binders));
+            case PrefixChainExpressionNode prefixes:
+                return Known(expression: prefixes.Operand, scope: scope, binders: binders);
             case ConditionalExpressionNode conditional:
                 return (Known(expression: conditional.Condition, scope: scope, binders: binders) && Known(expression: conditional.WhenTrue, scope: scope, binders: binders) &&
                     Known(expression: conditional.WhenFalse, scope: scope, binders: binders));

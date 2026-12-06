@@ -54,7 +54,7 @@ public static partial class DocumentLowering {
     /// <param name="expression">The expression.</param>
     /// <returns><see langword="true"/> for an arithmetic shape.</returns>
     public static bool CarriesArithmetic(ExpressionNode expression) =>
-        ((expression is BinaryExpressionNode or UnaryExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
+        ((expression is BinaryExpressionNode or ChainExpressionNode or UnaryExpressionNode or PrefixChainExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
         ((expression is CallExpressionNode call) && ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name))));
     // `open` holds the let and element expressions being closed, so one that reads itself is left to the evaluator to
     // refuse.
@@ -66,6 +66,17 @@ public static partial class DocumentLowering {
                 return (((Close(expr: bin.Left, open: open, scope: scope) is { } left) && (Close(expr: bin.Right, open: open, scope: scope) is { } right))
                     ? new Syntax.Binary(Left: Grouped(node: left), Operator: bin.Operator, Right: Grouped(node: right))
                     : null);
+            // A run closes operand by operand into the operations it stands for.
+            case ChainExpressionNode chain when (ExpressionOperators.TryFindSymbol(descriptor: out var link, symbol: chain.Operators[0]) && (link!.Binding != 0)): {
+                    if (Close(expr: chain.Operands[0], open: open, scope: scope) is not { } folded) { return null; }
+                    for (var index = 0; (index < chain.Operators.Count); index++) {
+                        if (Close(expr: chain.Operands[index + 1], open: open, scope: scope) is not { } joined) { return null; }
+                        folded = new Syntax.Binary(Left: Grouped(node: folded), Operator: chain.Operators[index], Right: Grouped(node: joined));
+                    }
+                    return folded;
+                }
+            case PrefixChainExpressionNode prefixes:
+                return Close(expr: prefixes.ToUnary(), open: open, scope: scope);
             case UnaryExpressionNode { Operator: "+" } plus:
                 return Close(expr: plus.Operand, open: open, scope: scope);
             case UnaryExpressionNode { Operator: "-" or "not" or "~" } unary:
@@ -87,6 +98,10 @@ public static partial class DocumentLowering {
             // An optional read the compiler finds is that read, and one that finds nothing is the right side.
             case BinaryExpressionNode { Operator: "??" } coalesce:
                 return Close(expr: ((EvaluateOptional(expression: coalesce.Left, scope: scope) is null) ? coalesce.Right : coalesce.Left), open: open, scope: scope);
+            // An absence test over what the compiler knows is the 1 or 0 it answers.
+            case CallExpressionNode absence when (!scope.Constants.ContainsKey(key: absence.Name) &&
+                IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: (absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null), name: absence.Name)):
+                return Leaf(value: EvaluateAbsence(read: absence.Arguments[0].Value, scope: scope));
             // A fold over a list the compiler knows is the chain it stands for written out (ListFolds), each element's
             // term closed where it is written, so a place of a kind folds `sum(xs, x => x)` as it folds `xs[0] + xs[1]`.
             case CallExpressionNode fold when (ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: (fold.Arguments.Count > 1) && (fold.Arguments[1].Value is LambdaExpressionNode)) &&

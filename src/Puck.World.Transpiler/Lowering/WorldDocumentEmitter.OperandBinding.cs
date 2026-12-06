@@ -256,6 +256,10 @@ public static partial class WorldDocumentEmitter {
                 // its member or element is that read, and one that finds nothing is the right side.
                 case Syntax.Binary { Operator: "??" } coalesce when IsCompileTime(node: coalesce.Left):
                     return Fold(node: ((DocumentLowering.EvaluateOptional(expression: ToCompileTime(node: coalesce.Left, operand: operand), scope: scope) is null) ? coalesce.Right : coalesce.Left), operand: operand);
+                // So is an absence test whose read the compiler knows: it is the 1 or 0 it answers.
+                case Syntax.SourceCall absence when (DocumentLowering.IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: (absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null), name: absence.Name) &&
+                    IsCompileTime(node: absence.Arguments[0].Value)):
+                    return ElementSyntax(operand: operand, value: DocumentLowering.EvaluateAbsence(read: ToCompileTime(node: absence.Arguments[0].Value, operand: operand), scope: scope));
                 case Syntax.Binary binary: {
                         var left = Fold(node: binary.Left, operand: operand);
                         var right = Fold(node: binary.Right, operand: operand);
@@ -465,13 +469,24 @@ public static partial class WorldDocumentEmitter {
                     m_text.Append(value: ')');
                     if (unary.Operator == "not") { m_text.Append(value: ')'); }
                     break;
-                case Syntax.Binary binary:
-                    m_text.Append(value: '(');
-                    Write(binary.Left, DocumentValueForm.Expression, operand);
-                    m_text.Append(value: ' ').Append(value: binary.Operator).Append(value: ' ');
-                    Write(binary.Right, DocumentValueForm.Expression, operand);
-                    m_text.Append(value: ')');
-                    break;
+                // One group holds a left-associated run of one operator level (`(a + b - c)`), written in a loop, so the
+                // run's length is no nesting in the text the program is read from.
+                case Syntax.Binary binary: {
+                        var spine = new List<Syntax.Binary> { binary };
+
+                        while ((spine[^1].Left is Syntax.Binary inner) && (Syntax.Level(symbol: inner.Operator) == Syntax.Level(symbol: spine[^1].Operator)) &&
+                            !Puck.State.ExpressionOperators.IsComparisonChain(inner.Operator, spine[^1].Operator)) {
+                            spine.Add(item: inner);
+                        }
+                        m_text.Append(value: '(');
+                        Write(spine[^1].Left, DocumentValueForm.Expression, operand);
+                        for (var at = (spine.Count - 1); (at >= 0); at--) {
+                            m_text.Append(value: ' ').Append(value: spine[at].Operator).Append(value: ' ');
+                            Write(spine[at].Right, DocumentValueForm.Expression, operand);
+                        }
+                        m_text.Append(value: ')');
+                        break;
+                    }
                 case Syntax.Ternary ternary:
                     m_text.Append(value: '(');
                     Write(ternary.Condition, DocumentValueForm.Expression, operand);
