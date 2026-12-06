@@ -16,7 +16,7 @@ public sealed class MemoryAdmissionLawTests {
     public void NativePoolTrimSubscriptionFollowsTheAccountAndEndsAtTeardown() {
         var (account, ledger, _) = Discrete();
         var freed = new List<int>();
-        var pool = new GpuMemoryPool<int, int>(1024, _ => 1, (block, _) => freed.Add(item: block));
+        var pool = new GpuMemoryPool<int, int>(1024, static _ => null, static (_, _) => 1, (block, _) => freed.Add(item: block));
 
         ledger.TrimRequested += pool.Trim;
         var live = pool.Place(0, 64, 64, static placement => placement);

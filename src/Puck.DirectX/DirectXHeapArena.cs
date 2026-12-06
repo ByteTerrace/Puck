@@ -71,8 +71,8 @@ public sealed unsafe class DirectXHeapArena {
         m_device = device;
         m_memory = memory;
         m_prioritized = prioritized;
-        m_pool = new(allocate: Allocate, blockBytes: HeapBytes, free: (heap, _) => Free(heap: heap));
-        m_tiles = new(allocate: Allocate, blockBytes: TileHeapBytes, free: (heap, _) => Free(heap: heap));
+        m_pool = new(admit: Admit, allocate: Allocate, blockBytes: HeapBytes, free: (heap, _) => Free(heap: heap));
+        m_tiles = new(admit: Admit, allocate: Allocate, blockBytes: TileHeapBytes, free: (heap, _) => Free(heap: heap));
         if (m_memory is not null) { m_memory.TrimRequested += Trim; }
     }
 
@@ -232,7 +232,22 @@ public sealed unsafe class DirectXHeapArena {
 
     // Asks the ledger for the heap at its size, creates it and counts it in the segment its type's memory pool lies in.
     // A heap the account or the device refuses is never created, and its grant is handed back.
-    private nint Allocate(GpuMemoryBlockRequest<HeapKey> request) {
+    // Asks the ledger for a heap's bytes, on the placing thread.
+    private GpuMemoryGrant? Admit(GpuMemoryBlockRequest<HeapKey> request) {
+        var properties = new D3D12_HEAP_PROPERTIES { Type = request.Key.Type };
+
+        return m_memory?.Admit(
+            bytes: checked((long)request.Bytes),
+            device: m_device,
+            family: null,
+            payer: request.Payer,
+            payerBytes: checked((long)request.PayerBytes),
+            role: request.Key.Role,
+            segment: DirectXDeviceMemory.SegmentOf(calls: m_calls, heap: in properties, segments: m_memory.SegmentsOf(device: m_device))
+        );
+    }
+    // Creates an admitted heap and counts it, on the placing thread or the provisioning thread.
+    private nint Allocate(GpuMemoryBlockRequest<HeapKey> request, GpuMemoryGrant? grant) {
         Span<long> marks = stackalloc long[AllocateSteps.Length + 1];
 
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -242,31 +257,20 @@ public sealed unsafe class DirectXHeapArena {
             Properties = new D3D12_HEAP_PROPERTIES { Type = key.Type },
             SizeInBytes = request.Bytes,
         };
-        var grant = m_memory?.Admit(
-            bytes: checked((long)request.Bytes),
-            device: m_device,
-            family: null,
-            payer: request.Payer,
-            payerBytes: checked((long)request.PayerBytes),
-            role: key.Role,
-            segment: DirectXDeviceMemory.SegmentOf(calls: m_calls, heap: in description.Properties, segments: m_memory.SegmentsOf(device: m_device))
-        );
         ID3D12Heap* heap = null;
 
-        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         DirectXDeviceMemory.Settle(calls: m_calls, grant: grant, operation: "ID3D12Device::CreateHeap", result: m_calls.CreateHeap(description: &description, heap: &heap));
-        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (grant is not null) { m_memory!.CountAllocated(allocation: ((nint)heap), grant: grant); }
         // A refused priority leaves the heap at the default, which is a working heap.
         if ((key.Priority != GpuResidencyPriority.Normal) && m_calls.SetResidencyPriority(pageable: heap, priority: key.Priority)) { m_memory?.CountPrioritized(bytes: checked((long)request.Bytes)); }
-        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-        LongSteps.Note(marks: marks, steps: AllocateSteps, source: "Puck.DirectX", tag: $"[d3d12.heap] long create on {Thread.CurrentThread.Name ?? "an unnamed thread"}", countName: "bytes", count: checked((long)request.Bytes));
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: AllocateSteps, source: "Puck.DirectX", tag: $"[d3d12.heap] long create for {request.Payer ?? "no family"} on {Thread.CurrentThread.Name ?? "an unnamed thread"}", countName: "bytes", count: checked((long)request.Bytes));
 
         return ((nint)heap);
     }
-    // The parts of creating a heap the long-steps line names: the ledger's admission, the device's creation, and
-    // counting and prioritizing it.
-    private static readonly string[] AllocateSteps = ["admit", "create", "count"];
+    // The parts of creating a heap the long-steps line names: the device's creation, and counting and prioritizing it.
+    private static readonly string[] AllocateSteps = ["create", "count"];
     // Releases a heap and counts its release; the device's teardown and an emptied heap release alike.
     private void Free(nint heap) {
         _ = m_memory?.CountReleased(allocation: heap, device: m_device);

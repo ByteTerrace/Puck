@@ -84,22 +84,22 @@ public sealed unsafe class DirectXHeapArenaLawTests {
         Assert.Equal(actual: allocated, expected: ((long)(2UL * Heap)));
 
         // A release finds the range through the resource's token, once; a resource the arena never placed, or one whose
-        // token it already returned, is not its to release. A pool keeps one empty heap and releases the next.
+        // token it already returned, is not its to release. A pool keeps its emptied heaps for reuse, a resource's own
+        // included.
         calls.Log.Clear();
         Assert.False(condition: DirectXHeapArena.Release(calls: calls, resource: 0x77));
         Assert.True(condition: DirectXHeapArena.Release(calls: calls, resource: first));
         Assert.False(condition: DirectXHeapArena.Release(calls: calls, resource: first));
         Assert.True(condition: DirectXHeapArena.Release(calls: calls, resource: second));
         Assert.True(condition: DirectXHeapArena.Release(calls: calls, resource: large));
-        Assert.Equal(expected: ["release heap 4"], actual: calls.Log);
+        Assert.Empty(collection: calls.Log);
 
-        // A resource's own heap, larger than a shared one, goes when it empties although the pool keeps no other empty
-        // heap, so no later resource is placed in it and holds it.
+        // A kept own heap holds no resource larger than itself: one twice its size makes its own, kept in turn.
         calls.Log.Clear();
         var own = Create(arena: arena, description: Buffer(bytes: (2UL * Heap)), heapType: upload, role: GpuMemoryRole.HostVisible);
 
         Assert.True(condition: DirectXHeapArena.Release(calls: calls, resource: own));
-        Assert.Equal(expected: [$"heap 5 {(2UL * Heap)} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}", $"place {own} heap 5 at 0", "release heap 5"], actual: calls.Log);
+        Assert.Equal(expected: [$"heap 5 {(2UL * Heap)} {D3D12_HEAP_FLAGS.D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS}", $"place {own} heap 5 at 0"], actual: calls.Log);
 
         // A failed placement, and a failed tag, give their range back to the heap, which the next resource takes.
         calls.Log.Clear();
@@ -124,7 +124,7 @@ public sealed unsafe class DirectXHeapArenaLawTests {
         calls.Log.Clear();
         arena.FreeAll();
         Assert.Equal(expected: 0, actual: arena.Heaps);
-        Assert.Equal(expected: ["release heap 1", "release heap 2", "release heap 3"], actual: calls.Log);
+        Assert.Equal(expected: ["release heap 1", "release heap 4", "release heap 5", "release heap 2", "release heap 3"], actual: calls.Log);
         Assert.False(condition: DirectXHeapArena.Release(calls: calls, resource: texture));
         // Torn down again, as a lost device's recovery may: nothing is released twice, and the retired arena places nothing.
         calls.Log.Clear();

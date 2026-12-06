@@ -963,8 +963,8 @@ public sealed unsafe class GpuRegion : IDisposable {
             return (words * sizeof(uint));
         }
     }
-    /// <summary>Gets how many flushes of a staged region staged nothing because the account or the device refused their
-    /// staging (<see cref="GpuMemoryRefusedException"/>): each left its words owed for the next flush.</summary>
+    /// <summary>Gets how many flushes of a staged region staged nothing because their staging was refused or deferred
+    /// (<see cref="GpuMemoryRefusedException"/>): each left its words owed for the next flush.</summary>
     public long StagingRefusals { get; private set; }
     /// <summary>Gets the bytes of region words the latest <see cref="Flush"/> wrote into host-visible memory: a slot's
     /// ring or in-place buffer, or the staging block a staged copy reads (with any restaging its
@@ -1846,6 +1846,9 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="slot"/> is negative or not below
     /// <see cref="SlotCount"/>.</exception>
     /// <exception cref="ObjectDisposedException">The region has been disposed.</exception>
+    /// <exception cref="GpuMemoryRefusedException">A staged region's staging was refused, or is being made
+    /// (<see cref="GpuMemoryRefusedException.Deferred"/>): nothing was staged, the words stay owed for the next flush, and
+    /// a copy recorded now carries none of them, though it still carries a carry or moves the region owes.</exception>
     public void Flush(int slot) {
         RequireSlot(slot: slot);
         LastFlushedBytes = 0L;
@@ -2399,8 +2402,9 @@ public sealed unsafe class GpuRegion : IDisposable {
         IGpuStorageBuffer ring;
         long offset;
 
-        // The one place a flush allocates. A flush whose request buffer or ring block the account or the device refuses
-        // stages nothing: its words stay owed, the destination keeps what it holds, and the next flush asks again.
+        // The one place a flush allocates. A flush whose request buffer or ring block the account or the device refuses,
+        // or is still making (GpuMemoryProvisioning), stages nothing: its words stay owed, the destination keeps what it
+        // holds, and the refusal reaches the caller, which must not take the words as copied; the next flush asks again.
         try {
             request = RequestFor(bytes: checked((((ulong)requestWords) * sizeof(uint))), slot: slot);
             (ring, offset) = TakeBlock(bytes: checked((words * sizeof(uint))), slot: slot);
@@ -2409,7 +2413,7 @@ public sealed unsafe class GpuRegion : IDisposable {
             m_copyRuns.Clear();
             m_deferredCopies.Clear();
             m_stagedSlot = slot;
-            return;
+            throw;
         }
 
         var blockBase = ((int)(offset / sizeof(uint)));

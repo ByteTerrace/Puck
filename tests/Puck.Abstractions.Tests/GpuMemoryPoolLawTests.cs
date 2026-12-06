@@ -4,9 +4,10 @@ namespace Puck.Abstractions.Tests;
 
 /// <summary>
 /// Laws for <see cref="GpuMemoryPool{TKey, TBlock}"/> over numbered fake blocks: a stale copy of a returned placement is
-/// refused even once its offset holds another resource, which stays live; a bind that throws gives its range back; a
-/// resource's own block goes when it empties, and emptied shared blocks are kept until a trim (or their idle time,
-/// which the provisioning thread keeps); retirement frees every block once, takes nothing back and places nothing.
+/// refused even once its offset holds another resource, which stays live; a bind that throws gives its range back;
+/// emptied blocks are kept until a trim (or their idle time, which the provisioning thread keeps), and a kept own block
+/// is reused only by a resource filling half of it; a deferring thread admits a block it lacks but the provisioning
+/// thread makes it; retirement frees every block once, takes nothing back and places nothing.
 /// </summary>
 public sealed class GpuMemoryPoolLawTests {
     private const ulong Block = 1024UL;
@@ -55,36 +56,70 @@ public sealed class GpuMemoryPoolLawTests {
         Assert.Equal(actual: log, expected: ["alloc 1 1024"]);
     }
     [Fact]
-    public void ABindThatThrowsGivesItsRangeBackAndItsOwnBlockGoes() {
+    public void ABindThatThrowsGivesItsRangeBack() {
         var (pool, log) = Pool();
 
         _ = Assert.Throws<InvalidOperationException>(testCode: () => pool.Place<int>(alignment: 1UL, bind: static _ => throw new InvalidOperationException(), key: 0, size: 64UL));
         Assert.Equal(expected: 0UL, actual: Place(key: 0, pool: pool, size: 64UL).Offset);
         _ = Assert.Throws<InvalidOperationException>(testCode: () => pool.Place<int>(alignment: 1UL, bind: static _ => throw new InvalidOperationException(), key: 1, size: (Block * 2UL)));
-        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 2048", "free 2"]);
-        Assert.Equal(expected: 1, actual: pool.Blocks);
+        // The own block's range came back: the next resource of its size takes it rather than making another.
+        Assert.Equal(expected: 0UL, actual: Place(key: 1, pool: pool, size: (Block * 2UL)).Offset);
+        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 2048"]);
+        Assert.Equal(expected: 2, actual: pool.Blocks);
     }
     [Fact]
-    public void EmptiedSharedBlocksAreKeptUntilATrimAndAnOwnBlockGoesWhenItEmpties() {
+    public void EmptiedBlocksAreKeptUntilATrimAndAnOwnBlockOnlyForAResourceFillingHalfOfIt() {
         var (pool, log) = Pool();
-        var a = Place(key: 0, pool: pool, size: Block);
+        var a = Place(key: 0, pool: pool, size: (Block * 4UL));
         var b = Place(key: 0, pool: pool, size: 512UL);
         var c = Place(key: 0, pool: pool, size: 512UL);
         var d = Place(key: 0, pool: pool, size: 512UL);
 
-        // An own block (past half a block) goes as it empties; emptied shared blocks stay for reuse.
         pool.Return(placement: a);
         pool.Return(placement: b);
         pool.Return(placement: c);
         pool.Return(placement: d);
-        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 1024", "alloc 3 1024", "free 1"]);
-        Assert.Equal(expected: 2, actual: pool.Blocks);
-        // A placement reuses a kept block rather than making one.
+        Assert.Equal(actual: log, expected: ["alloc 1 4096", "alloc 2 1024", "alloc 3 1024"]);
+        Assert.Equal(expected: 3, actual: pool.Blocks);
+        // A shared placement reuses a kept shared block; an own one too small to fill half the kept own block makes its own.
         pool.Return(placement: Place(key: 0, pool: pool, size: 512UL));
+        pool.Return(placement: Place(key: 0, pool: pool, size: 1536UL));
+        Assert.Equal(actual: log, expected: ["alloc 1 4096", "alloc 2 1024", "alloc 3 1024", "alloc 4 1536"]);
+        pool.Return(placement: Place(key: 0, pool: pool, size: (Block * 3UL)));
         Assert.Equal(expected: 4, actual: log.Count);
         pool.Trim();
-        Assert.Equal(actual: log, expected: ["alloc 1 1024", "alloc 2 1024", "alloc 3 1024", "free 1", "free 3", "free 2"]);
         Assert.Equal(expected: 0, actual: pool.Blocks);
+        Assert.Equal(expected: 8, actual: log.Count);
+    }
+    [Fact]
+    public void ADeferringThreadAdmitsItsBlockButNeverMakesIt() {
+        var caller = Environment.CurrentManagedThreadId;
+        var admittedOn = new List<int>();
+        var madeOn = new List<int>();
+        var pool = new GpuMemoryPool<int, int>(
+            admit: _ => {
+                lock (admittedOn) { admittedOn.Add(item: Environment.CurrentManagedThreadId); }
+                return null;
+            },
+            allocate: (_, _) => {
+                lock (madeOn) { madeOn.Add(item: Environment.CurrentManagedThreadId); }
+                return 1;
+            },
+            blockBytes: Block,
+            free: static (_, _) => { }
+        );
+
+        using (GpuMemoryProvisioning.Defer()) {
+            Assert.True(condition: Assert.Throws<GpuMemoryRefusedException>(testCode: () => Place(key: 0, pool: pool, size: 64UL)).Deferred);
+            // A second placement while the block is being made asks for no other.
+            _ = Assert.Throws<GpuMemoryRefusedException>(testCode: () => Place(key: 0, pool: pool, size: 64UL));
+            Assert.True(condition: SpinWait.SpinUntil(condition: () => (pool.Blocks == 1), timeout: TimeSpan.FromSeconds(value: 10d)));
+            Assert.Equal(expected: 0UL, actual: Place(key: 0, pool: pool, size: 64UL).Offset);
+        }
+        Assert.Equal(expected: [caller], actual: admittedOn);
+        Assert.Single(collection: madeOn);
+        Assert.NotEqual(expected: caller, actual: madeOn[0]);
+        pool.FreeAll();
     }
     [Fact]
     public void RetirementFreesEveryBlockOnceTakesNothingBackAndPlacesNothing() {
@@ -106,7 +141,8 @@ public sealed class GpuMemoryPoolLawTests {
         var log = new List<string>();
         var next = 0;
         var pool = new GpuMemoryPool<int, int>(
-            allocate: request => {
+            admit: static _ => null,
+            allocate: (request, _) => {
                 log.Add(item: $"alloc {++next} {request.Bytes}");
                 return next;
             },

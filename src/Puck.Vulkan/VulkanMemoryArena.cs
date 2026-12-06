@@ -76,8 +76,8 @@ public sealed unsafe class VulkanMemoryArena {
     /// <param name="device">The device whose memory it allocates.</param>
     public VulkanMemoryArena(VulkanDeviceCommands device) {
         m_device = device;
-        m_pool = new(allocate: Allocate, blockBytes: BlockBytes, free: Free);
-        m_pages = new(allocate: Allocate, blockBytes: PageBlockBytes, free: Free);
+        m_pool = new(admit: Admit, allocate: Allocate, blockBytes: BlockBytes, free: Free);
+        m_pages = new(admit: Admit, allocate: Allocate, blockBytes: PageBlockBytes, free: Free);
         if (m_device.Memory is not null) { m_device.Memory.TrimRequested += Trim; }
     }
 
@@ -268,7 +268,11 @@ public sealed unsafe class VulkanMemoryArena {
 
     // Asks the ledger for a block at its size, allocates it, counts it, and maps it for its life when its memory is
     // host-visible. A block the account or the device refuses is never allocated, and its grant is handed back.
-    private (nint Memory, nint Mapped) Allocate(GpuMemoryBlockRequest<BlockKey> request) {
+    // Asks the ledger for a block's bytes, on the placing thread.
+    private GpuMemoryGrant? Admit(GpuMemoryBlockRequest<BlockKey> request) =>
+        m_device.AdmitMemory(bytes: request.Bytes, family: null, memoryTypeIndex: request.Key.Type, payer: request.Payer, payerBytes: request.PayerBytes, role: request.Key.Role);
+    // Allocates an admitted block, mapping a host-visible one, on the placing thread or the provisioning thread.
+    private (nint Memory, nint Mapped) Allocate(GpuMemoryBlockRequest<BlockKey> request, GpuMemoryGrant? grant) {
         var key = request.Key;
         var bytes = request.Bytes;
         var role = key.Role;
@@ -292,7 +296,7 @@ public sealed unsafe class VulkanMemoryArena {
             PNext = ((key.Priority == GpuResidencyPriority.High) ? ((nint)(&priority)) : chain),
             SType = StructureTypeMemoryAllocateInfo,
         };
-        var memory = m_device.AllocateCounted(allocateInfo: in allocateInfo, family: null, payer: request.Payer, payerBytes: request.PayerBytes, role: role);
+        var memory = m_device.AllocateAdmitted(allocateInfo: in allocateInfo, grant: grant);
 
         if (key.Priority == GpuResidencyPriority.High) { m_device.Memory?.CountPrioritized(bytes: checked((long)bytes)); }
 

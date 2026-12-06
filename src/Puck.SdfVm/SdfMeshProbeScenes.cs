@@ -235,7 +235,9 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
                 }
                 m_region.Flush(slot: slot);
             } catch (GpuMemoryRefusedException) {
-                // What the region owes stays owed, and the next upload tries again.
+                // What the region owes stays owed, and the staged chunks stay staged, so the next upload flushes them
+                // again rather than completing chunks no copy carried.
+                takenBytes = 0L;
                 m_freeSlots.Push(item: slot);
                 m_refusals++;
                 return false;

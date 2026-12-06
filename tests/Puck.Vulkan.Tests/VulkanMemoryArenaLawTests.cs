@@ -93,13 +93,14 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
         Assert.Equal(actual: mapped, expected: 0);
         Assert.False(condition: arena.TryMapped(pointer: out _, resource: 99));
 
-        // A pool keeps one empty block and frees a second; a resource the arena never bound is not its to release.
+        // A pool keeps emptied blocks for reuse, a resource's own included; a resource the arena never bound is not its to
+        // release.
         Calls.Clear();
         Assert.False(condition: arena.Release(image: false, resource: 99));
         Assert.True(condition: arena.Release(image: false, resource: 2));
         Assert.True(condition: arena.Release(image: false, resource: 1));
         Assert.True(condition: arena.Release(image: false, resource: 4));
-        Assert.Equal(actual: Calls, expected: ["free 1002"]);
+        Assert.Empty(collection: Calls);
 
         // A buffer and an image may share a handle value, as a layer that wraps handles hands them out: each binds and
         // releases as its own resource.
@@ -129,12 +130,14 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
         _ = Assert.Throws<VulkanException>(testCode: () => arena.Bind(family: GpuObjectName.UnnamedFamily, image: false, memoryTypeIndex: Unmappable, requirements: in small, resource: 7, role: GpuMemoryRole.HostVisibleDeviceLocal));
         Assert.Equal(actual: Calls, expected: [$"alloc 1004 {Block} type={Unmappable}", "map 1004", "free 1004"]);
 
-        // A resource's own block, larger than a shared one, is freed when it empties although the pool keeps no other
-        // empty block, so no later resource binds into it and holds it.
+        // A resource's own block, larger than a shared one, is kept as it empties, and a resource of its size binds into it
+        // again rather than allocating.
         Calls.Clear();
         Assert.Equal(expected: 1005, actual: arena.Bind(image: false, memoryTypeIndex: 2, requirements: new VkMemoryRequirements { Alignment = 1UL, Size = (2UL * Block) }, resource: 8, role: GpuMemoryRole.DeviceLocal, family: GpuObjectName.UnnamedFamily));
         Assert.True(condition: arena.Release(image: false, resource: 8));
-        Assert.Equal(actual: Calls, expected: [$"alloc 1005 {(2UL * Block)} type=2", "bind buffer 8 1005 0", "free 1005"]);
+        Assert.Equal(expected: 1005, actual: arena.Bind(image: false, memoryTypeIndex: 2, requirements: new VkMemoryRequirements { Alignment = 1UL, Size = (2UL * Block) }, resource: 8, role: GpuMemoryRole.DeviceLocal, family: GpuObjectName.UnnamedFamily));
+        Assert.True(condition: arena.Release(image: false, resource: 8));
+        Assert.Equal(actual: Calls, expected: [$"alloc 1005 {(2UL * Block)} type=2", "bind buffer 8 1005 0", "bind buffer 8 1005 0"]);
 
         // Destroying a resource the arena bound returns its range; any other resource frees its own memory.
         Calls.Clear();
@@ -146,7 +149,7 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
         Calls.Clear();
         arena.FreeAll();
         Assert.Equal(expected: 0, actual: arena.Blocks);
-        Assert.Equal(actual: Calls, expected: ["free 1000", "free 1001", "unmap 1003", "free 1003"]);
+        Assert.Equal(actual: Calls, expected: ["free 1000", "free 1002", "free 1001", "unmap 1003", "free 1003", "free 1005"]);
         Assert.False(condition: arena.Release(image: true, resource: 3));
     }
     [Fact]

@@ -689,16 +689,38 @@ public sealed unsafe class VulkanDeviceCommands {
     /// allocated.</exception>
     /// <exception cref="VulkanException">The allocation failed for another reason.</exception>
     /// <exception cref="InvalidOperationException">The device registered no segments with <see cref="Memory"/>.</exception>
-    public nint AllocateCounted(in VkMemoryAllocateInfo allocateInfo, GpuMemoryRole role, string? family, string? payer, ulong payerBytes) {
-        var grant = Memory?.Admit(
-            bytes: checked((long)allocateInfo.AllocationSize),
-            device: Handle,
-            family: family,
-            payer: payer,
-            payerBytes: checked((long)payerBytes),
-            role: role,
-            segment: Memory.SegmentsOf(device: Handle).OfMemoryType(memoryTypeIndex: allocateInfo.MemoryTypeIndex)
-        );
+    public nint AllocateCounted(in VkMemoryAllocateInfo allocateInfo, GpuMemoryRole role, string? family, string? payer, ulong payerBytes) =>
+        AllocateAdmitted(allocateInfo: in allocateInfo, grant: AdmitMemory(bytes: allocateInfo.AllocationSize, family: family, memoryTypeIndex: allocateInfo.MemoryTypeIndex, payer: payer, payerBytes: payerBytes, role: role));
+    /// <summary>Asks <see cref="Memory"/> for an allocation's bytes before <see cref="AllocateAdmitted"/> makes it, which
+    /// may run on another thread: the first half of <see cref="AllocateCounted"/>.</summary>
+    /// <param name="bytes">The allocation's bytes.</param>
+    /// <param name="memoryTypeIndex">The memory type it is allocated from.</param>
+    /// <param name="role">What the allocation is for.</param>
+    /// <param name="family">The family that names the whole allocation, or <see langword="null"/> for an arena
+    /// block.</param>
+    /// <param name="payer">The family of the resource that prompted the allocation, or <see langword="null"/>.</param>
+    /// <param name="payerBytes">The bytes of the resource that prompted the allocation.</param>
+    /// <returns>The grant, which <see cref="AllocateAdmitted"/> settles or which is returned unused
+    /// (<see cref="GpuMemoryGrant.Return"/>); <see langword="null"/> when no ledger counts the device.</returns>
+    /// <exception cref="GpuMemoryRefusedException">The account refused the allocation.</exception>
+    /// <exception cref="InvalidOperationException">The device registered no segments with <see cref="Memory"/>.</exception>
+    public GpuMemoryGrant? AdmitMemory(ulong bytes, uint memoryTypeIndex, GpuMemoryRole role, string? family, string? payer, ulong payerBytes) => Memory?.Admit(
+        bytes: checked((long)bytes),
+        device: Handle,
+        family: family,
+        payer: payer,
+        payerBytes: checked((long)payerBytes),
+        role: role,
+        segment: Memory.SegmentsOf(device: Handle).OfMemoryType(memoryTypeIndex: memoryTypeIndex)
+    );
+    /// <summary>Allocates device memory <see cref="AdmitMemory"/> admitted and counts it, handing the grant back when the
+    /// device refuses: the second half of <see cref="AllocateCounted"/>, safe on any thread.</summary>
+    /// <param name="allocateInfo">The allocation, as <c>vkAllocateMemory</c> takes it.</param>
+    /// <param name="grant">The grant <see cref="AdmitMemory"/> answered, or <see langword="null"/>.</param>
+    /// <returns>The <c>VkDeviceMemory</c>.</returns>
+    /// <exception cref="GpuMemoryRefusedException">The device refused the allocation; nothing was allocated.</exception>
+    /// <exception cref="VulkanException">The allocation failed for another reason.</exception>
+    public nint AllocateAdmitted(in VkMemoryAllocateInfo allocateInfo, GpuMemoryGrant? grant) {
         var result = AllocateMemory(
             Handle,
             in allocateInfo,

@@ -802,7 +802,9 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 m_moveSlotMisses++;
                 return false;
             }
-            m_region.Flush(slot: slot);
+            // The carry and the moves are device copies, recorded whether or not the words owed beside them could be
+            // staged: a refused flush leaves those words owed for a later flush.
+            try { m_region.Flush(slot: slot); } catch (GpuMemoryRefusedException) { m_refusals++; }
             GpuRegionCopyRecording.RecordFlushed(commandBuffer: commandBuffer, readers: readers, recorder: recorder, region: m_region, slot: slot);
             m_unsubmitted++;
             m_retired.Hold(item: new UploadSlot(store: this, slot: slot), pendingUse: () => (m_unsubmitted > 0));

@@ -1888,11 +1888,17 @@ makes the block, and the caller asks again once it lands. A mapped growth asks
 for all the room its burst of chunks needs at once (`GpuMemoryPool.EnsureRoom`,
 `IGpuMappedBuffer.EnsureRoom`). A deferral holds the store's growth to what the
 region holds without pressing the bakes' budgets, and a mesh named ahead keeps
-the draws of the mesh it replaces until its chunk is backed. Every pool makes a
-block off its lock, so a slow allocation holds up no other thread's placement.
-An emptied shared block is kept for reuse until it has stood empty for
+the draws of the mesh it replaces until its chunk is backed. A deferred block is
+still admitted on the placing thread, so the payer's reservation and admission
+scope judge it as they would a block made there; only the native allocation
+moves. Every pool makes a block off its lock, so a slow allocation holds up no
+other thread's placement, and its teardown waits for the allocations still
+running. An emptied block is kept for reuse until it has stood empty for
 `GpuMemoryPool.IdleSeconds` or a trim runs, so the resources an arrival frees
-and places reuse blocks rather than making and freeing them.
+and places reuse blocks rather than making and freeing them; a kept own block
+is taken only by a resource that fills at least half of it. A staged region's
+flush whose staging is refused or deferred throws after keeping its words
+owed, so no caller takes them as copied (`GpuRegion.Flush`).
 `world.counters gpu.blocks` counts blocks made on the placing thread and on the
 provisioning thread, deferred placements and releases by cause.
 
