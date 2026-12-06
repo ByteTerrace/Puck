@@ -462,7 +462,8 @@ public sealed class SdfSpatialProgram {
     }
 
     private long[] Run(in SdfSpatialContext context, ISpatialFieldReader? fields, int last = int.MaxValue) {
-        var count = Math.Min(val1: m_steps.Length, val2: (last + 1));
+        // Through `last` inclusive; the default runs the whole tape (last + 1 would overflow there).
+        var count = ((last < m_steps.Length) ? (last + 1) : m_steps.Length);
         var regs = ((Registers is { } held) && (held.Length >= (m_steps.Length * 4)) ? held : (Registers = new long[Math.Max(val1: (m_steps.Length * 4), val2: 256)]));
 
         for (var i = 0; (i < count); i++) { RunStep(context: in context, fields: fields, index: i, regs: regs); }

@@ -197,6 +197,21 @@ public sealed class JobPool : IDisposable {
     /// <exception cref="InvalidOperationException"><paramref name="fork"/> no longer owns its partitions.</exception>
     public WaitOutcome Join(ref ForkOperation fork, WaitDeadline deadline) =>
         (fork.Pool is null) ? WaitOutcome.Completed : JoinSlot(Owned(fork: in fork).Slot, ref fork, deadline);
+    /// <summary>Joins a fork only when the workers have already run every partition of it, taking none on the calling
+    /// thread and never waiting: the poll of a caller that goes on without the fork's results this time rather than
+    /// work or wait for them, as a frame does. A fork it does not settle stays open for a later poll or join.</summary>
+    /// <param name="fork">The operation; default answers at once.</param>
+    /// <returns><see langword="true"/> when the fork has settled, rethrowing the lowest-numbered failing partition's
+    /// exception; <see langword="false"/> while any partition is untaken or running.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="fork"/> no longer owns its partitions.</exception>
+    public bool TryJoinFinished(ref ForkOperation fork) {
+        if (fork.Pool is null) { return true; }
+        var slot = Owned(fork: in fork).Slot;
+
+        // The worker that runs the last partition sets Done once; a caller that takes none never meets the joiner's
+        // own last decrement, so Done is the whole answer.
+        return (slot.Done.WaitOne(millisecondsTimeout: 0) && (Settle(slot, ref fork) == WaitOutcome.Completed));
+    }
 
     // The slot an operation holds, refused when the operation no longer owns it.
     private (ForkSlot Slot, JobClass Class) Owned(in ForkOperation fork) {

@@ -124,6 +124,150 @@ function terrainCarveMask(basins, cuts = [], fade = 8) = {
   )
 }
 
+// Round bodies: a moon or an asteroid is a sphere whose relief rides its surface, each shape stood on the ground by the
+// direction out from the body's centre. roundDirection makes that unit direction from a latitude and longitude in
+// degrees (latitude 90 is the north pole, +Y; longitude 0 on the equator is +Z and 90 is +X), roundTilt is the turn that
+// stands a shape's +Y on it, and roundApart is the angle between two directions in radians, so a distance along the
+// surface is that angle times the body's radius.
+let roundDegree = pi / 180
+function roundDirection(latitude, longitude) = [
+  (cosine(latitude * roundDegree) * sine(longitude * roundDegree)),
+  sine(latitude * roundDegree),
+  (cosine(latitude * roundDegree) * cosine(longitude * roundDegree))
+]
+// The quaternion [x, y, z, w] turning +Y onto the unit direction `n` by the shortest arc. The south pole (-Y) has no
+// shortest arc, so nothing is stood exactly there.
+function roundTilt(n) = let s = squareRoot((n[2] * n[2]) + (n[0] * n[0]) + ((1 + n[1]) * (1 + n[1]))) in
+[(n[2] / s), 0, ((0 - n[0]) / s), ((1 + n[1]) / s)]
+function roundApart(a, b) = arcCosine(clamp(((a[0] * b[0]) + (a[1] * b[1])) + (a[2] * b[2]), -1, 1))
+// A seeded number in [0, 1) for the `i`th draw of a stream, folded when the document compiles.
+function roundUnit(seed, i) = floorModulo(hash(seed, i), 1000003) / 1000003
+
+// The `i`th of `n` directions spread evenly over a cap of the sphere `cap` degrees in angular radius about the unit
+// direction `around` (by default the whole sphere), each holding an equal share of its area: the golden-angle
+// (Fibonacci) lattice, a low-discrepancy set with no crowding at its centre, turned `turn` degrees about `around` so two
+// lattices of one count do not coincide. `jitter`, a share of the lattice's spacing, moves each point by its own seeded
+// amount, so the set reads as scattered rather than ruled. roundSpacing is that spacing in degrees: the side of each
+// point's share of the cap (the whole sphere is 41253 square degrees).
+let roundGolden = 180 * (3 - squareRoot(5))
+function roundSpacing(n, cap = 180) = squareRoot(((41253 * (1 - cosine(cap * roundDegree))) / 2) / n)
+function roundLattice(i, n, seed, turn = 0, jitter = 0, around = [0, 1, 0], cap = 180) = let spread = jitter * roundSpacing(n, cap: cap) in
+let polar = clamp(
+  (arcCosine(1 - (((i + 0.5) / n) * (1 - cosine(cap * roundDegree)))) / roundDegree) - (spread * (roundUnit(seed, (2 * i)) - 0.5)),
+  0,
+  minimum(cap, 178)
+) in
+rotatePoint(
+  roundTilt(around),
+  roundDirection(
+    90 - polar,
+    ((i * roundGolden) + turn) + ((spread * (roundUnit(seed, ((2 * i) + 1)) - 0.5)) / maximum(sine(polar * roundDegree), 0.25))
+  )
+)
+
+// A crater on a round body, as terrainCrater reads it: where it lies (`direction`, a unit vector), the radius of its
+// bowl at the ground in metres, measured along the surface, and its depth, rim and central peak as shares: `depth` and
+// `rim` of the radius (the floor's depth under the ground at the centre and the crest's height over it), `peak` of the
+// depth (0 for none). Fresh simple craters are about a quarter as deep as they are wide across the radius, with a rim a
+// twentieth of it; large ones grow a central peak. `ejecta`, a palette slot, paints the whole crater (a young crater's
+// bright floor, walls and blanket); absent, terrainCrater's own material does.
+function roundCrater(label, direction, radius, depth = 0.25, rim = 0.05, peak = 0) = {
+  label: label
+  direction: direction
+  radius: radius
+  depth: depth
+  rim: rim
+  peak: peak
+}
+// How far a crater's outer flank reaches from its centre, as a share of its radius: the rim's foot, with room to spare
+// so two craters kept this far apart never stand one's rim on the other's slope.
+let roundCraterReach = 1.45
+// Whether `crater` keeps clear of every crater in `others` on a body of radius `body`.
+function roundClear(crater, others, body) = all(
+  others,
+  other => ((roundApart(crater.direction, other.direction) * body) > ((crater.radius + other.radius) * roundCraterReach))
+)
+
+// A crater field over a round body of radius `body`: up to `count` craters on the golden-angle lattice (seeded by
+// `seed`, turned by `turn`), each from radii[0] to radii[1] metres, most near the small end as impacts fall, with the
+// depth and rim shares given and a peak in those at least `peakFrom` metres across the radius. With `reach` above zero
+// the field covers only the ground within that many metres, along the surface, of the direction `around`, where a
+// traveller walks; otherwise the whole body. A seeded draw keeps a `keep` share of the lattice, and a crater is dropped
+// where it would not keep clear (roundClear) of `clear`: larger craters already laid down, or areas written as craters
+// that are to stay smooth (a landing pad's cap). Craters are named `{label}-{i}`.
+function roundCraterField(label, count, body, radii, seed, turn = 0, keep = 1, depth = 0.25, rim = 0.05, peakFrom = 1000000, peak = 0.45, around = [0, 1, 0], reach = 0, clear = []) = filter(
+  map(
+    filter(range(0, count), i => (roundUnit((seed + 1), i) < keep)),
+    i => let size = (radii[0] * power((radii[1] / radii[0]), (roundUnit((seed + 2), i) * roundUnit((seed + 3), i)))) in
+    roundCrater(
+      $"{label}-{i}",
+      roundLattice(i, count, seed, turn: turn, jitter: 0.35, around: around, cap: ((reach > 0) ? minimum(180, ((reach / body) / roundDegree)) : 180)),
+      size,
+      depth: (depth * (0.85 + (0.3 * roundUnit((seed + 4), i)))),
+      rim: (rim * (0.85 + (0.3 * roundUnit((seed + 5), i)))),
+      peak: ((size >= peakFrom) ? peak : 0)
+    )
+  ),
+  crater => roundClear(crater, clear, body)
+)
+
+// How steeply a crater's outer flank falls to the plain, in radians over the ground it stands on.
+let roundFlank = 12 * roundDegree
+
+// A crater on a round body of radius `body`, centred on the body's origin: the bowl carved through a raised rim, and a
+// central peak on the floor when the crater's `peak` is above zero (roundCrater). The rim is a cone about the crater's
+// axis whose side passes through the crest, `rim` over the ground at the bowl's edge, and falls `roundFlank` steeper than
+// the ground there, so its flank meets the sphere a little way out all the way round however wide the crater is; it
+// ends before the ground falls away faster than it does, so it never stands out again past its foot. The bowl is a
+// sphere through that crest and the floor, so its wall steepens toward the crest as a simple crater's does, and it cuts
+// only inside the crest, taking the cone's tip with it: below the crest the sphere is narrower than the rim's circle.
+// Every piece is an exact closed-form distance (a cone scaled alike across, a sphere), so contact and a scatter landing
+// on the ground read it cheaply. A creation lays its craters largest first, so a small crater carves into a large one's
+// rim and never the reverse. A crater with `ejecta` paints every piece with it: a young crater is bright inside and out.
+template terrainCrater(crater, body, material = 0) {
+  let paint = crater.ejecta ?? material
+  let n = crater.direction
+  let theta = crater.radius / body
+  let ring = body * sine(theta)
+  let plane = body * cosine(theta)
+  let crest = crater.rim * crater.radius
+  let crestHeight = plane + crest
+  let floorHeight = body - (crater.depth * crater.radius)
+  let bowlHeight = (((ring * ring) + (crestHeight * crestHeight)) - (floorHeight * floorHeight)) / (2 * (crestHeight - floorHeight))
+  let bowlRadius = bowlHeight - floorHeight
+  // The cone's side falls at `fall` from the axis's normal plane; its tip stands over the crest on the axis, and its
+  // base reaches past the foot but short of where the ground's own fall overtakes it.
+  let fall = theta + roundFlank
+  let slope = sine(fall) / cosine(fall)
+  let tip = crestHeight + (slope * ring)
+  let reach = minimum((ring + (0.7 * crater.radius)), ((body * sine(fall)) - (0.05 * crater.radius)))
+  let half = (slope * reach) / 2
+  shape Cone $"{crater.label}-rim" {
+    material: paint
+    position: (n * (tip - half))
+    rotation: roundTilt(n)
+    scale [reach, half, reach]
+  }
+  shape Sphere $"{crater.label}-bowl" {
+    blend: SmoothSubtraction
+    smooth: minimum(0.5, (crater.radius * 0.04))
+    material: paint
+    position: (n * bowlHeight)
+    scale [bowlRadius, bowlRadius, bowlRadius]
+  }
+  if crater.peak > 0 {
+    // A cone whose apex stands `peak` of the depth over the floor, its foot as far below it: its slope is the apex's
+    // height over a third of the radius.
+    let rise = (crater.peak * crater.depth) * crater.radius
+    shape Cone $"{crater.label}-peak" {
+      material: paint
+      position: (n * floorHeight)
+      rotation: roundTilt(n)
+      scale [(crater.radius * 0.34), rise, (crater.radius * 0.34)]
+    }
+  }
+}
+
 // The terrain shading program: up to four bands over a material's own response, each a colour, roughness and specular
 // laid down under a mask the program computes at the hit from three readings:
 //   slope       degrees from up (0 a flat top, 90 a vertical face), from the surface normal

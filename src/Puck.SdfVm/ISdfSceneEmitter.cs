@@ -91,7 +91,9 @@ public interface ISdfSceneEmitter {
     /// vacated owner's parked range through <see cref="SdfMovedTransforms.Owe"/>. Every slot an owner leaves unused
     /// holds <see cref="SdfEmitContext.ParkPosition"/>, never a stale or zero transform: a parked slot must read as
     /// hidden, not as identity-posed geometry at the origin.
-    /// </para></summary>
+    /// </para>
+    /// <para>It is called every packed frame whatever <see cref="DynamicSlotCount"/> is, zero included, so whatever an
+    /// emitter derives from its slots (media riding them, cues, forms) follows them as they empty.</para></summary>
     /// <param name="slots">The shared dynamic-transform table.</param>
     /// <param name="context">This call's context — supplies <see cref="SdfEmitContext.SlotBase"/>
     /// and <see cref="SdfEmitContext.ParkPosition"/>.</param>

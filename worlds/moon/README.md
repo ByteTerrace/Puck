@@ -17,10 +17,65 @@ so the package's day (`systemDay*`) and `sunTurn` stay out of the importer's sco
 | File | What it holds |
 |---|---|
 | [frame.puck](frame.puck) | The system: where the moon stands against the planet, both pulls, the seam derived from them, the shared sun and day, and `moonView`, the sky layer a planet shows the moon with |
-| [surface.puck](surface.puck) | The cratered shell, divided into source tiles by the bake, and the pad at the north pole |
+| [surface.puck](surface.puck) | The cratered ball, divided into source tiles by the bake, its craters and regolith, and the pad at the north pole |
+| [formations.puck](formations.puck) | The basalt: an arch, spires and columns at named sites, and the boulders strewn over the ground |
 | [moon.puck](moon.puck) | The world: its pull and tides, the pad, the frame that sends each traveller back, the beacon, its sky and exposure, and the rows that follow the planet |
 | [link.puck](link.puck) | What a linking world writes: `moonEntry`, the moon as its portal library names it, and `moonDoor`, a gilt frame wired to it |
 | [link-sky.puck](link-sky.puck) | A linking world's sky: the system's sun and day, with the moon hanging where `moonCentre` puts it |
+
+## The look
+
+The reference is the moon seen through the portal in
+[The last branch goes to the moon](../../docs/game/art/gallery-inspiration-pack/last-branch-goes-to-the-moon.png):
+silver-lilac powder ground, arching basalt formations, a deep midnight-violet
+sky and the blue-green planet hanging beyond a still horizon. The ground is
+shaped after real lunar craters, simplified until it reads at a glance:
+
+- **Craters are bowls in a raised rim**, and every one follows the sphere
+  (`terrainCrater` in the standard's [terrain.puck](../standard/terrain.puck)):
+  a cone lifts the rim and its outer flank, which falls away at a fixed slope
+  until it meets the ground, and a sphere carves the bowl, its edge passing
+  through the crest. A crater is a direction, a radius and depths in shares of
+  that radius, so one recipe scales from a 3 m pock to the 165 m crater under
+  the planet. Fresh simple craters are about a fifth as deep as they are wide
+  (Pike); these are shallower, so a walker crosses most of them.
+- **Large craters grow a central peak**, as lunar craters do once they pass
+  about 15 km across (Pike); here each landmark sets its own, and a field
+  gives one to every crater at least `peakFrom` metres in radius.
+- **Many small craters, few large ones.** Twelve named landmarks are placed by
+  hand where a traveller meets them; medium and small craters are laid on a
+  jittered golden-angle lattice over the sphere (`roundCraterField`), and the
+  ground within 170 m of the pad is pocked thickly with small ones on the same
+  lattice over that cap, each crater kept clear of everything laid before it
+  and of the pad and the formations.
+- **Young craters are bright.** Fresh ejecta is paler than the regolith round
+  it until space weathering darkens it (the reason lunar ray craters such as
+  Tycho stand out), so about a quarter of the craters are painted with a paler
+  material, floor, walls and blanket alike.
+- **The regolith** is one silver-lilac material painted by terrain bands: a
+  deeper lilac on crater floors and steep walls, paler on what stands over the
+  plain, broken by a slow mottling. Pocks under a metre, at two sizes, tilt its
+  light (`shadePocks` in the standard's [shading.puck](../standard/shading.puck))
+  rather than being modelled.
+- **The basalt** is dark slate-violet, dusted pale wherever it faces up, so it
+  reads against the silver ground from far off. Its formations carry a little
+  relief of their own and collide as the field the bake draws, so a body walks
+  under the arch and climbs the columns. Boulders are scattered over the
+  sphere (`radialScatter`), thickest on rims and walls where impacts throw
+  them, and none on the pad.
+- **The sky** is midnight violet from the ground and from orbit, bright enough
+  under the sunlit ground's exposure to read as a colour, not as black.
+
+Sources: R. J. Pike, "Size-dependence in the shape of fresh impact craters on
+the moon", in *Impact and Explosion Cratering* (1977), 489–509
+([abstract](https://ui.adsabs.harvard.edu/abs/1977iecp.symp..489P/abstract));
+R. J. Pike, *Geometric interpretation of lunar craters*, USGS Professional
+Paper 1046-C ([report](https://pubs.usgs.gov/pp/1046c/report.pdf)); the
+[ray system](https://en.wikipedia.org/wiki/Ray_system) and
+[Copernican period](https://en.wikipedia.org/wiki/Copernican_period) articles
+and J. R. Elliott et al., *Icarus* (2018)
+([paper](https://eaps.purdue.edu/minton/docs/Icarus%202018%20Elliott.pdf)) for
+why fresh ejecta is bright and darkens with age.
 
 ## How the two worlds are linked
 
@@ -69,6 +124,12 @@ is clear until a traveller takes the frame's way home or sinks through the
 seam, which starts the planet as any arrival does.
 
 ## What it does not do yet
+
+- The crater count is held down by the bake. The moon draws tens of millions
+  of triangles near the pad and a cold bake takes minutes, bound by the bake's
+  CPU stages ([terrain pass](../../docs/plans/terrain-pass.md), item 1). A
+  query costs a few dozen instructions however many craters stand, so contact
+  and the camera no longer limit it.
 
 - The ship, its launch pad and the round trip by flight live only in the prior
   art (`experimental/debug-world/launch.puck` and `moon-route.puck`). The seam

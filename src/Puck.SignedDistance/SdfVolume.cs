@@ -78,49 +78,36 @@ public readonly record struct SdfVolume(SdfVolumeKind Kind, Vector3 Position, Qu
     public void Validate(int dynamicTransformCount) {
         static bool Finite(Vector3 v) => VectorFunctions.IsFinite(vector: v);
         static bool NonNegative(float v) => SdfMaterialLayers.NonNegative(v: v);
-        if (
-            ((Kind != SdfVolumeKind.Flow) && (Kind != SdfVolumeKind.Cloud)) ||
-            !Finite(v: Position) ||
-            !Finite(v: HalfExtent) ||
-            (HalfExtent.X <= 0f) ||
-            (HalfExtent.Y <= 0f) ||
-            (HalfExtent.Z <= 0f) ||
-            !float.IsFinite(f: Rotation.LengthSquared()) ||
-            (Rotation.LengthSquared() < 1e-12f) ||
-            (DynamicSlot < SdfProgram.NoDynamicTransformSlot) ||
-            (DynamicSlot >= dynamicTransformCount) ||
-            !NonNegative(v: Axis) ||
-            (Axis == 0f) ||
-            !NonNegative(v: Width) ||
-            (Width == 0f) ||
-            !float.IsFinite(f: Speed) ||
-            (Steps < MinSteps) ||
-            (Steps > MaxSteps) ||
-            !NonNegative(v: Intensity) ||
-            !NonNegative(v: Extinction) ||
-            !NonNegative(v: PulseAmplitude) ||
-            (PulseAmplitude > 1f) ||
-            !NonNegative(v: PulseFrequency) ||
-            !SdfLanes.IsLane(lane: IntensityLane) ||
-            (Ramp is not { Count: >= 1 and <= 4 }) ||
-            !NonNegative(v: Coverage) ||
-            (Coverage > 1f) ||
-            !NonNegative(v: Softness) ||
-            (Softness == 0f) ||
-            (Softness > 1f) ||
-            !NonNegative(v: Scatter) ||
-            (Scatter > 1f) ||
-            !float.IsFinite(f: Phase) ||
-            (MathF.Abs(x: Phase) >= 1f) ||
-            !NonNegative(v: Spread) ||
-            !NonNegative(v: Fade) ||
-            ((NoiseScale is { } noiseScale) && (!NonNegative(v: noiseScale) || (noiseScale == 0f))) ||
-            !NonNegative(v: NoiseDepth) ||
-            (NoiseDepth > 1f)
-        ) {
+        var refused =
+            ((Kind != SdfVolumeKind.Flow) && (Kind != SdfVolumeKind.Cloud)) ? nameof(Kind) :
+            !Finite(v: Position) ? nameof(Position) :
+            (!Finite(v: HalfExtent) || (HalfExtent.X <= 0f) || (HalfExtent.Y <= 0f) || (HalfExtent.Z <= 0f)) ? nameof(HalfExtent) :
+            (!float.IsFinite(f: Rotation.LengthSquared()) || (Rotation.LengthSquared() < 1e-12f)) ? nameof(Rotation) :
+            ((DynamicSlot < SdfProgram.NoDynamicTransformSlot) || (DynamicSlot >= dynamicTransformCount)) ? $"{nameof(DynamicSlot)} {DynamicSlot} of {dynamicTransformCount}" :
+            (!NonNegative(v: Axis) || (Axis == 0f)) ? nameof(Axis) :
+            (!NonNegative(v: Width) || (Width == 0f)) ? nameof(Width) :
+            !float.IsFinite(f: Speed) ? nameof(Speed) :
+            ((Steps < MinSteps) || (Steps > MaxSteps)) ? nameof(Steps) :
+            !NonNegative(v: Intensity) ? nameof(Intensity) :
+            !NonNegative(v: Extinction) ? nameof(Extinction) :
+            (!NonNegative(v: PulseAmplitude) || (PulseAmplitude > 1f)) ? nameof(PulseAmplitude) :
+            !NonNegative(v: PulseFrequency) ? nameof(PulseFrequency) :
+            !SdfLanes.IsLane(lane: IntensityLane) ? nameof(IntensityLane) :
+            (Ramp is not { Count: >= 1 and <= 4 }) ? nameof(Ramp) :
+            (!NonNegative(v: Coverage) || (Coverage > 1f)) ? nameof(Coverage) :
+            (!NonNegative(v: Softness) || (Softness == 0f) || (Softness > 1f)) ? nameof(Softness) :
+            (!NonNegative(v: Scatter) || (Scatter > 1f)) ? nameof(Scatter) :
+            (!float.IsFinite(f: Phase) || (MathF.Abs(x: Phase) >= 1f)) ? nameof(Phase) :
+            !NonNegative(v: Spread) ? nameof(Spread) :
+            !NonNegative(v: Fade) ? nameof(Fade) :
+            ((NoiseScale is { } noiseScale) && (!NonNegative(v: noiseScale) || (noiseScale == 0f))) ? nameof(NoiseScale) :
+            (!NonNegative(v: NoiseDepth) || (NoiseDepth > 1f)) ? nameof(NoiseDepth) :
+            null;
+
+        if (refused is not null) {
             throw new ArgumentOutOfRangeException(
                 nameof(SdfVolume),
-                "Invalid bounded volume controls, frame, lane, or ramp."
+                $"Invalid bounded volume: {refused}."
             );
         }
         var previous = -1f;

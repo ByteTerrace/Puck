@@ -8,6 +8,27 @@ namespace Puck.World.Authoring;
 public static partial class CreationStampEmitter {
     /// <summary>Whether a creation's noise displaces its contact union.</summary>
     public static bool HasRelief(CreationDocument document) => (document.Noise is { Amplitude: not 0f });
+    /// <summary>Returns whether a creation's solid collides as its composed field rather than as its primitives: it
+    /// carries relief or point deformation, or a shape contact keeps joins the others by any blend but a hard union
+    /// (<see cref="ContactBlend"/>, under which a Shapes creation's smooth union is a hard one), whose surface the
+    /// independent primitives do not draw. Such a creation's contact is the fixed-point evaluator's reading of its whole
+    /// contact lowering, so every shape of it must be one that evaluator reads.</summary>
+    /// <param name="document">The creation.</param>
+    /// <returns><see langword="true"/> when the creation is relieved, deformed, or a contact shape blends other than by union.</returns>
+    public static bool CollidesAsField(CreationDocument document) {
+        if (HasRelief(document: document) || HasFieldBackedJitter(document: document)) {
+            return true;
+        }
+
+        foreach (var shape in (document.Shapes ?? [])) {
+            if (EmitsContact(shape: shape) &&
+                ((ContactBlend(document: document, shape: shape) != SdfBlendOp.Union) || ShapePointOps.DeformsContact(shape: shape))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     /// <summary>Whether any contact shape in <paramref name="document"/> relies on field-backed jitter collision.</summary>
     public static bool HasFieldBackedJitter(CreationDocument document) {
         foreach (var shape in (document.Shapes ?? [])) {

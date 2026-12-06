@@ -649,11 +649,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         for (var index = 0; (index < m_emitters.Count); index++) {
             var emitter = m_emitters[index];
-
-            if (emitter.DynamicSlotCount == 0) {
-                continue;
-            }
-
+            // An emitter packs whatever its slot count: its pack also keeps what it derives from its slots (a pool's
+            // media, cues and forms) in step with them, so one that empties drops them the frame it does.
             var context = new SdfEmitContext(
                 Probe: false,
                 RenderOrigin: Vector3.Zero,
