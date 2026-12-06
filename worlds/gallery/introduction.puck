@@ -5,12 +5,11 @@
 // fire while a route plays. A module library: it hands its importers a template and emits no document.
 //
 // The flight is the companion's own: its driver (../standard/addons/companion.wat) chases a guide point that a rule
-// walks along a smooth curve through the tour's keys (../standard/paths.puck's `distanceSpline`, a centripetal
-// Catmull-Rom spline walked at an even pace by distance). The guide moves at the tour's pace, easing in from rest and out
-// to rest, and waits while the companion lags more than half a metre behind it, so the companion is never left
-// behind. The companion turns its whole body to face its gaze (the walk program's `faceAt`), and the seat's camera rides
-// it, looking at that gaze: the path ahead between subjects, and each key's subject, eased on before the key and held
-// while the flight carries on past it.
+// walks by distance along the engine's curve through the tour's keys (a `curves` row in its points form, a centripetal
+// Catmull-Rom spline). The guide moves at the tour's pace, easing in from rest and out to rest, and waits while the
+// companion falls behind, so the companion is never left behind. The companion turns its whole body to face its gaze
+// (the walk program's `faceAt`), and the seat's camera rides it, looking at that gaze: the path ahead between subjects,
+// and each key's subject, eased on before the key and held while the flight carries on past it.
 //
 // `gallery.intro` replays the flight from the threshold; `gallery.intro.stop` ends it.
 
@@ -32,20 +31,25 @@ function tourKey(at, look = null, lead = 3, ramp = 4, pace = null, paceRamp = 6)
   paceRamp: paceRamp
 }
 
-// A cubic's value and slope at t, from its power-basis coefficients (paths.puck's `cubicPolynomial`).
-function cubicAt(c, t) = (c[0] + (t * (c[1] + (t * (c[2] + (t * c[3]))))))
-function cubicSlope(c, t) = (c[1] + (t * ((2 * c[2]) + ((3 * c[3]) * t))))
 // A share of a ramp eased in and out, sinusoidally: 0 at the ramp's start, 1 at its end, level at both.
 function easedShare(x) = ((1 - cosine((pi * clamp(x, 0, 1)))) / 2)
 
 // The tour for seat `owner` (0-based) and its companion, whose body inhabits population slot `slot` in a world of
-// `population` bodies. `keys` are the tour's (`tourKey`), `start` the spawn `gallery.intro` poses the seat at. `cruise` is the flight's pace in metres a second, reached
-// over the first `rampIn` metres and given up over the last `rampOut`; `settle` how long the view holds at the end.
+// `population` bodies. `keys` are the tour's (`tourKey`), `start` the spawn `gallery.intro` poses the seat at. `cruise`
+// is the flight's pace in metres a second. The companion sets off as a flier does, at `launch` metres a second gaining
+// `accel` metres a second each second (its pace at distance s is at most the square root of launch² + 2·accel·s), and
+// comes in to land the same way, at `land` metres a second at the end; `settle` is how long the view holds there.
 // `lookAhead` is how far ahead along the path the gaze looks between subjects, `aheadPitch` the share of the path's climb
 // or dive that gaze takes (a steep climb looking straight along itself stares at the ceiling), `gaze` the critically
 // damped response the camera's look eases through (a damping a little under 1, so a turn of the head overshoots a
 // hair and settles, as a living head does), `eyeOffset` the eye's place in world axes from the companion's root, `fov`
-// its vertical field of view in radians, and `near` the clip that keeps the companion's own body out of its eye.
+// its vertical field of view in radians, and `near` the eye's near clip.
+// The hand-over into the companion's eye: the start stands the companion at the seat's `shoulder` ([right, up, forward]
+// metres from the start spawn, in its facing) and the path blends from there onto the tour's first keys over `leadIn`
+// metres, so the companion simply flies off from beside the player. The seat keeps its own camera for `catchDelay`
+// while the companion sets off, then eases after it on the `catch` response: the camera keeps the companion in frame as
+// it closes on it, passes through its body into its eye and takes up its gaze there, the body dissolving within
+// `hideRadius` metres of the lens (the framing's `hideRadius`) rather than being cut open by the near plane.
 // `alive` is what keeps the flight from reading as a camera on rails: a hovering breath (`bob` metres up and down at
 // `bobHz`, with a faster overtone), a sway across the way it flies (`sway` metres at `swayHz`), and an eye that drifts
 // round what it holds (`wander` metres at `wanderHz`) rather than locking dead on it; the frequencies share no ratio, so
@@ -54,27 +58,35 @@ function easedShare(x) = ((1 - cosine((pi * clamp(x, 0, 1)))) / 2)
 // `slack` metres (its driver's ordinary lag at speed), slowing to a stop as it falls `reach` metres behind; a body held
 // there for `stall` (snagged on something its guided flight cannot steer round) ends the tour, so a stuck companion
 // never holds the view. A press of the seat's `skip` channel ends it at once.
-template galleryIntroduction(owner, slot, population, keys, start, follow = { slack: 1.0, reach: 2.0 }, stall = 3s, skip = "jump", cruise = 3.6, rampIn = 3, rampOut = 4, settle = 2.5s, lookAhead = 6, aheadPitch = 0.35, gaze = { f: 1.3, zeta: 0.85 }, alive = {
+template galleryIntroduction(owner, slot, population, keys, start, follow = { slack: 1.0, reach: 2.0 }, stall = 3s, skip = "jump", cruise = 3.6, launch = 0.8, accel = 3.0, land = 0.3, settle = 2.5s, lookAhead = 6, aheadPitch = 0.35, gaze = { f: 1.3, zeta: 0.85 }, alive = {
   bob: 0.07
   bobHz: 0.43
   sway: 0.1
   swayHz: 0.27
   wander: 0.18
   wanderHz: 0.19
-}, eyeOffset = [0, 0.13, 0], fov = 1.0, near = 0.25, rateHz = 30) {
+}, shoulder = [0.45, 1.55, 0.3], leadIn = 5, catchDelay = 0.7s, catch = { f: 0.55, zeta: 1 }, hideRadius = 0.45, eyeOffset = [
+  0, 0.13, 0
+], fov = 1.0, near = 0.08, rateHz = 30) {
   // The seat's number as input reads name it, counted from 1.
   let seat = (owner + 1)
+  // The start spawn's facing (a yaw of 0 faces -z, 270 faces +x) and the shoulder in world axes.
+  let turn = ((start.yawDegrees * pi) / 180)
+  let shoulderAt = (start.position + [
+    ((shoulder[0] * cos(turn)) - (shoulder[2] * sin(turn)))
+    shoulder[1]
+    ((-shoulder[0] * sin(turn)) - (shoulder[2] * cos(turn)))
+  ])
   let bobRate = (((2 * pi) * alive.bobHz) / rateHz)
   let swayRate = (((2 * pi) * alive.swayHz) / rateHz)
   let wanderRate = (((2 * pi) * alive.wanderHz) / rateHz)
-  let spline = distanceSpline(map(keys, k => k.at))
-  let segments = spline.segments
-  let n = length(segments)
-  let total = spline.length
-  let last = keys[(n)].at
-  let keyDistance = concat(map(segments, piece => piece.start), [total])
+  // The tour's path, the engine's curve through the keys (a centripetal Catmull-Rom `curves` row), which the flight
+  // walks by distance: `curvePoint`, `curveDirection` and `curveLength` read it, and `curveStation` the distance at which
+  // it passes each key, which places every gaze and pace window by the key that authors it.
+  let path = $"intro{owner}Path"
   let windows = map(filter(range(0, length(keys)), i => (keys[i].look != null)), i => {
-    start: (keyDistance[i] - keys[i].lead)
+    key: i
+    lead: keys[i].lead
     ramp: keys[i].ramp
     ahead: (keys[i].look == "ahead")
     at: ((keys[i].look == "ahead") ? [0, 0, 0] : keys[i].look)
@@ -83,25 +95,28 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
   // The subject each window eases from: the window before it, or the path ahead before the first.
   let froms = concat([{ ahead: true, at [0, 0, 0] }], windows)
   let paces = map(filter(range(0, length(keys)), i => (keys[i].pace != null)), i => {
-    start: (keyDistance[i] - (keys[i].paceRamp / 2))
+    key: i
     ramp: keys[i].paceRamp
     value: keys[i].pace
   })
   let np = length(paces)
   // The pace each pace window eases from: the window before it, or the cruise before the first.
   let paceFroms = concat([cruise], map(paces, w => w.value))
-  let firstAhead = (keys[0].at + (vectorUnit([segments[0].x[1], segments[0].y[1], segments[0].z[1]]) * lookAhead))
+  let firstAhead = (keys[0].at + (vectorUnit((keys[1].at - keys[0].at)) * lookAhead))
+
+  curves [{ name: path, closed: false, points: map(keys, k => k.at), alpha: 0.5 }]
 
   companionDesign(population: population)
   companion(owner: owner, slot: slot, position: (start.position + [0.8, 1.5, 0.8]), roster: true)
 
   spawnPoints [
     { id: start.id, position: start.position, yawDegrees: start.yawDegrees }
-    { id: $"{start.id}-companion", position: keys[0].at, yawDegrees: start.yawDegrees }
+    { id: $"{start.id}-companion", position: shoulderAt, yawDegrees: start.yawDegrees }
   ]
 
   dynamics [
     { name: $"intro{owner}-gaze", f: gaze.f, zeta: gaze.zeta, r: 0 }
+    { name: $"intro{owner}-catch", f: catch.f, zeta: catch.zeta, r: 0 }
   ]
 
   state {
@@ -111,6 +126,8 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
       slot $"intro{owner}On" = 0 bounds(0..1)
       slot $"intro{owner}Ending" = 0 bounds(0..1)
       slot $"intro{owner}EndAt" = 0
+      // When the seat's camera sets off after the companion; 0 once it has.
+      slot $"intro{owner}FrameAt" = 0
       // When a companion held `follow.reach` behind its guide ends the tour (after `stall`); 0 while it keeps up.
       slot $"intro{owner}StallAt" = 0
       slot $"intro{owner}Distance": Fixed = 0
@@ -138,9 +155,9 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
     }
   }
 
-  // A start stands the seat at the threshold and its companion at the tour's first key, wherever either was, and plays
-  // the tour from its beginning. The poses are the world's own (the standard fall recovery's `pose`), so a seat that asks
-  // for the tour needs no authority over its companion's body.
+  // A start stands the seat at the threshold and its companion at the seat's shoulder, wherever either was, and plays
+  // the tour from its beginning, the seat's camera setting off after `catchDelay`. The poses are the world's own (the
+  // standard fall recovery's `pose`), so a seat that asks for the tour needs no authority over its companion's body.
   rule $"intro{owner}-start" {
     when $"intro{owner}Start" == 1
     mode: Level
@@ -151,44 +168,48 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
     $"intro{owner}Ending" = 0
     $"intro{owner}StallAt" = 0
     $"intro{owner}On" = 1
+    introSeat[owner] = 0
+    schedule $"intro{owner}FrameAt" in catchDelay
+  }
+
+  // The seat's camera sets off after its companion.
+  rule $"intro{owner}-frame" {
+    when $"intro{owner}On" == 1 and $"intro{owner}FrameAt" > 0 and $tick >= $"intro{owner}FrameAt"
+    mode: Level
+    $"intro{owner}FrameAt" = 0
     introSeat[owner] = 1
   }
 
   // The flight: where along the curve the guide stands, the point there and the way ahead, the gaze, and the pace.
   rule $"intro{owner}-fly" {
     local s = $"intro{owner}Distance"
-    local seg = sum(range(1, n), k => (s >= segments[k].start))
-    local u = clamp(
-      ((s - first(range(0, n), k => (seg == k), k => segments[k].start, 0)) /
-        first(range(0, n), k => (seg == k), k => segments[k].length, 1)),
-      0,
-      1
-    )
-    local t = (u + ((u * (1 - u)) * (first(range(0, n), k => (seg == k), k => segments[k].p, 0) +
-      (first(range(0, n), k => (seg == k), k => segments[k].q, 0) * u))))
-    local cx = first(range(0, n), k => (seg == k), k => cubicAt(segments[k].x, t), last[0])
-    local cy = first(range(0, n), k => (seg == k), k => cubicAt(segments[k].y, t), last[1])
-    local cz = first(range(0, n), k => (seg == k), k => cubicAt(segments[k].z, t), last[2])
-    local dx = first(range(0, n), k => (seg == k), k => cubicSlope(segments[k].x, t), 1)
-    local dy = first(range(0, n), k => (seg == k), k => cubicSlope(segments[k].y, t), 0)
-    local dz = first(range(0, n), k => (seg == k), k => cubicSlope(segments[k].z, t), 0)
-    local reach = (lookAhead / maximum(squareRoot(((dx * dx) + (dy * dy)) + (dz * dz)), 0.0001))
-    local ax = (cx + (dx * reach))
-    local ay = (cy + ((dy * reach) * aheadPitch))
-    local az = (cz + (dz * reach))
-    local ex = (bodyPosition(body, slot, x) - cx)
-    local ey = (bodyPosition(body, slot, y) - cy)
-    local ez = (bodyPosition(body, slot, z) - cz)
+    local total = curveLength(path)
+    local cx = curvePoint(path, x, s)
+    local cy = curvePoint(path, y, s)
+    local cz = curvePoint(path, z, s)
+    local dx = curveDirection(path, x, s)
+    local dy = curveDirection(path, y, s)
+    local dz = curveDirection(path, z, s)
+    local ax = (cx + (dx * lookAhead))
+    local ay = (cy + ((dy * lookAhead) * aheadPitch))
+    local az = (cz + (dz * lookAhead))
+    local lead = easedShare((s / leadIn))
+    local px = (shoulderAt[0] + (lead * (cx - shoulderAt[0])))
+    local py = (shoulderAt[1] + (lead * (cy - shoulderAt[1])))
+    local pz = (shoulderAt[2] + (lead * (cz - shoulderAt[2])))
+    local ex = (bodyPosition(body, slot, x) - px)
+    local ey = (bodyPosition(body, slot, y) - py)
+    local ez = (bodyPosition(body, slot, z) - pz)
     local behind = squareRoot(((ex * ex) + (ey * ey)) + (ez * ez))
-    local pc = count(paces, w => (s >= w.start))
+    local pc = count(paces, w => (s >= (curveStation(path, w.key) - (w.ramp / 2))))
     local paceFrom = first(range(0, np), k => (pc == (k + 1)), k => paceFroms[k], cruise)
     local paceTo = first(range(0, np), k => (pc == (k + 1)), k => paces[k].value, cruise)
-    local paceShare = first(range(0, np), k => (pc == (k + 1)), k => easedShare(((s - paces[k].start) / paces[k].ramp)), 0)
+    local paceShare = first(range(0, np), k => (pc == (k + 1)), k => easedShare((((s - curveStation(path, paces[k].key)) / paces[k].ramp) + 0.5)), 0)
     local here = (paceFrom + (paceShare * (paceTo - paceFrom)))
-    local pace = (maximum(0.4, ((here * easedShare((s / rampIn))) * easedShare(((total - s) / rampOut)))) *
+    local pace = (minimum(here, minimum(squareRoot(((launch * launch) + ((2 * accel) * s))), squareRoot(((land * land) + ((2 * accel) * maximum(0, (total - s))))))) *
       clamp(((follow.reach - behind) / (follow.reach - follow.slack)), 0, 1))
-    local cur = count(windows, w => (s >= w.start))
-    local share = first(range(0, nw), k => (cur == (k + 1)), k => easedShare(((s - windows[k].start) / windows[k].ramp)), 0)
+    local cur = count(windows, w => (s >= (curveStation(path, w.key) - w.lead)))
+    local share = first(range(0, nw), k => (cur == (k + 1)), k => easedShare((((s - curveStation(path, windows[k].key)) + windows[k].lead) / windows[k].ramp)), 0)
     local fx = first(range(0, nw), k => (cur == (k + 1)), k => (froms[k].ahead ? ax : froms[k].at[0]), ax)
     local fy = first(range(0, nw), k => (cur == (k + 1)), k => (froms[k].ahead ? ay : froms[k].at[1]), ay)
     local fz = first(range(0, nw), k => (cur == (k + 1)), k => (froms[k].ahead ? az : froms[k].at[2]), az)
@@ -213,9 +234,9 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
     } else if behind < follow.reach {
       $"intro{owner}StallAt" = 0
     }
-    $"companionGuide{owner}"["x"] = (cx - (sway * (dz / flat)))
-    $"companionGuide{owner}"["y"] = ((cy - 0.45) + bob)
-    $"companionGuide{owner}"["z"] = (cz + (sway * (dx / flat)))
+    $"companionGuide{owner}"["x"] = (px - (sway * (dz / flat)))
+    $"companionGuide{owner}"["y"] = ((py - 0.45) + bob)
+    $"companionGuide{owner}"["z"] = (pz + (sway * (dx / flat)))
     $"companionGuiding{owner}"["body"] = -1
     $"companionGuiding{owner}"["ping"] = 0
     $"companionGuiding{owner}"["mode"] = 1
@@ -250,6 +271,7 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
     when $"intro{owner}On" == 1 and $"intro{owner}Ending" == 1 and $tick >= $"intro{owner}EndAt"
     mode: Level
     $"intro{owner}On" = 0
+    $"intro{owner}FrameAt" = 0
     introSeat[owner] = 0
     $"companionGuiding{owner}"["mode"] = 0
     setBodyState(key: slot, state: "faceAt", expression: 0)
@@ -259,7 +281,7 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
   // nearest few centimetres clipped so its own body stays out of the shot.
   views {
     framings [
-      { id: $"intro{owner}", program: $"intro{owner}-eye", when: "state.introSeat.$body", near: near }
+      { id: $"intro{owner}", program: $"intro{owner}-eye", when: "state.introSeat.$body", near: near, hideRadius: hideRadius }
     ]
     programs [
       {
@@ -277,6 +299,7 @@ template galleryIntroduction(owner, slot, population, keys, start, follow = { sl
             worldAxes: true
           )
           fieldOfView(fieldOfViewRadians: fov)
+          dynamics(row: $"intro{owner}-catch")
         ]
       }
     ]

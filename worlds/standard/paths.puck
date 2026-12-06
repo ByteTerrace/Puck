@@ -1,6 +1,6 @@
 // Compile-time paths: a quadratic Bezier's point, closed polylines (their segments, the rounded curve a sweep follows,
-// where they cross a height, and their stretches), open polylines walked by distance, smooth curves through points laid
-// out for a rule to walk by distance, and the path masks authored paving and scenery placement share.
+// where they cross a height, and their stretches), open polylines walked by distance, and the path masks authored
+// paving and scenery placement share.
 
 // A quadratic Bezier's point at t in [0, 1], for controls of any dimension (arrays add element-wise).
 function quadraticPoint(a, b, c, t) = ((a * ((1 - t) * (1 - t))) + (b * ((2 * t) * (1 - t))) + (c * (t * t)))
@@ -78,75 +78,6 @@ function polylineSegment(points, s) = minimum(
 function polylineDirection(points, s) = vectorUnit(loopSegment(points, polylineSegment(points, s)))
 function polylineAt(points, s) = (points[polylineSegment(points, s)] +
   (polylineDirection(points, s) * (s - loopDistance(points, polylineSegment(points, s)))))
-
-// A smooth curve through `points`, of any dimension: the centripetal Catmull-Rom spline (Yuksel, Schaefer and Keyser,
-// "Parameterization and applications of Catmull-Rom curves", Computer-Aided Design 43(7), 2011), which passes through
-// every point and, unlike the uniform spline, never forms a cusp or a loop within a segment and keeps close to its
-// chords. Its segments as cubic Beziers, segment i from points[i] to points[i + 1], each its four control points. The
-// ends take phantom points reflected through the end points, so the curve leaves the first point along the first chord
-// and reaches the last along the last. `alpha` 0.5 is the centripetal spline, 0 the uniform and 1 the chordal.
-function catmullRomBeziers(points, alpha = 0.5) = let n = length(points) in
-let padded = concat([((points[0] * 2) - points[1])], points, [((points[(n - 1)] * 2) - points[(n - 2)])]) in
-map(range(0, (n - 1)), i => catmullRomBezier(padded[i], padded[(i + 1)], padded[(i + 2)], padded[(i + 3)], alpha))
-function catmullRomKnot(a, b, alpha) = maximum(power(vectorLength((b - a)), alpha), 0.000001)
-function catmullRomBezier(p0, p1, p2, p3, alpha) = let t01 = catmullRomKnot(p0, p1, alpha) in
-let t12 = catmullRomKnot(p1, p2, alpha) in
-let t23 = catmullRomKnot(p2, p3, alpha) in
-let m1 = ((p2 - p1) + ((((p1 - p0) / t01) - ((p2 - p0) / (t01 + t12))) * t12)) in
-let m2 = ((p2 - p1) + ((((p3 - p2) / t23) - ((p3 - p1) / (t12 + t23))) * t12)) in
-[p1, (p1 + (m1 / 3)), (p2 - (m2 / 3)), p2]
-// A cubic Bezier's point at t in [0, 1] (`c` its four controls, of any dimension), its length as the sum of `samples`
-// chords, and its power-basis coefficients [a, b, c, d], whose point is a + t (b + t (c + t d)): the form a rule
-// evaluates with three multiplies an axis.
-function cubicPoint(c, t) = let w = cubicWeights(t) in (((c[0] * w[0]) + (c[1] * w[1])) + ((c[2] * w[2]) + (c[3] * w[3])))
-function cubicChords(c, samples) = map(range(0, samples), k => vectorLength((cubicPoint(c, ((k + 1) / samples)) -
-  cubicPoint(c, (k / samples)))))
-function cubicLength(c, samples = 24) = sum(cubicChords(c, samples))
-function cubicPolynomial(c) = [
-  c[0],
-  ((c[1] - c[0]) * 3),
-  (((c[0] - (c[1] * 2)) + c[2]) * 3),
-  ((c[3] - c[0]) + ((c[1] - c[2]) * 3))
-]
-// A cubic Bezier's parameter is not its distance, so a body moved at an even pace in t surges and drags through a
-// segment. Its even parameter is t(u) = u + u (1 - u) (p + q u) at the share u of its length: [p, q], the least-squares
-// fit over `samples` chords, [0, 0] for a curve already even in its parameter.
-function cubicEvenness(c, samples = 24) = let chords = cubicChords(c, samples) in
-let total = maximum(sum(chords), 0.000001) in
-let us = map(scan(chords), l => (l / total)) in
-let ks = range(0, (samples + 1)) in
-let f1 = map(us, u => (u * (1 - u))) in
-let f2 = map(us, u => ((u * u) * (1 - u))) in
-let r = map(ks, k => ((k / samples) - us[k])) in
-let a11 = (0.000001 + sum(map(f1, f => (f * f)))) in
-let a12 = sum(map(ks, k => (f1[k] * f2[k]))) in
-let a22 = (0.000001 + sum(map(f2, f => (f * f)))) in
-let b1 = sum(map(ks, k => (f1[k] * r[k]))) in
-let b2 = sum(map(ks, k => (f2[k] * r[k]))) in
-let determinant = ((a11 * a22) - (a12 * a12)) in
-[(((b1 * a22) - (b2 * a12)) / determinant), (((b2 * a11) - (b1 * a12)) / determinant)]
-// A smooth curve through three-dimensional `points` (`catmullRomBeziers`), laid out for a rule to walk by distance: its
-// `length`, and its `segments`, each with its `start` (its distance along the curve), its `length`, the power-basis
-// coefficients `x`, `y` and `z` of its point (`cubicPolynomial`) and its evenness `p` and `q` (`cubicEvenness`). A rule
-// finds the segment holding a distance s, its share u of that segment, the even parameter t from u, and the point per
-// axis from t.
-function distanceSpline(points, alpha = 0.5) = let beziers = catmullRomBeziers(points, alpha) in
-let lengths = map(beziers, c => cubicLength(c)) in
-let starts = scan(lengths) in
-{
-  length: sum(lengths)
-  segments: map(range(0, length(beziers)), i => let poly = cubicPolynomial(beziers[i]) in
-  let even = cubicEvenness(beziers[i]) in
-  {
-    start: starts[i]
-    length: lengths[i]
-    x: map(poly, v => v[0])
-    y: map(poly, v => v[1])
-    z: map(poly, v => v[2])
-    p: even[0]
-    q: even[1]
-  })
-}
 
 // An open polyline with each interior corner rounded to a true circular arc, in any plane its two segments span, as a
 // list of pieces walked by distance: each { kind, start, length } and, for a "line", its `from`, `to` and unit `along`;
