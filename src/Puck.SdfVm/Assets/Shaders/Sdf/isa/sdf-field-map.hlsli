@@ -17,9 +17,9 @@ case SDF_OP_RESET_POINT:
     }
     uint frameLength = SDF_RESET_FRAME_LENGTH(instructionHeader);
     if (frameLength != 0u) {
-        if (frameLength >= segmentMeta.w - index - 1u) { return sdfIsaErrorHit(); }
+        if (frameLength >= segmentMeta.w - index - 1u) { SDF_WALK_FAIL }
         uint key = SDF_RESET_FRAME_KEY(instructionHeader);
-        if (key == 0u || key > index + 1u) { return sdfIsaErrorHit(); }
+        if (key == 0u || key > index + 1u) { SDF_WALK_FAIL }
 
         // The gradient walk runs a repeated frame's prefix again rather than carry the frame cache, a
         // second point and Jacobian live across the whole walk (field/sdf-map.hlsli).
@@ -91,13 +91,13 @@ case SDF_OP_TRANSFORM_DYNAMIC:
     currentSlot = (int)dynamicSlot;
     break;
 #else
-    return sdfIsaErrorHit();
+    SDF_WALK_FAIL
 #endif
 }
 case SDF_OP_ROTATE_PLANE:
 {
     SDF_VM_LOAD_DATA0;
-    if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }
+    if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { SDF_WALK_FAIL }
 #ifdef SDF_FIELD_DUAL
     { SdfDual3 sdfDualMapped = sdfRotatePlanePoint(sdfdMake(localPosition, localJacobian), sdfPlaneU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.x, SDF_INSTRUCTION_BLEND(instructionHeader), data0.y); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
 #else
@@ -415,7 +415,7 @@ case SDF_OP_NOISE_DISPLACE:
     // The relief's mask rows stand directly before it in its segment (the program's door, SdfProgram.
     // ReliefRows.cs); malformed words that count past the segment's start or the row cap are refused here.
     uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
-    if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { return sdfIsaErrorHit(); }
+    if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { SDF_WALK_FAIL }
 #ifdef SDF_FIELD_DUAL
     // The masks' weight varies along the surface, and the kernels carry it as a constant: a masked relief's sample
     // takes the stencil. (A dual mask walk inlined here costs the gradient kernel a third of its occupancy on RADV;
@@ -436,7 +436,7 @@ case SDF_OP_AXIAL_PROFILE:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-    if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }
+    if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { SDF_WALK_FAIL }
 #ifdef SDF_FIELD_DUAL
     { SdfDual3 sdfDualMapped = sdfAxialProfilePoint(sdfdMake(localPosition, localJacobian), SDF_INSTRUCTION_SHAPE(instructionHeader), data0.z, data0.w, data1.y, data0.x, data0.y); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
     distanceScale = sdfAxialProfileDistance(distanceScale, data1.x);
@@ -449,7 +449,7 @@ case SDF_OP_AXIAL_PROFILE:
 case SDF_OP_SHEAR:
 {
     SDF_VM_LOAD_DATA0;
-    if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { return sdfIsaErrorHit(); }
+    if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { SDF_WALK_FAIL }
 #ifdef SDF_FIELD_DUAL
     { SdfDual3 sdfDualMapped = sdfShearPoint(sdfdMake(localPosition, localJacobian), SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader), data0.xyz); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
 #else

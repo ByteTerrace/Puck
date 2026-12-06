@@ -91,9 +91,9 @@ public static partial class SdfFieldOps {
                 }
                 uint frameLength = SDF_RESET_FRAME_LENGTH(instructionHeader);
                 if (frameLength != 0u) {
-                    if (frameLength >= segmentMeta.w - index - 1u) { return sdfIsaErrorHit(); }
+                    if (frameLength >= segmentMeta.w - index - 1u) { SDF_WALK_FAIL }
                     uint key = SDF_RESET_FRAME_KEY(instructionHeader);
-                    if (key == 0u || key > index + 1u) { return sdfIsaErrorHit(); }
+                    if (key == 0u || key > index + 1u) { SDF_WALK_FAIL }
 
                     // The gradient walk runs a repeated frame's prefix again rather than carry the frame cache, a
                     // second point and Jacobian live across the whole walk (field/sdf-map.hlsli).
@@ -295,7 +295,7 @@ public static partial class SdfFieldOps {
                 currentSlot = (int)dynamicSlot;
                 break;
                 #else
-                return sdfIsaErrorHit();
+                SDF_WALK_FAIL
                 #endif
                 """,
             Operands: SdfShaderOperands.None
@@ -341,7 +341,7 @@ public static partial class SdfFieldOps {
     private sealed class RotatePlane : Entry {
         public override SdfFormula? Formula => SdfFieldFormulas.RotatePlanePoint;
         public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
-            .After("if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }");
+            .After("if (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u) { SDF_WALK_FAIL }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
@@ -1326,7 +1326,7 @@ public static partial class SdfFieldOps {
             // The relief's mask rows stand directly before it in its segment (the program's door, SdfProgram.
             // ReliefRows.cs); malformed words that count past the segment's start or the row cap are refused here.
             uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
-            if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { return sdfIsaErrorHit(); }
+            if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { SDF_WALK_FAIL }
             #ifdef SDF_FIELD_DUAL
             // The masks' weight varies along the surface, and the kernels carry it as a constant: a masked relief's sample
             // takes the stencil. (A dual mask walk inlined here costs the gradient kernel a third of its occupancy on RADV;
@@ -1381,7 +1381,7 @@ public static partial class SdfFieldOps {
         public override SdfFormula? Formula => SdfFieldFormulas.AxialProfilePoint;
         public override SdfFormula? DistanceFormula => SdfFieldFormulas.AxialProfileDistance;
         public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!), ("distanceScale", DistanceFormula!))
-            .After("if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { return sdfIsaErrorHit(); }");
+            .After("if (SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) { SDF_WALK_FAIL }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         // The part reader holds the domain op's header as domain and only its first data vector.
         public override SdfShaderAction PartShader => SdfShaderAction.Part(("p", Formula!), ("distanceScale", DistanceFormula!))
@@ -1430,7 +1430,7 @@ public static partial class SdfFieldOps {
     private sealed class Shear : Entry {
         public override SdfFormula? Formula => SdfFieldFormulas.ShearPoint;
         public override SdfShaderAction Shader => SdfShaderAction.Map(("p", Formula!))
-            .After("if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { return sdfIsaErrorHit(); }");
+            .After("if ((SDF_INSTRUCTION_SHAPE(instructionHeader) >= 3u) || (SDF_INSTRUCTION_BLEND(instructionHeader) >= 3u)) { SDF_WALK_FAIL }");
         public override SdfShaderAction RigidShader => SdfShaderAction.Unavailable;
         // The part reader holds the domain op's header as domain.
         public override SdfShaderAction PartShader => SdfShaderAction.Part(("p", Formula!))

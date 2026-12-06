@@ -155,8 +155,13 @@ float sdfFieldLane(int slot, uint lane) {
 #define SDF_FIELD_SEED_GRADIENT
 #define SDF_FIELD_POP_GRADIENT(candidateScale)
 #endif
+// A malformed program's exit from inside mapCore's walk: it marks the walk failed and leaves it, so the walk's loop holds
+// no return and the error hit is answered once, after it (SPIR-V's merge-return turns each return inside a loop into
+// state the loop carries, which costs registers). In a case of the walk's op switch the break leaves the switch and the
+// walk leaves at the switch's end; anywhere else in the walk it leaves the loop. Never used inside an inner loop.
+#define SDF_WALK_FAIL { walkFailed = true; break; }
 #define SDF_FIELD_PUSH_SCOPE \
-    if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { return sdfIsaErrorHit(); } \
+    if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { SDF_WALK_FAIL } \
     parents[fieldDepth] = result; \
     fieldDepth++; \
     result.distance = SDF_FAR_DISTANCE; \
@@ -172,7 +177,7 @@ float sdfFieldLane(int slot, uint lane) {
 // parityMaterialDelta touches it, and the material winner reads the scope's own winner. The generic SDF_OP_POP_FIELD
 // case and a compiled part's close both run it, so a pop has one implementation.
 #define SDF_FIELD_POP_SCOPE(candidateScale) \
-    if (fieldDepth == 0u) { return sdfIsaErrorHit(); } \
+    if (fieldDepth == 0u) { SDF_WALK_FAIL } \
     fieldDepth--; \
     composeCandidate = (result.distance * (candidateScale)); \
     SDF_FIELD_POP_GRADIENT(candidateScale); \
@@ -322,9 +327,11 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     // vectors, an instance's two and an instruction's header one, so a walk takes at most one step per program vector,
     // and one more. The computed exits end it; the bound, four times that, ends a malformed one.
     uint walkSteps = ((sdfProgramLayout.vectorCount > (0xFFFFFFFFu >> 2u)) ? 0xFFFFFFFFu : (sdfProgramLayout.vectorCount << 2u));
-    // Whether the walk ended at the merge's end, its one computed exit; a walk the bound ends is malformed, and answers
-    // the error hit rather than the partial field it reached.
+    // Whether the walk ended at the merge's end, its one computed exit, and whether a malformed program failed it
+    // (SDF_WALK_FAIL). A failed walk, and one the bound ends, answers the error hit rather than the partial field it
+    // reached.
     bool walked = false;
+    bool walkFailed = false;
     [loop]
     for (uint step = 0u; step < walkSteps; step++) {
         // The step's shape, for the one shape site, and its candidate, for the one compose. Every point and field op
@@ -413,7 +420,7 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     // A part is the instance's own hard-union scope, opened here and closed after its last leaf.
                     if (partReady) {
                         uint leafCount = (part.z & SDF_PART_LEAF_COUNT_MASK);
-                        if (!sdfProgramRange(part.x, leafCount, 1u) || !sdfProgramRange(part.y, leafCount, 1u)) { return sdfIsaErrorHit(); }
+                        if (!sdfProgramRange(part.x, leafCount, 1u) || !sdfProgramRange(part.y, leafCount, 1u)) { SDF_WALK_FAIL }
                         SDF_FIELD_PUSH_SCOPE;
                         plan = part;
                         segmentInstance = (int)pendingInstance;
@@ -437,10 +444,10 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
             }
 
             if (segmentChosen) {
-                if (segment >= segmentCount || (previousSegment != SDF_SEGMENT_NONE && segment <= previousSegment)) { return sdfIsaErrorHit(); }
+                if (segment >= segmentCount || (previousSegment != SDF_SEGMENT_NONE && segment <= previousSegment)) { SDF_WALK_FAIL }
                 previousSegment = segment;
                 segmentMeta = sdfProgramWord(segmentOffset + SDF_DIRECTORY_HEADER_VECTORS + (SDF_BOUND_RECORD_VECTORS * segment) + 1u);
-                if (segmentMeta.z > segmentMeta.w || segmentMeta.w > sdfProgramLayout.instructionCount) { return sdfIsaErrorHit(); }
+                if (segmentMeta.z > segmentMeta.w || segmentMeta.w > sdfProgramLayout.instructionCount) { SDF_WALK_FAIL }
                 uint segmentBoundMode = (segmentMeta.x & SDF_SEGMENT_BOUND_MASK);
 
                 [branch]
@@ -486,11 +493,11 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                 // implementation.
                 [branch]
                 if ((segmentMeta.x & SDF_SEGMENT_RIGID_PLAN) != 0u) {
-                    if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { return sdfIsaErrorHit(); }
+                    if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { SDF_WALK_FAIL }
                     uint4 segmentPlan = sdfProgramWord(rigidPlanOffset + segment);
                     uint planHead = (segmentPlan.w >> SDF_RIGID_PLAN_HEAD_SHIFT);
                     uint planTail = (segmentPlan.w & SDF_RIGID_PLAN_TAIL_MASK);
-                    if (!sdfProgramRange(segmentPlan.x, segmentPlan.y, 3u) || ((planHead + planTail) > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
+                    if (!sdfProgramRange(segmentPlan.x, segmentPlan.y, 3u) || ((planHead + planTail) > (segmentMeta.w - segmentMeta.z))) { SDF_WALK_FAIL }
                     bool planReady = true;
 
 #ifndef SDF_DYNAMIC_TRANSFORMS
@@ -607,7 +614,7 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                 float partScale;
                 int partSlot;
 
-                if (!sdfPartLeafPoint(worldPosition, code, binding, dataOffset, dynamicRoot, partPosition, partScale, partSlot)) { return sdfIsaErrorHit(); }
+                if (!sdfPartLeafPoint(worldPosition, code, binding, dataOffset, dynamicRoot, partPosition, partScale, partSlot)) { SDF_WALK_FAIL }
 
                 uint4 shapeHeader = sdfFieldHeader(code.x);
 
@@ -650,8 +657,12 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
             switch (op) {
 #include "../isa/sdf-field-map.hlsli"
                 default: {
-                    return sdfIsaErrorHit();
+                    SDF_WALK_FAIL
                 }
+            }
+            // A case that failed left the switch; the walk leaves here.
+            if (walkFailed) {
+                break;
             }
 
             // SDF_OP_RESET_POINT moves index past a frame it restores.
