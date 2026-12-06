@@ -87,7 +87,7 @@ public static partial class ExpressionSpelling {
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
             throw new InvalidOperationException(message: "Source syntax must be resolved before instruction emission.");
-        internal override void PrintBare(StringBuilder into) => PrintSource(syntax: this, into: into, atom: static _ =>
+        internal override void PrintBare(StringBuilder into, PrintContext context) => PrintSource(syntax: this, into: into, atom: static _ =>
             throw new InvalidOperationException(message: "An atom must be resolved by its source language before printing."));
     }
 

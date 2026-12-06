@@ -194,6 +194,8 @@ public static class McpCommand {
 
         try {
             if ((installRoot is not null) && (buildSource is not null)) {
+                // The front, every worker and each build's activation share the install root's adapter log.
+                Puck.Mcp.AdapterLog.Configure(installRoot: installRoot);
                 if (prepareInstall) {
                     // The activated version is this verb's one line of standard output: a following front reads it.
                     Console.Out.WriteLine(value: await LocalAdapterInstall.ActivateAsync(build: buildSource, install: installRoot, token: stop.Token).ConfigureAwait(continueOnCapturedContext: false));
@@ -227,7 +229,7 @@ public static class McpCommand {
                 built: CliRevision.Built,
                 cancellationToken: stop.Token
             ).ConfigureAwait(continueOnCapturedContext: false) is { } warning) {
-                Console.Error.WriteLine(value: warning);
+                Puck.Mcp.AdapterLog.Write(line: warning);
             }
 
             // A World the adapter starts boots from this checkout or one of its worktrees through the CLI's one World
@@ -252,7 +254,7 @@ public static class McpCommand {
 
             return 0;
         } catch (Exception error) when ((error is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or System.Net.Sockets.SocketException or System.Text.Json.JsonException or OperationCanceledException or ArgumentException or InvalidOperationException)) {
-            Console.Error.WriteLine(value: $"puck mcp: {error.Message}");
+            Puck.Mcp.AdapterLog.Write(line: $"puck mcp: {error.Message}");
 
             return 1;
         } finally {

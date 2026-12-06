@@ -11,15 +11,7 @@ namespace Puck.World.Transpiler.Tests;
 /// dropped.</summary>
 public class SugarFallbackTests {
     private static string AssertRoundTripsExactly(string json) {
-        // The fixture spells its expressions as infix text, exactly as an author does; the document holds the IR,
-        // so the expected side is lowered the same way a compile lowers it.
         var original = JsonNode.Parse(json);
-
-        WorldExpressionJson.Lower(node: original);
-        WorldChannelNodes.Lower(
-            document: original,
-            type: typeof(WorldDefinition)
-        );
 
         var puck = WorldDecompiler.Decompile(jsonText: original!.ToJsonString());
 
@@ -144,7 +136,7 @@ public class SugarFallbackTests {
         );
     }
     [InlineData("""{"$type":"setState","state":"a","fromState":"b","value":null}""")]
-    [InlineData("""{"$type":"setState","state":"c","value":null,"expression":"b + 1"}""")]
+    [InlineData("""{"$type":"setState","state":"c","value":null,"expression":{"instructions":[{"op":"Operand","name":"b"},{"op":"Constant","value":1},{"op":"Add"}]}}""")]
     [InlineData("""{"$type":"addState","state":"d","value":null,"fromState":"e"}""")]
     [InlineData("""{"$type":"setState","state":"f","value":1,"target":"Self"}""")]
     [InlineData("""{"$type":"pushState","state":"g","fromState":"h","value":null}""")]

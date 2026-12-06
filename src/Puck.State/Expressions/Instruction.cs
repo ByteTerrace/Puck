@@ -152,7 +152,13 @@ public abstract record InstructionPayload {
     public sealed record Call(int Subprogram) : InstructionPayload;
     /// <summary>An exact authored decimal, converted to the destination row's numeric kind at compile time.</summary>
     /// <param name="Value">The exact decimal literal.</param>
-    public sealed record Constant(decimal Value) : InstructionPayload;
+    public sealed record Constant(decimal Value) : InstructionPayload {
+        /// <inheritdoc/>
+        public bool Equals(Constant? other) => other is not null && Value == other.Value && Value.Scale == other.Value.Scale;
+
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(Value, Value.Scale);
+    }
     /// <summary>A family reduced in one pass by a subprogram evaluated per member.</summary>
     /// <param name="Family">The family or keyed row whose members are folded.</param>
     /// <param name="Binder">The name the subprogram reads the current member by, kept so the fold prints back

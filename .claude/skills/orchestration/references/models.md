@@ -9,7 +9,9 @@ default even for parsing). Reading, parsing, searching, tallying, fetching pages
 mechanical edits and specified implementation go to Haiku (`scout`), Sonnet (`implementer`) or the web-fetch
 agent. A partner session follows the same rule. Opus is chosen only for a named reason: an unknown cause, an
 invariant, or a design call. A brief names that reason in its family line, and a lane that turns out simpler
-than its brief is finished on a cheaper model.
+than its brief is finished on a cheaper model. The rule never trades quality (AGENTS.md, "Long-term quality is
+always worth the investment"): a cheaper model takes only work it does as well, and work a stronger model would
+do better goes to the stronger model whatever it costs.
 
 **Cheap models first, strong ones for the hard parts, the other families liberally** (the owner's
 ruling): a cheap model (Sonnet `implementer`, Haiku `scout`, Antigravity's Hydrogen) does whatever it
@@ -72,6 +74,7 @@ lead routes by those descriptions; the table holds what they leave out:
 - The work where the strongest judgement changes the outcome (a design, an architecture, a design
   review, breaking a spiral, a hard diagnosis) goes to `specialist` at `xhigh` or `max` effort, or to
   Antigravity's Carbon, and the brief says why.
+- Fable, an escalation otherwise, also reviews the gallery's looks at its milestones as a second opinion.
 - Escalate when quality or progress calls for it: a stalled lane moves to a stronger role or another
   family, never to a third attempt on the same footing.
 - Spread implementation across `implementer` and the other families so ready work never waits for a free slot, and

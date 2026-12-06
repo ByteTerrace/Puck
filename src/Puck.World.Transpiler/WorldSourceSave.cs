@@ -222,6 +222,7 @@ public static class WorldSourceSave {
         WorldDefinitionFileSource.TryComposeChainWithImports(
             catalog: catalog,
             catalogFingerprint: catalogFingerprint,
+            chain: out _,
             composed: out composed,
             origins: (origins ?? new WorldDocumentOrigins()),
             reason: out reason,

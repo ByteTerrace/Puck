@@ -1873,6 +1873,7 @@ public static partial class PuckParser {
     // The vocabulary and the bag ride the context so the expression grammar, which threads neither, can ask how a
     // call's argument is written.
     private sealed class PuckParseContext(Scanner scanner, IDocumentVocabulary? vocabulary, DiagnosticBag? diagnostics) : ParseContext(scanner) {
+        public IReadOnlySet<string>? RuleLocals { get; set; }
         public SourceLexemes.Index Tokens { get; } = new(scanner.Buffer);
         public DiagnosticBag? Bag { get; } = diagnostics;
         public IDocumentVocabulary? Vocabulary { get; } = vocabulary;

@@ -83,12 +83,12 @@ public class AbsentListLoweringLawTests {
     }
     [Fact]
     public void ADocumentWithEmptyViewListsDecompilesToTheLists() {
-        var document = WorldSources.Canonical(json: """
+        var document = JsonNode.Parse("""
             {
                 "schema": "puck.world.definition.v1",
                 "views": { "layouts": [], "graphs": [], "post": [] }
             }
-            """);
+            """)!.AsObject();
 
         _ = WorldSources.AssertRoundTrips(original: document);
     }

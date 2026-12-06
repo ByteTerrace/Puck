@@ -171,8 +171,6 @@ public static partial class WorldDocumentEmitter {
                 EmitStateFamilies(root: world, scope: pending.Scope);
                 if (scope.SourceMap is { } sourceMap) { pending.Map.Restore(snapshot: sourceMap.Snapshot()); }
             }
-            WorldExpressionJson.Lower(node: world, diagnostics: scope.Diagnostics);
-            WorldChannelNodes.Lower(document: world, type: typeof(WorldDefinition));
         }
         WorldCompositionLinks.Apply(composition.Worlds.ToDictionary(static p => p.Key, static p => p.Value.Json, StringComparer.Ordinal), composition.Links, scope.Diagnostics,
             composition.Worlds.ToDictionary(static p => p.Key, static p => p.Value.Map, StringComparer.Ordinal), scope.Budget);

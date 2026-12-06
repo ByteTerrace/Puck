@@ -61,12 +61,13 @@ public static class CartridgeOperand {
                         // whole number every kind agrees on, as a literal written in place is, or else the program
                         // itself, which the cartridge's arithmetic decides as it decides the expression written there.
                         if (DocumentLowering.CarriedLet(name: state.Name.Spelling, scope: scope) is { } carried) {
-                            var text = ExpressionSpelling.PrintSyntax(atom: static _ => "0", syntax: carried);
-                            var node = ((ExpressionSpelling.TryParse(error: out _, program: out var parsed, text: text) && Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && (kind == Puck.State.CellKind.Int))
-                                ? JsonValue.Create(value: whole)
-                                : JsonValue.Create(value: text));
-
-                            if (Substitute(node: node, reason: out reason, scope: scope) is not { } program) {
+                            if (!ExpressionSpelling.TryCompileSyntax(syntax: carried, program: out var parsed, error: out reason)) {
+                                return null;
+                            }
+                            var program = (Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && kind == CellKind.Int)
+                                ? Substitute(node: JsonValue.Create(value: whole), reason: out reason, scope: scope)
+                                : Resolve(tokens: parsed.Instructions, scope: scope, reason: out reason);
+                            if (program is null) {
                                 return null;
                             }
                             result.AddRange(collection: program);

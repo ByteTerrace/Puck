@@ -231,7 +231,8 @@ same trap with a private cache per run, in `.github/actions/setup-puck`.
 An installed tool keeps its revision while the checkout moves on. Run inside a
 Puck checkout, `puck --version` and `puck mcp --profile operator` print
 `puck: this CLI was built at <commit>, but the checkout at <root> is at <HEAD>`
-on stderr when the two differ; reinstall as above when the tool's behavior
+on stderr when the commits between the two change a build input (anything but
+Markdown, `docs/`, `worlds/` and `.claude/`); reinstall as above when the tool's behavior
 should match the checkout's. An MCP client launches the installed tool, so its
 server log carries that line. Outside a checkout, or without git, the check
 says nothing; the tool never needs a checkout to run.

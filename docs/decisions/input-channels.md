@@ -326,7 +326,7 @@ The owner's instruction is that the engine is "truly generic", must not
 states have no use for a set of them. The owner also requests restoration of
 autorun and autofly. Those are owner requirements; the default and the mechanism
 below are design conclusions from them, not quotations of an owner-selected
-reset algorithm. [AGENTS.md](../../AGENTS.md#puck-is-pre-release) distinguishes
+reset algorithm. [AGENTS.md](../../AGENTS.md) distinguishes
 owner rulings from agent-written conventions.
 
 | Choice | Guideline that drives it |

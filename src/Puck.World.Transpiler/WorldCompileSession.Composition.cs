@@ -268,6 +268,32 @@ public sealed partial class WorldCompileSession {
         WorldDocumentOrigins? origins = null,
         WorldCompiledSource? sourceCompilation = null,
         bool retainRoot = true
+    ) => TryComposeWithChain(catalog: catalog, catalogFingerprint: catalogFingerprint, chain: out _, composed: out composed, origins: origins, reason: out reason, retainRoot: retainRoot,
+        rootBytes: rootBytes, rootResolvedPath: rootResolvedPath, sourceCompilation: sourceCompilation);
+    /// <summary>Composes as <see cref="TryCompose"/> does, and hands back every document the composition read.</summary>
+    /// <param name="rootResolvedPath">The root's resolved path.</param>
+    /// <param name="rootBytes">The root document's bytes.</param>
+    /// <param name="composed">The composed tree.</param>
+    /// <param name="chain">Every document the composition read, the root first, or <see langword="null"/> when nothing
+    /// composed.</param>
+    /// <param name="reason">The refusal, or empty on success.</param>
+    /// <param name="catalogFingerprint">The stable metadata fingerprint for the selected host catalog.</param>
+    /// <param name="catalog">The selected host machine catalog, or <see langword="null"/>.</param>
+    /// <param name="origins">Collects authored origins, or <see langword="null"/>.</param>
+    /// <param name="sourceCompilation">The compile of the root's own source, or <see langword="null"/>.</param>
+    /// <param name="retainRoot">Whether to retain the root image after composition.</param>
+    /// <returns><see langword="true"/> when the graph composed.</returns>
+    public bool TryComposeWithChain(
+        string rootResolvedPath,
+        byte[] rootBytes,
+        out JsonObject? composed,
+        out IReadOnlyList<WorldComposedLink>? chain,
+        out string reason,
+        string catalogFingerprint = "",
+        IMachineValidationCatalog? catalog = null,
+        WorldDocumentOrigins? origins = null,
+        WorldCompiledSource? sourceCompilation = null,
+        bool retainRoot = true
     ) {
         // Every import is resolved, compiled and its held image proved through the same directories' files: one pass
         // reads each once.
@@ -276,6 +302,7 @@ public sealed partial class WorldCompileSession {
         return WorldDefinitionFileSource.TryComposeChainWithImports(
             origins: origins,
             retainRoot: retainRoot,
+            chain: out chain,
             composed: out composed,
             reason: out reason,
             rootBytes: rootBytes,
@@ -284,6 +311,49 @@ public sealed partial class WorldCompileSession {
             catalogFingerprint: catalogFingerprint,
             catalog: catalog
         );
+    }
+    /// <summary>Returns the documents a composition read, each as the composition read it: the bytes its link kept,
+    /// else a source's held compile of the one document it emits, else a document file's bytes, each read again only
+    /// while its digest is the one the link recorded. Every document must be had, or none is answered.</summary>
+    /// <param name="chain">The chain a composition handed back.</param>
+    /// <returns>The documents, or <see langword="null"/> when one cannot be had as it was read (it changed since, a
+    /// source no longer compiles, or a source that declares several worlds kept no bytes).</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="chain"/> is <see langword="null"/>.</exception>
+    public WorldComposedReads? ComposedReads(IReadOnlyList<WorldComposedLink> chain) {
+        ArgumentNullException.ThrowIfNull(argument: chain);
+
+        var documents = new (string Path, byte[] Json)[chain.Count];
+
+        try {
+            for (var index = 0; (index < chain.Count); index++) {
+                var link = chain[index];
+
+                if (link.Bytes is { } kept) {
+                    documents[index] = (link.Path, kept);
+
+                    continue;
+                }
+
+                byte[] bytes;
+
+                if (WorldDocumentName.IsSourceFile(path: link.Path)) {
+                    if (!TryCompile(compiled: out var compiled, failure: out _, path: link.Path) || (compiled!.Worlds.Count > 0) || (compiled.Document is not { } document)) {
+                        return null;
+                    }
+                    bytes = document;
+                } else {
+                    bytes = CompileInputs.ReadAllBytes(path: link.Path);
+                }
+                if (!new WorldComposedLink(bytes: bytes, path: link.Path).Digest.AsSpan().SequenceEqual(other: link.Digest)) {
+                    return null;
+                }
+                documents[index] = (link.Path, bytes);
+            }
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+            return null;
+        }
+
+        return new WorldComposedReads(documents: documents);
     }
     /// <inheritdoc />
     public bool TryRead(string name, string referrerName, out string resolvedName, out byte[]? content, out string reason) {

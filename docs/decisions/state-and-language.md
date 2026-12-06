@@ -92,13 +92,13 @@ the folded form. `compareState` and `compareValue` are two spellings of one
 comparison. No shipped source compared fractionally against an Int cell, so
 nothing argued for a looser rule.
 
-**D7 — One expression IR.** `ExpressionProgram`, a postfix program, is what a
-world document holds; the `.puck` grammar and infix strings are front ends that
-parse to it. Operator metadata (spelling, arity, kinds,
-cost, fold) lives in one table the parser, compiler, folder, printer, and
-evaluator consume. `puck.cartridge.v1` stays outside: its forge reads its
-vocabulary as text, so it spells a program as infix through one converter
-that writes the canonical spelling.
+**D7 — One expression IR.** Operand syntax binds to `ExpressionProgram`, the
+postfix program a world document holds. A kinded constant fold compiles the
+same syntax to that program and uses the rule compiler's arithmetic.
+`ExpressionOperators` supplies operator spelling, arity, kinds and cost to
+the parser, compiler, folder, printer and evaluator. The world decompiler
+prints programs as source through `ExpressionSpelling`. The cartridge format
+uses canonical infix at its document boundary.
 
 **D8 — Projects by concern, one layer.** `Puck.State` holds the model, arena,
 catalog, reader, hash, the authored rule vocabulary, the expression IR's data
@@ -639,6 +639,16 @@ work and its order are [S9](../plans/state-and-language.md#s9--the-authoring-con
   unknown bare word is an error, never a literal key.
 - **Every condition is that expression**: HUD visibility, placement responses
   and element text included.
+- **`self` is the body a condition is for (owner).** In an action it is the
+  actor, in a HUD or binding the seat's body, in a camera or view the body it
+  follows; a sweep's binding stays `each`, and a binding of the same name
+  shadows it. It replaces `$body` and the `"state.<row>.$body"` path, and an
+  action's effects are rule assignments (`space = 0` lowers to `setState`).
+- **A seat's bindings and HUD are named, never chosen by position (owner).**
+  `playerDefaults { bindings: <overlay> hud: <panel> }` names them; with one
+  overlay or panel declared it is the one, and with several and none named
+  the compile refuses, listing them. Import order decides nothing, as the
+  defaults tiers below already rule for values.
 - **Compound assignment in world rules.** `-=` lowers to `addState` with a
   negated operand, keeping `+=`'s envelope; the destination key is evaluated
   once.

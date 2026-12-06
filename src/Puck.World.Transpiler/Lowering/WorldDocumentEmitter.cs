@@ -236,15 +236,6 @@ public static partial class WorldDocumentEmitter {
         }
         if (composition.Links.Count > 0) { diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: "A border or door needs declared worlds.", span: document.Span); }
         root.Remove(propertyName: "$composition");
-        WorldExpressionJson.Lower(
-            diagnostics: diagnostics,
-            node: root
-        );
-        WorldChannelNodes.Lower(
-            document: root,
-            type: typeof(WorldDefinition)
-        );
-
         var canonicalRoot = ((JsonObject)DocumentLowering.Canonicalize(node: root)!);
 
         testWorlds = LowerTests(

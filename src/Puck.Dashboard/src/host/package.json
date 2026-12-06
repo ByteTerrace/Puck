@@ -9,24 +9,24 @@
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
-    "@azure/msal-browser": "^5.29.1",
-    "@azure/msal-react": "^5.8.2",
-    "@module-federation/runtime": "^2.9.5",
+    "@azure/msal-browser": "^5.31.0",
+    "@azure/msal-react": "^5.9.0",
+    "@module-federation/runtime": "^2.9.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "rxjs": "^7.8.2",
-    "xstate": "^5.33.4"
+    "xstate": "^5.33.5"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.2",
+    "@babel/core": "^8.1.5",
     "@module-federation/vite": "^1.25.3",
-    "@rolldown/plugin-babel": "^0.3.1",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@rolldown/plugin-babel": "^0.3.2",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "babel-plugin-react-compiler": "^1.0.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.1"
   }
 }

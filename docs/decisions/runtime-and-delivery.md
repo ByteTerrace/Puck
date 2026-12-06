@@ -754,7 +754,7 @@ publishes names the same sign-in and the primary world's transport key
 **A player build carries its deployment's sign-in and the provider that reads
 it.** The deployment names its players' sign-in in its own configuration, and
 that provider lives in its provider project as an installed extension, never in
-the engine (AGENTS.md, "Puck is provider-independent"; PUCKARCH009). The
+the engine (AGENTS.md, "Puck stands on its own"; PUCKARCH009). The
 release's `player` job therefore assembles the channel's build with the
 provider's project (`--extension`) and the sign-in file the deploy just wrote
 (`--sign-in`). `puck world player` ships the file as `world-authentication.json`
