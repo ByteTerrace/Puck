@@ -86,7 +86,7 @@ public static partial class MotionCommand {
         );
     }
 
-    // Draws and measures a body.bones trace, booting nothing.
+    // Draws and measures a trace, booting nothing: a world.view.trace camera track, or a body.bones trace.
     private static int DrawTrace(string trace, string? output) {
         var path = Path.GetFullPath(path: trace);
 
@@ -100,7 +100,9 @@ public static partial class MotionCommand {
             Directory.CreateDirectory(path: directory);
 
             var image = Path.Combine(path1: directory, path2: "trace.png");
-            var figures = MotionTrace.Write(imagePath: image, samples: MotionTrace.Read(path: path), title: Path.GetFileName(path: path));
+            var figures = (MotionCameraTrack.IsTrack(path: path)
+                ? MotionCameraTrack.Write(imagePath: image, samples: MotionCameraTrack.Read(path: path), title: Path.GetFileName(path: path))
+                : MotionTrace.Write(imagePath: image, samples: MotionTrace.Read(path: path), title: Path.GetFileName(path: path)));
 
             File.WriteAllText(path: Path.Combine(path1: directory, path2: "trace.txt"), contents: (figures + "\n"));
             Console.Out.WriteLine(value: figures);
@@ -123,7 +125,7 @@ public static partial class MotionCommand {
         var reproduceOption = new Option<bool>(name: "--reproduce") { Description = $"Run everything twice in fresh Worlds; exits 1 for unequal pose or capture hashes, missing camera images, or pixels beyond {MotionReport.MaximumResiduePixels} changed pixels per still and {MotionReport.MaximumResidueLevel} channel level." };
         var outputOption = CliOptions.Output(description: "The directory the stills, sheets, logs and manifest are written to; a kept run directory under the temporary root when omitted.");
         var worldOption = new Option<string>(name: "--world") { Description = "The world to boot: the one whose layout the scenarios (or the route) are written for (required unless --trace is given)." };
-        var traceOption = new Option<string>(name: "--trace") { Description = "Draw and measure a body.bones trace file (one puck.body.bones.v1 line per tick) instead of booting a World: writes trace.png and trace.txt to --output, or beside the trace." };
+        var traceOption = new Option<string>(name: "--trace") { Description = "Draw and measure a trace file instead of booting a World: a camera track (a world.view.trace write, puck.presentation.trace.v1: eye speed, acceleration, jerk, turn rate, field of view and pops) or a body.bones trace (one puck.body.bones.v1 line per tick). Writes trace.png and trace.txt to --output, or beside the trace." };
         var artifactOption = new Option<string>(name: "--world-artifact") { Description = "Run this Puck.World entry assembly instead of the build of the checkout's sources. Never builds." };
         var backendOption = WorldLaunch.BackendOption(description: "The graphics backend the World boots on: auto, directx or vulkan; the document's when omitted.");
         var cacheOption = new Option<string>(name: "--cache-dir") { Description = "The World's device-cache root, shared by both fresh Worlds; its per-user default when omitted. Use a writable lane directory in a sandbox." };
