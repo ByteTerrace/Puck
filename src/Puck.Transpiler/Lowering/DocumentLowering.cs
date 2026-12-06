@@ -116,13 +116,13 @@ public static partial class DocumentLowering {
         string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal) &&
         (EvaluatedDestination == ((fieldKey is null) ? null : ActiveDestination))
     );
-    // The field being evaluated on this thread, for a kept evaluation's record of a read, and the scope that reads again
-    // as it was read.
-    internal static (bool Evaluating, string? Field, FieldUnit? Destination) FieldState => (EvaluatingField, EvaluatedField, EvaluatedDestination);
-    internal static FieldStateScope InFieldState((bool Evaluating, string? Field, FieldUnit? Destination) state) {
+    // The field being evaluated on this thread and the active destination (which a binding read is memoized under), for a
+    // kept evaluation's record of a read, and the scope that reads again as it was read.
+    internal static (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) FieldState => (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
+    internal static FieldStateScope InFieldState((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) state) {
         var outer = (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
 
-        (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = (state.Evaluating, state.Field, state.Destination, state.Destination);
+        (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = state;
         return new FieldStateScope(outer: outer);
     }
     internal readonly struct FieldStateScope((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) outer) : IDisposable {
@@ -195,28 +195,47 @@ public static partial class DocumentLowering {
                 return CallFunction(call: callback.Call, callee: callback.Callable, fieldKey: fieldKey, scope: scope);
             // An argument is read as if at the call that wrote it, so a call there of a function being expanded now is
             // the call it was, never a recursion.
+            // A value bound by need is evaluated only here, through the by-need door, so a kept evaluation knows whether it
+            // saw what the value read (DocumentKeptEvaluations.ByNeed); a read no binding read announced is judged here.
             case LazyArgument argument: {
+                    var announced = DocumentKeptEvaluations.TakeAnnounced(binding: argument.ByNeed);
+
                     if (!argument.Value.Read) {
-                        argument.Value.Node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
-                            context: argument.Context,
-                            lower: static argument => EvaluateValue(expr: argument.Source, fieldKey: DocumentDimensions.ArgumentPosition, scope: argument.Scope),
-                            scope: argument.Scope,
-                            state: argument
-                        ), scope: argument.Scope);
+                        using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
+                            argument.Value.Node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
+                                context: argument.Context,
+                                lower: static argument => EvaluateValue(expr: argument.Source, fieldKey: DocumentDimensions.ArgumentPosition, scope: argument.Scope),
+                                scope: argument.Scope,
+                                state: argument
+                            ), scope: argument.Scope);
+                        }
                         argument.Value.Read = true;
                     }
                     owned = false;
                     // An angle, held in radians, read by a field written in degrees is read as that field reads it.
-                    return (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)
-                        ? ExpandAsBound(atBinding: argument.Expanding, expand: () => EvaluateValue(expr: argument.Source, fieldKey: fieldKey, scope: argument.Scope), scope: argument.Scope)
-                        : argument.Value.Node);
+                    JsonNode? read;
+
+                    if (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)) {
+                        using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
+                            read = ExpandAsBound(atBinding: argument.Expanding, expand: () => EvaluateValue(expr: argument.Source, fieldKey: fieldKey, scope: argument.Scope), scope: argument.Scope);
+                        }
+                    } else {
+                        read = argument.Value.Node;
+                    }
+                    if (!announced && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.ReadAtDoor(binding: argument.ByNeed); }
+                    return read;
                 }
             case LazyLet let: {
+                    var announced = DocumentKeptEvaluations.TakeAnnounced(binding: let.ByNeed);
+
                     if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value)) {
-                        value = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
+                        using (DocumentKeptEvaluations.ByNeed(binding: let.ByNeed, budget: scope.Budget)) {
+                            value = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
+                        }
                         let.Values[fieldKey ?? ""] = value;
                     }
                     owned = false;
+                    if (!announced && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.ReadAtDoor(binding: let.ByNeed); }
                     return value;
                 }
 
@@ -876,24 +895,36 @@ public static partial class DocumentLowering {
     }
 
     // A call of a function at compile time: the body evaluated in its scope with each parameter bound to its argument
-    // (BodyScope), through the door that serves a call kept from an earlier evaluation with the same arguments.
-    // Each argument is bound by need (BodyScope), so an argument the body never reads is never evaluated. A lambda
-    // passed as an argument runs as if where it was written (DocumentCallable.Expanding).
+    // (BodyScope), through the door that serves a call kept from an earlier evaluation. The body scope is made before the
+    // door, so a kept call's proof reads the new call's parameters where its body would. Each argument is bound by need,
+    // so an argument the body never reads is never evaluated. A lambda passed as an argument runs as if where it was
+    // written (DocumentCallable.Expanding).
     private static JsonNode? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
-        if (BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
+        if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
+            (BodyScope(boundAt: out var boundAt, call: call, callee: callee, scope: scope) is not { } body)) {
             return RefusedRead();
         }
         return DocumentKeptEvaluations.Call(
             arguments: KeyArguments(bound: bound, call: call, callee: callee, scope: scope),
+            body: body,
+            boundAt: boundAt,
             callee: callee,
             caller: scope,
-            evaluate: () => ((BodyScope(call: call, callee: callee, scope: scope) is { } body)
-                ? ((callee.Expanding is { } atBinding)
-                    ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()), scope: scope)
-                    : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()))
-                : RefusedRead()),
-            fieldKey: fieldKey
+            evaluate: () => ((callee.Expanding is { } atBinding)
+                ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()), scope: scope)
+                : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead())),
+            fieldKey: fieldKey,
+            written: WrittenArguments(bound: bound, call: call, callee: callee)
         );
+    }
+    // The expression each parameter of a call is bound to, as written at the call or as the parameter's default.
+    private static ExpressionNode[] WrittenArguments(CallExpressionNode call, DocumentCallable callee, int[] bound) {
+        var written = new ExpressionNode[bound.Length];
+
+        for (var at = 0; (at < bound.Length); at++) {
+            written[at] = ((bound[at] < 0) ? callee.Parameters[at].DefaultValue! : call.Arguments[bound[at]].Value);
+        }
+        return written;
     }
     // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
     internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>
@@ -2269,7 +2300,7 @@ public static partial class DocumentLowering {
         }
         var bound = scope.WithConstants(invocationConstants: scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
 
-        bound.BindArgument(caller: scope, expression: new LazyLet(Scope: scope, Source: value), name: name);
+        bound.BindArgument(caller: scope, expression: new LazyLet(ByNeed: new DocumentByNeed(boundAt: DocumentBindingSerials.Next()), Scope: scope, Source: value), name: name);
         return bound;
     }
 
