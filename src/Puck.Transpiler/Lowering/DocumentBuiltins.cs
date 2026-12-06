@@ -961,6 +961,11 @@ public static partial class DocumentBuiltins {
             m_pair ??= new(Arguments: [call.Arguments[0], call.Arguments[1]], Column: call.Column, Length: call.Length, Line: call.Line, Name: name, Offset: call.Offset);
             return new(Node: DocumentScalars.Apply(arguments: [left.Node, right.Node], call: m_pair, scope: scope));
         }
+        // A sum of one term is the term plus a zero of its shape, and an extreme of one is the call of the term with
+        // itself, so the one term is judged as every term of a longer fold is.
+        public override FoldValue Single(string symbol, FoldValue term) => ((symbol is "minimum" or "maximum")
+            ? Call(left: term, name: symbol, right: term)
+            : Binary(left: term, right: new FoldValue(Node: ZeroLike(node: term.Node)), symbol: symbol));
         public override FoldValue Choice(FoldValue condition, FoldValue whenTrue, FoldValue whenFalse) {
             scope.Budget.Spend(count: 1, span: call.Span);
             return (DocumentLowering.IsTruthy(node: condition.Node) ? whenTrue : whenFalse);

@@ -310,8 +310,11 @@ public static partial class DocumentBuiltins {
         JsonNode? total = JsonValue.Create(value: 0L);
 
         for (var index = 0; (index < list.Count); ++index) {
-            // The first item starts the sum, so an array item needs no zero array to start from.
-            total = ((index == 0) ? list[index] : Combine(call: call, left: total, op: "+", right: list[index], scope: scope));
+            // The first item starts the sum, so an array item needs no zero array to start from; a lone item is added to
+            // its zero, so it is judged as every item of a longer sum is.
+            total = ((index > 0) ? Combine(call: call, left: total, op: "+", right: list[index], scope: scope) : ((list.Count == 1)
+                ? Combine(call: call, left: list[0], op: "+", right: ZeroLike(node: list[0]), scope: scope)
+                : list[0]));
 
             if (total is null) {
                 return null;

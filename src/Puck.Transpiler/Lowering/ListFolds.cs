@@ -124,7 +124,7 @@ public static class ListFolds {
 
                 chained = ((symbol is "minimum" or "maximum") ? spelling.Call(name: symbol, left: chained, right: next) : spelling.Binary(left: chained, symbol: symbol, right: next));
             }
-            return chained;
+            return ((count == 1) ? spelling.Single(symbol: symbol, term: chained) : chained);
         }
     }
 }
@@ -149,6 +149,13 @@ public abstract class ListFoldSpelling<T> where T : class {
     /// <param name="right">The second argument.</param>
     /// <returns>The call.</returns>
     public abstract T Call(string name, T left, T right);
+    /// <summary>Returns a chain's only term as the chain's value, judged as each term of a longer chain is: a spelling
+    /// that evaluates refuses there what the step would refuse (<c>sum(["a"])</c>, as <c>sum(["a", "b"])</c>); one that
+    /// builds nodes returns the term as written, since the program judges it where it runs.</summary>
+    /// <param name="symbol">The chain's step: <c>+</c>, <c>minimum</c> or <c>maximum</c>.</param>
+    /// <param name="term">The term.</param>
+    /// <returns>The chain's value.</returns>
+    public virtual T Single(string symbol, T term) => term;
     /// <summary>Returns a conditional choice.</summary>
     /// <param name="condition">The condition.</param>
     /// <param name="whenTrue">The value a true condition chooses.</param>

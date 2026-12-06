@@ -134,10 +134,12 @@ public static partial class DocumentLowering {
                     if (record.TryGetPropertyValue(jsonNode: out var found, propertyName: name)) { return found; }
                     if (optional) { return null; }
                     var suggestion = DocumentNearestNames.Suggestion(candidates: record.Select(selector: static pair => pair.Key), name: name);
+                    // The read as the author spelled it: `o.name`, `o["name"]`, or `o[1]` for a number's key.
+                    var read = ((member is not null) ? $"{receiver}.{name}" : (((key is JsonValue text) && text.TryGetValue<string>(value: out _)) ? $"{receiver}[\"{name}\"]" : $"{receiver}[{name}]"));
 
                     return Refuse(
                         code: PuckDiagnosticCodes.IndexRefused,
-                        message: $"{DiagnosticText.Compose(problem: $"'{receiver}' has no member '{name}'")}{suggestion} {DiagnosticText.Compose(problem: $"Read one of its members ({DiagnosticText.List(items: [.. record.Select(selector: static pair => pair.Key)])}), or write '{receiver}.{name} ?? fallback' where the member may be absent")}",
+                        message: $"{DiagnosticText.Compose(problem: $"'{receiver}' has no member '{name}'")}{suggestion} {DiagnosticText.Compose(problem: $"Read one of its members ({DiagnosticText.List(items: [.. record.Select(selector: static pair => pair.Key)])}), or write '{read} ?? fallback' where the member may be absent")}",
                         scope: scope,
                         span: span
                     );
