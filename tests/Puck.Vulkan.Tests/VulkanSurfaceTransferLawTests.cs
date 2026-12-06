@@ -65,7 +65,9 @@ public sealed unsafe class VulkanSurfaceTransferLawTests {
             graphicsQueue: default,
             logicalDeviceApi: new IdleDeviceApi(),
             physicalDevice: default,
-            presentQueue: default
+            presentQueue: default,
+            // An import's disposal drains the device first.
+            synchronization: new SignaledFences()
         );
     private static VulkanProcResolver Procedures() => NativeTraps.InertProcedures();
 

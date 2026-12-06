@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Waiting;
 using Puck.DirectX.Interop;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D12;
@@ -12,10 +14,32 @@ namespace Puck.DirectX;
 /// signature <c>DirectXRootSignatures.CreateLayout</c> creates from its description's groups, with their samplers in
 /// sampler tables, and an opaque PSO over <c>POSITIONn</c> vertex attributes and the render pass's formats and depth
 /// test.
+/// <para>
+/// Every pipeline is created on one of the process's pipeline-creation threads (a <see cref="StackLane"/>), whose
+/// stacks reserve <see cref="CompilerStackBytes"/>, and the calling thread waits for it. The driver translates a pipeline's shaders on the thread that creates or loads it, with
+/// recursion that grows with the shader, and WARP recompiles even a pipeline its library holds: its compiler takes about
+/// 1.9 MB of stack for the <c>sdf-glass</c> kernel, past the 1.5 MB of a .NET thread-pool thread, and a stack overflow
+/// ends the process.
+/// </para>
+/// <para>
+/// Each creation holds the device for its whole length (<see cref="DirectXDeviceContext.HoldDevice"/>) and reaches the
+/// device and its pipeline library only through that hold, so a recreation or disposal on another thread waits for it
+/// rather than releasing the device under the driver's compiler; one that begins first refuses the creation with
+/// <see cref="DeviceLostException"/>, or <see cref="ObjectDisposedException"/> once the context is disposed.
+/// </para>
 /// </summary>
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContext deviceContext) : IGpuPipelineFactory {
+    /// <summary>The bytes of address space a pipeline creation's thread reserves for its stack; the host commits only the
+    /// pages the driver's compiler touches.</summary>
+    public const int CompilerStackBytes = (64 << 20);
     private const byte ColorWriteEnableAll = 15;
+
+    private static readonly WaitReason CreationWait = new(Subsystem: "directx", WaitsFor: "a pipeline creation on the compiler's stack");
+    // The process's one set of pipeline-creation threads, shared by every device and its recoveries: as many as
+    // creations have ever run at once, which the pass-pipeline cache's build turns bound. They outlive a device and end
+    // with the process.
+    private static readonly StackLane CompilerLane = new(name: "Puck D3D12 pipeline creation", stackBytes: CompilerStackBytes);
 
     /// <inheritdoc/>
     public IGpuPipeline Create(
@@ -25,18 +49,31 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
         GpuGraphicsPipelineDescription description,
         in GpuObjectName name
     ) =>
-        Named(
+        CreateHeld(
             name: in name,
-            pipeline: CreateGraphics(
-                description: description,
-                fragmentShaderModule: fragmentShaderModule,
-                renderPass: renderPass,
-                vertexShaderModule: vertexShaderModule
+            state: (RenderPass: renderPass, Vertex: vertexShaderModule, Fragment: fragmentShaderModule, Description: description),
+            work: static (hold, state) => CreateGraphics(
+                description: state.Description,
+                fragmentShaderModule: state.Fragment,
+                hold: hold,
+                renderPass: state.RenderPass,
+                vertexShaderModule: state.Vertex
             )
         );
 
-    // Names a created pipeline's state object.
-    private DirectXGpuPipeline Named(DirectXGpuPipeline pipeline, in GpuObjectName name) {
+    // The one door every pipeline creation goes through: holds the device (DirectXDeviceContext.HoldDevice) for the
+    // creation's whole length, runs the work on a thread whose stack the driver's compiler cannot overflow and waits for
+    // it, then names the created state object. The work reaches the device and its pipeline library only through the
+    // hold it is handed.
+    private DirectXGpuPipeline CreateHeld<TState>(TState state, Func<DirectXDeviceHold, TState, DirectXGpuPipeline> work, in GpuObjectName name) {
+        using var hold = deviceContext.HoldDevice();
+
+        var pipeline = CompilerLane.Run(
+            reason: in CreationWait,
+            state: (Hold: hold, State: state, Work: work),
+            work: static call => call.Work(arg1: call.Hold, arg2: call.State)
+        );
+
         deviceContext.Services.Naming.Name(
             handle: pipeline.Layout.PsoHandle,
             kind: GpuObjectKind.Pipeline,
@@ -45,11 +82,11 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
 
         return pipeline;
     }
-    private DirectXGpuPipeline CreateGraphics(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
+    private static DirectXGpuPipeline CreateGraphics(DirectXDeviceHold hold, IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
         ArgumentNullException.ThrowIfNull(description);
         description.ValidateAgainst(renderPass: renderPass);
 
-        var device = ((ID3D12Device*)deviceContext.Device.Handle);
+        var device = hold.Device;
         var vs = ((DirectXGpuShaderModule)vertexShaderModule);
         var ps = ((DirectXGpuShaderModule?)fragmentShaderModule);
         // The render pass's formats are the PSO's render-target and depth-stencil formats, as a Vulkan pipeline takes
@@ -86,7 +123,7 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
                     cull: description.Cull,
                     depthCompare: description.DepthCompare,
                     device: device,
-                    library: deviceContext.PipelineLibrary,
+                    library: hold.PipelineLibrary,
                     rootSignature: layout.RootSignatureHandle,
                     rootSignatureBlob: layout.RootSignatureBlob,
                     renderPass: pass,

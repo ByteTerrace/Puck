@@ -4,6 +4,7 @@ using Puck.DirectX.Interop;
 using Windows.Win32;
 using Windows.Win32.Graphics.Direct3D;
 using Windows.Win32.Graphics.Direct3D12;
+using Windows.Win32.System.Com;
 
 namespace Puck.DirectX;
 
@@ -45,7 +46,10 @@ public static unsafe class DirectXRootSignatures {
     /// <see cref="Interop.DirectXPipelineLibrary"/>.</param>
     /// <returns>The created root-signature pointer.</returns>
     public static nint Create(ID3D12Device* device, in D3D12_ROOT_SIGNATURE_DESC description, out byte[] serialized) {
-        serialized = Serialize(description: in description);
+        serialized = Serialize(
+            description: in description,
+            device: device
+        );
 
         return Create(
             device: device,
@@ -54,8 +58,9 @@ public static unsafe class DirectXRootSignatures {
     }
     /// <summary>Creates a root signature on the given device from its serialized form.</summary>
     /// <param name="device">The device that owns the root signature.</param>
-    /// <param name="serialized">The serialized root signature, from <see cref="Serialize(in D3D12_ROOT_SIGNATURE_DESC)"/>
-    /// or <see cref="Serialize(DirectXRootLayout, D3D12_ROOT_SIGNATURE_FLAGS)"/>.</param>
+    /// <param name="serialized">The serialized root signature, from
+    /// <see cref="Serialize(ID3D12Device*, in D3D12_ROOT_SIGNATURE_DESC)"/> or
+    /// <see cref="Serialize(ID3D12Device*, DirectXRootLayout, D3D12_ROOT_SIGNATURE_FLAGS)"/>.</param>
     /// <returns>The created root-signature pointer.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="serialized"/> is <see langword="null"/>.</exception>
     public static nint Create(ID3D12Device* device, byte[] serialized) {
@@ -74,26 +79,54 @@ public static unsafe class DirectXRootSignatures {
 
         return ((nint)rootSig);
     }
-    /// <summary>Serializes a version 1 root-signature description. Serializing reaches no device.</summary>
+    /// <summary>Serializes a version 1 root-signature description in the runtime that created the device, through its
+    /// configuration interface (<c>ID3D12DeviceConfiguration</c>), so a device from the Agility SDK's runtime never
+    /// loads the operating system's to serialize. A runtime whose devices have no configuration interface serializes
+    /// through <c>D3D12SerializeRootSignature</c>, its own.</summary>
+    /// <param name="device">The device the root signature is for.</param>
     /// <param name="description">The root-signature description to serialize.</param>
     /// <returns>The serialized root signature.</returns>
-    public static byte[] Serialize(in D3D12_ROOT_SIGNATURE_DESC description) {
+    /// <exception cref="DirectXException">The runtime refused the description.</exception>
+    public static byte[] Serialize(ID3D12Device* device, in D3D12_ROOT_SIGNATURE_DESC description) {
         ID3DBlob* sigBlob = null;
         ID3DBlob* errBlob = null;
+        ID3D12DeviceConfiguration* configuration = null;
 
         try {
-            PInvoke.D3D12SerializeRootSignature(
-                Version: D3D_ROOT_SIGNATURE_VERSION.D3D_ROOT_SIGNATURE_VERSION_1,
-                pRootSignature: in description,
-                ppBlob: &sigBlob,
-                ppErrorBlob: &errBlob
-            ).ThrowIfFailed(operation: "D3D12SerializeRootSignature");
+            if (((IUnknown*)device)->QueryInterface(ppvObject: out configuration).Succeeded) {
+                var versioned = new D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
+                    Version = D3D_ROOT_SIGNATURE_VERSION.D3D_ROOT_SIGNATURE_VERSION_1,
+                };
+
+                versioned.Desc_1_0 = description;
+                try {
+                    configuration->SerializeVersionedRootSignature(
+                        pDesc: in versioned,
+                        ppError: &errBlob,
+                        ppResult: &sigBlob
+                    );
+                } catch (COMException exception) {
+                    throw new DirectXException(operation: "ID3D12DeviceConfiguration::SerializeVersionedRootSignature", result: exception.HResult);
+                }
+            } else {
+                configuration = null;
+                PInvoke.D3D12SerializeRootSignature(
+                    Version: D3D_ROOT_SIGNATURE_VERSION.D3D_ROOT_SIGNATURE_VERSION_1,
+                    pRootSignature: in description,
+                    ppBlob: &sigBlob,
+                    ppErrorBlob: &errBlob
+                ).ThrowIfFailed(operation: "D3D12SerializeRootSignature");
+            }
 
             return new ReadOnlySpan<byte>(
                 length: checked((int)sigBlob->GetBufferSize()),
                 pointer: sigBlob->GetBufferPointer()
             ).ToArray();
         } finally {
+            if (configuration is not null) {
+                _ = ((IUnknown*)configuration)->Release();
+            }
+
             if (sigBlob is not null) {
                 _ = sigBlob->Release();
             }
@@ -105,13 +138,16 @@ public static unsafe class DirectXRootSignatures {
     }
     /// <summary>Serializes the root signature a planned root layout describes, with no static sampler: each table
     /// parameter is a descriptor table of its ranges at their registers, spaces and table offsets, the pushed index is
-    /// one 32-bit root constant, and every parameter takes the plan's visibility. Serializing reaches no device.</summary>
+    /// one 32-bit root constant, and every parameter takes the plan's visibility. It is serialized in the device's own
+    /// runtime (<see cref="Serialize(ID3D12Device*, in D3D12_ROOT_SIGNATURE_DESC)"/>).</summary>
+    /// <param name="device">The device the root signature is for.</param>
     /// <param name="layout">The planned root layout.</param>
     /// <param name="flags">The root signature's flags: <c>ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT</c> for a graphics
     /// pipeline, none for a compute pipeline.</param>
     /// <returns>The serialized root signature.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="layout"/> is <see langword="null"/>.</exception>
-    public static byte[] Serialize(DirectXRootLayout layout, D3D12_ROOT_SIGNATURE_FLAGS flags) {
+    /// <exception cref="DirectXException">The runtime refused the description.</exception>
+    public static byte[] Serialize(ID3D12Device* device, DirectXRootLayout layout, D3D12_ROOT_SIGNATURE_FLAGS flags) {
         ArgumentNullException.ThrowIfNull(argument: layout);
 
         var rangeCount = layout.Parameters.Sum(selector: static parameter => parameter.Ranges.Count);
@@ -173,12 +209,15 @@ public static unsafe class DirectXRootSignatures {
                 pStaticSamplers = null,
             };
 
-            return Serialize(description: in description);
+            return Serialize(
+                description: in description,
+                device: device
+            );
         }
     }
     /// <summary>Creates the root signature and group layouts a pipeline created from a
     /// <see cref="GpuPipelineLayoutDescription"/> binds through: the root signature
-    /// <see cref="Serialize(DirectXRootLayout, D3D12_ROOT_SIGNATURE_FLAGS)"/> writes from
+    /// <see cref="Serialize(ID3D12Device*, DirectXRootLayout, D3D12_ROOT_SIGNATURE_FLAGS)"/> writes from
     /// <see cref="DirectXRootLayout.Plan"/>, one <see cref="DirectXGroupLayout"/> per group, and the pushed index as the
     /// layout's root constants. The caller creates the pipeline state and owns the layout.</summary>
     /// <param name="device">The device that owns the root signature.</param>
@@ -190,6 +229,7 @@ public static unsafe class DirectXRootSignatures {
 
         var plan = DirectXRootLayout.Plan(description: description);
         var serialized = Serialize(
+            device: device,
             flags: ((description.Stages == GpuShaderStage.Compute)
                 ? D3D12_ROOT_SIGNATURE_FLAGS.D3D12_ROOT_SIGNATURE_FLAG_NONE
                 : D3D12_ROOT_SIGNATURE_FLAGS.D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT),

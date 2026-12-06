@@ -2548,25 +2548,49 @@ and the pixel-pass gap at locked clocks.
   (mapped buffers, exportable images) can reach the throw. Find why the owner
   was armed or aliased, and make a mid-batch split safe or refuse it while
   recording (a review-only hazard class).
-- [medium] **Load the D3D12 Agility SDK.** Puck creates its D3D12 device on
-  the operating system's runtime, which refuses a redistributed WARP: NuGet
-  `Microsoft.Direct3D.WARP` 1.0.23 and 1.65535.23-preview, placed beside the
-  executable, both fail `D3D12CreateDevice` with `0x887A0004`
-  (`DXGI_ERROR_UNSUPPORTED`). A redistributed WARP loads only under an Agility
-  SDK `D3D12Core`. Create the device through
-  `D3D12GetInterface(CLSID_D3D12SDKConfiguration)` and
-  `ID3D12SDKConfiguration1::CreateDeviceFactory(version, path)` in
-  `DirectXDeviceContext`; that needs no executable exports, which a .NET
-  apphost cannot carry. Ship the binaries as a vendor package under
-  [vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries). It
-  buys a current WARP for software and CI runs, and newer D3D12 features on
-  every machine. The system's WARP never finishes compiling the mesh bake's
-  value kernel (its JIT's dead-code pass is quadratic in loop-nested size);
-  if that still holds once the field walk is one loop, this is how WARP is
-  unblocked.
+- [medium] **WARP 1.0.23 keeps removing its device** (`0x887A0005`, no page
+  fault, no debug-layer message) under either runtime. In the rules lab it
+  follows the creation of `sdf-world-views-shade`; in the far-disclosure lab
+  the open queue scope was `sdf-mesh-bake`, then `shadows`, then
+  `gpu-work readback copy`, and the process ended in an access violation
+  during the fourth recovery, with the world residency's bake unfinished. The
+  rules lab recovers twice, each recovery creating every pipeline again up to
+  `sdf-world-views-shade`, and its third removal ends the process
+  in an access violation (`0xC0000005`) with no managed stack in the runtime's
+  report; a crash dump (`DOTNET_DbgEnableMiniDump`) would name the faulting
+  module.
+  Find what WARP faults on (a capture, or a dispatch replayed alone) and fix
+  the kernel or hand WARP's defect to [upstream bugs](../upstream/README.md),
+  and find the access violation in the recovery path. The system's WARP never
+  finishes compiling the mesh bake's value kernel; WARP 1.0.23 compiles it in
+  about 2 s, so these losses are what stand between a software device and a
+  baked lab.
+- [low] **Feature queries under the Agility runtime**: its debug layer warns on
+  every `ID3D12Device::CheckFeatureSupport` that
+  `ID3D12Device16::CheckFeatureSupport1` supersedes it, about 75 lines a boot
+  under `--debug-layers`. Ask through `CheckFeatureSupport1` with the loaded
+  core's SDK version (`DirectXRuntime`) where the device has `ID3D12Device16`;
+  its vtable slot is a silent invariant, read from the SDK's `d3d12.h`.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.
+- [high] **`DirectXHeapArena.Trim` races `FreeAll`.** The arena subscribes
+  `Trim` to `GpuDeviceMemoryWork.TrimRequested` (`DirectXHeapArena.cs:75`), which is
+  raised on whatever thread notices pressure, while `FreeAll`
+  (`DirectXHeapArena.cs:210`) runs on the releasing thread during a device
+  release. Neither takes the device's `ReleaseGate` or a shared lock, so a trim
+  can free heaps the release is freeing. Trim under a hold, or unsubscribe and
+  drain before `FreeAll`.
+- [medium] **Destroys and uses after a device release are outside the creation
+  gate.** The gate covers creations only. An object destroyed or used after its
+  device is released, such as the `GpuImageLeases` background disposer
+  (`GpuImageLeases.cs:67`, `DisposeLater`) or a `vkDestroy*` reaching an object
+  whose device is gone, is not ordered against the release. Decide whether
+  destruction holds the device, or the release drains every disposer first.
+- [low] **Naming outside a creation is unheld.** `DirectXGpuObjectNaming`
+  (`SetName`, `DirectXGpuObjectNaming.cs:38`) and Vulkan's
+  `vkSetDebugUtilsObjectNameEXT` (`VulkanDeviceCommands.cs:604`) run under a
+  hold only when they are called inside a creation.
 - [high] **One screen row of the main view is unwritten at some window
   sizes**: at 1600 by 900 on D3D12 a one-pixel row near y 488 reads no hit
   (`world.view.pick primary 0.3 0.5433`). Suspect a dispatch or tile cover

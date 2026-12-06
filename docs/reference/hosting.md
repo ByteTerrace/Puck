@@ -563,9 +563,12 @@ unavailable. A removed Direct3D 12 device's report adds the line beside its
 removal record.
 
 The synchronous job doors that wait on CPU work
-(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`) follow the same rule: they
+(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`, `StackLane.Run`) follow the same rule: they
 return only once the work has finished, writing a `[jobs: …; waiting on]` line
-each 30 seconds they wait.
+each 30 seconds they wait. A device's release waits the same way for the
+creations holding the device (`ReleaseGate.Close`, under
+`DirectXDeviceContext.HoldDevice` and `IVulkanDeviceContext.HoldDevice`), writing
+`[directx: …; waiting on]` or `[vulkan: …; waiting on]`.
 
 On Direct3D 12 both hosts follow one retry rule, in
 `DirectXDeviceContext.Recreate`: a rebuild that fails in Direct3D 12 itself,
