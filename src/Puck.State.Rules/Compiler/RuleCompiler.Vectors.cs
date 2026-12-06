@@ -188,7 +188,7 @@ public static partial class RuleCompiler {
     private static CompiledVector ResolveVectorCellOperand(StateChannelRef rowName, StateChannelRef? key, RuleCompileContext context, string ruleName, string where, StateSpace? expectedSpace) {
         var row = (context.FindRow(name: rowName.Spelling)
             ?? throw new RuleException(
-            detail: $"{where} addresses unknown row '{rowName}'",
+            detail: $"{where} addresses unknown row '{rowName}'{RowSuggestion(context: context, name: rowName.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -480,7 +480,7 @@ public static partial class RuleCompiler {
         );
         var intoRow = (context.FindRow(name: nearest.Into.Spelling)
             ?? throw new RuleException(
-            detail: $"nearest into row '{nearest.Into}' is unknown",
+            detail: $"nearest into row '{nearest.Into}' is unknown{RowSuggestion(context: context, name: nearest.Into.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -636,7 +636,7 @@ public static partial class RuleCompiler {
     private static VectorRememberEffect ResolveVectorRememberTransform(StateTransform.Remember remember, string ruleName, RuleCompileContext context) {
         var intoRow = (context.FindRow(name: remember.Into.Spelling)
             ?? throw new RuleException(
-            detail: $"remember into row '{remember.Into}' is unknown",
+            detail: $"remember into row '{remember.Into}' is unknown{RowSuggestion(context: context, name: remember.Into.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -733,7 +733,7 @@ public static partial class RuleCompiler {
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"{verb} where row '{name}' is unknown",
+            detail: $"{verb} where row '{name}' is unknown{RowSuggestion(context: context, name: name)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));

@@ -364,7 +364,7 @@ public static partial class RuleCompiler {
         var rowName = generate.Row.Spelling;
         var row = (context.FindRow(name: rowName)
             ?? throw new RuleException(
-            detail: $"'generate' names no state row '{generate.Row}'",
+            detail: $"'generate' names no state row '{generate.Row}'{RowSuggestion(context: context, name: rowName)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -485,7 +485,7 @@ public static partial class RuleCompiler {
         } else {
             row = (context.FindRow(name: stateName)
                 ?? throw new RuleException(
-                detail: $"'pushState' names no state row '{push.State}'",
+                detail: $"'pushState' names no state row '{push.State}'{RowSuggestion(context: context, name: stateName)}",
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName
             ));
@@ -538,7 +538,7 @@ public static partial class RuleCompiler {
         var stateName = effect.State.Spelling;
         var row = (context.FindRow(name: stateName)
             ?? throw new RuleException(
-            detail: $"'removeStateCell' names no state row '{effect.State}'",
+            detail: $"'removeStateCell' names no state row '{effect.State}'{RowSuggestion(context: context, name: stateName)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -587,7 +587,7 @@ public static partial class RuleCompiler {
         var stateName = effect.State.Spelling;
         var row = (context.FindRow(name: stateName)
             ?? throw new RuleException(
-            detail: $"'scheduleState' names no state row '{effect.State}'",
+            detail: $"'scheduleState' names no state row '{effect.State}'{RowSuggestion(context: context, name: stateName)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -715,7 +715,7 @@ public static partial class RuleCompiler {
             ))
             : (context.FindRow(name: rowName.Spelling)
             ?? throw new RuleException(
-            detail: $"'{verb}' names no state row '{rowName}'",
+            detail: $"'{verb}' names no state row '{rowName}'{RowSuggestion(context: context, name: rowName.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         )));

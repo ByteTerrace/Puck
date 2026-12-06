@@ -14,7 +14,6 @@ public static partial class RuleCompiler {
         ? "binds inside "
         : "inside ")}{entry.Scope}")
     );
-    private static readonly string[] CoreSpellings = [RuleFacts.Tick, $"{RuleFacts.ReducePrefix}<op>:<row>"];
 
     /// <summary>Compiles one rule. Does not check name presence or uniqueness — that is <see cref="CompileAll"/>'s
     /// job, the one caller with a sibling list to check against. Sets and clears the context's per-compile scope.</summary>
@@ -978,24 +977,20 @@ public static partial class RuleCompiler {
         }
     }
 
-    private static string ReservedChannels(RuleCompileContext context) {
-        var spellings = new List<string>(collection: CoreSpellings);
-
-        foreach (var family in context.Vocabulary.Operands) {
-            spellings.AddRange(collection: family.Spellings);
-        }
-
-        return string.Join(
-            separator: ", ",
-            values: spellings.Select(selector: static spelling => $"'{spelling}'")
+    private static string RowSuggestion(string name, RuleCompileContext context) {
+        var suggestion = Puck.Assets.Documents.DocumentNearestNames.Suggestion(
+            candidates: context.Rows.Where(predicate: static row => !row.Generated).Select(selector: static row => row.Name.Value),
+            name: name
         );
+
+        return ((suggestion.Length > 0) ? $".{suggestion}" : string.Empty);
     }
     private static StateRowDeclaration ResolveRequiredRow(string name, string ruleName, RuleCompileContext context, bool requireKeyed, Enum malformed, string channel, bool requireNumeric = false) {
         ArgumentNullException.ThrowIfNull(argument: context);
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"'{channel}' names row '{name}', which the document does not declare",
+            detail: $"'{channel}' names row '{name}', which the document does not declare{RowSuggestion(context: context, name: name)}",
             refusal: malformed,
             ruleName: ruleName
         ));

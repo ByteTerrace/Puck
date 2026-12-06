@@ -464,7 +464,7 @@ public static partial class RuleCompiler {
             value: StateRow.ReservedNamePrefix
         )) {
             throw new RuleException(
-                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names none of the reserved channels ({ReservedChannels(context: context)})",
+                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names no known reserved channel",
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName
             );
@@ -495,7 +495,7 @@ public static partial class RuleCompiler {
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"'{name}' names no state row, and is not a reserved channel ({ReservedChannels(context: context)})",
+            detail: $"'{name}' names no declared state row{RowSuggestion(context: context, name: name)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
