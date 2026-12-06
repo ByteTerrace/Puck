@@ -16,21 +16,9 @@ bodies {
 
 state {
   world {
-    row {
-      name: "upperCount"
-      kind: Int
-      value: 370
-    }
-    row {
-      name: "middleCount"
-      kind: Int
-      value: 30
-    }
-    row {
-      name: "lowerCount"
-      kind: Int
-      value: 219
-    }
+    slot upperCount = 370
+    slot middleCount = 30
+    slot lowerCount = 219
   }
 }
 

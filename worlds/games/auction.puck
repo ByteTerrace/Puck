@@ -37,54 +37,38 @@ template auctionState(seats, lots, purse) {
     done = 0
   }
 
-  row {
-    name: "auctionPurse"
-    kind: "Int"
-    capacity: seats
-    min: 0
-    cells: map(range(1, seats + 1), s => { key: $"{s}", value: purse })
+  table auctionPurse: Int capacity(seats) bounds(0..) {
+    for s in range(1, seats + 1) {
+      $"{s}" = purse
+    }
   }
 
-  row {
-    name: "auctionBids"
-    kind: "Int"
-    capacity: seats
-    min: 0
-    cells: map(range(1, seats + 1), s => { key: $"{s}", value: 0 })
-    visibility {
-      readers []
-      readersFrom: "auctionAudience"
+  table auctionBids: Int capacity(seats) bounds(0..) visibility(readers: [], readersFrom: auctionAudience) {
+    for s in range(1, seats + 1) {
+      $"{s}" = 0
     }
   }
 
   // A rule's write never mints a key, so the audience holds a cell per seat, empty until the reveal names it.
-  row {
-    name: "auctionAudience"
-    kind: "Text"
-    capacity: seats
-    cells: map(range(1, seats + 1), s => { key: $"{s}", value: "" })
+  table auctionAudience: Text capacity(seats) {
+    for s in range(1, seats + 1) {
+      $"{s}" = ""
+    }
   }
 
   // The seats that bid, as a pile over the purses' keys: a pile takes and gives up members as the rules write it.
-  row {
-    name: "auctionShown"
-    kind: "Bool"
-    domain: keysOf(ordered: true, row: auctionPurse)
-    capacity: seats
+  table auctionShown: Bool domain(keysOf(ordered: true, row: auctionPurse)) capacity(seats)
+
+  table auctionWinner: Int capacity(lots) {
+    for lot in range(1, lots + 1) {
+      $"{lot}" = 0
+    }
   }
 
-  row {
-    name: "auctionWinner"
-    kind: "Int"
-    capacity: lots
-    cells: map(range(1, lots + 1), lot => { key: $"{lot}", value: 0 })
-  }
-
-  row {
-    name: "auctionPrice"
-    kind: "Int"
-    capacity: lots
-    cells: map(range(1, lots + 1), lot => { key: $"{lot}", value: 0 })
+  table auctionPrice: Int capacity(lots) {
+    for lot in range(1, lots + 1) {
+      $"{lot}" = 0
+    }
   }
 }
 

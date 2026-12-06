@@ -87,19 +87,11 @@ template cinematicShot(
 
   state {
     world {
-      // A row, not a slot: a declaration's rate is read from a decimal, which holds a turn every `span` seconds exactly
-      // only when 1 / span terminates, and the row's fraction holds any span in whole milliseconds.
-      row {
-        name: $"{name}Time"
-        kind: "Fixed"
-        value: "0.999"
-        min: "0"
-        max: "0.999"
-        advance {
-          perSecondNumerator: 1000
-          perSecondDenominator: round(span * 1000)
-        }
-      }
+      // Exact fraction holds any span in whole milliseconds, even when 1 / span does not terminate in decimal.
+      slot $"{name}Time": Fixed = 0.999 bounds(0..0.999) advance(
+        perSecondNumerator: 1000,
+        perSecondDenominator: round(span * 1000)
+      )
       slot $"{name}Shown" = 0 bounds(0..1)
     }
   }

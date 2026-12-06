@@ -138,43 +138,28 @@ template hydrology(
       )
     ]
     world {
-      row {
-        name: "hydroWater"
-        kind: "Fixed"
-        domain: cellsOf(topology: hydro)
-        field {
-          initial: 0
-          min: 0
-          max: fullHead * unit
-          heightScale: 1 / unit
-          simulationOnly: true
-          paint: hydrologyPaint(cells, origin, cell, c => c.water * unit)
-        }
-      }
-      row {
-        name: "hydroBed"
-        kind: "Fixed"
-        domain: cellsOf(topology: hydro)
-        field {
-          initial: 0
-          min: 0
-          max: 4 * unit
-          heightScale: 1 / unit
-          simulationOnly: true
-          paint: hydrologyPaint(cells, origin, cell, c => c.bed * unit)
-        }
-      }
-      row {
-        name: "hydroIce"
-        kind: "Fixed"
-        domain: cellsOf(topology: hydro)
-        field {
-          initial: 0
-          min: 0
-          max: waterPerCell * unit
-          paint: hydrologyPaint(cells, origin, cell, c => (c.kind == "source") ? waterPerCell * unit : 0)
-        }
-      }
+      table hydroWater: Fixed domain(cellsOf(topology: hydro)) field(
+        initial: 0,
+        min: 0,
+        max: fullHead * unit,
+        heightScale: 1 / unit,
+        simulationOnly: true,
+        paint: hydrologyPaint(cells, origin, cell, c => c.water * unit)
+      )
+      table hydroBed: Fixed domain(cellsOf(topology: hydro)) field(
+        initial: 0,
+        min: 0,
+        max: 4 * unit,
+        heightScale: 1 / unit,
+        simulationOnly: true,
+        paint: hydrologyPaint(cells, origin, cell, c => c.bed * unit)
+      )
+      table hydroIce: Fixed domain(cellsOf(topology: hydro)) field(
+        initial: 0,
+        min: 0,
+        max: waterPerCell * unit,
+        paint: hydrologyPaint(cells, origin, cell, c => (c.kind == "source") ? waterPerCell * unit : 0)
+      )
       // The speed, persistent transfer rate, and gauges derived from the conserved stores.
       slot hydroClock = 0.0 bounds(0.0..1000000.0)
       slot hydroSpeed = 1.0 bounds(0.0..1000.0)

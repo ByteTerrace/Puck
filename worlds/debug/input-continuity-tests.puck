@@ -11,61 +11,17 @@ channels [
 state {
   body [{ name: "section", kind: Counter, initial: 0, envelope { $type: "set", values [0, 1] } }]
   world {
-    row {
-      name: "notePresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "noteReleases"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "noteOrigin"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "noteIdentity"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "chargeOrigin"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "chargeIdentity"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "keptNote"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "keptCharge"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "chargedRelease"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "cancelledNotes"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "cancelledCharges"
-      kind: Int
-      value: 0
-    }
+    slot notePresses = 0
+    slot noteReleases = 0
+    slot noteOrigin: Fixed = 0
+    slot noteIdentity = 0
+    slot chargeOrigin: Fixed = 0
+    slot chargeIdentity = 0
+    slot keptNote = 0
+    slot keptCharge = 0
+    slot chargedRelease = 0
+    slot cancelledNotes = 0
+    slot cancelledCharges = 0
   }
 }
 // The original press expires long before release; the continuation owns its identity.

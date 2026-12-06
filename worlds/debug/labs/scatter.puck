@@ -73,27 +73,22 @@ state {
     field(name: "scatterGrid", origin: [-44, -4, -66], cellSize: 2, width: 32, depth: 24)
   ]
   world {
-    row {
-      name: "moisture"
-      kind: "Fixed"
-      domain: cellsOf(topology: scatterGrid)
-      field {
-        initial: 0.12
-        min: 0
-        max: 1
-        simulationOnly: true
-        paint [
-          {
-            $type: "rect"
-            minX: -26
-            maxX: -8
-            minZ: -49
-            maxZ: -31
-            value: 0.95
-          }
-        ]
-      }
-    }
+    table moisture: Fixed domain(cellsOf(topology: scatterGrid)) field(
+      initial: 0.12,
+      min: 0,
+      max: 1,
+      simulationOnly: true,
+      paint: [
+        {
+          $type: "rect"
+          minX: -26
+          maxX: -8
+          minZ: -49
+          maxZ: -31
+          value: 0.95
+        }
+      ]
+    )
     table scatterState capacity(64) bounds(-1..8)
   }
 }

@@ -61,15 +61,10 @@ state {
       plainTitleAfter = -1
       through = -1
     }
-    row {
-      name: "timeProbeOpenness"
-      kind: "Fixed"
-      capacity: 6
-      cells [
-        { key: "held", value: -1 }
-        { key: "settled", value: -1 }
-        { key: "walkFar", value: -100 }
-      ]
+    table timeProbeOpenness: Fixed capacity(6) {
+      held = -1
+      settled = -1
+      walkFar = -100
     }
   }
 }

@@ -102,16 +102,7 @@ template klondikeState(count) {
   // gather and a recycle put it in the stock, a draw and a reveal take it out.
   table klondikeFaceDownOf[count] capacity(52) = map(range(0, 52), k => 1)
 
-  row {
-    name: "solitaireKlondikeStream"
-    kind: "Int"
-    draw {
-      generator {
-        source: "StreamDraw"
-      }
-      timing: "Event"
-    }
-  }
+  slot solitaireKlondikeStream: Int draw(generator: { source: StreamDraw }, timing: Event)
 }
 
 // A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over.

@@ -1572,11 +1572,10 @@ function consoleSlotsOf(displays) = flatMap(
 // One cell a display of `displays` (Int unless `kind` says otherwise), keyed by its id and seeded from `values`, a value a
 // display in `displays`' order.
 template displayCells(displays, name, values, kind = "Int") {
-  row {
-    name: name
-    kind: kind
-    capacity: length(displays)
-    cells: map(range(0, length(displays)), index => { key: displays[index].id, value: values[index] })
+  table name: kind capacity(length(displays)) {
+    for index in range(0, length(displays)) {
+      [displays[index].id] = values[index]
+    }
   }
 }
 
@@ -1704,10 +1703,10 @@ template displayState(displays = galleryDisplays) {
     displays: displays,
     name: "galleryTurnRate",
     kind: "Fixed",
-    values: map(displays, display => $"{turntableSpeed * turntableRate}")
+    values: map(displays, display => turntableSpeed / turntableSecondsPerTurn)
   )
-  displayCells(displays: displays, name: "galleryTurnPhase", kind: "Fixed", values: map(displays, display => "0"))
-  displayCells(displays: displays, name: "galleryTurnNext", kind: "Fixed", values: map(displays, display => "0"))
+  displayCells(displays: displays, name: "galleryTurnPhase", kind: "Fixed", values: map(displays, display => 0))
+  displayCells(displays: displays, name: "galleryTurnNext", kind: "Fixed", values: map(displays, display => 0))
   displayCells(displays: displays, name: "galleryTurnAt", values: map(displays, display => 0))
   displayCells(displays: displays, name: "galleryTurnTo", values: map(displays, display => 0))
   displayCells(
@@ -1722,116 +1721,84 @@ template displayState(displays = galleryDisplays) {
     kind: "Text",
     values: map(displays, display => turntablePace(turntableSpeed))
   )
-  row {
-    name: "galleryTurnHolds"
-    kind: Text
-    capacity: 2
-    cells: map(range(0, 2), play => { key: $"{play}", value: turntableHolds[play] })
+  table galleryTurnHolds: Text capacity(2) {
+    for play in range(0, 2) {
+      $"{play}" = turntableHolds[play]
+    }
   }
   // The rate each signed speed turns at, in turns a gallery second, and its label, keyed by the speed.
-  row {
-    name: "galleryTurnRates"
-    kind: Fixed
-    capacity: (2 * turntableSpeeds)
-    cells: map(
-      filter(range(0 - turntableSpeeds, turntableSpeeds + 1), speed => (speed != 0)),
-      speed => { key: $"{speed}", value: $"{speed * turntableRate}" }
-    )
+  table galleryTurnRates: Fixed capacity(2 * turntableSpeeds) {
+    for speed in filter(range(0 - turntableSpeeds, turntableSpeeds + 1), speed => (speed != 0)) {
+      $"{speed}" = speed / turntableSecondsPerTurn
+    }
   }
-  row {
-    name: "galleryTurnPaces"
-    kind: Text
-    capacity: (2 * turntableSpeeds)
-    cells: map(
-      filter(range(0 - turntableSpeeds, turntableSpeeds + 1), speed => (speed != 0)),
-      speed => { key: $"{speed}", value: turntablePace(speed) }
-    )
+  table galleryTurnPaces: Text capacity(2 * turntableSpeeds) {
+    for speed in filter(range(0 - turntableSpeeds, turntableSpeeds + 1), speed => (speed != 0)) {
+      $"{speed}" = turntablePace(speed)
+    }
   }
   // One cell a row of every console's list, keyed `<display>-<row>`, seeded from each row's boot slot.
-  row {
-    name: "galleryRowIndex"
-    kind: Int
-    capacity: length(consoleSlots)
-    cells: map(consoleSlots, slot => { key: slot.key, value: slot.entry.index })
+  table galleryRowIndex: Int capacity(length(consoleSlots)) {
+    for slot in consoleSlots {
+      [slot.key] = slot.entry.index
+    }
   }
-  row {
-    name: "galleryRowName"
-    kind: Text
-    capacity: length(consoleSlots)
-    cells: map(consoleSlots, slot => { key: slot.key, value: galleryCopy[slot.entry.name].title })
+  table galleryRowName: Text capacity(length(consoleSlots)) {
+    for slot in consoleSlots {
+      [slot.key] = galleryCopy[slot.entry.name].title
+    }
   }
-  row {
-    name: "galleryRowGroup"
-    kind: Text
-    capacity: length(consoleSlots)
-    cells: map(consoleSlots, slot => { key: slot.key, value: galleryGroupOf(slot.entry).title })
+  table galleryRowGroup: Text capacity(length(consoleSlots)) {
+    for slot in consoleSlots {
+      [slot.key] = galleryGroupOf(slot.entry).title
+    }
   }
-  row {
-    name: "galleryRowInk"
-    kind: Text
-    capacity: length(consoleSlots)
-    cells: map(consoleSlots, slot => { key: slot.key, value: (slot.chosen ? consoleLook.lit : consoleLook.dim) })
+  table galleryRowInk: Text capacity(length(consoleSlots)) {
+    for slot in consoleSlots {
+      [slot.key] = slot.chosen ? consoleLook.lit : consoleLook.dim
+    }
   }
   // The two inks of a list's rows (consoleLook), which the rows rule copies into each row's ink cell.
-  row {
-    name: "galleryInks"
-    kind: Text
-    capacity: 2
-    cells [{ key: "lit", value: consoleLook.lit }, { key: "dim", value: consoleLook.dim }]
+  table galleryInks: Text capacity(2) {
+    lit = consoleLook.lit
+    dim = consoleLook.dim
   }
-  row {
-    name: "galleryTitles"
-    kind: Text
-    capacity: length(galleryCatalog)
-    cells: map(galleryCatalog, entry => { key: $"{entry.index}", value: galleryCopy[entry.name].title })
+  table galleryTitles: Text capacity(length(galleryCatalog)) {
+    for entry in galleryCatalog {
+      $"{entry.index}" = galleryCopy[entry.name].title
+    }
   }
-  row {
-    name: "galleryNotes"
-    kind: Text
-    capacity: length(galleryCatalog)
-    cells: map(galleryCatalog, entry => { key: $"{entry.index}", value: galleryCopy[entry.name].note })
+  table galleryNotes: Text capacity(length(galleryCatalog)) {
+    for entry in galleryCatalog {
+      $"{entry.index}" = galleryCopy[entry.name].note
+    }
   }
-  row {
-    name: "galleryGroups"
-    kind: Text
-    capacity: length(galleryCatalog)
-    cells: map(galleryCatalog, entry => { key: $"{entry.index}", value: galleryGroupOf(entry).title })
+  table galleryGroups: Text capacity(length(galleryCatalog)) {
+    for entry in galleryCatalog {
+      $"{entry.index}" = galleryGroupOf(entry).title
+    }
   }
-  row {
-    name: "galleryScreenTitle"
-    kind: Text
-    capacity: length(displays)
-    cells: map(
-      displays,
-      display => { key: display.id, value: galleryCopy[galleryCatalog[displayDefault(display)].name].title }
-    )
+  table galleryScreenTitle: Text capacity(length(displays)) {
+    for display in displays {
+      [display.id] = galleryCopy[galleryCatalog[displayDefault(display)].name].title
+    }
   }
-  row {
-    name: "galleryScreenNote"
-    kind: Text
-    capacity: length(displays)
-    cells: map(
-      displays,
-      display => { key: display.id, value: galleryCopy[galleryCatalog[displayDefault(display)].name].note }
-    )
+  table galleryScreenNote: Text capacity(length(displays)) {
+    for display in displays {
+      [display.id] = galleryCopy[galleryCatalog[displayDefault(display)].name].note
+    }
   }
-  row {
-    name: "galleryScreenGroup"
-    kind: Text
-    capacity: length(displays)
-    cells: map(
-      displays,
-      display => { key: display.id, value: galleryGroupOf(galleryCatalog[displayDefault(display)]).title }
-    )
+  table galleryScreenGroup: Text capacity(length(displays)) {
+    for display in displays {
+      [display.id] = galleryGroupOf(galleryCatalog[displayDefault(display)]).title
+    }
   }
-  row {
-    name: "galleryPick"
-    kind: Int
-    capacity: (length(galleryCatalog) + 2)
-    cells: concat(
-      [{ key: "gallery", value: 0 }, { key: "toybox", value: 0 }],
-      map(galleryCatalog, entry => { key: entry.name, value: 0 })
-    )
+  table galleryPick: Int capacity(length(galleryCatalog) + 2) {
+    gallery = 0
+    toybox = 0
+    for entry in galleryCatalog {
+      [entry.name] = 0
+    }
   }
 }
 

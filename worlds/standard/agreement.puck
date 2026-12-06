@@ -24,19 +24,9 @@
 // holds no session onto its partner, so an offering world whose partner nothing else runs gives the partner's
 // destinations row `starts: true`, and its follow of the grant starts the partner.
 
-// The other half's row, 1 while it stands, which this world follows from `partner`: written out, since a declaration
-// carries no `follows`.
+// The other half's row, 1 while it stands, which this world follows from `partner`.
 template agreementFollowed(name, partner) {
-  row {
-    name: name
-    kind: "Int"
-    value: 0
-    min: 0
-    max: 1
-    follows {
-      destination: partner
-    }
-  }
+  slot name: Int = 0 bounds(0..1) follows(destination: partner)
 }
 
 // The offering world's half. `partner` is the destination the granting world is reached through; `admits` is how many
