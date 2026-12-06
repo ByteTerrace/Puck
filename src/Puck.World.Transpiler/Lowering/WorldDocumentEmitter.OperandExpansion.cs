@@ -211,7 +211,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         private Syntax.SyntaxNode? InlineBinding(string name, Syntax.SyntaxNode body, Syntax.SyntaxNode value, OperandExpressionNode operand) {
-            if (IsCompileTime(node: value)) {
+            if (IsCompileTime(node: value) && !ReadsLocalByComputedName(node: value, operand: operand)) {
                 return Expand(node: BindName(name: name, node: body, operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: value, operand: operand), scope)), operand: operand);
             }
 
@@ -232,6 +232,14 @@ public static partial class WorldDocumentEmitter {
             }
             return Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [held] = value }, node: body);
         }
+        // Whether a computed name in a value (`$"along{e}"`) names one of the rule's locals, which the value then reads as
+        // the rule runs, as WriteValue spells it.
+        private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
+            Syntax.SourceAtom atom => ((Syntax.CurrentLocals is { } locals) &&
+                (DocumentLowering.LowerValue(AtomAt(index: atom.Index, operand: operand), scope) is JsonValue computed) &&
+                computed.TryGetValue<string>(value: out var text) && locals.Contains(item: text)),
+            _ => Syntax.SourceChildren(node: node).Any(predicate: child => ReadsLocalByComputedName(node: child, operand: operand)),
+        };
         // Whether a value reads state without a step that can fault (a division, a remainder, a key the rule computes), so
         // evaluating it ahead of the expression that held it reads the same and refuses nothing more.
         private static bool CannotFault(Syntax.SyntaxNode node) => node switch {
