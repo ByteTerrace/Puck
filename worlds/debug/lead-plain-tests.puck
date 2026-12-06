@@ -1,7 +1,7 @@
 // The run of `lead-tests.puck`'s sixty-tick hold on the world with no `lead` authored. Its authority hashes, read from
 // `puck test worlds/debug/lead-plain-tests.puck --reproduce`, are those of the same-named scenario there.
 schema: "puck.world.definition.v1"
-documentId: "lead-tests"
+documentId: "lead-fixture"
 
 import "lead-plain-fixture" defaults
 simulation {

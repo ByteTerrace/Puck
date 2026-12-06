@@ -1,4 +1,5 @@
 schema: "puck.world.definition.v1"
+documentId: "input-clock"
 
 import "stage" defaults
 music [

@@ -4,7 +4,7 @@
 // Y is the breath; J, I, L and K are vents 1 to 4. The judge's windows are 1/32, 1/16 and 1/8 of a second (grades 3, 2
 // and 1).
 schema: "puck.world.definition.v1"
-documentId: "instrument-judge30-tests"
+documentId: "instrument-judge"
 
 import "instrument-judge-fixture" defaults
 simulation {

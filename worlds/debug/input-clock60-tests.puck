@@ -1,5 +1,5 @@
 schema: "puck.world.definition.v1"
-documentId: "input-clock60-tests"
+documentId: "input-clock"
 
 import "input-clock-fixture" defaults
 simulation {

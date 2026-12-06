@@ -2,7 +2,7 @@
 // scenario with the same grades: a press scheduled in tick T lands in interval T plus 2, a beat is 30 ticks, and a tick is
 // 1/60 of a second, so an offset past 1/60 of a second is a later tick's.
 schema: "puck.world.definition.v1"
-documentId: "instrument-judge60-tests"
+documentId: "instrument-judge"
 
 import "instrument-judge-fixture" defaults
 simulation {
