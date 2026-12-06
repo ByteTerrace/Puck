@@ -786,17 +786,22 @@ public static partial class WorldDocumentEmitter {
                     if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (ResidualFold.FoldBinary(left: x, operation: cmp.Comparator, right: y) is ExpressionSpelling.Literal decided)) {
                         return (null, (decided.Value != 0m));
                     }
-                    // A comparison over compile-time values that are not numbers (`liveScale == null`, `cue != null`,
-                    // `mode == "fast"`), or a bare truth test over one (`if liveScale`), folds by document equality
-                    // and truth rules.
+                    // A comparison over compile-time non-row values (`null`, records, arrays, or two string literals)
+                    // folds by document equality. A binding holding a string compared against a number or string
+                    // literal is not folded here because in a rule operand a string binding names a state row
+                    // (`site == 1` reads the row named by `site`, and `moodRow == "calm"` reads a Text row).
                     if ((cmp.Comparator == "!=") && (cmp.Right.Offset == 0) && (cmp.Right.Length == 0) &&
                         (Unwrap(node: right.Syntax) is ExpressionSpelling.Literal { Value: 0m }) &&
-                        TryCompileTimeGateValue(operand: left, scope: scope, value: out var truthValue)) {
+                        TryCompileTimeGateValue(operand: left, scope: scope, value: out var truthValue) &&
+                        (truthValue is null or JsonObject or JsonArray)) {
                         return (null, DocumentLowering.IsTruthy(node: truthValue));
                     }
                     if ((cmp.Comparator is "==" or "!=") &&
                         TryCompileTimeGateValue(operand: left, scope: scope, value: out var leftValue) &&
-                        TryCompileTimeGateValue(operand: right, scope: scope, value: out var rightValue)) {
+                        TryCompileTimeGateValue(operand: right, scope: scope, value: out var rightValue) &&
+                        ((leftValue is null or JsonObject or JsonArray) ||
+                         (rightValue is null or JsonObject or JsonArray) ||
+                         ((Unwrap(node: left.Syntax) is ExpressionSpelling.SourceString) && (Unwrap(node: right.Syntax) is ExpressionSpelling.SourceString)))) {
                         var equal = DocumentValueEqualityComparer.Values.Equals(x: leftValue, y: rightValue);
 
                         return (null, ((cmp.Comparator == "==") ? equal : !equal));
