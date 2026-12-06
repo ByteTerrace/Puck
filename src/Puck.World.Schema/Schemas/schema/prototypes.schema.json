@@ -1311,6 +1311,35 @@
                   "null"
                 ],
                 "default": null
+              },
+              "flowBend": {
+                "description": "The presentation bend of a mesh template copy, or null for a rigid copy.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "slot": {
+                    "description": "The creation palette slot supplying the shared flow.",
+                    "type": "integer"
+                  },
+                  "height": {
+                    "description": "The positive local height above the root at which the bend reaches full weight.",
+                    "type": "number"
+                  },
+                  "distance": {
+                    "description": "The maximum lateral offset in creation units. Zero keeps the copy rigid.",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "slot",
+                  "height",
+                  "distance"
+                ],
+                "additionalProperties": false,
+                "default": null,
+                "title": "CreationFlowBendDocument"
               }
             },
             "additionalProperties": false,

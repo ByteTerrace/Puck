@@ -59,9 +59,12 @@ public sealed record SdfFlowRegion(Vector3 Center, float Radius, Vector3 Velocit
 /// <param name="CoverageLane">The render lane (<see cref="SdfLanes"/>) whose value, saturated to [0, 1], scales
 /// <paramref name="Coverage"/> at shading time; null keeps the constant.</param>
 /// <param name="Region">An optional local change to the velocity, placed in world coordinates.</param>
+/// <param name="YawLane">The world render lane rotating the velocity about world +Y, in radians.</param>
+/// <param name="ScaleLane">The world render lane multiplying the pattern frequency. Zero suppresses the pattern.</param>
 public sealed record SdfFlow(Vector3 Velocity, float Scale = 1f, float Stretch = 1f, float Cycle = 1f, float Tilt = 0f,
     float Coverage = 0f, float Softness = 0.1f, SdfSurface? Surface = null, uint Seed = 0, int? Lane = null,
-    SdfFlowFrame Frame = SdfFlowFrame.Object, int? CoverageLane = null, SdfFlowRegion? Region = null) {
+    SdfFlowFrame Frame = SdfFlowFrame.Object, int? CoverageLane = null, SdfFlowRegion? Region = null,
+    int? YawLane = null, int? ScaleLane = null) {
     /// <summary>The period, in seconds, the host reduces the flow clock by (<c>SdfWorldPackage.FlowClock</c> carries the
     /// presented time over this period, in [-1/2, 1/2]). A power of two, so a whole number of cycles fills it and the
     /// layer joins without a seam where the clock wraps.</summary>
@@ -87,7 +90,11 @@ public sealed record SdfFlow(Vector3 Velocity, float Scale = 1f, float Stretch =
         float.IsFinite(f: Softness) && (Softness >= 0f) && (Softness <= 1f) &&
         ((Coverage <= 0f) || (Surface is { } surface && SdfMaterialLayers.IsSurface(surface: surface))) &&
         SdfLanes.IsLane(lane: Lane) && SdfLanes.IsLane(lane: CoverageLane) &&
+        IsWorldControl(YawLane) && IsWorldControl(ScaleLane) &&
         Enum.IsDefined(value: Frame) && (Region?.IsValid ?? true);
+
+    private bool IsWorldControl(int? lane) =>
+        lane is null || (Frame == SdfFlowFrame.World && lane >= SdfLanes.FirstWorld && SdfLanes.IsLane(lane: lane));
 
     /// <summary>Returns the flow clock the pass block carries at a presented time: the time in seconds reduced by
     /// <see cref="ClockPeriodSeconds"/>, over that period, in [-1/2, 1/2].</summary>

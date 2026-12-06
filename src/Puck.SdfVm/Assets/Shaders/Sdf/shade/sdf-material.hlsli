@@ -1,7 +1,7 @@
 // The material table and the BRDF every shading path reads.
 #ifndef SHADE_SDF_MATERIAL_HLSLI
 #define SHADE_SDF_MATERIAL_HLSLI
-#include "../frame/sdf-lanes.hlsli"
+#include "../field/sdf-flow.hlsli"
 float sdfWrapDiffuse(float ndotl, float wrap) {
     return max(((ndotl + wrap) / (1.0 + wrap)), 0.0);
 }
@@ -56,22 +56,6 @@ struct SdfMaterialWeathering {
     float2 octave; // second octave's frequency ratio and gain; a zero gain reads a single octave
     float4 turn; // the pattern lattice's turn, a unit quaternion (x, y, z, w)
 };
-// The flow layer (SdfFlow, rows 27 to 30 and 34 to 35; sdfApplyFlow): the velocity and the pattern's frequency (a zero
-// frequency says no flow); the stretch along the flow, the cycles the flow clock's period holds, the tilt and the
-// coverage; the revealed colour and the coverage's softness; the revealed roughness and metal, the seed and the control
-// word (the lane plus one in SDF_FLOW_LANE_MASK, SDF_FLOW_WORLD_FRAME for a world-space velocity); the region a second
-// velocity blends in over, and that velocity.
-struct SdfMaterialFlow {
-    float4 velocity;
-    float4 shape;
-    float4 color;
-    float2 response;
-    uint seed;
-    uint control;
-    float4 region;
-    float3 regionVelocity;
-};
-
 // The GGX roughness floor: alpha2 = roughness^2 + SdfRoughnessFloorSquared, so a bare light direction (no authored
 // angular size) never collapses the GGX lobe to a delta function. SdfMaterial.DefaultRoughness is calibrated
 // against this exact constant — KEEP THEM IN SYNC.
@@ -84,19 +68,6 @@ static const float SdfCoatScale = 0.04;
 // rather than a tight silhouette-only rim.
 static const float SdfSheenFresnelExponent = 2.0;
 
-// A material's first vector in the program words, or false for a material the table does not hold (a screen's
-// sentinel, the error material, a table the program words cannot contain).
-bool sdfMaterialBase(int material, out uint materialBase) {
-    uint4 header = sdfProgramWord(0);
-
-    materialBase = 0u;
-    if ((material < 0) || ((uint)material >= SDF_PROGRAM_MATERIAL_COUNT(header))
-        || !sdfProgramRange(SDF_PROGRAM_MATERIAL_OFFSET(header), SDF_PROGRAM_MATERIAL_COUNT(header), SDF_MATERIAL_VECTORS_PER_ENTRY)) {
-        return false;
-    }
-    materialBase = SDF_PROGRAM_MATERIAL_OFFSET(header) + SDF_MATERIAL_VECTORS_PER_ENTRY * (uint)material;
-    return true;
-}
 // The vector a material's shade binding starts at: its program's range, then its shadow demand, reads and readiness
 // (SdfAppearance.Pack's rows 32 and 33). A view that binds every material a program of its own (passGroup.shadeView,
 // SdfViewShade) holds those two rows a material in its own table; every other view reads the material's. One uniform
@@ -211,23 +182,6 @@ SdfMaterialWeathering sdfMaterialWeatheringLoad(int material) {
     weathering.octave = float2(weathering.underResponse[0].z, asfloat(sdfWords[materialBase + 18u]).w);
     weathering.turn = asfloat(sdfWords[materialBase + 26u]);
     return weathering;
-}
-SdfMaterialFlow sdfMaterialFlowLoad(int material) {
-    SdfMaterialFlow flow = (SdfMaterialFlow)0;
-    uint materialBase;
-
-    if (!sdfMaterialBase(material, materialBase)) {
-        return flow;
-    }
-    flow.velocity = asfloat(sdfWords[materialBase + 27u]);
-    flow.shape = asfloat(sdfWords[materialBase + 28u]);
-    flow.color = asfloat(sdfWords[materialBase + 29u]);
-    flow.response = asfloat(sdfWords[materialBase + 30u].xy);
-    flow.seed = sdfWords[materialBase + 30u].z;
-    flow.control = sdfWords[materialBase + 30u].w;
-    flow.region = asfloat(sdfWords[materialBase + 34u]);
-    flow.regionVelocity = (flow.region.w > 0.0 ? asfloat(sdfWords[materialBase + 35u].xyz) : float3(0.0, 0.0, 0.0));
-    return flow;
 }
 // Whether a material is glass: it carries an index of refraction (SdfMaterial.IsGlass).
 bool sdfMaterialIsGlass(SdfMaterialData material) {

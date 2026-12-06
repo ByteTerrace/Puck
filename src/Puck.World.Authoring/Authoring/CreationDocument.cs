@@ -720,6 +720,7 @@ public sealed record CreationSoundDocument(
 /// at most this often. Null = as often as the motion its parts were measured to make needs (the update-rate lever's tiers,
 /// <c>world.rates bodies</c>). A stride or any other input that starts the body moving poses it on that frame whatever
 /// this says. Positive; a value of 60 or more is every frame.</param>
+/// <param name="FlowBend">The presentation bend of a mesh template copy, or null for a rigid copy.</param>
 public sealed record CreationBehaviorDocument(
     string? Locomotion,
     IReadOnlyList<CreationFaceDocument>? Faces,
@@ -728,8 +729,16 @@ public sealed record CreationBehaviorDocument(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     bool? ReducedRateAtDistance = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    float? RestRate = null
+    float? RestRate = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    CreationFlowBendDocument? FlowBend = null
 );
+
+/// <summary>Bends a mesh template copy above its root along a world-space palette flow.</summary>
+/// <param name="Slot">The creation palette slot supplying the shared flow.</param>
+/// <param name="Height">The positive local height above the root at which the bend reaches full weight.</param>
+/// <param name="Distance">The maximum lateral offset in creation units. Zero keeps the copy rigid.</param>
+public sealed record CreationFlowBendDocument(int Slot, float Height, float Distance);
 /// <summary>
 /// The <c>puck.creation.v2</c> document — an authored scene as data, the everything-as-data payoff for authoring: a
 /// creation can be named, saved, reloaded, and handed to a bake/forge headlessly. Document doctrine applies

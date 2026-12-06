@@ -539,7 +539,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                     bool reuseDir = (hasNearDirection && (hit.record == nearRecord));
                     shadeStamp = sdfShadeStamp(material, surfacePoint, layerPoint, normal, rayDirection,
                         curvature, (footprint * t), lanes, sdfGlassContact(material, (opaque - t)), share, layerRotation, frameSlot,
-                        hit, reuseDir, nearDrawDirection);
+                        hit, barycentric, reuseDir, nearDrawDirection);
                     sdfShadeSet_surface_geometricNormal(shadeStamp, face);
                     sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
                     if (!hasNearDirection) {

@@ -6862,6 +6862,24 @@
                           "additionalProperties": false,
                           "default": null,
                           "title": "PaletteFlowRegionDocument"
+                        },
+                        "yawLane": {
+                          "description": "The world render lane that rotates a world-space flow about \u002BY, in radians.",
+                          "type": [
+                            "integer",
+                            "null",
+                            "string"
+                          ],
+                          "default": null
+                        },
+                        "scaleLane": {
+                          "description": "The world render lane multiplying a world-space flow\u0027s pattern frequency.",
+                          "type": [
+                            "integer",
+                            "null",
+                            "string"
+                          ],
+                          "default": null
                         }
                       },
                       "required": [
