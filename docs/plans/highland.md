@@ -60,12 +60,27 @@ The terrain, the ground cover in the wind, the outpost and the ruins, the determ
 (`puck map`, `world.map`, and the `worldMap` producer on the outpost's survey screen) stand; the scatter lab is
 retired.
 
-1. The player's minimap as a HUD panel, which waits on HUD frames showing uploaded producers (the open items).
-2. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
+1. The look, which two critic rounds failed (the second found the guy wires, the orange blocks, the overhanging
+   boulders, the ground's arc line and the HUD box fixed, and the excavation, the flowers, the rim, the ledges and the
+   value masses better). What the second named, most important first:
+   - The meadow beyond the cover is a flat lime lawn and the cover ends at a line: the ground needs its own clumped
+     gold-and-green paint and flower colour masses, the cover fading by density into a matching ground tint, and the
+     turf pulled from lime toward golden-green.
+   - The cliff reads as stacked boxes: long continuous flows of varied thickness, columnar jointing within each face
+     instead of block cells, partings that follow each flow and stay off the pinnacles, teal in the slate, tapered
+     jagged pinnacles, and a talus apron at every foot. Black slots show between some blocks.
+   - The treatment does not show: the cel band and its teal shadow are barely visible on the meadow, the cliff, the
+     boulders and the ruins. One boulder silhouette at one scale repeats, with moss on its side faces.
+   - The far rim's sectors read as giant boulders: two or three layered ridgelines with broken silhouettes, foothills
+     out of the meadow and stronger haze a layer; the clouds are smudges.
+   - The stream bed reads as a gutter with no water; the ruins as plain sculpture with no plating, seams or broken
+     structure; the drill as a surveyor's tripod; the terrace's mound as poured concrete; the terrace's flowers still
+     sit on pale pads.
+   - Unexplained: a pool that reads black or white by view (recheck once the lighting settles), a small black dash on
+     the meadow, and the track's stair-stepped edges.
+2. The player's minimap as a HUD panel, which waits on HUD frames showing uploaded producers (the open items).
+3. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
    of the lab's own.
-3. Two look-critic rounds on settled captures from every side, the far rim and the far meadow first: the cover
-   streams out at 30 to 52 m, so the ground's own paint must carry the meadow beyond it.
-4. A stream that runs: the stream bed holds no water yet (the standard's `riverChannel` is the candidate).
 
 ## Engine gaps it meets
 
