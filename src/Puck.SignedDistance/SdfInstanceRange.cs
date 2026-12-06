@@ -93,4 +93,8 @@ public readonly record struct SdfInstanceRange(
     /// at rest (<see cref="SdfProgramBuilder.BeginDisplaced"/>), bound by <see cref="SdfProgram.Displacements"/>;
     /// <see langword="null"/> for an instance drawn as it was baked.</summary>
     public SdfDisplacement? Displacement { get; init; }
+    /// <summary>Gets a ball, in world space, certified wholly inside the solid that the object this static instance
+    /// belongs to draws, so a viewpoint outside the ball sees nothing that lies behind it (<see cref="SdfSolidCore"/>).
+    /// The mesh bake's demand counts no demand point a core hides a box from. <see langword="null"/> for none.</summary>
+    public SdfSolidCore? Core { get; init; }
 }

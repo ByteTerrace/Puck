@@ -599,6 +599,7 @@ public sealed partial class SdfMeshPathBake {
     private void Adopt(SdfProgram program) {
         if (!program.SharesField(other: m_program)) { Volatile.Write(location: ref m_field, value: (m_field + 1L)); }
         if ((m_program is not null) && !ReferenceEquals(objA: program, objB: m_program) && m_finishedOnce) { Volatile.Write(location: ref m_awaiting, value: 1); }
+        Demand.Hide(instances: program.Instances);
         SdfProgram.Exchange(held: ref m_program, next: program);
     }
     // Whether every group of a program has once been done (Prioritize), so a later program is an edit rather than the

@@ -229,6 +229,7 @@ public sealed partial class SdfProgramBuilder {
     private int m_openInstanceBakeUnion = -1;
     private float m_openInstanceDetail;
     private (Vector3 Low, Vector3 High)? m_openInstanceBox;
+    private SdfSolidCore? m_openInstanceCore;
     // The box the open instance's text glyphs span, in the frame their chains ride (world axes, Slot -1, or a dynamic
     // slot's), the instructions they emitted and the finest spacing their strokes ask (GlyphDetail); null until a run
     // emits a glyph. Runs riding two frames leave Slot at GlyphFramesMixed, which fits nothing.
@@ -373,6 +374,7 @@ public sealed partial class SdfProgramBuilder {
         m_openInstanceBakeUnion = (((m_bakeUnionMembers >= 0) && !isDynamic && !apart) ? (m_bakeUnions - 1) : -1);
         m_openInstanceDetail = 0f;
         m_openInstanceBox = null;
+        m_openInstanceCore = null;
         m_openInstanceGlyphs = null;
         m_openInstanceDisplacement = (isDynamic ? null : m_displacementScope);
         m_openInstanceCenter = center;

@@ -1153,8 +1153,9 @@ proves it.
 
 **The unit is a source tile, and a tile is an ordinary group.** A terrain
 placement declares a tile size, and the stamper emits one static instance per
-tile that can hold surface, the field cut by the tile's box in the field's own
-space; a box the field proves wholly solid or wholly air emits nothing. Each is its
+tile whose cell can hold surface, the field cut by the tile's box in the
+field's own space, that box the hull of the cell's surface grown by the
+overlap; a cell the field proves wholly solid or wholly air emits nothing. Each is its
 own bake group, so it has its own tier, demand box, floor and identity, and
 the selector needs no new unit. `SdfMeshChunks` stays what it is: a partition
 of one tier's contour along that contour's own edges, for drawing and
