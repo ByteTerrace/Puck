@@ -16,7 +16,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a pool name after 'pool'");
         }
-        var nameExpression = nameSpelling.Expression;
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
         var displayName = ((nameExpression is null) ? rawName : $"$\"{rawName}\"");
 
@@ -84,7 +84,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var pairNameSpelling, text: out var rawPairName)) {
             throw CreateException(context: context, message: "Expected a pair-pool name after 'pairPool'");
         }
-        var pairNameExpression = pairNameSpelling.Expression;
+        var pairNameExpression = (pairNameSpelling.Expression as InterpolatedStringNode);
         var name = ((pairNameExpression is null) ? rawPairName : string.Empty);
 
         ReadKeyword(keyword: "record", message: "Expected 'record <Record>' after a pair-pool name");

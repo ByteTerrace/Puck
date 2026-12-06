@@ -1149,6 +1149,7 @@ public static partial class WorldDocumentEmitter {
                 }
             );
             if (expansionScope is not null) {
+                using var moduleOrigin = expansionScope.EnterOrigin();
                 var expandedModuleStatements = ExpandRootStatements(
                     statements: [.. collected.Select(selector: static pair => pair.Statement)],
                     scope: expansionScope,

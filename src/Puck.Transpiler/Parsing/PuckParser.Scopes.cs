@@ -45,7 +45,7 @@ public static partial class PuckParser {
                 span: new SourceSpan(cursor.Offset, 1, nLine, nCol)
             );
             name = string.Empty;
-        } else if (nameSpelling.Expression is { } interpolated) {
+        } else if (nameSpelling.Expression is InterpolatedStringNode interpolated) {
             nameExpression = interpolated;
             name = string.Empty;
         }

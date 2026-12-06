@@ -18,7 +18,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected an enum name after 'enum'");
         }
-        var nameExpression = nameSpelling.Expression;
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
         var displayName = ((nameExpression is null) ? rawName : $"$\"{rawName}\"");
 
@@ -82,7 +82,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a record name after 'record'");
         }
-        var nameExpression = nameSpelling.Expression;
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
         var displayName = ((nameExpression is null) ? rawName : $"$\"{rawName}\"");
 

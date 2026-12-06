@@ -16,7 +16,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a group name after 'stabilize'");
         }
-        var nameExpression = nameSpelling.Expression;
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
 
         ExpressionNode? maxPasses = null;
@@ -79,7 +79,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a workflow name after 'workflow'");
         }
-        var nameExpression = nameSpelling.Expression;
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
 
         SkipWhiteSpace(context: context);
@@ -149,7 +149,7 @@ public static partial class PuckParser {
             if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var stepSpelling, text: out var rawStepName)) {
                 throw CreateException(context: context, message: "Expected a step name after 'repeatStep'");
             }
-            var stepNameExpression = stepSpelling.Expression;
+            var stepNameExpression = (stepSpelling.Expression as InterpolatedStringNode);
             var stepName = ((stepNameExpression is null) ? rawStepName : string.Empty);
 
             PredicateNode? untilCond = null;
@@ -215,7 +215,7 @@ public static partial class PuckParser {
             if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var stepSpelling, text: out var rawStepName)) {
                 throw CreateException(context: context, message: "Expected a step name after 'step'");
             }
-            var stepNameExpression = stepSpelling.Expression;
+            var stepNameExpression = (stepSpelling.Expression as InterpolatedStringNode);
             var stepName = ((stepNameExpression is null) ? rawStepName : string.Empty);
 
             SkipWhiteSpace(context: context);

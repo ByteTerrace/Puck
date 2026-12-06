@@ -88,7 +88,7 @@ public static partial class WorldConstructs {
                     Name: "effects",
                     Position: WorldMemberPosition.Body,
                     Required: true,
-                    Summary: "The effect statements the rule fires, in written order; a rule with none is refused."
+                    Summary: "The effect statements the rule fires, in written order; merges in written order with an explicit `effects` array; a rule with none is refused."
                 ),
             ],
             RootArm: WorldRootArm.Rules,
@@ -224,7 +224,7 @@ public static partial class WorldConstructs {
                     Name: "gate",
                     Position: WorldMemberPosition.Header,
                     Required: true,
-                    Summary: "The condition expression; a second `when` in one rule or option is refused."
+                    Summary: "The condition expression; multiple `when` gates in one rule or option conjoin with `all`."
                 ),
             ],
             Shape: WorldConstructShape.Statement,
@@ -255,7 +255,7 @@ public static partial class WorldConstructs {
             Shape: WorldConstructShape.Statement,
             Snippet: "local ${1:name} = ${2:expression}",
             Sugar: new(AdmittedKeys: ["kind"], Fallback: "the explicit `locals` array", Open: true),
-            Summary: "One working value declared before the rule's gate and effects; later declarations are refused."
+            Summary: "One working value declared in a rule; merges in written order with an explicit `locals` array."
         ),
         new(
             DocumentMember: "rules[].decision",
@@ -305,7 +305,7 @@ public static partial class WorldConstructs {
                     Kind: WorldMemberKind.Statements,
                     Name: "effects",
                     Position: WorldMemberPosition.Body,
-                    Summary: "What fires when this option is the one chosen."
+                    Summary: "What fires when this option is the one chosen; merges in written order with an explicit `effects` array."
                 ),
             ],
             Shape: WorldConstructShape.Block,

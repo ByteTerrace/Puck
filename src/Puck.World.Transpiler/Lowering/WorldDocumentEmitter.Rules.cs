@@ -163,19 +163,17 @@ public static partial class WorldDocumentEmitter {
                 case LocalStatementNode local: {
                         var localName = DocumentLowering.ResolveLocalName(local: local, scope: stmtScope);
 
-                        RefuseForwardLocalReferences(
-                            allLocals: localNames,
-                            declaredSoFar: declaredLocals,
-                            local: local,
-                            localName: localName,
-                            scope: stmtScope
-                        );
                         locals ??= [];
                         scope.SourceMap?.Register(
                             jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
                             span: local.Span
                         );
-                        locals.AppendNode(item: LowerLocal(local: local, scope: stmtScope));
+                        locals.AppendNode(item: LowerLocal(
+                            allLocals: localNames,
+                            declaredSoFar: declaredLocals,
+                            local: local,
+                            scope: stmtScope
+                        ));
                         _ = declaredLocals.Add(item: localName);
                         break;
                     }
@@ -380,80 +378,87 @@ public static partial class WorldDocumentEmitter {
         scope: scope,
         value: property.Value
     );
-    internal static void RefuseForwardLocalReferences(
-        LocalStatementNode local,
+    private static void RefuseForwardLocalReferences(
+        string boundText,
         string localName,
         IReadOnlySet<string> allLocals,
         IReadOnlySet<string> declaredSoFar,
-        DocumentScope scope
+        DocumentScope scope,
+        SourceSpan span
     ) {
-        if (local.Expression.Syntax is not { } root) {
+        if (!ExpressionSpelling.TryParse(error: out _, program: out var program, text: boundText)) {
             return;
         }
 
         var reported = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-        Visit(node: root, shadowed: []);
+        CheckInstructions(instructions: program.Instructions);
+        foreach (var subprogram in program.Subprograms) {
+            CheckInstructions(instructions: subprogram.Instructions);
+        }
 
-        void Visit(ExpressionSpelling.SyntaxNode node, HashSet<string> shadowed) {
-            switch (node) {
-                case ExpressionSpelling.SourceName { Quoted: false } sn:
-                    if (allLocals.Contains(item: sn.Name) &&
-                        !declaredSoFar.Contains(item: sn.Name) &&
-                        !shadowed.Contains(item: sn.Name) &&
-                        !scope.RuleBinders.Contains(item: sn.Name) &&
-                        reported.Add(item: sn.Name)) {
-                        var message = (string.Equals(a: sn.Name, b: localName, comparisonType: StringComparison.Ordinal)
-                            ? DiagnosticText.Compose(
-                                fix: $"Remove the self-reference to '{localName}' from its own initializer",
-                                problem: $"local '{localName}' reads itself before it is declared")
-                            : DiagnosticText.Compose(
-                                fix: $"Move 'local {sn.Name} = ...' before 'local {localName} = ...'",
-                                problem: $"local '{localName}' reads local '{sn.Name}' before '{sn.Name}' is declared"));
+        void CheckInstructions(IReadOnlyList<Instruction> instructions) {
+            foreach (var instruction in instructions) {
+                if (instruction.Payload is InstructionPayload.State state) {
+                    CheckRef(channelRef: state.Name);
+                    CheckRef(channelRef: state.Key);
+                }
+            }
+        }
 
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.InvalidValue,
-                            message: message,
-                            span: local.Expression.Span
-                        );
-                    }
-                    break;
+        void CheckRef(StateChannelRef? channelRef) {
+            if (channelRef is null) {
+                return;
+            }
 
-                case ExpressionSpelling.SourceAccess access:
-                    Visit(node: access.Target, shadowed: shadowed);
-                    break;
+            string? referenced = null;
 
-                case ExpressionSpelling.SourceLambda lambda: {
-                        var inner = new HashSet<string>(collection: shadowed, comparer: StringComparer.Ordinal) { lambda.Binder };
+            if ((channelRef.Call is { Channel: "local", Arguments: [var arg] })) {
+                referenced = arg.Spelling;
+            } else if (channelRef.Spelling.StartsWith(value: RuleFacts.LocalPrefix, comparisonType: StringComparison.Ordinal)) {
+                referenced = channelRef.Spelling[RuleFacts.LocalPrefix.Length..];
+            }
 
-                        foreach (var param in lambda.AdditionalParameters) {
-                            _ = inner.Add(item: param);
-                        }
-                        Visit(node: lambda.Body, shadowed: inner);
-                        break;
-                    }
+            if ((referenced is not null) &&
+                allLocals.Contains(item: referenced) &&
+                !declaredSoFar.Contains(item: referenced) &&
+                reported.Add(item: referenced)) {
+                var message = (string.Equals(a: referenced, b: localName, comparisonType: StringComparison.Ordinal)
+                    ? DiagnosticText.Compose(
+                        fix: $"Remove the self-reference to '{localName}' from its own initializer",
+                        problem: $"local '{localName}' reads itself before it is declared")
+                    : DiagnosticText.Compose(
+                        fix: $"Move 'local {referenced} = ...' before 'local {localName} = ...'",
+                        problem: $"local '{localName}' reads local '{referenced}' before '{referenced}' is declared"));
 
-                case ExpressionSpelling.SourceLet letNode: {
-                        Visit(node: letNode.Value, shadowed: shadowed);
-                        var inner = new HashSet<string>(collection: shadowed, comparer: StringComparer.Ordinal) { letNode.Name };
-
-                        Visit(node: letNode.Body, shadowed: inner);
-                        break;
-                    }
-
-                default:
-                    foreach (var child in ExpressionSpelling.SourceChildren(node: node)) {
-                        Visit(node: child, shadowed: shadowed);
-                    }
-                    break;
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.InvalidValue,
+                    message: message,
+                    span: span
+                );
             }
         }
     }
-    private static JsonObject LowerLocal(LocalStatementNode local, DocumentScope scope) {
+    internal static JsonObject LowerLocal(
+        LocalStatementNode local,
+        DocumentScope scope,
+        IReadOnlySet<string> allLocals,
+        IReadOnlySet<string> declaredSoFar
+    ) {
+        var localName = DocumentLowering.ResolveLocalName(local: local, scope: scope);
         var text = BindOperand(operand: local.Expression, scope: scope);
 
+        RefuseForwardLocalReferences(
+            allLocals: allLocals,
+            boundText: text,
+            declaredSoFar: declaredSoFar,
+            localName: localName,
+            scope: scope,
+            span: local.Expression.Span
+        );
+
         return new JsonObject {
-            ["name"] = DocumentLowering.ResolveLocalName(local: local, scope: scope),
+            ["name"] = localName,
             ["expression"] = DocumentExpression(text: text),
         };
     }

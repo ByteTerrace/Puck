@@ -3674,11 +3674,9 @@ The dimension check, nested keys and region-bound domains have
 [decisions](../decisions/state-and-language.md#physical-units-are-checked-dimensions);
 open:
 
-- [medium] The field table (`WorldDocumentEmitterUnits.Classify`) classifies by
-  name with no compound dimension, so `moveSpeed` or a sky layer's `spin`
-  admits no unit: derive each field's dimension from `WorldModelShape`, which
-  also carries a creation's local unit `u` (a placement's scale in `m/u`), so a
-  doubly scaled offset is PUCK025.
+- [medium] Creation-local unit `u` (with a placement's scale in `m/u`) is not
+  yet represented on `WorldModelShape`, so a doubly scaled offset is not yet
+  refused as PUCK025.
 - [medium] An ambient bed (`WorldSpeaker.Bed`) is a sphere and cannot name a
   place's box as a navigation domain does: a box envelope in the mixer.
 

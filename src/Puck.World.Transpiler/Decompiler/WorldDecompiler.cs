@@ -435,10 +435,14 @@ public static partial class WorldDecompiler {
                     sb: sb,
                     value: value
                 ),
+                WorldRootArm.Cartridge => TryDecompileCartridge(
+                    sb: sb,
+                    value: value
+                ),
                 // A `ruleGroups` array is resolved with the rules it claims before either section prints, above;
-                // unsugared, it prints as an ordinary field, which is also what `cartridge`, `host` and the
+                // unsugared, it prints as an ordinary field, which is also what `host` and the
                 // compile-time layer take.
-                WorldRootArm.Cartridge or WorldRootArm.CompileTime or WorldRootArm.Field or WorldRootArm.RuleGroups => false,
+                WorldRootArm.CompileTime or WorldRootArm.Field or WorldRootArm.RuleGroups => false,
                 // An arm added to the description with no printer here throws by name at the first document that
                 // takes it, which is what `ConstructRootArmLawTests` drives one probe per root construct to reach.
                 _ => throw new NotSupportedException(message: $"'{key}' takes a root arm this printer has no case for."),
@@ -460,6 +464,29 @@ public static partial class WorldDecompiler {
     // One printer per root arm. Each answers whether it printed the section as its construct: a node whose shape
     // or sugar requirement does not hold prints as an ordinary field instead, which is the fallback the row's own
     // description names.
+    private static bool TryDecompileCartridge(StringBuilder sb, JsonNode? value) {
+        if (value is not JsonObject cartridge) {
+            return false;
+        }
+
+        sb.AppendLine(value: "cartridge {");
+        foreach (var (k, v) in cartridge) {
+            if ((k == "hash") && (v is null)) {
+                continue;
+            }
+            if (k == "hash") {
+                sb.AppendLine(
+                    CultureInfo.InvariantCulture,
+                    $"    {PuckPrinter.PrintPropertyName(level: 1, name: k)}: {FormatFieldArgument(context: null, form: WorldArgumentForm.Hash, indentLevel: 1, node: v)}"
+                );
+            } else {
+                EmitField(sb: sb, key: k, value: v, indentLevel: 1);
+            }
+        }
+        sb.AppendLine(value: "}");
+
+        return true;
+    }
     private static bool TryDecompileAddons(StringBuilder sb, JsonNode? value) {
         if ((value is not JsonArray addons) || HoldsNull(levels: 1, node: addons)) {
             return false;

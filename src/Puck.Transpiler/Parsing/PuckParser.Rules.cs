@@ -771,7 +771,7 @@ public static partial class PuckParser {
                 )
             );
             name = string.Empty;
-        } else if (optionSpelling.Expression is { } interpolated) {
+        } else if (optionSpelling.Expression is InterpolatedStringNode interpolated) {
             nameExpression = interpolated;
             name = string.Empty;
         }

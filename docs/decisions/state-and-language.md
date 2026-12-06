@@ -715,10 +715,11 @@ is PUCK024, and two dimensions meeting where they must agree are PUCK137.
   radians everywhere else, which is the only unit a field's context decides).
 - **Where it stops.** Anything the rules do not cover (a member read, a record,
   a call to an author's `function`, a collection builtin) infers as unknown and
-  is never refused, so the check refuses only what it has proven wrong. Template
-  and function parameters take no annotation yet, and the field table
-  (`WorldDocumentEmitterUnits`) still classifies fields by name and holds no
-  compound dimension; both are [open items](../plans/open-items.md#authoring-units).
+  is never refused, so the check refuses only what it has proven wrong. Each
+  model member's dimension (including compound dimensions such as `m/s` and
+  `rad/s`) comes from `WorldModelShape` / `[DocumentUnit]` carried through
+  lowering; template and function parameter annotations and creation-local unit
+  `u` remain [open items](../plans/open-items.md#authoring-units).
 - **Door.** `DocumentDimensions` is the one judge, called by
   `DocumentLowering.Evaluate` once per expression a field receives;
   `UnitConversion` is the one table of what a unit measures and is worth.

@@ -59,14 +59,12 @@ public static partial class WorldDocumentEmitter {
                     using var origin = stmtScope.EnterOrigin();
                     var localName = DocumentLowering.ResolveLocalName(local: localStmt, scope: stmtScope);
 
-                    RefuseForwardLocalReferences(
+                    localsList.Add(item: LowerLocal(
                         allLocals: localNames,
                         declaredSoFar: declaredLocals,
                         local: localStmt,
-                        localName: localName,
                         scope: stmtScope
-                    );
-                    localsList.Add(item: LowerLocal(local: localStmt, scope: stmtScope));
+                    ));
                     _ = declaredLocals.Add(item: localName);
                 }
             }
