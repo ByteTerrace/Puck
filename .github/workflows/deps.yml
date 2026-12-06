@@ -52,10 +52,8 @@ jobs:
           cache: "true"
       - name: Install WebAssembly tools
         run: dotnet workload install wasm-tools
-      - name: Install Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.12.1
+      - name: Install the pinned Node.js and npm
+        uses: ./.github/actions/setup-node
       - name: Install the candidate CLI
         uses: ./.github/actions/setup-puck
       - env:
