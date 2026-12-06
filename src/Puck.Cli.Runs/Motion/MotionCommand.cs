@@ -90,7 +90,7 @@ public static partial class MotionCommand {
     }
 
     // Draws and measures a trace, booting nothing: a world.view.trace camera track, judged over a world's geometry and
-    // named subjects when they are given, or a body.bones trace.
+    // named subjects when they are given, a body.bones trace, or a body.trace trace (MotionBodyTrace).
     private static int DrawTrace(string trace, string? output, string? worldPath, string[] subjectTexts) {
         var path = Path.GetFullPath(path: trace);
 
@@ -127,7 +127,9 @@ public static partial class MotionCommand {
             var image = Path.Combine(path1: directory, path2: "trace.png");
             var figures = (MotionCameraTrack.IsTrack(path: path)
                 ? MotionCameraTrack.Write(imagePath: image, samples: MotionCameraTrack.Read(path: path), setting: MotionShotSetting.Of(aspect: (16f / 9f), clearance: clearance, subjects: subjects), title: Path.GetFileName(path: path))
-                : MotionTrace.Write(imagePath: image, samples: MotionTrace.Read(path: path), title: Path.GetFileName(path: path)));
+                : (MotionBodyTrace.IsTrace(path: path)
+                    ? MotionBodyTrace.Write(imagePath: image, samples: MotionBodyTrace.Read(path: path), title: Path.GetFileName(path: path))
+                    : MotionTrace.Write(imagePath: image, samples: MotionTrace.Read(path: path), title: Path.GetFileName(path: path))));
 
             File.WriteAllText(path: Path.Combine(path1: directory, path2: "trace.txt"), contents: (figures + "\n"));
             Console.Out.WriteLine(value: figures);
@@ -150,7 +152,7 @@ public static partial class MotionCommand {
         var reproduceOption = new Option<bool>(name: "--reproduce") { Description = $"Run everything twice in fresh Worlds; exits 1 for unequal pose or capture hashes, missing camera images, or pixels beyond {MotionReport.MaximumResiduePixels} changed pixels per still and {MotionReport.MaximumResidueLevel} channel level." };
         var outputOption = CliOptions.Output(description: "The directory the stills, sheets, logs and manifest are written to; a kept run directory under the temporary root when omitted.");
         var worldOption = new Option<string>(name: "--world") { Description = "The world to boot: the one whose layout the scenarios (or the route) are written for. With --trace, optional: the world a camera track is judged over (the eye's clearance, the plan's floor and the section), read on the CPU, booting nothing." };
-        var traceOption = new Option<string>(name: "--trace") { Description = "Draw and measure a trace file instead of booting a World: a camera track (a world.view.trace write, puck.presentation.trace.v1: eye speed, acceleration, jerk, turn rate, look lead, height, field of view, pops and a plan of the path) or a body.bones trace (one puck.body.bones.v1 line per tick). Writes trace.png and trace.txt to --output, or beside the trace." };
+        var traceOption = new Option<string>(name: "--trace") { Description = "Draw and measure a trace file instead of booting a World: a camera track (a world.view.trace write, puck.presentation.trace.v1: eye speed, acceleration, jerk, turn rate, look lead, height, field of view, pops and a plan of the path) a body.bones trace (one puck.body.bones.v1 line per tick), or a body.trace trace (one puck.body.trace.v1 line per tick: the speeds it moved and was drawn at, its heights, its path from above and the moments worth a look, its pops, blips, refusals, stalls and leaves). Writes trace.png and trace.txt to --output, or beside the trace." };
         var subjectOption = new Option<string[]>(name: "--subject") { AllowMultipleArgumentsPerToken = true, Description = "With --trace, a point the camera frames, as <name>=<x>,<y>,<z> in world metres (repeat for several): its place in the frame is plotted and measured, and it is marked on the plan." };
         var artifactOption = new Option<string>(name: "--world-artifact") { Description = "Run this Puck.World entry assembly instead of the build of the checkout's sources. Never builds." };
         var backendOption = WorldLaunch.BackendOption(description: "The graphics backend the World boots on: auto, directx or vulkan; the document's when omitted.");

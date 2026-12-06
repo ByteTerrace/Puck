@@ -1263,14 +1263,25 @@ public sealed partial class SdfMeshPathBake {
 
     // GPU takes price a dispatch in instruction work. A first lattice past the allowance is taken alone, with
     // SplitSampleWork set so the client can dispatch windows of it under this and later allowances.
-    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, BakePrice price, out long heldWork, bool exact = false) {
+    // The device and program atlases the latest glyph wait named, so each pair is reported once.
+    private (ulong Device, ulong Program) m_atlasWait;
+    // Reports a glyph group held back because the device binds another atlas than the program's glyphs name, once a pair.
+    private void NoteAtlasWait(ulong device, ulong program) {
+        if (m_atlasWait == (device, program)) { return; }
+        m_atlasWait = (device, program);
+        Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $"[sdf.mesh-bake] glyph groups wait: the device binds glyph atlas {device:x16} and the program's glyphs name {program:x16}"));
+    }
+    // A glyph group is taken only while the device binds the atlas its geometry hashed (glyphAtlas,
+    // SdfWorldTables.GlyphAtlasContent).
+    internal bool TryTakeGpu(SdfProgram field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, long mostWork, bool queued, bool owedOnly, bool canSplit, BakePrice price, out long heldWork, ulong glyphAtlas, bool exact = false) {
         Volatile.Write(location: ref m_setupWork, value: price.Setup);
         if (owedOnly && OwedGroups == 0) {
             batch = null;
             heldWork = 0L;
             return false;
         }
-        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit, Exact: exact) { Price = price }, owedOnly, out heldWork);
+        return TryTake(field, out batch, new TakeLimit(mostWork, Gpu: true, Queued: queued, CanSplit: canSplit, Exact: exact, GlyphAtlas: glyphAtlas) { Price = price }, owedOnly, out heldWork);
     }
     // The setup of a walk the latest GPU take priced (BakePrice.Setup), which a bound's classification weighs its CPU
     // walks against in the same units.
@@ -1326,7 +1337,9 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true, bool Exact = false) {
+    // GlyphAtlas: the content identity of the glyph atlas the device binds (SdfWorldTables.GlyphAtlasContent), zero for the
+    // filler; read only by a GPU take.
+    private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true, bool Exact = false, ulong GlyphAtlas = 0UL) {
         public BakePrice Price { get; init; } = BakePrice.Prior;
 
         public long PerSample(in SdfMeshBakeRequest request, int instructions) => Gpu
@@ -1499,6 +1512,14 @@ public sealed partial class SdfMeshPathBake {
 
                 // A batch reads one snapshot a handle: a group whose geometry hashed another waits for a later batch.
                 if (!SamplesAlike(group: group)) { continue; }
+                // A glyph samples the atlas its group's geometry hashed (SdfMeshGeometry.ContainsGlyph): on the device it
+                // waits until the tables bind those pixels, or it would mesh the filler or another atlas and store that
+                // under the key that names these.
+                group.AtlasWaits = (limit.Gpu && group.Geometry.ContainsGlyph && (limit.GlyphAtlas != field!.GlyphAtlas));
+                if (group.AtlasWaits) {
+                    NoteAtlasWait(device: limit.GlyphAtlas, program: field!.GlyphAtlas);
+                    continue;
+                }
 
                 // A lattice past the dispatch's remaining samples waits, and a smaller one behind it fills them: a
                 // dispatch that stops at the first lattice too large for it leaves half its samples unused.
@@ -4614,6 +4635,9 @@ public sealed partial class SdfMeshPathBake {
         public int SpareMovedRung { get; set; }
         public long RetierDeltaBytes { get; set; }
         public bool RetierRefused { get; set; }
+        // Whether the latest GPU take passed the group over because the device did not bind the glyph atlas its geometry
+        // hashed (TakeUnderGate); world.residency says so.
+        public bool AtlasWaits { get; set; }
         // Whether the group arrived with nothing to draw and planned its floor first, so it owes its demanded tier, which
         // Retier starts as soon as the floor stands, outside the budget's hold and its replacements in flight; whether
         // the group is that first replacement; and whether it is a floor a refused or evicted detail fell back to, whose

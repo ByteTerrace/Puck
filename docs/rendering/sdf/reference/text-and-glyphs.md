@@ -80,12 +80,15 @@ thinnest stroke, `SdfProgram.GlyphStroke` distance scales wide
 and its relief rises to one cell. The widening reaches at most
 `GlyphWidenShare` of the atlas's distance band (half its distance range, past
 which the encoded field saturates). Where the stroke still spans fewer than
-`GlyphHoldCells` cells, so a lattice line across it could miss it, the glyph
-bakes as its ink box instead: the cell less half the distance range, which
-holds every stroke because the atlas pads each cell by at least that, widened
-to `GlyphThickenCells` cells. Text reads bolder as it coarsens and becomes bars
-of letter boxes where letters are a few cells tall, rather than breaking into
-fragments. At the tier a run declares, or finer, nothing changes.
+`GlyphHoldCells` cells, so a lattice line across it could miss it, the tier
+cannot draw the letter, and it is left out: the field stands at least a cell
+clear of the glyph's box, so that tier meshes the face the text sits on, blank.
+Text reads bolder as it coarsens and is absent where letters are a few cells
+tall, rather than breaking into fragments or standing as dark blocks proud of
+the face; the group's finer tiers draw it once their cell holds the strokes,
+and a coarser replacement that meshes nothing leaves the finer mesh drawing
+(`SdfMeshPathBake`'s replacement rule). At the tier a run declares, or finer,
+nothing changes.
 
 Every lattice of a group carries the group's cell and stroke
 (`SdfMeshBakeRequest.Glyphs`, written through the one request door

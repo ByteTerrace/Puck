@@ -817,6 +817,7 @@ public sealed partial class SdfMeshPathBake {
             var middle = (0.5f * (group.High + group.Low));
             var held = string.Concat(values: new[] {
                 (group.RetierRefused ? " retier-refused" : null),
+                (group.AtlasWaits ? " atlas-waits" : null),
                 (group.Evicted ? " evicted" : null),
                 (group.Failed ? " failed" : null),
                 ((group.Replaces is not null) ? " replacing" : null),

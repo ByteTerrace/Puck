@@ -2668,6 +2668,24 @@ seconds are the presentation clock's (each frame's tick and interpolation
 fraction), so a live track's rates are free of when the CPU composed each frame,
 and its frame pacing is reported beside them.
 
+`puck motion --trace <body.jsonl>` judges a body's motion the same way from a
+`body.trace` file (`puck.body.trace.v1`, one line a tick), booting nothing. It
+plots the body's speed across up, along its path and along the path it is
+drawn on, its height beside where it is drawn, when it was grounded and when a
+stair's line graded its walk, and its path from above. It then lists the moments
+worth a look, found from the trace alone with no claim to author:
+
+- a pop, a grounded tick whose drawn path speed or speed across up stands apart
+  from both neighbours while they agree, as a stumble, a hitch at an edge or a
+  drawn body catching up shows;
+- a blip, an airborne run of one or two ticks in a grounded walk, and every
+  longer leave with where it landed;
+- a refused step-up or slope, a stall, and a deeper penetration.
+
+A trial claims what a world must do (`motion-watch.puck`); this finds what the
+claims did not think to ask, from a run of real play: take `body.trace <body>
+<file> <reads>`, play, and judge the file.
+
 ### Reproducing
 
 `--reproduce` runs the whole plan twice, in two fresh Worlds pinned to the same

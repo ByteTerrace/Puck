@@ -11,17 +11,12 @@ public sealed partial class SdfFieldEvaluator {
         var band = (Half * distanceScale);
         var widen = FixedQ4816.FromDouble(value: Math.Clamp(0.5f * ((SdfProgramBuilder.GlyphThickenCells * glyphCell) - (glyphStroke * instruction.Data0.Z)), 0f,
             (SdfProgramBuilder.GlyphWidenShare * instruction.Data0.Z * 0.5f)));
-        var proxy = (glyphCell > 0f) && (((glyphStroke * instruction.Data0.Z) + (2f * (float)(double)widen)) < (SdfProgramBuilder.GlyphHoldCells * glyphCell));
-
-        if (proxy) {
-            halfSize = new(X: FixedQ4816.Max(x: (halfSize.X - band), y: FixedQ4816.Zero), Y: FixedQ4816.Max(x: (halfSize.Y - band), y: FixedQ4816.Zero));
-            widen = FixedQ4816.Clamp(value: (FixedQ4816.FromDouble(value: (0.5f * SdfProgramBuilder.GlyphThickenCells * glyphCell)) -
-                FixedQ4816.Min(x: halfSize.X, y: halfSize.Y)), minimum: FixedQ4816.Zero, maximum: band);
-        }
+        // A stroke the cell cannot hold leaves the letter out of the tier (sdfGlyph): the field stands at least a cell clear.
+        var blank = (glyphCell > 0f) && (((glyphStroke * instruction.Data0.Z) + (2f * (float)(double)widen)) < (SdfProgramBuilder.GlyphHoldCells * glyphCell));
 
         return new(Atlas: atlas, Low: GlyphUv(instruction.Data0.X), High: GlyphUv(instruction.Data0.Y),
             HalfSize: halfSize, HalfDepth: halfDepth, Band: band, DistanceScale: distanceScale, Widen: widen,
-            Correction: FixedQ4816.FromDouble(value: instruction.Data1.W), InkBox: proxy);
+            Correction: FixedQ4816.FromDouble(value: instruction.Data1.W), Blank: (blank ? FixedQ4816.FromDouble(value: glyphCell) : FixedQ4816.Zero));
     }
 
     private static FixedVector2 GlyphUv(float packed) {
@@ -36,14 +31,18 @@ public sealed partial class SdfFieldEvaluator {
         return SdfExtrudeChamfer2D(d: quad, pz: p.Z, h: instruction.Data0W, c: FixedQ4816.Zero);
     }
 
-    // The bound-atlas branch of sdfGlyph uses the same clamped four alpha texels at pixel centres.
+    // The bound-atlas branch of sdfGlyph uses the same clamped four alpha texels at pixel centres. Blank is the cell a letter
+    // left out of its tier stands clear by (zero for one drawn).
     private sealed record GlyphFixed(FontAtlasImageData Atlas, FixedVector2 Low, FixedVector2 High, FixedVector2 HalfSize,
-        FixedQ4816 HalfDepth, FixedQ4816 Band, FixedQ4816 DistanceScale, FixedQ4816 Widen, FixedQ4816 Correction, bool InkBox) {
+        FixedQ4816 HalfDepth, FixedQ4816 Band, FixedQ4816 DistanceScale, FixedQ4816 Widen, FixedQ4816 Correction, FixedQ4816 Blank) {
         public FixedQ4816 Distance(FixedVector3 point) {
             var quad = SdfBoxDistance2(new FixedVector2(X: (FixedQ4816.Abs(value: point.X) - HalfSize.X), Y: (FixedQ4816.Abs(value: point.Y) - HalfSize.Y)));
+
+            if (Blank > FixedQ4816.Zero) { return FixedQ4816.Max(x: SdfExtrudeChamfer2D(d: quad, pz: point.Z, h: HalfDepth, c: FixedQ4816.Zero), y: Blank); }
+
             var distance = (quad - Widen);
 
-            if (!InkBox && (quad < Band)) {
+            if (quad < Band) {
                 static FixedQ4816 UvAmount(FixedQ4816 coordinate, FixedQ4816 size) => FixedQ4816.Clamp(
                     value: ((coordinate / FixedQ4816.Max(x: size, y: FixedQ4816.Epsilon)) * Half + Half), minimum: FixedQ4816.Zero, maximum: FixedQ4816.One);
 

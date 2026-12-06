@@ -159,8 +159,10 @@ public sealed partial class WorldBody {
         var stuck = (driven && (scratch.NextPosition - m_position).IsWithin(radius: StuckDisplacement));
         var obstruction = resolution.ObstructionNormal;
         var facing = FixedVector3.Dot(left: obstruction, right: scratch.Up);
-        var slope = (driven && (obstruction != FixedVector3.Zero) && (facing > SlopeFacing));
         var stepped = (attemptedStep && (stepOutcome == FixedStepUpOutcome.Taken));
+        // A step that climbed a riser was refused by no slope: the round of its collider meeting the next nosing, which
+        // faces up, is the stair it climbs.
+        var slope = (driven && !stepped && (obstruction != FixedVector3.Zero) && (facing > SlopeFacing));
         var refused = (attemptedStep && stepOutcome.IsRefusal());
         // A body a pull holds on a face (a climb) is supported by its hold, not airborne.
         var airborne = ((m_grounded || HoldOwnsVerticalChannel) ? 0UL : (witness.AirborneTicks + ticks));

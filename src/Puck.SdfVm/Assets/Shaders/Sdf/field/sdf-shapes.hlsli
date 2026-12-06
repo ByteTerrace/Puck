@@ -262,20 +262,17 @@ precise float sdfGlyph(float3 p, float4 data0, float4 data1) {
 
     // A glyph baked at a cell its strokes or relief are too thin for loses them between samples. Its thinnest stroke
     // widens toward SDF_GLYPH_THICKEN_CELLS cells, as far as the encoded band measures, and its relief to a cell, so the
-    // bake drawing it at any tier keeps every stroke. Where that widening leaves the stroke under SDF_GLYPH_HOLD_CELLS
-    // cells the glyph bakes as its ink box instead: the cell less the band (the atlas pads each cell by at least the
-    // band, so the box holds every stroke), widened to SDF_GLYPH_THICKEN_CELLS cells inside the cell. The group's box
-    // grows by the cell to hold the raised relief (SdfMeshBakeGroup.GlyphCell).
+    // bake drawing it keeps every stroke. Where that widening leaves the stroke under SDF_GLYPH_HOLD_CELLS cells the tier
+    // cannot draw the letter at all, and it is left out: the field stands at least a cell clear of the glyph's box, so the
+    // tier meshes a blank face rather than a block standing proud of it, and a finer tier draws the letter once its cell
+    // holds the strokes. The group's box grows by the cell to hold the raised relief (SdfMeshBakeGroup.GlyphCell).
     if (sdfGlyphCell > 0.0) {
         float stroke = (sdfGlyphStroke * distanceScale);
 
         widen = clamp((0.5 * ((SDF_GLYPH_THICKEN_CELLS * sdfGlyphCell) - stroke)), 0.0, (SDF_GLYPH_WIDEN_SHARE * band));
         halfDepth = max(halfDepth, sdfGlyphCell);
         if ((stroke + (2.0 * widen)) < (SDF_GLYPH_HOLD_CELLS * sdfGlyphCell)) {
-            float2 ink = max((halfSize - band), 0.0);
-            float grow = min(max(((0.5 * SDF_GLYPH_THICKEN_CELLS * sdfGlyphCell) - min(ink.x, ink.y)), 0.0), band);
-
-            return sdfExtrude2D((sdfBoxDistance2(abs(p.xy) - ink) - grow), p.z, halfDepth);
+            return max(sdfExtrude2D(dQuad, p.z, halfDepth), sdfGlyphCell);
         }
     }
 
