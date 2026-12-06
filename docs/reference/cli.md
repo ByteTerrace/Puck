@@ -886,6 +886,7 @@ puck shaders compare <expected> [<actual>] [--build [--cache <directory>]]
 puck shaders compile <source> --output <directory> [--name <name>] [--toolchain <directory>] [--stage compute|vertex|fragment] [--entry <name>]
 puck shaders generate [--check]
 puck shaders interface <source> [--write] [--echo]
+puck shaders loop-weight <file>... [--toolchain <directory>]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
 puck shaders pipeline <source> [--inspect] [--toolchain <directory>] [--cache <directory>]
 puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe]
@@ -901,6 +902,14 @@ plan returns exit code 1, and compilation errors identify the source location.
 A missing source, an unknown `--stage`, an unreadable file, a
 missing shader tool, or a source edited while it was read is a refusal: exit 2,
 reported as `puck shaders <verb>: <path>: <why>`.
+
+`loop-weight` prints, for each function a DXIL kernel defines, its instruction
+count, its deepest loop nesting, how many instructions sit at each loop depth,
+and the sum over its instructions of 2 raised to each one's depth. WARP's shader
+JIT does work that grows with that sum
+([WARP's quadratic JIT](../upstream/warp-jit-quadratic.md)). A `.dxil` file
+is disassembled with `dxc -dumpbin`; any other file is read as the disassembly
+`dxc -Fc` writes. A Windows build writes each kernel's DXIL beside its source.
 
 `specialize` composes one world's declared shade programs and plans the same
 per-program kernels as runtime specialization, without booting a World or opening a GPU
@@ -4188,7 +4197,7 @@ another line says how many groups the store holds at no tier.
 
 Its header also reads the rest scene's program as `mapCore` walks it: the
 segment directory's entries, how many a skip sphere bounds, how many carry a
-rigid-leaf plan and how many run the generic loop. It then counts the entries
+rigid-leaf plan and how many run the generic interpreter. It then counts the entries
 that hold only scope pushes and the entries that compose nothing (point ops
 with no shape), and lists the most common instruction patterns of the generic
 entries. Each count and pattern names its first instruction and the instance,

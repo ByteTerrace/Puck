@@ -276,8 +276,9 @@ public readonly ref struct SdfGpuWorkRecording {
     /// <exception cref="InvalidOperationException">The job already stamped <see cref="SdfGpuWork.MostMarks"/>
     /// marks.</exception>
     public void Mark() => m_owner.Mark(commandBuffer: CommandBuffer, slot: m_slot);
-    /// <summary>Opens a scope inside the job's own (<see cref="GpuRecorderSteps.DebugScope"/>) naming one step of it, such
-    /// as a dispatch by its kernel, until the returned value is disposed: on a device that keeps queue breadcrumbs a
+    /// <summary>Opens a scope inside the job's own (<see cref="GpuRecorderSteps.DebugScope(IGpuRecorder, nint, string)"/>) naming one step of it, such
+    /// as a run of copies, until the returned value is disposed (the recorder already names each dispatch, copy and clear
+    /// inside it): on a device that keeps queue breadcrumbs a
     /// stalled wait then names the step the job stands at, not only the job, and a capture tool shows the step.</summary>
     /// <param name="label">The step's label, a constant.</param>
     /// <returns>The open scope.</returns>

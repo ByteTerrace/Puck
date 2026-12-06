@@ -151,7 +151,9 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
                 layoutHandle: groups.PipelineLayoutHandle,
                 pipelineHandle: groupPipeline,
                 setGroups: logicalDevice.SetGroups,
-                statistics: VulkanPipelineStatistics.Read(device: device, pipelineHandle: groupPipeline)
+                statistics: VulkanPipelineStatistics.Read(device: device, pipelineHandle: groupPipeline),
+                labels: logicalDevice.PipelineLabels,
+                label: description.Name
             );
         }
 
@@ -197,7 +199,9 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
             device: device,
             layoutHandle: pipelineLayout,
             pipelineHandle: pipeline,
-            statistics: VulkanPipelineStatistics.Read(device: device, pipelineHandle: pipeline)
+            statistics: VulkanPipelineStatistics.Read(device: device, pipelineHandle: pipeline),
+            labels: logicalDevice.PipelineLabels,
+            label: description.Name
         );
     }
 

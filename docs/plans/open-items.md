@@ -2588,6 +2588,18 @@ and the pixel-pass gap at locked clocks.
   group barrier ([the Turing miscompile](../upstream/nvidia-turing-resolve-fill.md)),
   reusing the control-flow and dominator reader `puck shaders loop-weight`
   needs.
+- [parked] **The system's WARP and the field walk** ([upstream](../upstream/warp-jit-quadratic.md)):
+  the system's WARP (`d3d10warp` 10.0.26100.9818) with the one-walk field
+  walk crashes in `ID3D12CommandQueue::ExecuteCommandLists` on the first frame
+  whose views run, with heap corruption (`0xC0000374`) or an access violation,
+  and full GBV reports no messages. No look, run or measurement waits on a
+  `--software-gpu` World, and the work to make WARP compile every field walk
+  kernel quickly (folding the gradient, surface and field-view kernels' sample
+  loops into the walk, whose depth-weighted size `puck shaders loop-weight`
+  measures at 92,000 to 111,000 against the value kernel's 24,563) is not
+  scheduled. The one-walk `mapCore` stays for its hardware cost; measure the
+  bake against the build before it on the 4070. Resumes when a WARP that runs
+  the first frame exists (the row above).
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.

@@ -57,6 +57,8 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
                 throw;
             }
 
+            grouped.Label = description.Name;
+
             return new DirectXGpuPipeline(layout: grouped);
         }
 
@@ -106,6 +108,7 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
             layout.Dispose();
             throw;
         }
+        layout.Label = description.Name;
 
         return new DirectXGpuPipeline(layout: layout);
     }

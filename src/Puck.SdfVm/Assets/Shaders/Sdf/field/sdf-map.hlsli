@@ -147,11 +147,13 @@ float sdfFieldLane(int slot, uint lane) {
     return 0.0;
 }
 // Opens a field scope inside mapCore: saves the running field as the scope's parent and reseeds it. The generic walk's
-// SDF_OP_PUSH_FIELD case and the rigid walk's plan head both run it, so a push has one implementation.
+// SDF_OP_PUSH_FIELD case, a rigid plan's head and a compiled part's open all run it, so a push has one implementation.
 #ifdef SDF_FIELD_DUAL
 #define SDF_FIELD_SEED_GRADIENT result.gradient = float3(0.0, 0.0, 0.0)
+#define SDF_FIELD_POP_GRADIENT(candidateScale) composeGradient = (result.gradient * (candidateScale))
 #else
 #define SDF_FIELD_SEED_GRADIENT
+#define SDF_FIELD_POP_GRADIENT(candidateScale)
 #endif
 #define SDF_FIELD_PUSH_SCOPE \
     if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { return sdfIsaErrorHit(); } \
@@ -164,6 +166,30 @@ float sdfFieldLane(int slot, uint lane) {
         result.instanceIndex = -1; \
         result.frameSlot = SDF_TRANSFORM_SLOT_NONE; \
     }
+// Closes the innermost field scope inside mapCore: the scope's field times candidateScale becomes the candidate the walk
+// composes into the restored parent, at the blend, smooth and operand the caller set. The candidate is already in world
+// units (its shapes were distance-scaled as they joined), so neither the chain's distanceScale nor the point's
+// parityMaterialDelta touches it, and the material winner reads the scope's own winner. The generic SDF_OP_POP_FIELD
+// case and a compiled part's close both run it, so a pop has one implementation.
+#define SDF_FIELD_POP_SCOPE(candidateScale) \
+    if (fieldDepth == 0u) { return sdfIsaErrorHit(); } \
+    fieldDepth--; \
+    composeCandidate = (result.distance * (candidateScale)); \
+    SDF_FIELD_POP_GRADIENT(candidateScale); \
+    if (trackMaterial) { \
+        composeMaterial = result.material; \
+        composeInstance = result.instanceIndex; \
+        composeSlot = result.frameSlot; \
+    } \
+    result = parents[fieldDepth]; \
+    composePending = true
+
+// The phase of mapCore's walk: what the next step of its one loop does.
+#define SDF_WALK_MERGE   0u // choose the next segment, or open the next visible instance's compiled part
+#define SDF_WALK_GENERIC 1u // interpret one instruction of the segment's generic run
+#define SDF_WALK_HEAD    2u // open one of a rigid plan's head scopes
+#define SDF_WALK_LEAVES  3u // compose one rigid leaf
+#define SDF_WALK_PART    4u // compose one compiled part leaf, or close the part's scope after its last
 
 SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) {
     // Layout offsets/counts — decoded ONCE per invocation by sdfLoadProgramLayout (see the struct above), not
@@ -205,7 +231,6 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     // can change a sample at a tie; a walk whose answer is keyed by its own instances alone (SDF_GROUP_LOCAL_WALK, the
     // mesh bake's) never takes it, and keeps the compiled part's skip, which reads that part alone.
     uint testedInstance = SDF_SEGMENT_NONE;
-    uint testedWord = SDF_SEGMENT_NONE;
 #ifdef SDF_GROUP_LOCAL_WALK
     bool rootUnion = false;
 #else
@@ -214,7 +239,11 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 
     worldCount = (sdfMapOmitWorldSegments ? 0u : SDF_WORLD_SEGMENT_COUNT(sdfProgramWord(worldSegmentOffset)));
     worldNext = ((0u < worldCount) ? sdfProgramWord(worldSegmentOffset + SDF_DIRECTORY_HEADER_VECTORS).x : SDF_SEGMENT_NONE);
-    sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex, maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
+    // The instance cursor moves at one place, the top of the merge step: a step that finishes or skips an instance asks
+    // for the next one there, so the cursor's loops are inlined once (docs/upstream/warp-jit-quadratic.md). Nothing
+    // reads instanceSegment, instanceSegmentEnd or pendingInstance between a step that sets advanceInstance and the next
+    // merge step's top.
+    bool advanceInstance = true;
 
     float3 localPosition = worldPosition;
     // distanceScale is the PER-SAMPLE, PER-CANDIDATE domain correction: SDF_OP_SCALE folds its min-axis factor in here
@@ -261,226 +290,350 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
     // memory, read and written only at a scope's push and pop, rather than live in registers across the walk.
     SdfHit parents[SDF_MAX_FIELD_SCOPE_DEPTH];
     uint fieldDepth = 0u;
-    // Walk ResetPoint segments in directory order, merging world and visible-instance ranges in ascending order.
-    // A Union chain can be skipped when its sphere's lower bound cannot beat the running minimum; the next ResetPoint
-    // makes its discarded transform state dead. This preserves the field and material winner even if backends choose
-    // different skips. A dynamic sphere's center is offset + entity position; rotation is folded into its baked radius.
+
+    // The walk is one loop: each step merges the next segment, opens a scope, composes a leaf or interprets an
+    // instruction, as its phase says, and every shape it reaches is evaluated at the one shape site below. A shader JIT's
+    // work grows with each loop-nested copy of code (docs/upstream/warp-jit-quadratic.md), so no phase has a loop of its
+    // own. Segments are walked in directory order, merging world and visible-instance ranges in ascending order, the
+    // order the blend ops compose in. A Union chain can be skipped when its sphere's lower bound cannot beat the running
+    // minimum; the next ResetPoint makes its discarded transform state dead. This preserves the field and material winner
+    // even if backends choose different skips. A dynamic sphere's center is offset + entity position; rotation is folded
+    // into its baked radius.
+    //
+    // The phase's run is [cursor, cursorEnd): a generic run's instructions, a head's pushes, a plan's leaf slots or a
+    // part's leaves. A step leaves a phase whose run it finished for the next step's top to move on, except a push,
+    // which composes nothing, so one step evaluates at most one shape and composes at most one candidate.
+    uint phase = SDF_WALK_MERGE;
+    uint cursor = 0u;
+    uint cursorEnd = 0u;
+    uint4 segmentMeta = uint4(0u, 0u, 0u, 0u);
+    int segmentInstance = -1;
     uint previousSegment = SDF_SEGMENT_NONE;
-    [loop]
-    for (uint merge = 0u; merge < sdfProgramLayout.vectorCount; merge++) {
-        // Select the next segment by the two-pointer merge: world segments never fall inside an instance's range, so
-        // comparing the next world segment against the next owned segment yields the globally ascending order the
-        // blend ops require.
-        uint segment;
-        int segmentInstance = -1;
-
-        if (worldNext < instanceSegment) {
-            segment = worldNext;
-            worldCursor++;
-            worldNext = ((worldCursor < worldCount) ? sdfProgramWord(worldSegmentOffset + SDF_DIRECTORY_HEADER_VECTORS + worldCursor).x : SDF_SEGMENT_NONE);
-        } else if (instanceSegment < instanceSegmentEnd) {
-            if (instanceSegment == instanceSegmentEnd) {
-                sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex,
-                    maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
-                continue;
-            }
-            if (sdfProgramLayout.partProgramOffset != 0u
-            ) {
-                uint4 part = sdfProgramWord(sdfProgramLayout.partProgramOffset + 1u + pendingInstance);
-                bool partReady = ((part.z & SDF_PART_LEAF_COUNT_MASK) != 0u);
-#ifndef SDF_DYNAMIC_TRANSFORMS
-                partReady = partReady && ((part.z & 0x80000000u) == 0u);
-#endif
-                // Each visible instance is tested once, at its first segment, against the running minimum: a compiled
-                // part always joins as a hard union, and under the root-union certificate so does every generic one.
-                if (pendingInstance != testedInstance) {
-                    testedInstance = pendingInstance;
-                    float gain = sdfPartDistanceGain(part);
-                    if ((partReady || rootUnion) && (gain > 0.0)) {
-                        float gap = sdfInstanceGap(instanceOffset, pendingInstance, worldPosition);
-                        if (sdfInstanceCannotWin(gap, gain, result.distance)) {
-                            sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex,
-                                maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
-                            continue;
-                        }
-                    }
-                }
 #ifndef SDF_FIELD_DUAL
-                // The gradient walk takes neither the compiled part nor the rigid plan below: each inlines its own
-                // copy of the shape dispatch, and three copies of the dual one do not fit the register file. Their
-                // segments' instructions answer the same field through the walk's one shape site.
-                if (partReady) {
-                    sdfComposePartProgram(result, worldPosition, part, dataOffset, (int)pendingInstance, trackMaterial, dynamicRoot);
-                    sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex,
-                        maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
-                    continue;
-                }
+    // The rigid plan's (leaf run, leaf slots, slot word, tail count | head count << SDF_RIGID_PLAN_HEAD_SHIFT), or the
+    // compiled part's entry (leaf run, binding run, count|gain|dynamic, scope scale).
+    uint4 plan = uint4(0u, 0u, 0u, 0u);
+    float3 rigidBasePosition = worldPosition;
+    int rigidSlot = SDF_TRANSFORM_SLOT_NONE;
 #endif
-            }
-            segmentInstance = (int)pendingInstance;
-            segment = instanceSegment++;
+    // The walk's bound. A valid program's walk takes one step per merge choice (a segment, an instance skipped or
+    // opened, the end), per instruction interpreted, head push, rigid leaf or part leaf (each stands for an instruction
+    // of its segment or instance that is interpreted no other way), and per part close. A segment's record is two
+    // vectors, an instance's two and an instruction's header one, so a walk takes at most one step per program vector,
+    // and one more. The computed exits end it; the bound, four times that, ends a malformed one.
+    uint walkSteps = ((sdfProgramLayout.vectorCount > (0xFFFFFFFFu >> 2u)) ? 0xFFFFFFFFu : (sdfProgramLayout.vectorCount << 2u));
+    // Whether the walk ended at the merge's end, its one computed exit; a walk the bound ends is malformed, and answers
+    // the error hit rather than the partial field it reached.
+    bool walked = false;
+    [loop]
+    for (uint step = 0u; step < walkSteps; step++) {
+        // The step's shape, for the one shape site, and its candidate, for the one compose. Every point and field op
+        // leaves both unset, and a skipped shape leaves them unset too.
+        bool shapePending = false;
+        uint shapeAt = 0u;
+        uint shapeType = 0u;
+        float3 shapePosition = localPosition;
+        float shapeScale = 1.0;
+        // -0.0 adds exactly nothing to every candidate, signed zeros included; a generic shape's pending lane erosion
+        // replaces it.
+        float shapeErosion = -0.0;
+        float shapeStepScale = 0.0;
+        bool composePending = false;
+        float composeCandidate = SDF_FAR_DISTANCE;
+        uint composeBlend = SDF_BLEND_UNION;
+        int composeMaterial = 0;
+        int composeInstance = -1;
+        int composeSlot = SDF_TRANSFORM_SLOT_NONE;
+        float composeSmooth = 0.0;
+        float composeOperand = 0.0;
+#ifdef SDF_FIELD_DUAL
+        float3 composeGradient = float3(0.0, 0.0, 0.0);
+#endif
 
-            if (instanceSegment == instanceSegmentEnd) {
+        // Move on from a run the last step finished: a generic run hands back to the merge, and a plan's leaves to its
+        // tail, which runs through the generic interpreter with the plan's slot as the chain's.
+        if ((phase == SDF_WALK_GENERIC) && (cursor >= cursorEnd)) {
+            phase = SDF_WALK_MERGE;
+        }
+#ifndef SDF_FIELD_DUAL
+        if ((phase == SDF_WALK_LEAVES) && (cursor >= cursorEnd)) {
+            uint planTail = (plan.w & SDF_RIGID_PLAN_TAIL_MASK);
+
+            phase = ((planTail != 0u) ? SDF_WALK_GENERIC : SDF_WALK_MERGE);
+            cursor = (segmentMeta.w - planTail);
+            cursorEnd = min(segmentMeta.w, sdfProgramLayout.instructionCount);
+            currentSlot = ((planTail != 0u) ? rigidSlot : currentSlot);
+        }
+#endif
+
+        if (phase == SDF_WALK_MERGE) {
+            if (advanceInstance) {
+                advanceInstance = false;
                 sdfNextVisibleInstanceRange(instanceMaskBase, instanceOffset, instanceCount, maskWordIndex, maskWordBits, instanceSegment, instanceSegmentEnd, pendingInstance);
             }
-        } else {
-            break;
-        }
+            // Select the next segment by the two-pointer merge: world segments never fall inside an instance's range,
+            // so comparing the next world segment against the next owned segment yields the globally ascending order
+            // the blend ops require.
+            uint segment = SDF_SEGMENT_NONE;
+            bool segmentChosen = false;
 
-        if (segment >= segmentCount || (previousSegment != SDF_SEGMENT_NONE && segment <= previousSegment)) { return sdfIsaErrorHit(); }
-        previousSegment = segment;
-        uint4 segmentMeta = sdfProgramWord(segmentOffset + SDF_DIRECTORY_HEADER_VECTORS + (SDF_BOUND_RECORD_VECTORS * segment) + 1u);
-        if (segmentMeta.z > segmentMeta.w || segmentMeta.w > sdfProgramLayout.instructionCount) { return sdfIsaErrorHit(); }
-        uint segmentBoundMode = (segmentMeta.x & SDF_SEGMENT_BOUND_MASK);
+            if (worldNext < instanceSegment) {
+                segment = worldNext;
+                segmentInstance = -1;
+                segmentChosen = true;
+                worldCursor++;
+                worldNext = ((worldCursor < worldCount) ? sdfProgramWord(worldSegmentOffset + SDF_DIRECTORY_HEADER_VECTORS + worldCursor).x : SDF_SEGMENT_NONE);
+            } else if (instanceSegment < instanceSegmentEnd) {
+                bool partOpened = false;
 
-        [branch]
-        if (segmentBoundMode != SDF_BOUND_NONE
-        ) {
-            float4 segmentBound = asfloat(sdfProgramWord(segmentOffset + SDF_DIRECTORY_HEADER_VECTORS + (SDF_BOUND_RECORD_VECTORS * segment)));
-            float3 boundCenter = segmentBound.xyz;
-            bool boundReady = (segmentBoundMode == SDF_BOUND_STATIC);
-
-#ifdef SDF_DYNAMIC_TRANSFORMS
-            if (segmentBoundMode == SDF_BOUND_DYNAMIC) {
-                boundCenter = sdfDynamicChainCenter(boundCenter, segmentMeta.y);
-                boundReady = true;
-            }
-#endif
-
-            // A dynamic sphere without the dynamic-transform buffer (a probe kernel) stays unready: evaluate fully.
-            // Squared-distance form of length(p - c) - radius >= runningMin (the max keeps a negative running
-            // minimum from flipping the sign). The far guard preserves capped Sweep candidates; see TryGetSweepBound.
-            if (boundReady && (result.distance <= SDF_FAR_DISTANCE)) {
-                float3 toCenter = (worldPosition - boundCenter);
-                float clearance = max((result.distance + segmentBound.w), 0.0);
-
-                if (dot(toCenter, toCenter) >= (clearance * clearance)) {
-                    continue;
-                }
-            }
-        }
-
-        // Host-compiled rigid leaves: arbitrary Reset-delimited Translate/Rotate/TransformDynamic/Shape chains have
-        // already been reduced to direct local poses. The authored instruction stream remains intact for every
-        // segment and the CPU SdfFieldEvaluator, and answers a plan the walk cannot take (the gradient walk's, or a
-        // dynamic one without the transform buffer), but the walk pays no opcode loop/switch/PHI lattice for common
-        // articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once. A plan's
-        // head (plan.w above SDF_RIGID_PLAN_HEAD_SHIFT, the segment's first instructions: scope pushes) opens before the
-        // leaves through the push the generic case runs; its tail (plan.w's low bits, the segment's last instructions:
-        // scope pushes and pops) runs through the generic loop below with the plan's slot as the chain's, so a scope has
-        // one implementation.
-        uint genericFirst = segmentMeta.z;
-#ifndef SDF_FIELD_DUAL
-        [branch]
-        if ((segmentMeta.x & SDF_SEGMENT_RIGID_PLAN) != 0u) {
-            if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { return sdfIsaErrorHit(); }
-            uint4 plan = sdfProgramWord(rigidPlanOffset + segment);
-            uint planHead = (plan.w >> SDF_RIGID_PLAN_HEAD_SHIFT);
-            uint planTail = (plan.w & SDF_RIGID_PLAN_TAIL_MASK);
-            if (!sdfProgramRange(plan.x, plan.y, 3u) || ((planHead + planTail) > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
-            bool planReady = true;
-
+                if (sdfProgramLayout.partProgramOffset != 0u
+                ) {
+                    uint4 part = sdfProgramWord(sdfProgramLayout.partProgramOffset + 1u + pendingInstance);
+                    bool partReady = ((part.z & SDF_PART_LEAF_COUNT_MASK) != 0u);
 #ifndef SDF_DYNAMIC_TRANSFORMS
-            planReady = (plan.z == SDF_TRANSFORM_SLOT_STATIC_WORD);
+                    partReady = partReady && ((part.z & 0x80000000u) == 0u);
 #endif
+                    // Each visible instance is tested once, at its first segment, against the running minimum: a
+                    // compiled part always joins as a hard union, and under the root-union certificate so does every
+                    // generic one.
+                    if (pendingInstance != testedInstance) {
+                        testedInstance = pendingInstance;
+                        float gain = sdfPartDistanceGain(part);
+                        if ((partReady || rootUnion) && (gain > 0.0)) {
+                            float gap = sdfInstanceGap(instanceOffset, pendingInstance, worldPosition);
+                            if (sdfInstanceCannotWin(gap, gain, result.distance)) {
+                                advanceInstance = true;
+                                continue;
+                            }
+                        }
+                    }
+#ifndef SDF_FIELD_DUAL
+                    // The gradient walk takes neither the compiled part nor the rigid plan: their segments'
+                    // instructions answer the same field through the generic interpreter, which keeps the gradient.
+                    // A part is the instance's own hard-union scope, opened here and closed after its last leaf.
+                    if (partReady) {
+                        uint leafCount = (part.z & SDF_PART_LEAF_COUNT_MASK);
+                        if (!sdfProgramRange(part.x, leafCount, 1u) || !sdfProgramRange(part.y, leafCount, 1u)) { return sdfIsaErrorHit(); }
+                        SDF_FIELD_PUSH_SCOPE;
+                        plan = part;
+                        segmentInstance = (int)pendingInstance;
+                        phase = SDF_WALK_PART;
+                        cursor = 0u;
+                        cursorEnd = leafCount;
+                        advanceInstance = true;
+                        partOpened = true;
+                    }
+#endif
+                }
+                if (!partOpened) {
+                    segment = instanceSegment++;
+                    segmentInstance = (int)pendingInstance;
+                    segmentChosen = true;
+                    advanceInstance = (instanceSegment == instanceSegmentEnd);
+                }
+            } else {
+                walked = true;
+                break;
+            }
 
-            if (planReady) {
-                float3 rigidBasePosition = worldPosition;
-                int rigidSlot = SDF_TRANSFORM_SLOT_NONE;
+            if (segmentChosen) {
+                if (segment >= segmentCount || (previousSegment != SDF_SEGMENT_NONE && segment <= previousSegment)) { return sdfIsaErrorHit(); }
+                previousSegment = segment;
+                segmentMeta = sdfProgramWord(segmentOffset + SDF_DIRECTORY_HEADER_VECTORS + (SDF_BOUND_RECORD_VECTORS * segment) + 1u);
+                if (segmentMeta.z > segmentMeta.w || segmentMeta.w > sdfProgramLayout.instructionCount) { return sdfIsaErrorHit(); }
+                uint segmentBoundMode = (segmentMeta.x & SDF_SEGMENT_BOUND_MASK);
+
+                [branch]
+                if (segmentBoundMode != SDF_BOUND_NONE
+                ) {
+                    float4 segmentBound = asfloat(sdfProgramWord(segmentOffset + SDF_DIRECTORY_HEADER_VECTORS + (SDF_BOUND_RECORD_VECTORS * segment)));
+                    float3 boundCenter = segmentBound.xyz;
+                    bool boundReady = (segmentBoundMode == SDF_BOUND_STATIC);
 
 #ifdef SDF_DYNAMIC_TRANSFORMS
-                if (plan.z != SDF_TRANSFORM_SLOT_STATIC_WORD) {
-                    uint dynamicSlot = (uint)SDF_TRANSFORM_SLOT_UNPACK(plan.z);
-                    rigidSlot = (int)dynamicSlot;
-                    rigidBasePosition = sdfWorldPointInSlot(worldPosition, dynamicSlot, dynamicRoot);
-                }
+                    if (segmentBoundMode == SDF_BOUND_DYNAMIC) {
+                        boundCenter = sdfDynamicChainCenter(boundCenter, segmentMeta.y);
+                        boundReady = true;
+                    }
 #endif
 
-                [loop]
-                for (uint head = 0u; (head < planHead); head++) {
-                    SDF_FIELD_PUSH_SCOPE;
-                }
+                    // A dynamic sphere without the dynamic-transform buffer (a probe kernel) stays unready: evaluate
+                    // fully. Squared-distance form of length(p - c) - radius >= runningMin (the max keeps a negative
+                    // running minimum from flipping the sign). The far guard preserves capped Sweep candidates; see
+                    // TryGetSweepBound.
+                    if (boundReady && (result.distance <= SDF_FAR_DISTANCE)) {
+                        float3 toCenter = (worldPosition - boundCenter);
+                        float clearance = max((result.distance + segmentBound.w), 0.0);
 
-                [loop]
-                for (uint leaf = 0u; (leaf < plan.y); leaf++) {
-                    uint leafOffset = (plan.x + (3u * leaf));
-                    uint4 packedPose = sdfProgramWord(leafOffset);
-                    uint packedShape = packedPose.w;
-                    uint shapeIndex = (packedShape & SDF_RIGID_LEAF_SHAPE_MASK);
-                    bool extended = ((packedShape & SDF_RIGID_LEAF_EXTENDED) != 0u);
-                    bool axisScaled = ((packedShape & SDF_RIGID_LEAF_AXIS_SCALED) != 0u);
-
-                    if (extended) {
-                        leaf++; // the extension slot
-                    }
-                    if (axisScaled) {
-                        leaf++; // the axis-scale slot
-                    }
-
-                    // The outer dynamic sphere avoids a forward quaternion by inflating around the entity root. This
-                    // tight primitive sphere is baked in the SAME chain frame rigidBasePosition occupies, so it rejects
-                    // distant bones before pose/shape payload loads. Negative radius marks a non-Union/unbounded leaf.
-                    float4 leafBound = asfloat(sdfProgramWord(leafOffset + 2u));
-
-                    if ((leafBound.w >= 0.0) && (result.distance <= SDF_FAR_DISTANCE)
-                    ) {
-                        float3 toLeafCenter = (rigidBasePosition - leafBound.xyz);
-                        float leafClearance = max((result.distance + leafBound.w), 0.0);
-
-                        if (dot(toLeafCenter, toLeafCenter) >= (leafClearance * leafClearance)) {
+                        if (dot(toCenter, toCenter) >= (clearance * clearance)) {
                             continue;
                         }
                     }
+                }
 
-                    uint4 shapeHeader = sdfProgramWord(SDF_PROGRAM_HEADER_VECTORS + shapeIndex);
-                    float3 leafBasePosition = rigidBasePosition;
-                    // An extended leaf's lanes: (fold count, prefix scale, pose scale, distance scale). The pose's
-                    // scale divides the point and the chain's distance factor multiplies the candidate, as the generic
-                    // walk's SDF_OP_SCALE does; an axis-scaled leaf's scale is the three signed axes of the slot after
-                    // the extension, in place of the uniform lane.
-                    uint4 extensionLanes = uint4(0u, 0u, 0u, 0u);
-                    int leafParityMaterialDelta = 0;
+                phase = SDF_WALK_GENERIC;
+                cursor = segmentMeta.z;
+                cursorEnd = min(segmentMeta.w, sdfProgramLayout.instructionCount);
+#ifndef SDF_FIELD_DUAL
+                // Host-compiled rigid leaves: arbitrary Reset-delimited Translate/Rotate/TransformDynamic/Shape chains
+                // have already been reduced to direct local poses. The authored instruction stream remains intact for
+                // every segment and the CPU SdfFieldEvaluator, and answers a plan the walk cannot take (the gradient
+                // walk's, or a dynamic one without the transform buffer), but the walk pays no opcode switch for common
+                // articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once. A
+                // plan's head (plan.w above SDF_RIGID_PLAN_HEAD_SHIFT: scope pushes before its first leaf) opens before
+                // the leaves through the generic push; its tail (plan.w's low bits, the segment's last instructions:
+                // scope pushes and pops) runs through the generic interpreter after them, so a scope has one
+                // implementation.
+                [branch]
+                if ((segmentMeta.x & SDF_SEGMENT_RIGID_PLAN) != 0u) {
+                    if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { return sdfIsaErrorHit(); }
+                    uint4 segmentPlan = sdfProgramWord(rigidPlanOffset + segment);
+                    uint planHead = (segmentPlan.w >> SDF_RIGID_PLAN_HEAD_SHIFT);
+                    uint planTail = (segmentPlan.w & SDF_RIGID_PLAN_TAIL_MASK);
+                    if (!sdfProgramRange(segmentPlan.x, segmentPlan.y, 3u) || ((planHead + planTail) > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
+                    bool planReady = true;
 
-                    if (extended) {
-                        extensionLanes = sdfProgramWord(leafOffset + 5u);
-                        if (extensionLanes.x != 0u) {
-                            leafBasePosition = sdfRigidFoldPoint(rigidBasePosition, (leafOffset + 3u), extensionLanes, dataOffset, trackMaterial, leafParityMaterialDelta);
+#ifndef SDF_DYNAMIC_TRANSFORMS
+                    planReady = (segmentPlan.z == SDF_TRANSFORM_SLOT_STATIC_WORD);
+#endif
+
+                    if (planReady) {
+                        plan = segmentPlan;
+                        rigidBasePosition = worldPosition;
+                        rigidSlot = SDF_TRANSFORM_SLOT_NONE;
+
+#ifdef SDF_DYNAMIC_TRANSFORMS
+                        if (segmentPlan.z != SDF_TRANSFORM_SLOT_STATIC_WORD) {
+                            uint dynamicSlot = (uint)SDF_TRANSFORM_SLOT_UNPACK(segmentPlan.z);
+                            rigidSlot = (int)dynamicSlot;
+                            rigidBasePosition = sdfWorldPointInSlot(worldPosition, dynamicSlot, dynamicRoot);
                         }
+#endif
+                        phase = SDF_WALK_HEAD;
+                        cursor = 0u;
+                        cursorEnd = planHead;
                     }
-
-                    float3 rigidPosition = (leafBasePosition - asfloat(packedPose.xyz));
-
-                    if ((packedShape & SDF_RIGID_LEAF_IDENTITY_ROTATION) == 0u) {
-                        rigidPosition = rotatePointByInverseQuaternion(rigidPosition, asfloat(sdfProgramWord(leafOffset + 1u)));
-                    }
-                    if (extended) {
-                        float3 poseScale = (axisScaled ? asfloat(sdfProgramWord(leafOffset + 6u).xyz) : asfloat(extensionLanes.z).xxx);
-                        rigidPosition = sdfScalePoint(rigidPosition, poseScale);
-                    }
-
-                    float4 shapeData0 = sdfFieldData(dataOffset, shapeIndex, 0u);
-                    float4 shapeData1 = sdfFieldData(dataOffset, shapeIndex, 1u);
-                    float candidate = evaluateShape(SDF_INSTRUCTION_SHAPE(shapeHeader), rigidPosition, shapeData0, shapeData1);
-
-                    if (extended) {
-                        candidate = sdfScaleDistance(candidate, asfloat(extensionLanes.w));
-                    }
-                    int material = (trackMaterial ? sdfParityMaterial((int)SDF_INSTRUCTION_MATERIAL(shapeHeader), leafParityMaterialDelta) : 0);
-
-                    sdfComposeCandidate(result, candidate, SDF_INSTRUCTION_BLEND(shapeHeader), material, segmentInstance, rigidSlot, shapeData1.x, 0.0, trackMaterial);
                 }
-
-                if (planTail == 0u) {
-                    continue;
-                }
-                genericFirst = (segmentMeta.w - planTail);
-                currentSlot = rigidSlot;
+#endif
             }
+        }
+
+#ifndef SDF_FIELD_DUAL
+        // A head push composes nothing, so the step that opens the last one goes on to the plan's first leaf.
+        if (phase == SDF_WALK_HEAD) {
+            if (cursor < cursorEnd) {
+                SDF_FIELD_PUSH_SCOPE;
+                cursor++;
+            }
+            if (cursor >= cursorEnd) {
+                phase = SDF_WALK_LEAVES;
+                cursor = 0u;
+                cursorEnd = plan.y;
+            }
+        }
+
+        if ((phase == SDF_WALK_LEAVES) && (cursor < cursorEnd)) {
+            uint leafOffset = (plan.x + (3u * cursor));
+            uint4 packedPose = sdfProgramWord(leafOffset);
+            uint packedShape = packedPose.w;
+            uint shapeIndex = (packedShape & SDF_RIGID_LEAF_SHAPE_MASK);
+            bool extended = ((packedShape & SDF_RIGID_LEAF_EXTENDED) != 0u);
+            bool axisScaled = ((packedShape & SDF_RIGID_LEAF_AXIS_SCALED) != 0u);
+
+            // A leaf's slot, then its extension slot, then its axis-scale slot.
+            cursor += (1u + (extended ? 1u : 0u) + (axisScaled ? 1u : 0u));
+
+            // The outer dynamic sphere avoids a forward quaternion by inflating around the entity root. This tight
+            // primitive sphere is baked in the SAME chain frame rigidBasePosition occupies, so it rejects distant bones
+            // before pose/shape payload loads. Negative radius marks a non-Union/unbounded leaf.
+            float4 leafBound = asfloat(sdfProgramWord(leafOffset + 2u));
+            bool leafCulled = false;
+
+            if ((leafBound.w >= 0.0) && (result.distance <= SDF_FAR_DISTANCE)
+            ) {
+                float3 toLeafCenter = (rigidBasePosition - leafBound.xyz);
+                float leafClearance = max((result.distance + leafBound.w), 0.0);
+
+                leafCulled = (dot(toLeafCenter, toLeafCenter) >= (leafClearance * leafClearance));
+            }
+
+            if (!leafCulled) {
+                uint4 shapeHeader = sdfProgramWord(SDF_PROGRAM_HEADER_VECTORS + shapeIndex);
+                float3 leafBasePosition = rigidBasePosition;
+                // An extended leaf's lanes: (fold count, prefix scale, pose scale, distance scale). The pose's scale
+                // divides the point and the chain's distance factor multiplies the candidate, as the generic walk's
+                // SDF_OP_SCALE does; an axis-scaled leaf's scale is the three signed axes of the slot after the
+                // extension, in place of the uniform lane.
+                uint4 extensionLanes = uint4(0u, 0u, 0u, 0u);
+                int leafParityMaterialDelta = 0;
+
+                if (extended) {
+                    extensionLanes = sdfProgramWord(leafOffset + 5u);
+                    if (extensionLanes.x != 0u) {
+                        leafBasePosition = sdfRigidFoldPoint(rigidBasePosition, (leafOffset + 3u), extensionLanes, dataOffset, trackMaterial, leafParityMaterialDelta);
+                    }
+                }
+
+                float3 rigidPosition = (leafBasePosition - asfloat(packedPose.xyz));
+
+                if ((packedShape & SDF_RIGID_LEAF_IDENTITY_ROTATION) == 0u) {
+                    rigidPosition = rotatePointByInverseQuaternion(rigidPosition, asfloat(sdfProgramWord(leafOffset + 1u)));
+                }
+                if (extended) {
+                    float3 poseScale = (axisScaled ? asfloat(sdfProgramWord(leafOffset + 6u).xyz) : asfloat(extensionLanes.z).xxx);
+                    rigidPosition = sdfScalePoint(rigidPosition, poseScale);
+                }
+
+                // A leaf without an extension has a distance factor of exactly one.
+                shapePending = true;
+                shapeAt = shapeIndex;
+                shapeType = SDF_INSTRUCTION_SHAPE(shapeHeader);
+                shapePosition = rigidPosition;
+                shapeScale = (extended ? asfloat(extensionLanes.w) : 1.0);
+                composeBlend = SDF_INSTRUCTION_BLEND(shapeHeader);
+                if (trackMaterial) {
+                    composeMaterial = sdfParityMaterial((int)SDF_INSTRUCTION_MATERIAL(shapeHeader), leafParityMaterialDelta);
+                    composeInstance = segmentInstance;
+                    composeSlot = rigidSlot;
+                }
+            }
+        }
+
+        if (phase == SDF_WALK_PART) {
+            if (cursor < cursorEnd) {
+                uint4 code = sdfProgramWord(plan.x + cursor);
+                uint4 binding = sdfProgramWord(plan.y + cursor);
+                float3 partPosition;
+                float partScale;
+                int partSlot;
+
+                if (!sdfPartLeafPoint(worldPosition, code, binding, dataOffset, dynamicRoot, partPosition, partScale, partSlot)) { return sdfIsaErrorHit(); }
+
+                uint4 shapeHeader = sdfFieldHeader(code.x);
+
+                shapePending = true;
+                shapeAt = code.x;
+                shapeType = SDF_INSTRUCTION_SHAPE(shapeHeader);
+                shapePosition = partPosition;
+                shapeScale = partScale;
+                composeBlend = SDF_INSTRUCTION_BLEND(shapeHeader);
+                if (trackMaterial) {
+                    composeMaterial = (int)binding.y;
+                    composeInstance = segmentInstance;
+                    composeSlot = partSlot;
+                }
+            } else {
+                // The part's close is its instance's own PopField: a hard union at the scope's baked scale.
+                composeBlend = SDF_BLEND_UNION;
+                SDF_FIELD_POP_SCOPE(asfloat(plan.w));
+                phase = SDF_WALK_MERGE;
+            }
+            cursor++;
         }
 #endif
 
-        [loop]
-        for (uint index = genericFirst; index < min(segmentMeta.w, sdfProgramLayout.instructionCount); index++) {
+        if ((phase == SDF_WALK_GENERIC) && (cursor < cursorEnd)) {
+            uint index = cursor;
 #ifndef SDF_FIELD_DUAL
             if (index == framePending) {
                 framePosition = localPosition;
@@ -490,26 +643,9 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
             }
 #endif
 
-            // The validated layout spans and this loop's index bound admit direct header and payload reads.
+            // The validated layout spans and the run's bound admit direct header and payload reads.
             uint4 instructionHeader = sdfFieldHeader(index);
             uint op = SDF_INSTRUCTION_OP(instructionHeader);
-
-            // The SHARED BLEND TAIL's inputs. SHAPE and POP_FIELD both feed it a candidate (already in world units) plus
-            // a blend/material/smooth, then it runs the ONE material-winner + blendShape below — so a POP reuses SHAPE's
-            // tail instead of a second copy of the ten-way blend switch (the whole cost saving; accumulator plan). Every
-            // other op leaves composePending false, so a scope-free program's SHAPE path computes the identical floats it
-            // did before (byte-identical render) — the tail simply moved a few lines down.
-            bool composePending = false;
-            float composeCandidate = SDF_FAR_DISTANCE;
-            uint composeBlend = SDF_BLEND_UNION;
-            int composeMaterial = 0;
-            int composeInstance = -1;
-            int composeSlot = SDF_TRANSFORM_SLOT_NONE;
-            float composeSmooth = 0.0;
-            float composeOperand = 0.0;
-#ifdef SDF_FIELD_DUAL
-            float3 composeGradient = float3(0.0, 0.0, 0.0);
-#endif
 
             switch (op) {
 #include "../isa/sdf-field-map.hlsli"
@@ -518,22 +654,44 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                 }
             }
 
-            // The SHARED BLEND TAIL (SHAPE + POP_FIELD). The material winner uses the SAME strict compares a shape does —
-            // union-like wins when nearer, intersection-like when farther (the surviving surface is the farther field's),
-            // subtraction-like when the CARVED surface shows — so a bowl carved from a box wears the carving shape's
-            // interior material, and the incumbent keeps its material on a TIE (a scoped shape resting on the ground plane
-            // is a contact locus of ties). Then blend the candidate into result.distance. composePending is false for
-            // every point/field op AND for a bound-skipped SHAPE, so those paths are byte-for-byte the pre-scope walk.
-            if (composePending) {
+            // SDF_OP_RESET_POINT moves index past a frame it restores.
+            cursor = (index + 1u);
+        }
+
+        // The walk's one shape site: a generic shape, a rigid leaf or a part leaf, evaluated at its point, scaled by its
+        // chain's distance factor, plus a generic shape's pending lane erosion, then by its step scale.
+        if (shapePending) {
+            float4 shapeData0 = sdfFieldData(dataOffset, shapeAt, 0u);
+            float4 shapeData1 = sdfFieldData(dataOffset, shapeAt, 1u);
 #ifdef SDF_FIELD_DUAL
-                sdfComposeCandidate(result, sdfdMake(composeCandidate, composeGradient), composeBlend, composeMaterial, composeInstance, composeSlot, composeSmooth, composeOperand, trackMaterial);
+            SdfDual shapeDual = evaluateShape(shapeType, sdfdMake(shapePosition, localJacobian), shapeData0, shapeData1);
+            float candidate = ((shapeDual.v * shapeScale) + shapeErosion);
+            composeGradient = (shapeDual.d * (shapeScale * ((shapeStepScale > 0.0) ? shapeStepScale : 1.0)));
 #else
-                sdfComposeCandidate(result, composeCandidate, composeBlend, composeMaterial, composeInstance, composeSlot, composeSmooth, composeOperand, trackMaterial);
+            float candidate = ((evaluateShape(shapeType, shapePosition, shapeData0, shapeData1) * shapeScale) + shapeErosion);
 #endif
-            }
+            composeCandidate = ((shapeStepScale > 0.0) ? (candidate * shapeStepScale) : candidate);
+            composeSmooth = shapeData1.x;
+            composePending = true;
+        }
+
+        // The walk's one compose: a shape's candidate or a closed scope's field. The material winner uses the same
+        // strict compares either way (union-like wins when nearer, intersection-like when farther, subtraction-like
+        // when the carved surface shows), so a bowl carved from a box wears the carving shape's interior material and
+        // the incumbent keeps its material on a tie (a scoped shape resting on the ground plane is a contact locus of
+        // ties). Then the candidate blends into result.distance.
+        if (composePending) {
+#ifdef SDF_FIELD_DUAL
+            sdfComposeCandidate(result, sdfdMake(composeCandidate, composeGradient), composeBlend, composeMaterial, composeInstance, composeSlot, composeSmooth, composeOperand, trackMaterial);
+#else
+            sdfComposeCandidate(result, composeCandidate, composeBlend, composeMaterial, composeInstance, composeSlot, composeSmooth, composeOperand, trackMaterial);
+#endif
         }
     }
 
+    if (!walked) {
+        return sdfIsaErrorHit();
+    }
     return result;
 }
 

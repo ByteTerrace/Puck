@@ -532,10 +532,7 @@ named, while the fence stays unmoved, the queue is waiting on something else.
 The queue itself says where it is when its device keeps breadcrumbs
 (`GpuQueueBreadcrumbs`). Every command scope a recorder opens
 (`IGpuRecorder.BeginDebugGroup`: a render-graph pass, a background job's
-`gpu-work` and the steps inside a job (`SdfGpuWorkRecording.Step`: each mesh
-bake dispatch named by its kernel, such as `sdf-mesh-bake-gradient`, and a
-job's `gpu-work readback copy`), the residency's `upload`, `pose` and
-`shadows`) asks the queue to
+`gpu-work`, the residency's `upload`, `pose` and `shadows`) asks the queue to
 write its label and sequence into a host-readable buffer as it begins, and
 again as it closes once everything before has completed. Direct3D 12 writes them
 with `WriteBufferImmediate` (`MARKER_IN`, `MARKER_OUT`), Vulkan with
@@ -546,10 +543,30 @@ stalled wait on any thread reads the buffer:
 [gpu: queue d3d12 direct began 'world/sdf.world$views' #48213 completed 'upload' #48207; 48230 scopes recorded]
 ```
 
+Inside a pass or a job, each dispatch, copy and clear is a step of its own: both
+backends' recorders open a nested scope around the command, a dispatch named by
+the compute pipeline bound on the command buffer (its kernel, such as
+`sdf-world-views-shade` or `sdf-mesh-bake-gradient`; a step of a kernel that
+takes a push index shares the kernel's name and is told apart by its sequence)
+and a copy or clear by what it is (`copy buffer`, `clear storage buffer`). A
+step is recorded only where scopes are: breadcrumbs on the queue, or labelled
+scopes on a device that names its objects, so it is the same
+`BeginDebugGroup` door and costs a null check elsewhere. A step on a
+breadcrumb queue is an execution barrier on Direct3D 12 (`MARKER_OUT` waits for
+everything before it), so dispatches that would overlap run one after another
+there; Vulkan's markers do not order the queue. The same step labels reach a
+removal record: on Direct3D 12 the removal report's DRED contexts list each step
+as a PIX event and its breadcrumb line follows, and Vulkan marks each as a
+loss checkpoint:
+
+```text
+[gpu: queue d3d12 direct began 'sdf-world-views-shade' #48214 completed 'sdf-world-views-bins' #48209; 48230 scopes recorded]
+```
+
 The queue has started the scope it began and finished everything up to the one
 it completed, so the work stuck is between the two: a single dispatch that never
-ends sits inside the begun scope (inside a job, the begun step names its
-kernel), and a queue blocked by a wait on a fence
+ends sits inside the begun scope (the begun step names its kernel), and a queue
+blocked by a wait on a fence
 (`ID3D12CommandQueue::Wait`, a Vulkan semaphore) shows both scopes standing
 still at a boundary. Equal sequences mean nothing begun is still running. A
 render graph that reports a frame still in flight with no thread waiting on it
@@ -561,6 +578,15 @@ buffer writes a scope, unmeasured on hardware, so they are off otherwise. A
 device without the call says once, at creation, that its breadcrumbs are
 unavailable. A removed Direct3D 12 device's report adds the line beside its
 removal record.
+
+The breadcrumbs are read only by a stalled wait, a removal report and an
+in-flight frame's reason. A process that dies with no wait pending leaves them
+unread: a native fail-fast inside the driver (heap corruption, `0xC0000374`,
+or a fault in `ExecuteCommandLists`) bypasses every managed handler, so no
+`ProcessExit` or unhandled-exception hook runs and no line is written. The
+buffer is host memory that dies with the process. Recording the step that
+crashed, rather than the work the queue was stuck at, is a different tool; none
+is built.
 
 The synchronous job doors that wait on CPU work
 (`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`, `StackLane.Run`) follow the same rule: they
