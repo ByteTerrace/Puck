@@ -61,16 +61,37 @@ public static class WorldModuleExports {
             .Concat(second: exports.Of(facet: WorldExportFacet.Action)).Concat(second: exports.Of(facet: WorldExportFacet.Binding)),
             comparer: StringComparer.Ordinal);
         var provided = new HashSet<string>(comparer: StringComparer.Ordinal);
-        WorldModuleNamespace.Visit(node: module, type: typeof(WorldDefinition), visitor: (_, _, value, field, _) => {
-            if (field.Role == WorldNameRole.Declares && WorldModuleNamespace.IsModuleScoped(kind: field.Kind) && value is JsonValue leaf &&
-                leaf.TryGetValue<string>(out var name) && names.Contains(item: name)) {
+
+        foreach (var name in Declared(module: module)) {
+            if (names.Contains(item: name)) {
                 provided.Add(item: name);
                 if (Puck.State.GeneratedName.IsGenerated(name)) {
                     provided.Add(item: name[(name.LastIndexOf(Puck.State.GeneratedName.Joiner) + 1)..]);
                 }
             }
-        });
+        }
+
         return required.All(predicate: provided.Contains);
+    }
+    /// <summary>Returns every name a module's tree declares to its module, spelled as the tree spells it.</summary>
+    /// <param name="module">The module's composed tree.</param>
+    /// <returns>The declared names.</returns>
+    public static HashSet<string> Declared(JsonObject module) {
+        ArgumentNullException.ThrowIfNull(argument: module);
+
+        var declared = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        WorldModuleNamespace.Visit(
+            node: module,
+            type: typeof(WorldDefinition),
+            visitor: (_, _, value, field, _) => {
+                if (WorldModuleNamespace.TryDeclaredName(field: field, name: out var name, value: value)) {
+                    _ = declared.Add(item: name);
+                }
+            }
+        );
+
+        return declared;
     }
 
     // What every registered site's Rewrite asks its declared-name map: a map that answers nothing and remembers
@@ -179,12 +200,8 @@ public static class WorldModuleExports {
                     return;
                 }
                 if (field.Role == WorldNameRole.Declares) {
-                    if (
-                        (value is JsonValue leaf) &&
-                        leaf.TryGetValue<string>(value: out var text) &&
-                        (text.Length > 0)
-                    ) {
-                        _ = layer.Declared.Add(item: text);
+                    if (WorldModuleNamespace.TryDeclaredName(field: field, name: out var declared, value: value)) {
+                        _ = layer.Declared.Add(item: declared);
                     }
 
                     return;
@@ -331,6 +348,8 @@ public static class WorldModuleExports {
         foreach (var (name, layer, exports) in imports) {
             if (!exports.TryValidate(
                 declared: layer.Declared,
+                facet: out _,
+                index: out _,
                 reason: out var exportsReason
             )) {
                 surfaces = [];

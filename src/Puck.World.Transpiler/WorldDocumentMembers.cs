@@ -264,6 +264,9 @@ internal static class WorldDocumentMembers {
             if (type == typeof(SdfPrismProfile)) {
                 WorldDocumentRowDefaults.CanonicalizeProfile(profile: obj);
             }
+            if (type == typeof(Puck.State.StateAdvance)) {
+                WorldDocumentRowDefaults.CanonicalizeAdvanceRate(advance: obj);
+            }
             if (shape.Kind != System.Text.Json.Serialization.Metadata.JsonTypeInfoKind.Dictionary) {
                 OrderMembers(members: members, obj: obj);
             }

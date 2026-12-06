@@ -817,7 +817,7 @@ public sealed partial class DocumentScope {
         templateScopes: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(m_templateScopes, StringComparer.Ordinal) : m_templateScopes),
         values: [],
         vocabulary: Vocabulary
-    ) { ActiveTemplateParameters = ActiveTemplateParameters, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
+    ) { ActiveTemplateParameters = ActiveTemplateParameters, Level = Level, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
     /// <summary>Creates a scope whose relative paths resolve from a defining source directory.</summary>
     /// <param name="basePath">The defining source directory.</param>
     /// <returns>The rebased lexical scope.</returns>
@@ -838,7 +838,7 @@ public sealed partial class DocumentScope {
         templateScopes: m_templateScopes,
         values: [],
         vocabulary: Vocabulary
-    ) { ActiveTemplateParameters = ActiveTemplateParameters, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
+    ) { ActiveTemplateParameters = ActiveTemplateParameters, Level = Level, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
     /// <summary>Creates a scope identical to this one but carrying a different local set: the only locals a function's
     /// body sees, or another scope's locals carried over.</summary>
     /// <param name="lambdaLocals">The locals the nested scope sees.</param>
@@ -867,7 +867,7 @@ public sealed partial class DocumentScope {
         locals: Locals,
         ruleBinders: RuleBinders
     );
-    private DocumentScope Derive(DocumentBindings<JsonNode?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false, DiagnosticBag? diagnostics = null) => new(
+    private DocumentScope Derive(DocumentBindings<JsonNode?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false, DiagnosticBag? diagnostics = null, ExpansionLevel? level = null, bool overrideLevel = false) => new(
         annotations: Annotations,
         arguments: m_arguments,
         basePath: BasePath,
@@ -884,9 +884,16 @@ public sealed partial class DocumentScope {
         templateScopes: m_templateScopes,
         values: m_values,
         vocabulary: Vocabulary
-    ) { ActiveTemplateParameters = activeTemplateParameters, OriginRelated = (overrideOriginRelated ? originRelated : OriginRelated), RuleBinders = ruleBinders };
+    ) { ActiveTemplateParameters = activeTemplateParameters, Level = (overrideLevel ? level : Level), OriginRelated = (overrideOriginRelated ? originRelated : OriginRelated), RuleBinders = ruleBinders };
     /// <summary>Gets the related diagnostic link pointing at the template call site that produced this scope, if any.</summary>
     public DiagnosticRelated? OriginRelated { get; private init; }
+    /// <summary>Gets the template or module expansion whose statements lower under this scope, if any.</summary>
+    internal ExpansionLevel? Level { get; private init; }
+    /// <summary>Creates a scope identical to this one carrying <paramref name="level"/> as the expansion it lowers for.</summary>
+    /// <param name="level">The expansion.</param>
+    /// <returns>The nested scope.</returns>
+    internal DocumentScope WithLevel(ExpansionLevel level) =>
+        Derive(activeTemplateParameters: ActiveTemplateParameters, level: level, locals: Locals, overrideLevel: true, ruleBinders: RuleBinders);
     /// <summary>Creates a scope identical to this one carrying <paramref name="related"/> as its template expansion origin.</summary>
     /// <param name="related">The call-site diagnostic link, or <see langword="null"/>.</param>
     /// <returns>The nested scope.</returns>
@@ -894,19 +901,30 @@ public sealed partial class DocumentScope {
         (ReferenceEquals(objA: OriginRelated, objB: related)
             ? this
             : Derive(activeTemplateParameters: ActiveTemplateParameters, locals: Locals, originRelated: related, overrideOriginRelated: true, ruleBinders: RuleBinders));
-    /// <summary>Re-enters this scope's defining source and template expansion link on <see cref="Diagnostics"/> and
-    /// <see cref="SourceMap"/> while a previously expanded statement lowers.</summary>
-    /// <returns>A guard that restores the enclosing source and origin on disposal.</returns>
+    /// <summary>Re-enters this scope's defining source, template expansion link and expansion level on
+    /// <see cref="Diagnostics"/>, <see cref="SourceMap"/> and <see cref="Budget"/> while a previously expanded statement
+    /// lowers, so it nests beneath the expansion that produced it.</summary>
+    /// <returns>A guard that restores the enclosing source, origin and level on disposal.</returns>
     public OriginGuard EnterOrigin() => new(
         diagnostics: (((SourcePath is not null) || (OriginRelated is not null)) ? Diagnostics.PushSource(related: OriginRelated, sourcePath: SourcePath) : null),
+        level: ((Level is { } level) ? Budget.Resume(level: level) : default),
         sourceMap: ((SourcePath is not null) ? SourceMap?.PushOrigin(sourcePath: SourcePath) : null)
     );
-    /// <summary>Restores the ambient diagnostic source and source-map origin pushed by <see cref="EnterOrigin"/>.</summary>
-    public readonly struct OriginGuard(IDisposable? diagnostics, IDisposable? sourceMap) : IDisposable {
+    /// <summary>Restores the ambient diagnostic source, source-map origin and expansion level entered by
+    /// <see cref="EnterOrigin"/>.</summary>
+    public readonly struct OriginGuard : IDisposable {
+        private readonly IDisposable? m_diagnostics;
+        private readonly DocumentEvaluationBudget.DepthScope m_level;
+        private readonly IDisposable? m_sourceMap;
+
+        internal OriginGuard(IDisposable? diagnostics, DocumentEvaluationBudget.DepthScope level, IDisposable? sourceMap) =>
+            (m_diagnostics, m_level, m_sourceMap) = (diagnostics, level, sourceMap);
+
         /// <summary>Restores the enclosing origin.</summary>
         public void Dispose() {
-            diagnostics?.Dispose();
-            sourceMap?.Dispose();
+            m_diagnostics?.Dispose();
+            m_level.Dispose();
+            m_sourceMap?.Dispose();
         }
     }
     /// <summary>Gets the parameter names of the template or module currently being expanded, or empty at document root.</summary>

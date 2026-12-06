@@ -1049,7 +1049,10 @@ parameter checks the module's expanded exports, including an
 `exports { reads [ score ] }` block and declarations expanded by `if`,
 `for` or a nested `use`. A module that requires arguments is checked when
 the parameter is used to instantiate it.
-The `use` consumes the module's exports as part of checking its contract. To
+The `use` consumes the module's exports as part of checking its contract, and
+refuses, at the `export` line, an export that names nothing the module declares
+(under an alias the module's rows read `alias.name`, so a re-export through two
+nested uses is `export outer.inner.score`). To
 expose a binding of a used module from the surrounding document or module,
 declare an export there. Give instances distinct aliases when they declare
 rows with the same name.

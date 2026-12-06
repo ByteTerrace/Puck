@@ -2384,7 +2384,10 @@ public static partial class DocumentLowering {
                 yield break;
             }
         }
-        using var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+        // The level is held while the iterator runs; the scopes it yields carry it, so a caller that collects the
+        // statements re-enters it for the lowering (DocumentScope.EnterOrigin).
+        var level = new ExpansionLevel(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+        using var expansion = scope.Budget.Expand(level: level);
 
         var templateName = call.Name;
 
@@ -2604,7 +2607,7 @@ public static partial class DocumentLowering {
             ? new DiagnosticRelated(Message: $"Expanded from '{templateName}' here.", SourcePath: scope.SourcePath, Span: call.Span)
             : null);
 
-        invocationScope = invocationScope.WithOriginRelated(related: useSite);
+        invocationScope = invocationScope.WithOriginRelated(related: useSite).WithLevel(level: level);
 
         using var templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 

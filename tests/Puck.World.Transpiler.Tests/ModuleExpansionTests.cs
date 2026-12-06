@@ -68,7 +68,7 @@ public sealed class ModuleExpansionTests {
             }
             module outer(part: Module exporting score) {
               use middle as nested(part: part)
-              export nested.score
+              export nested.child.score
             }
             module consumer(part: Module exporting score) { state { world { slot accepted = 1 } } }
             use consumer(part: outer)
@@ -91,6 +91,29 @@ public sealed class ModuleExpansionTests {
         var error = Assert.Single(collection: cyclic.Diagnostics, predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
 
         Assert.Equal(PuckDiagnosticCodes.EvaluationLimit, error.Code);
+    }
+    [Fact]
+    public void AnExportNamingNothingTheModuleDeclaresIsRefusedAtTheExportLine() {
+        var compilation = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: """
+            module leaf() {
+              state { world { slot score = 0 } }
+              export read score
+            }
+            module middle() {
+              use leaf as child()
+              export child.score
+            }
+            module outer() {
+              use middle as nested()
+              export nested.score
+            }
+            use outer()
+            """);
+        var error = Assert.Single(collection: compilation.Diagnostics, predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
+
+        Assert.Equal(PuckDiagnosticCodes.InvalidValue, error.Code);
+        Assert.Contains("nested$score", error.Message, StringComparison.Ordinal);
+        Assert.Equal(11, error.Span.Line);
     }
     [Fact]
     public void DeepAcyclicReExportContractsRespectTheExpansionDepthLimit() {
