@@ -199,7 +199,8 @@ bounds or advances. A Fixed cell written inside a loop keeps the kind when the l
 Every authored `StateRow` and `StateCell` member has a declaration modifier in `WorldConstructs` — flags (`evicts`,
 `ruleOwned`, `gatesDrive`, `cellVisibility`, written bare or with a boolean expression), references (`space`,
 `embeds`, `phaseOf`, `valuesFrom`, `witness`), ranges (`bounds`), rates (`advance(perSecond: …)` or exact
-`advance(perSecondNumerator: …, perSecondDenominator: …)`), and structured traits (`domain`, `dynamics`, `cycle`,
+`advance(perSecondNumerator: …, perSecondDenominator: …)`; every spelling of a rate, an `advance { … }` block
+included, compiles to the fraction in lowest terms), and structured traits (`domain`, `dynamics`, `cycle`,
 `draw`, `field`, `visibility`, `knowledge`, `phase`, `inverse`, `verdict`, `follows`; and `dynamics`, `cycle`,
 `visibility`, `observation`, `behavior` on cells) — so authored sources write declarations rather than `row { }`,
 and `WorldDecompiler` prints every representable row back as sugar.

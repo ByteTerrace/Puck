@@ -1804,7 +1804,7 @@ public static partial class WorldDocumentEmitter {
         DocumentLowering.MemberContext(scope) is Type type && (Nullable.GetUnderlyingType(type) ?? type) == typeof(StateChannelRef);
 
     private static bool IsCellNamePosition(DocumentScope scope) =>
-        DocumentLowering.MemberContext(scope) is Type type && (Nullable.GetUnderlyingType(type) ?? type) == typeof(CellName);
+        ReferenceEquals(DocumentLowering.MemberContext(scope), WorldDocumentVocabulary.CellNamePosition);
 
     private static JsonNode LowerBoundName(ExpressionSpelling.SyntaxNode syntax, OperandExpressionNode operand, DocumentScope scope) {
         if (syntax is ExpressionSpelling.SourceName name) {

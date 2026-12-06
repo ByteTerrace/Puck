@@ -269,8 +269,8 @@ public class AuthoringSugarTests {
                 id: "hero"
                 name: "Hero"
                 color: "#ffffff"
-                moveSpeedState: motion.move
-                turnSpeedState: motion.turn
+                moveSpeedState: moveSpeed
+                turnSpeedState: turnSpeed
                 travel [{ pool: profile, class: Crossing }]
             }
             """);
@@ -293,8 +293,8 @@ public class AuthoringSugarTests {
                 id: "hero"
                 name: "Hero"
                 color: "#ffffff"
-                moveSpeedState: motion.move
-                turnSpeedState: motion.turn
+                moveSpeedState: moveSpeed
+                turnSpeedState: turnSpeed
                 travel [{ pool: profile.hp, class: Crossing }]
             }
             """);
@@ -308,10 +308,17 @@ public class AuthoringSugarTests {
             schema: "puck.world.definition.v1"
             state {
                 world [
-                    { name: "block", kind: "Int", value: 0, advance { perSecondNumerator: 1000, perSecondDenominator: 5000 } }
-                    { name: "arguments", kind: "Int", value: 0, advance(perSecondNumerator: 1000, perSecondDenominator: 5000) }
-                    { name: "decimal", kind: "Int", value: 0, advance(perSecond: 0.2) }
+                    {
+                        name: "block"
+                        kind: "Int"
+                        value: 0
+                        advance { perSecondNumerator: 1000, perSecondDenominator: 5000 }
+                    }
                 ]
+                world {
+                    slot arguments = 0 advance(perSecondNumerator: 1000, perSecondDenominator: 5000)
+                    slot decimal = 0 advance(perSecond: 0.2)
+                }
             }
             """);
 
