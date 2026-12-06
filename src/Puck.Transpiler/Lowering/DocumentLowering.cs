@@ -917,12 +917,13 @@ public static partial class DocumentLowering {
             written: WrittenArguments(bound: bound, call: call, callee: callee)
         );
     }
-    // The expression each parameter of a call is bound to, as written at the call or as the parameter's default.
-    private static ExpressionNode[] WrittenArguments(CallExpressionNode call, DocumentCallable callee, int[] bound) {
-        var written = new ExpressionNode[bound.Length];
+    // The expression each parameter of a call is bound to, as written at the call or as the parameter's default, and
+    // which: a default's names resolve in the call's own invocation, an argument's where the call stands.
+    private static (ExpressionNode Expression, bool IsDefault)[] WrittenArguments(CallExpressionNode call, DocumentCallable callee, int[] bound) {
+        var written = new (ExpressionNode Expression, bool IsDefault)[bound.Length];
 
         for (var at = 0; (at < bound.Length); at++) {
-            written[at] = ((bound[at] < 0) ? callee.Parameters[at].DefaultValue! : call.Arguments[bound[at]].Value);
+            written[at] = ((bound[at] < 0) ? (callee.Parameters[at].DefaultValue!, true) : (call.Arguments[bound[at]].Value, false));
         }
         return written;
     }

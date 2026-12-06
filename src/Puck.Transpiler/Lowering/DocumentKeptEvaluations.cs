@@ -433,7 +433,8 @@ public sealed class DocumentKeptEvaluations {
     /// <param name="arguments">The value of each parameter in order, when every argument is one whose value reading
     /// cannot refuse; otherwise <see langword="null"/>, and the call is kept by the reads its body makes of its
     /// parameters, each argument as written (<paramref name="written"/>) keying it.</param>
-    /// <param name="written">The expression each parameter is bound to, as written at the call or as its default.</param>
+    /// <param name="written">The expression each parameter is bound to, as written at the call or as its default, and
+    /// whether it is the default.</param>
     /// <param name="caller">The scope the call stands in.</param>
     /// <param name="fieldKey">The field the call's value fills.</param>
     /// <param name="body">The call's body scope, each parameter bound there by need, which <paramref name="evaluate"/>
@@ -441,7 +442,7 @@ public sealed class DocumentKeptEvaluations {
     /// <param name="boundAt">The serial the parameters were bound at (<see cref="DocumentByNeed.BoundAt"/>).</param>
     /// <param name="evaluate">The call's evaluation: its body inlined in <paramref name="body"/>.</param>
     /// <returns>The call's value, borrowed.</returns>
-    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, IReadOnlyList<ExpressionNode> written, DocumentScope caller, string? fieldKey, DocumentScope body, long boundAt, Func<JsonNode?> evaluate) {
+    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, IReadOnlyList<(ExpressionNode Expression, bool IsDefault)> written, DocumentScope caller, string? fieldKey, DocumentScope body, long boundAt, Func<JsonNode?> evaluate) {
         var scope = callee.Scope;
         using var cleared = DocumentLowering.ClearValueLocation(scope: scope);
 
@@ -459,12 +460,14 @@ public sealed class DocumentKeptEvaluations {
             return kept.Through(arguments: arguments, body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, keyed: true, kind: 'F', position: position, scope: scope);
         }
         // Each argument as written keys the call, since a body may read a parameter's source as well as its value (an
-        // operand inlines it); its value is a read the proof asks again in the new call's body scope.
+        // operand inlines it); its value is a read the proof asks again in the new call's body scope. Where it was
+        // written keys it too: a default's names resolve in the call's own invocation (another parameter), an argument's
+        // where the call stands, and following a callable through either reads no value the proof asks again.
         var digests = new JsonNode?[written.Count];
 
         for (var index = 0; (index < digests.Length); index++) {
-            if (Digests.Of(node: written[index]) is not { } digest) { return evaluate(); }
-            digests[index] = JsonValue.Create(value: digest.ToString(format: "x32", provider: CultureInfo.InvariantCulture));
+            if (Digests.Of(node: written[index].Expression) is not { } digest) { return evaluate(); }
+            digests[index] = JsonValue.Create(value: $"{(written[index].IsDefault ? 'd' : 'a')}{digest.ToString(format: "x32", provider: CultureInfo.InvariantCulture)}");
         }
         return kept.Through(arguments: digests, body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, keyed: false, kind: 'A', position: position, scope: scope);
     }
