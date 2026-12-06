@@ -206,6 +206,13 @@ public sealed partial class WorldBody {
 
             m_planarVelocity = ((resolvedVelocity - (scratch.Up * resolvedNormal)) - m_ballisticTangent);
 
+            // A walk the ground slowed or sped (WorldBody.AlongGround) stores its drive's planar velocity, not the share
+            // it moved at: every contact response is linear in the velocity, so dividing the share back out leaves what
+            // the contact did to the drive itself.
+            if (scratch.GroundShare > FixedQ4816.Zero) {
+                m_planarVelocity /= scratch.GroundShare;
+            }
+
             // The direct term is one tick of authored input, not persistent motion state. Never fold contact's
             // clipped drive into the ballistic channel: holding down against a floor would otherwise store an equal
             // upward launch for the frame the trigger was released.

@@ -11615,6 +11615,10 @@ export type WorldMotion = {
    * How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body's up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.
    */
   embedEscape?: number;
+  /**
+   * How a grade changes a grounded walk's speed — see WorldSlope. Omitted (null), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or across it.
+   */
+  slope?: WorldSlope | null;
 };
 
 export type WorldMotionDefaults = {
@@ -17078,6 +17082,17 @@ export type WorldSkyProjection = "equirect" | "octahedral";
 export type WorldSkyTier = "low" | "medium" | "high";
 
 export type WorldSkyVisibility = "camera" | "lighting" | "both";
+
+export type WorldSlope = {
+  /**
+   * The share of its walk a body keeps travelling straight up; one (the default) keeps all of it, less slows a climb and more speeds it.
+   */
+  climb?: number;
+  /**
+   * The share of its walk a body keeps travelling straight down; one (the default) keeps all of it.
+   */
+  descend?: number;
+};
 
 export type WorldSocket = {
   /**
