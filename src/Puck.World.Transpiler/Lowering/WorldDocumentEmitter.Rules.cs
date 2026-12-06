@@ -1460,27 +1460,22 @@ public static partial class WorldDocumentEmitter {
             span: claim.Span
         ),
     };
-    private static HashSet<string> GetPoolBindings(DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: "WorldPoolBindings", value: out var value) || (value is not HashSet<string> bindings)) {
-            bindings = new HashSet<string>(comparer: StringComparer.Ordinal);
-            scope.Annotations["WorldPoolBindings"] = bindings;
-        }
-        return bindings;
-    }
+    // The pool bindings in scope where a rule's or a pool block's statements lower, each bound around that lowering and
+    // released after it, and the pool each names: scoped state, which no kept evaluation's record holds.
+    private static HashSet<string> GetPoolBindings(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new HashSet<string>(comparer: StringComparer.Ordinal), name: "WorldPoolBindings", scope: scope);
     private static Dictionary<string, string> GetPoolBindingPools(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<string>(key: "WorldPoolBindingPools", scope: scope);
+        DocumentCatalog.Opaque(create: static () => new Dictionary<string, string>(comparer: StringComparer.Ordinal), name: "WorldPoolBindingPools", scope: scope);
     private sealed record RecordedPoolBinding(string Alias, SourceSpan Span, string? SourcePath, DiagnosticRelated? OriginRelated);
 
-    private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) {
-        if (!scope.Annotations.TryGetValue(key: "RecordedPoolBindings", value: out var existing) || (existing is not List<RecordedPoolBinding> recorded)) {
-            recorded = [];
-            scope.Annotations["RecordedPoolBindings"] = recorded;
-        }
-        recorded.Add(item: new RecordedPoolBinding(Alias: alias, OriginRelated: scope.OriginRelated, SourcePath: scope.SourcePath, Span: span));
-    }
+    // Every pool binding the document wrote, judged against its rows once it has lowered.
+    private static List<RecordedPoolBinding> RecordedPoolBindings(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new List<RecordedPoolBinding>(), name: "RecordedPoolBindings", scope: scope);
+    private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) =>
+        RecordedPoolBindings(scope: scope).Add(item: new RecordedPoolBinding(Alias: alias, OriginRelated: scope.OriginRelated, SourcePath: scope.SourcePath, Span: span));
 
     internal static void ValidatePoolBindingCollisions(JsonObject root, DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: "RecordedPoolBindings", value: out var existing) || (existing is not List<RecordedPoolBinding> recorded) || (recorded.Count == 0)) {
+        if (RecordedPoolBindings(scope: scope) is not { Count: > 0 } recorded) {
             return;
         }
 
@@ -1509,11 +1504,9 @@ public static partial class WorldDocumentEmitter {
                 }
             }
         }
-        foreach (var catalogKey in new[] { "DeclaredRows", "DeclaredPools" }) {
-            if (scope.Annotations.TryGetValue(key: catalogKey, value: out var catalogObj) && (catalogObj is System.Collections.Immutable.ImmutableHashSet<string>.Builder builder)) {
-                foreach (var name in builder) {
-                    _ = rowNames.Add(item: name);
-                }
+        foreach (var catalog in (ReadOnlySpan<DocumentCatalogView<bool>>)[scope.DeclaredRows, scope.DeclaredPools]) {
+            foreach (var (name, _) in catalog) {
+                _ = rowNames.Add(item: name);
             }
         }
 
@@ -1647,11 +1640,8 @@ public static partial class WorldDocumentEmitter {
                 ? key : null;
         if (expression is null) { return StateChannelRef.Parse(key); }
 
-        var program = BindOperand(PuckParser.CreateOperand(
-            column: span.Column, form: DocumentValueForm.Expression, length: span.Length, line: span.Line, offset: span.Offset, text: expression), scope);
-        return program.Instructions is [{ Payload: InstructionPayload.State { Name.Call.Channel: "local", Key: null } local }]
-            ? local.Name
-            : StateChannelRef.OfCall(new ChannelCall("expr", [ChannelSpelling.ExpressionArgument(program)]));
+        return ExpressionSpelling.ComputedKey(BindOperand(PuckParser.CreateOperand(
+            column: span.Column, form: DocumentValueForm.Expression, length: span.Length, line: span.Line, offset: span.Offset, text: expression), scope));
     }
     // `allowText` gates whether an RhsTextNode's Text lands on the object — AddState carries no Text field at all;
     // a string RHS reaching it is already PUCK009 from the parser, and best-effort lowering here emits nothing for

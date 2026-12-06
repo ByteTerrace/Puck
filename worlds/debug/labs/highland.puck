@@ -45,32 +45,75 @@ let highlandStyle = celStyle with {
 // scree slopes between 26 and 38 degrees are grey-brown, and past 38 degrees is slate.
 let highlandTurf = "#8A9A50"
 let highlandBands = [
-  terrainBand("#B0AA66", amount: 0.75, slope: [0 - terrainOpen, 24], slopeWidth: 4, altitude: [6, terrainOpen], altitudeWidth: 1.5)
-  terrainBand("#5F7E48", amount: 0.8, slope: [0 - terrainOpen, 30], slopeWidth: 6, altitude: [0 - terrainOpen, -0.4], altitudeWidth: 1.2)
+  terrainBand(
+    "#B0AA66",
+    amount: 0.75,
+    slope: [0 - terrainOpen, 24],
+    slopeWidth: 4,
+    altitude: [6, terrainOpen],
+    altitudeWidth: 1.5
+  )
+  terrainBand(
+    "#5F7E48",
+    amount: 0.8,
+    slope: [0 - terrainOpen, 30],
+    slopeWidth: 6,
+    altitude: [0 - terrainOpen, -0.4],
+    altitudeWidth: 1.2
+  )
   terrainBand("#8B8672", amount: 0.85, slope: [26, 38], slopeWidth: 3)
   terrainBand("#5D6F77", amount: 1, slope: [38, terrainOpen], slopeWidth: 3)
 ]
 let highlandBreakup = { scale: 0.035, jitter [4, 0.6, 0.015], variation: 0.2, seed: 5501 }
 let highlandGroundRow = celPaint(
-  terrainMaterial({ color: highlandTurf, roughness: 0.95, specular: 0.02 }, highlandBands, breakup: highlandBreakup, world: 1),
+  terrainMaterial(
+    { color: highlandTurf, roughness: 0.95, specular: 0.02 },
+    highlandBands,
+    breakup: highlandBreakup,
+    world: 1
+  ),
   highlandStyle
 )
 // The far rim's paint: the ground's turf, drier gold and slate, with no thin layers, which at two hundred metres would
 // rule the hills like paper; a cooler, paler slate so the rim sits back behind the cliff.
 let highlandRimRow = celPaint(
-  terrainMaterial({ color: "#93A257", roughness: 0.95, specular: 0.02 }, [
-    terrainBand("#B8B46C", amount: 0.7, slope: [0 - terrainOpen, 26], slopeWidth: 6, altitude: [12, terrainOpen], altitudeWidth: 4)
-    terrainBand("#8E9488", amount: 0.8, slope: [28, 40], slopeWidth: 5)
-    terrainBand("#74868C", amount: 1, slope: [40, terrainOpen], slopeWidth: 5)
-  ], breakup: highlandBreakup, world: 1),
+  terrainMaterial(
+    { color: "#93A257", roughness: 0.95, specular: 0.02 },
+    [
+      terrainBand(
+        "#B8B46C",
+        amount: 0.7,
+        slope: [0 - terrainOpen, 26],
+        slopeWidth: 6,
+        altitude: [12, terrainOpen],
+        altitudeWidth: 4
+      )
+      terrainBand("#8E9488", amount: 0.8, slope: [28, 40], slopeWidth: 5)
+      terrainBand("#74868C", amount: 1, slope: [40, terrainOpen], slopeWidth: 5)
+    ],
+    breakup: highlandBreakup,
+    world: 1
+  ),
   highlandStyle
 )
 // The far ring's paint: the same bands washed toward the sky's blue-grey, so the far ring recedes behind the near.
 let highlandFarRimRow = celPaint(
-  terrainMaterial({ color: "#8FA08C", roughness: 0.95, specular: 0.02 }, [
-    terrainBand("#A9AE96", amount: 0.7, slope: [0 - terrainOpen, 26], slopeWidth: 6, altitude: [30, terrainOpen], altitudeWidth: 6)
-    terrainBand("#8C97A0", amount: 1, slope: [34, terrainOpen], slopeWidth: 6)
-  ], breakup: highlandBreakup, world: 1),
+  terrainMaterial(
+    { color: "#8FA08C", roughness: 0.95, specular: 0.02 },
+    [
+      terrainBand(
+        "#A9AE96",
+        amount: 0.7,
+        slope: [0 - terrainOpen, 26],
+        slopeWidth: 6,
+        altitude: [30, terrainOpen],
+        altitudeWidth: 6
+      )
+      terrainBand("#8C97A0", amount: 1, slope: [34, terrainOpen], slopeWidth: 6)
+    ],
+    breakup: highlandBreakup,
+    world: 1
+  ),
   highlandStyle
 )
 // The service track's graded gravel: a warm grey-ochre, paler than the scree, so the way reads as made.
@@ -116,7 +159,10 @@ let b = highlandTrack[(i + 1)] in
 let run = hypotenuse((b[0] - a[0]), (b[2] - a[2])) in
 let pitch = (arcTangent2((b[1] - a[1]), run) * 1rad) in
 let deep = ((b[1] > 0.5) ? 4 : 0.5) in
-let turn = compose(rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)), rotate([1, 0, 0], (0 - pitch))) in
+let turn = compose(
+  rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)),
+  rotate([1, 0, 0], (0 - pitch))
+) in
 {
   label: $"track-{i}"
   a: a
@@ -151,7 +197,8 @@ function highlandArcYaw(x) = (0 - (arcTangent(((44 * x) / (130 * 130))) * 1rad))
 function highlandLift(x, k) = ((5 * cosine(((x + 30) * 0.014))) + (1.5 * sine(((k * 2.3) * 1rad))))
 // Column `k`'s centre, turn and the fronts and tops of its three faces: each face 7 to 8 m tall over the slope below it,
 // each slope rising 6 m over the 26 to 30 m between faces.
-function highlandColumn(k) = let x = (((highlandColumnSpan * (k - ((highlandColumns - 1) / 2))) + (4 * sine(((k * 2.3) * 1rad))))) in
+function highlandColumn(k) = let x = ((highlandColumnSpan * (k - ((highlandColumns - 1) / 2))) +
+  (4 * sine(((k * 2.3) * 1rad)))) in
 let lift = highlandLift(x, k) in
 let front0 = ((-64 + highlandArcZ(x)) + (3 * sine(((k * 1.3) * 1rad)))) in
 {
@@ -175,7 +222,8 @@ let top = (column.tops[t] + ((2.2 * jitter) - 0.6)) in
 let turn = (column.yaw * 1deg) in
 {
   label: $"face-{t}-{column.k}-{j}"
-  position: ([column.x, ((top / 2) - 1), (column.fronts[t] - depth)] + [(along * cosine(turn)), 0, ((back - (along * sine(turn))))])
+  position: ([column.x, ((top / 2) - 1), (column.fronts[t] - depth)] +
+    [(along * cosine(turn)), 0, (back - (along * sine(turn)))])
   half [((width / 2) + 1.6), ((top / 2) + 1), depth]
   rotation: rotate([0, 1, 0], (column.yaw + ((6 * jitter) - 3)))
 }
@@ -191,10 +239,13 @@ let middle = [column.x, (column.tops[t] + 3), (((column.fronts[t] - 4) + column.
   half [((highlandColumnSpan / 2) + 4), 6, ((run / (2 * cosine(grade))) + 2)]
   rotation: compose(rotate([0, 1, 0], column.yaw), rotate([1, 0, 0], (grade * 1rad)))
 }
-let highlandCliff = flatMap(highlandColumnRows, column => concat(
-  flatMap(range(0, 3), t => map(range(0, 3), j => highlandFace(column, t, j))),
-  map(range(0, 2), t => highlandSlope(column, t))
-))
+let highlandCliff = flatMap(
+  highlandColumnRows,
+  column => concat(
+    flatMap(range(0, 3), t => map(range(0, 3), j => highlandFace(column, t, j))),
+    map(range(0, 2), t => highlandSlope(column, t))
+  )
+)
 let highlandPinnacles = [
   { label: "pinnacle-1", position [72, 6, -48], scale [3.6, 9, 3.2], rotation: rotate([0, 0, 1], 4) }
   { label: "pinnacle-2", position [82, 8, -51], scale [2.8, 11, 2.6], rotation: rotate([1, 0, 0], -3) }
@@ -208,10 +259,23 @@ let highlandCliffBreakup = { scale: 0.02, jitter [5, 1.8, 0.015], variation: 0.1
 let highlandCliffBands = [
   terrainBand("#9AA652", amount: 0.95, slope: [0 - terrainOpen, 26], slopeWidth: 7)
   terrainBand("#8B8672", amount: 0.7, slope: [30, 40], slopeWidth: 4)
-  terrainBand("#8E5E4C", amount: 0.45, slope: [44, terrainOpen], slopeWidth: 4, altitude: [0, 0.35], altitudeWidth: 0.12, period: 5.3)
+  terrainBand(
+    "#8E5E4C",
+    amount: 0.45,
+    slope: [44, terrainOpen],
+    slopeWidth: 4,
+    altitude: [0, 0.35],
+    altitudeWidth: 0.12,
+    period: 5.3
+  )
 ]
 let highlandCliffRow = celPaint(
-  terrainMaterial({ color: "#5D6F77", roughness: 0.94, specular: 0.03 }, highlandCliffBands, breakup: highlandCliffBreakup, world: 1),
+  terrainMaterial(
+    { color: "#5D6F77", roughness: 0.94, specular: 0.03 },
+    highlandCliffBands,
+    breakup: highlandCliffBreakup,
+    world: 1
+  ),
   highlandStyle
 )
 
@@ -242,21 +306,27 @@ prototypes {
                 }
                 { type: "Box", name: "terrace", position: highlandTerrace.position, scale: highlandTerrace.half }
               ],
-              map(highlandStream, cut => {
-                type: "Superellipsoid"
-                name: cut.label
-                exponent: 2
-                position: cut.position
-                scale: cut.half
-                rotation: cut.rotation
-              }),
-              map(highlandTrackSegments, segment => {
-                type: "Box"
-                name: segment.label
-                position: segment.bankPosition
-                scale: (segment.bankHalf + [1.5, 0, 0])
-                rotation: segment.rotation
-              })
+              map(
+                highlandStream,
+                cut => {
+                  type: "Superellipsoid"
+                  name: cut.label
+                  exponent: 2
+                  position: cut.position
+                  scale: cut.half
+                  rotation: cut.rotation
+                }
+              ),
+              map(
+                highlandTrackSegments,
+                segment => {
+                  type: "Box"
+                  name: segment.label
+                  position: segment.bankPosition
+                  scale: (segment.bankHalf + [1.5, 0, 0])
+                  rotation: segment.rotation
+                }
+              )
             )
           }
         ]
@@ -378,8 +448,9 @@ prototypes {
 // The survey's field lattice: 2 m cells over the whole basin. `moisture` is wet in the hollow and along the stream bed
 // and dry elsewhere; `track` is one along the service track. The scatter programs read both, as the ground's paint reads
 // slope: reeds and tall grass follow the water, and nothing grows on the track.
-function highlandTrackRects(segment) = map(range(0, (ceiling((segment.run / 3)) + 1)), k =>
-  let at = (segment.a + ((segment.b - segment.a) * (k / ceiling((segment.run / 3))))) in
+function highlandTrackRects(segment) = map(
+  range(0, (ceiling((segment.run / 3)) + 1)),
+  k => let at = (segment.a + ((segment.b - segment.a) * (k / ceiling((segment.run / 3))))) in
   { $type: "rect", minX: (at[0] - 3), maxX: (at[0] + 3), minZ: (at[2] - 3), maxZ: (at[2] + 3), value: 1 }
 )
 state {
@@ -398,14 +469,17 @@ state {
         simulationOnly: true
         paint: concat(
           [{ $type: "rect", minX: -62, maxX: -30, minZ: -26, maxZ: 2, value: 0.95 }],
-          map(highlandStream, cut => {
-            $type: "rect"
-            minX: (cut.position[0] - 5)
-            maxX: (cut.position[0] + 5)
-            minZ: (cut.position[2] - (cut.half[2] + 1))
-            maxZ: (cut.position[2] + (cut.half[2] + 1))
-            value: 0.8
-          })
+          map(
+            highlandStream,
+            cut => {
+              $type: "rect"
+              minX: (cut.position[0] - 5)
+              maxX: (cut.position[0] + 5)
+              minZ: (cut.position[2] - (cut.half[2] + 1))
+              maxZ: (cut.position[2] + (cut.half[2] + 1))
+              value: 0.8
+            }
+          )
         )
       }
     }
@@ -448,7 +522,15 @@ prototypes {
   grassTuft("highland-sward", wind: highlandGusts, colors: swardGreens, shadows: false)
   grassTuft("highland-sward-gold", wind: highlandGusts, colors: swardGolds, shadows: false)
   grassTuft("highland-tall-grass", wind: highlandGusts, bendDistance: 0.3, colors: tallGrass, height: 2.2, spread: 1.3)
-  grassTuft("highland-reeds", wind: highlandGusts, bendDistance: 0.2, colors: reedGreens, height: 3.4, spread: 0.6, lean: 0.35)
+  grassTuft(
+    "highland-reeds",
+    wind: highlandGusts,
+    bendDistance: 0.2,
+    colors: reedGreens,
+    height: 3.4,
+    spread: 0.6,
+    lean: 0.35
+  )
   // The drifts' leafy mounds wear the turf's own green, so the heads stand in the grass rather than on pads.
   flowerCluster("highland-coral", head: "#E8735A", accent: "#F2B48C", stem: "#93A24E", wind: highlandGusts)
   flowerCluster("highland-cream", head: "#F4EAC8", accent: "#D9A441", stem: "#93A24E", wind: highlandGusts)
@@ -473,8 +555,10 @@ function highlandSwardProgram() = {
 }
 function highlandTallProgram() = {
   density: highlandOffTrack() * max(
-    smoothstep(0.25, 0.6, field("moisture", surface.position)) * (1 - smoothstep(0.75, 0.9, field("moisture", surface.position))),
-    terrainBandScatterDensity(terrainBand("#000000", slope: [10, 30], slopeWidth: 4), breakup: highlandBreakup) * highlandClumps(0.06, 43)
+    smoothstep(0.25, 0.6, field("moisture", surface.position)) *
+      (1 - smoothstep(0.75, 0.9, field("moisture", surface.position))),
+    terrainBandScatterDensity(terrainBand("#000000", slope: [10, 30], slopeWidth: 4), breakup: highlandBreakup) *
+      highlandClumps(0.06, 43)
   )
   scale: 0.8 + 0.5 * scatterRandom(1)
 }
@@ -490,14 +574,18 @@ function highlandFlowerProgram() = {
 // out on the meadow; none on the track.
 function highlandBoulderProgram() = {
   density: highlandOffTrack() * max(
-    max(terrainBandScatterDensity(highlandScreeBand, breakup: highlandBreakup),
-      (1 - smoothstep(14, 30, length((surface.position - [74, surface.position.y, -16]))))),
+    max(
+      terrainBandScatterDensity(highlandScreeBand, breakup: highlandBreakup),
+      (1 - smoothstep(14, 30, length((surface.position - [74, surface.position.y, -16]))))
+    ),
     0.012
   )
   scale: 0.6 + 0.9 * scatterRandom(1) * scatterRandom(2)
 }
 function highlandScrubProgram() = {
-  density: terrainBandScatterDensity(highlandTurfBand, breakup: highlandBreakup) * smoothstep(5, 8, surface.position.y) * highlandClumps(0.05, 61)
+  density: terrainBandScatterDensity(highlandTurfBand, breakup: highlandBreakup) *
+    smoothstep(5, 8, surface.position.y) *
+    highlandClumps(0.05, 61)
   scale: 0.7 + 0.6 * scatterRandom(1)
 }
 // One cover's placement: its spacing, cell and stream radius in metres, where it starts thinning, how far its copies
@@ -506,7 +594,13 @@ function highlandScrubProgram() = {
 // stream radius. Solid cover has its collision built round a body as it nears, and a table overrides single copies. Its
 // bounds are in its own frame, so a placement set `at` a point and turned by `yaw` degrees moves and turns its cells.
 // `targets` names what it lands on: the ground and the cliff by default.
-template highlandCoverPlacement(cover, program, at = [0, 0, 0], yaw = 0, targets = ["highland-ground", "highland-cliff"]) {
+template highlandCoverPlacement(
+  cover,
+  program,
+  at = [0, 0, 0],
+  yaw = 0,
+  targets = ["highland-ground", "highland-cliff"]
+) {
   placement $"{cover.label}" {
     prototype: cover.variants[0].prototypeId
     position: at
@@ -542,11 +636,17 @@ template highlandCoverPlacement(cover, program, at = [0, 0, 0], yaw = 0, targets
 }
 let highlandSward = {
   label: "highland-sward", spacing: 0.45, cell: 8, radius: 30, thinFrom: 12, align: 0.6, tilt: 12, facing: 0.6, solid: false, table: ""
-  variants [scatterVariant("highland-sward", weight: 3, scaleRange: [0.85, 1.2]), scatterVariant("highland-sward-gold", weight: 2, scaleRange: [0.85, 1.2])]
+  variants [
+    scatterVariant("highland-sward", weight: 3, scaleRange: [0.85, 1.2])
+    scatterVariant("highland-sward-gold", weight: 2, scaleRange: [0.85, 1.2])
+  ]
 }
 let highlandFlowers = {
   label: "highland-flowers", spacing: 1.1, cell: 12, radius: 44, thinFrom: 20, align: 0.6, tilt: 10, facing: 0.6, solid: false, table: ""
-  variants [scatterVariant("highland-coral", weight: 1, scaleRange: [0.85, 1.15]), scatterVariant("highland-cream", weight: 1, scaleRange: [0.85, 1.15])]
+  variants [
+    scatterVariant("highland-coral", weight: 1, scaleRange: [0.85, 1.15])
+    scatterVariant("highland-cream", weight: 1, scaleRange: [0.85, 1.15])
+  ]
 }
 let highlandTallGrass = {
   label: "highland-tall-grass", spacing: 0.9, cell: 12, radius: 52, thinFrom: 26, align: 0.4, tilt: 10, facing: 0.45, solid: false, table: ""
@@ -628,20 +728,32 @@ template outpostRods(rods) {
 // wires to ground anchors, and its fan antenna (a separate creation, so its leaves animate) at the top.
 let outpostMastHeight = 9.8
 // Thick enough (4 cm) that the bake holds each wire whole rather than breaking it into dashes.
-let outpostGuys = map(range(0, 3), i => outpostRod($"guy-{i}", [0, 8.4, 0], polarPoint(4.2, (90 + (120 * i)), 0), 0.04, kitHub))
+let outpostGuys = map(
+  range(0, 3),
+  i => outpostRod($"guy-{i}", [0, 8.4, 0], polarPoint(4.2, (90 + (120 * i)), 0), 0.04, kitHub)
+)
 // The drill rig: three teal legs to a crown over the excavation, an ochre drill string into the pit, a terracotta
 // clamp at the collar, and a cream engine on a teal skid beside it.
 let outpostApex = [0, 7.2, 0]
-let outpostLegs = map(range(0, 3), i => outpostRod($"leg-{i}", polarPoint(3.3, (30 + (120 * i)), 0), outpostApex, 0.13, kitTeal))
+let outpostLegs = map(
+  range(0, 3),
+  i => outpostRod($"leg-{i}", polarPoint(3.3, (30 + (120 * i)), 0), outpostApex, 0.13, kitTeal)
+)
 // The survey's stakes along both edges of the track's meadow reach: a post every quarter of each segment, 2.7 m out
 // from its middle line, each with an orange flag.
 function outpostStakes(i) = let segment = highlandTrackSegments[i] in
 let d = (segment.b - segment.a) in
 let across = ([d[2], 0, (0 - d[0])] / hypotenuse(d[0], d[2])) in
-flatMap([0.25, 0.75], t => map([-1, 1], side => {
-  label: $"stake-{i}-{floor((t * 4))}-{((side + 1) / 2)}"
-  at: ((segment.a + (d * t)) + (across * (2.7 * side)) - [0, 0.06, 0])
-}))
+flatMap(
+  [0.25, 0.75],
+  t => map(
+    [-1, 1],
+    side => {
+      label: $"stake-{i}-{floor((t * 4))}-{((side + 1) / 2)}"
+      at: ((segment.a + (d * t)) + (across * (2.7 * side)) - [0, 0.06, 0])
+    }
+  )
+)
 let outpostStakePlaces = flatMap(range(0, 4), i => outpostStakes(i))
 dynamics [
   { name: "highland-relay", f: 0.4, r: 0, zeta: 1 }
@@ -822,21 +934,24 @@ prototypes {
 // The ruins of an ancient machine, half sunk in the boulder field east of the meadow: a great ring standing on edge,
 // four rib plates fallen round it and a split dome shell with its core still faintly lit. Its shell is a pale weathered
 // alloy, edged lighter and mossed where it faces up, so it reads as old and as made.
-let ruinShell = celPaint(landscapeSurface(
-  { color: "#C4BDA4", roughness: 0.9, specular: 0.03 },
-  under: "#8E9796",
-  deposit: "#7F9A4A",
-  seed: 9917,
-  scale: 0.35,
-  edge: 0.8,
-  reach: 0.6,
-  noise: 0.5,
-  threshold: 0.58,
-  softness: 0.3,
-  settle: 1,
-  settleThreshold: 0.4,
-  settleWidth: 0.24
-), highlandStyle)
+let ruinShell = celPaint(
+  landscapeSurface(
+    { color: "#C4BDA4", roughness: 0.9, specular: 0.03 },
+    under: "#8E9796",
+    deposit: "#7F9A4A",
+    seed: 9917,
+    scale: 0.35,
+    edge: 0.8,
+    reach: 0.6,
+    noise: 0.5,
+    threshold: 0.58,
+    softness: 0.3,
+    settle: 1,
+    settleThreshold: 0.4,
+    settleWidth: 0.24
+  ),
+  highlandStyle
+)
 let ruinCore = { color: "#4FD6C8", roughness: 0.4, specular: 0.04, emissive: 420 }
 let highlandRuinsAt = [76, 0, -18]
 let ruinRibs = [
@@ -906,24 +1021,30 @@ prototypes {
 // Two rings: a near one of ten overlapping sectors whose peaks rise and fall round the basin, so its skyline is one
 // ridge broken by notches and spurs, and a far one of eight higher, paler sectors standing behind it.
 let highlandRim = concat(
-  map(range(0, 10), k => {
-    label: $"rim-{k}"
-    compass: ((36 * k) + (9 * sine(((k * 2.7) * 1rad))))
-    foot: (205 + (18 * sine(((k * 1.9) * 1rad))))
-    peak: (34 + (14 * sine(((k * 2.3) + 1) * 1rad)))
-    radial: 55
-    across: 82
-    far: false
-  }),
-  map(range(0, 8), k => {
-    label: $"rim-far-{k}"
-    compass: ((45 * k) + 20)
-    foot: 330
-    peak: (68 + (18 * sine(((k * 1.7) + 2) * 1rad)))
-    radial: 70
-    across: 150
-    far: true
-  })
+  map(
+    range(0, 10),
+    k => {
+      label: $"rim-{k}"
+      compass: ((36 * k) + (9 * sine(((k * 2.7) * 1rad))))
+      foot: (205 + (18 * sine(((k * 1.9) * 1rad))))
+      peak: (34 + (14 * sine(((k * 2.3) + 1) * 1rad)))
+      radial: 55
+      across: 82
+      far: false
+    }
+  ),
+  map(
+    range(0, 8),
+    k => {
+      label: $"rim-far-{k}"
+      compass: ((45 * k) + 20)
+      foot: 330
+      peak: (68 + (18 * sine(((k * 1.7) + 2) * 1rad)))
+      radial: 70
+      across: 150
+      far: true
+    }
+  )
 )
 
 prototypes {
@@ -1065,10 +1186,7 @@ views {
 }
 
 commands [
-  goCommand(
-    help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace, ruins).",
-    home: "hero"
-  )
+  goCommand(help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace, ruins).", home: "hero")
 ]
 
 // The survey's map screen on the cabin's front, beside its door: the basin from above round the body, 90 m across, north

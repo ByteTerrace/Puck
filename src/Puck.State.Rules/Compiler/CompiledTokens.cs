@@ -2,14 +2,14 @@ using System.Collections;
 
 namespace Puck.State.Rules;
 
-/// <summary>A compiled postfix token sequence that evaluates as the closure tree it lowers to: the tokens are what
-/// every analysis reads (dataflow, bounds, prices, deadlines, disclosure, read-back), and the tree, built from them
-/// alone, is what evaluation runs. <see cref="CompiledProgram"/> and <see cref="CompiledGate"/> are its two kinds.</summary>
+/// <summary>The postfix view of a compiled gate or expression. Analysis and read-back use this view, while
+/// evaluation uses the closure tree kept by <see cref="CompiledProgram"/> or <see cref="CompiledGate"/>.</summary>
 /// <typeparam name="TToken">The token type.</typeparam>
-/// <remarks>The tree is built at the first evaluation and kept, so the tokens must not change after it: reading them is
-/// free, and a caller that rewrites tokens between evaluations evaluates a span instead.</remarks>
+/// <remarks>The view is read-only. A caller that assembles transient tokens evaluates a span.</remarks>
 public abstract class CompiledTokens<TToken> : IReadOnlyList<TToken> where TToken : struct {
-    private readonly TToken[] m_tokens;
+    private readonly TToken[]? m_tokens;
+
+    protected CompiledTokens() { }
 
     /// <summary>Initializes a new instance of the <see cref="CompiledTokens{TToken}"/> class.</summary>
     /// <param name="tokens">The postfix tokens.</param>
@@ -21,31 +21,31 @@ public abstract class CompiledTokens<TToken> : IReadOnlyList<TToken> where TToke
     }
 
     /// <summary>Gets how many tokens the sequence holds.</summary>
-    public int Count => m_tokens.Length;
+    public int Count => Tokens.Length;
     /// <summary>Gets how many tokens the sequence holds.</summary>
-    public int Length => m_tokens.Length;
-    /// <summary>Gets the postfix tokens. Writing them after the first evaluation leaves the tree stale.</summary>
-    public TToken[] Tokens => m_tokens;
+    public int Length => Count;
+    /// <summary>Gets the postfix analysis view.</summary>
+    public virtual TToken[] Tokens => m_tokens!;
 
     /// <summary>Gets one token.</summary>
     /// <param name="index">The token's position.</param>
-    public TToken this[int index] => m_tokens[index];
+    public TToken this[int index] => Tokens[index];
 
     /// <summary>Returns the tokens as a span.</summary>
     /// <returns>The span.</returns>
-    public ReadOnlySpan<TToken> AsSpan() => m_tokens;
+    public ReadOnlySpan<TToken> AsSpan() => Tokens;
     /// <summary>Returns a span over part of the tokens.</summary>
     /// <param name="start">The first token.</param>
     /// <param name="length">How many tokens.</param>
     /// <returns>The span.</returns>
-    public ReadOnlySpan<TToken> AsSpan(int start, int length) => m_tokens.AsSpan(start: start, length: length);
+    public ReadOnlySpan<TToken> AsSpan(int start, int length) => Tokens.AsSpan(start: start, length: length);
     /// <summary>Returns the span enumerator over the tokens, so a <see langword="foreach"/> reads them by reference.</summary>
     /// <returns>The enumerator.</returns>
-    public ReadOnlySpan<TToken>.Enumerator GetEnumerator() => ((ReadOnlySpan<TToken>)m_tokens).GetEnumerator();
+    public ReadOnlySpan<TToken>.Enumerator GetEnumerator() => AsSpan().GetEnumerator();
     /// <summary>Copies the tokens.</summary>
     /// <returns>A new array.</returns>
-    public TToken[] ToArray() => [.. m_tokens];
+    public TToken[] ToArray() => [.. Tokens];
 
-    IEnumerator<TToken> IEnumerable<TToken>.GetEnumerator() => ((IEnumerable<TToken>)m_tokens).GetEnumerator();
-    IEnumerator IEnumerable.GetEnumerator() => m_tokens.GetEnumerator();
+    IEnumerator<TToken> IEnumerable<TToken>.GetEnumerator() => ((IEnumerable<TToken>)Tokens).GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => Tokens.GetEnumerator();
 }

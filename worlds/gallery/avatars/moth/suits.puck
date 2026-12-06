@@ -35,7 +35,6 @@ template suitPrototype(id, colors = suitColorsDefault, head = "C", chest = "C", 
   let heelPlumes = hasJetpack ? ((legs == "B") ? legsBHeelPlumes : legsCHeelPlumes) : []
 
   prototypes {
-    allow PUCK133 "her wall toes solve after her ground feet on the same legs: on a face the ground feet have let go, and at a wall's foot the toes are meant to win"
     prototype $"{id}" {
       occlusion: bodyOcclusion
       document {
@@ -77,7 +76,7 @@ template suitPrototype(id, colors = suitColorsDefault, head = "C", chest = "C", 
 
         drivers: suitDrivers
         volumes: concat(packExhaust, heelPlumes)
-        effectors: suitEffectors
+        suitEffectors()
       }
     }
   }

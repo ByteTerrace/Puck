@@ -46,7 +46,7 @@ public static partial class WorldFactsCompiler {
         ));
     }
 
-    private static CompiledRule[] CompileAll(WorldDefinition definition, WorldFactsCompileContext? context) {
+    internal static CompiledRule[] CompileAll(WorldDefinition definition, WorldFactsCompileContext? context) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
         var rules = (definition.Rules ?? []);
@@ -688,7 +688,7 @@ public static partial class WorldFactsCompiler {
         if (!frameEach && (effect.Frame is { } frame) && (WorldDefinitionRows.FindPlacement(placements: context.Definition.Placements, id: frame) is not { Attach: null, Inhabit: null })) {
             throw new RuleException(detail: $"poseCell frame '{frame}' must name a declared placement that neither attaches nor inhabits", refusal: WorldRuleRefusal.PoseAmbiguous, ruleName: ruleName);
         }
-        var expression = new CompiledProgram(tokens: RuleCompiler.CompileExpression(context: context, expression: effect.Expression, kind: CellKind.Int, ruleName: ruleName, verb: "poseCell"));
+        var expression = RuleCompiler.CompileExpression(context: context, expression: effect.Expression, kind: CellKind.Int, ruleName: ruleName, verb: "poseCell");
 
         return new WorldPoseCellEffect(context.Ordinals(body: in body), topology, expression,
             FixedVector3.FromVector3(value: effect.Offset), effect.Glide, FixedQ4816.FromDegrees(degrees: effect.RollDegrees), FixedQ4816.FromDegrees(degrees: effect.PitchDegrees), effect.Frame, members);
@@ -897,7 +897,7 @@ public static partial class WorldFactsCompiler {
         return new WorldRigidImpulseEffect(
             describe: $"applyRigidImpulse {effect.Key} <- heading:{effect.HeadingKey} magnitude:{effect.MagnitudeState}",
             heading: context.Ordinals(body: in heading),
-            magnitude: RuleCompiler.ConvertOperand(magnitude.Operand, CellKind.Fixed, ruleName, "applyRigidImpulse"),
+            magnitude: RuleCompiler.ConvertOperand(magnitude.Operand, CellKind.Fixed, ruleName, "applyRigidImpulse", context),
             target: context.Ordinals(body: in target)
         );
     }

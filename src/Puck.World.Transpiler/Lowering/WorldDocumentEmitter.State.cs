@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
+using Puck.Maths;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -171,16 +172,8 @@ public static partial class WorldDocumentEmitter {
         }
     }
     // The row names every writing of `state.world` in this scope has declared, array form and declaration blocks alike.
-    private static HashSet<string> StateWorldNames(DocumentScope scope) {
-        if (scope.Annotations.TryGetValue(key: "StateWorldNames", value: out var declared) && (declared is HashSet<string> names)) {
-            return names;
-        }
-
-        names = new HashSet<string>(comparer: StringComparer.Ordinal);
-        scope.Annotations["StateWorldNames"] = names;
-
-        return names;
-    }
+    private static DocumentCatalogView<bool> StateWorldNames(DocumentScope scope) =>
+        DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: "StateWorldNames", scope: scope);
     private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandStateWorld(BlockNode block, DocumentScope scope) {
         var expanded = ExpandBlockCached(
             block: block,
@@ -2089,7 +2082,11 @@ public static partial class WorldDocumentEmitter {
                 return new JsonObject { ["perSecondNumerator"] = 0L, ["perSecondDenominator"] = 1L };
             }
 
-            return new JsonObject { ["perSecondNumerator"] = exactNum, ["perSecondDenominator"] = exactDen };
+            // A rate is one number however it is spelled, so the document carries it in lowest terms, as `perSecond:`
+            // lowers it: 1000/5000 and 0.2 compile to one advance.
+            var exact = new Rational(Numerator: exactNum, Denominator: exactDen);
+
+            return new JsonObject { ["perSecondNumerator"] = ((long)exact.Numerator), ["perSecondDenominator"] = ((long)exact.Denominator) };
         }
 
         if (rateExpr is null) {
@@ -2153,7 +2150,7 @@ public static partial class WorldDocumentEmitter {
         string missingDeclContext,
         SourceSpan span,
         JsonObject rowObj,
-        JsonNode? state,
+        WorldDocumentLayers state,
         DocumentScope scope
     ) {
         if (kind != "Vector") {

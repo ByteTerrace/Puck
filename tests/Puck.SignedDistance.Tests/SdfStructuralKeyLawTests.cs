@@ -4,10 +4,12 @@ using System.Runtime.InteropServices;
 
 using Xunit;
 
+using Puck.Abstractions.Compilation;
+
 namespace Puck.SignedDistance.Tests;
 
 /// <summary>
-/// A structural key is the 128-bit xxHash of its node's bytes laid out once (<see cref="SdfStructuralKey.Of"/>): the
+/// A structural key is the 128-bit xxHash of its node's bytes laid out once (<see cref="StructuralKey.Of"/>): the
 /// header words, the payload words and the operands' keys, little-endian, the same bytes whether the node is small
 /// enough to lay out on the stack or large enough to need scratch. The reference streams the same bytes through an
 /// incremental hasher, so the key the mesh store files a geometry under is the one every earlier build computed.
@@ -30,7 +32,7 @@ public sealed class SdfStructuralKeyLawTests {
             var immediate = (uint)random.Next();
 
             Assert.Equal(expected: Streamed(immediate: immediate, kind: kind, operands: operands, type: type, words: words),
-                actual: SdfStructuralKey.Of(immediate: immediate, kind: kind, operands: operands, type: type, words: words));
+                actual: StructuralKey.Of(immediate: immediate, kind: kind, operands: operands, type: type, words: words));
         }
     }
 

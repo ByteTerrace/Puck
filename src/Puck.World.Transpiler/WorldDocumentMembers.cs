@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.SignedDistance;
 using Puck.Transpiler.Diagnostics;
+using Puck.Transpiler.Lowering;
 using Puck.World.Authoring;
 using Puck.World.Transpiler.Lowering;
 using Puck.World.Transpiler.Vocabulary;
@@ -25,9 +26,14 @@ internal static class WorldDocumentMembers {
     // one sign, a convex profile's one start vertex, a shape member whose zero is the member omitted), and, given
     // diagnostics, refuses a member no document member consumes. `programs` are the compilation's lowered shade
     // programs (WorldShadeLowering.ProgramsOf), canonical as held and kept out of the document until here: the table
-    // takes a clone of each one the document keeps, and the walk never reads one.
+    // takes a clone of each one the document keeps. The finished tree takes its recursive member order once,
+    // including converter-backed values and the table built by Tabulate.
     internal static void Canonicalize(JsonObject? document, SourceMap sourceMap, DiagnosticBag? diagnostics, string? basePath, IReadOnlyDictionary<string, WorldShadeLowering.ProgramJson> programs) {
-        if ((document is null) || ((document["schema"]?.ToString() is { } schema) && (schema != Puck.World.WorldDefinition.SchemaVersion))) { return; }
+        if (document is null) { return; }
+        if ((document["schema"]?.ToString() is { } schema) && (schema != WorldDefinition.SchemaVersion)) {
+            _ = DocumentLowering.Canonicalize(node: document);
+            return;
+        }
         // A document that names imports is a delta over documents not yet composed: a shape row of it that omits a
         // member refines the row of that name, so such a row keeps exactly what the author wrote. Only a document that
         // composes nothing is whole, and takes the one canonical form.
@@ -39,6 +45,7 @@ internal static class WorldDocumentMembers {
 
         _ = Visit(node: document, refuse: true, type: typeof(WorldDefinition));
         Tabulate();
+        _ = DocumentLowering.Canonicalize(node: document);
         // A lane name stays as written: the load numbers it once the document has composed (WorldRenderLaneNames).
         if (diagnostics is not null) {
             WorldRenderLaneNames.Resolve(document: document, refuse: (kind, message, pointer) => diagnostics.Report(diagnostic: sourceMap.Place(
@@ -131,7 +138,6 @@ internal static class WorldDocumentMembers {
                 }
             }
             document["shades"] = table;
-            OrderMembers(members: WorldModelShape.Of(type: typeof(WorldDefinition))!.Members, obj: document);
         }
 
         // Returns the node to keep in the visited one's place: itself, rewritten in place, or a canonical scalar. Below
@@ -264,9 +270,6 @@ internal static class WorldDocumentMembers {
             if (type == typeof(SdfPrismProfile)) {
                 WorldDocumentRowDefaults.CanonicalizeProfile(profile: obj);
             }
-            if (shape.Kind != System.Text.Json.Serialization.Metadata.JsonTypeInfoKind.Dictionary) {
-                OrderMembers(members: members, obj: obj);
-            }
             return node;
         }
         // A use's one spelling is its program's key: a key is kept and noted, and a program written inline is admitted,
@@ -343,39 +346,6 @@ internal static class WorldDocumentMembers {
         );
     }
     private const int MaxListedMembers = 12;
-    private static void OrderMembers(JsonObject obj, IReadOnlyList<WorldModelMember> members) {
-        if (obj.Count < 2) { return; }
-        var rank = Ranks.GetValue(key: members, derive: static list => {
-            var ranks = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
-
-            for (var index = 0; (index < list.Count); index++) { _ = ranks.TryAdd(key: list[index].Name, value: index); }
-            return ranks;
-        });
-        var previous = int.MinValue;
-
-        // An object already in order, as most are, is left without a copy of its members: the reorder is a stable sort,
-        // so an object whose ranks never fall is exactly the order it would write.
-        for (var index = 0; (index < obj.Count); index++) {
-            var current = RankOf(key: obj.GetAt(index: index).Key, rank: rank);
-
-            if (current < previous) {
-                Reorder(obj: obj, rank: rank);
-                return;
-            }
-            previous = current;
-        }
-    }
-    private static int RankOf(Dictionary<string, int> rank, string key) => ((key == "$type") ? -1 : (rank.TryGetValue(key: key, value: out var at) ? at : int.MaxValue));
-    private static void Reorder(JsonObject obj, Dictionary<string, int> rank) {
-        var ordered = obj.OrderBy(keySelector: entry => RankOf(key: entry.Key, rank: rank)).ToArray();
-
-        obj.Clear();
-        foreach (var (key, value) in ordered) {
-            obj[key] = value;
-        }
-    }
-
-    private static readonly Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldModelMember>, Dictionary<string, int>> Ranks = new();
     // The members a document key may consume, by name, the first of a name winning: read, and neither extension data
     // nor ignored.
     private static readonly Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldModelMember>, Dictionary<string, WorldModelMember>> ReadMembers = new();

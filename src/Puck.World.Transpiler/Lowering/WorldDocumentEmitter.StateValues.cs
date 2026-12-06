@@ -296,29 +296,18 @@ public static partial class WorldDocumentEmitter {
             return false;
         }
 
-        var scaledDenominator = BigInteger.Pow(
-            exponent: scale,
-            value: 10
-        );
-        var gcd = BigInteger.GreatestCommonDivisor(
-            left: BigInteger.Abs(value: unscaled),
-            right: scaledDenominator
-        );
+        var reduced = new Rational(Numerator: unscaled, Denominator: BigInteger.Pow(exponent: scale, value: 10));
 
-        if (gcd > BigInteger.Zero) {
-            unscaled /= gcd;
-            scaledDenominator /= gcd;
-        }
         if (
-            (unscaled < long.MinValue) ||
-            (unscaled > long.MaxValue) ||
-            (scaledDenominator > long.MaxValue)
+            (reduced.Numerator < long.MinValue) ||
+            (reduced.Numerator > long.MaxValue) ||
+            (reduced.Denominator > long.MaxValue)
         ) {
             return false;
         }
 
-        numerator = ((long)unscaled);
-        denominator = ((long)scaledDenominator);
+        numerator = ((long)reduced.Numerator);
+        denominator = ((long)reduced.Denominator);
 
         return true;
     }
