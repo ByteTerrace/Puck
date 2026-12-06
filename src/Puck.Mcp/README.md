@@ -148,8 +148,8 @@ puck mcp --profile operator
 `puck --version` prints the commit a CLI was built at
 (`0.1.0-alpha+<commit>`), and both it and `puck mcp --profile operator` print a
 `puck: this CLI was built at …` warning on stderr when run inside a Puck
-checkout whose HEAD is another commit. An MCP client shows that line in its
-server log. The check needs no checkout: outside one, or without git, the tool
+checkout whose HEAD is another commit that changes a build input (anything but
+Markdown, `docs/`, `worlds/` and `.claude/`). The adapter log keeps that line. The check needs no checkout: outside one, or without git, the tool
 says nothing.
 
 Without `--attach`, an unnamed call runs on the adapter's current World: the
