@@ -94,7 +94,7 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_adapter", "puck_capture_frame", "puck_exec", "puck_state_vector_write", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
+            ["puck_adapter", "puck_capture_frame", "puck_compile", "puck_exec", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );
         Assert.All(
@@ -102,9 +102,26 @@ public sealed class McpInteropTests {
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
         Assert.All(
-            tools.Where(predicate: tool => (tool.Name is not ("puck_adapter" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
+            tools.Where(predicate: tool => (tool.Name is not ("puck_adapter" or "puck_compile" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
             tool => Assert.True(condition: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
         );
+        // A source with a parse error answers located, structured findings and the warm session's held bytes; its open
+        // output schema admits members a later build adds.
+        var broken = Path.Combine(path1: directory.RootPath, path2: "broken.puck");
+
+        File.WriteAllText(path: broken, contents: "rule broken {\n  when 1 > 0\n  ) \n}\n");
+        var checkedSource = (await client.CallToolAsync(
+            "puck_compile",
+            new Dictionary<string, object?> { ["source"] = broken, ["validate"] = false },
+            cancellationToken: Token
+        )).StructuredContent!.Value;
+
+        Assert.False(condition: checkedSource.GetProperty(propertyName: "success").GetBoolean());
+        Assert.True(condition: (checkedSource.GetProperty(propertyName: "heldBytes").GetInt64() > 0));
+        Assert.Contains(collection: checkedSource.GetProperty(propertyName: "diagnostics").EnumerateArray(),
+            filter: static finding => ((finding.GetProperty(propertyName: "severity").GetString() == "error") && (finding.GetProperty(propertyName: "line").GetInt32() > 0)));
+        Assert.False(condition: tools.Single(predicate: static tool => (tool.Name == "puck_compile")).ProtocolTool.OutputSchema!.Value.TryGetProperty(propertyName: "additionalProperties", value: out _));
+
         var worlds = (await client.CallToolAsync(
             "puck_worlds",
             cancellationToken: Token
@@ -539,7 +556,7 @@ public sealed class McpInteropTests {
 
             // Each host.log line reads "#<sequence> t<tick> +<seconds>s <stream> <text>" (HostLogCommandModule).
             Assert.Matches(actualString: pinned, expectedRegexPattern: $@"(?m)^#\d+ t{tick} \+\d+\.\d+s err \[world\.at\] tick {tick} ran: world\.status");
-            Assert.Contains(expectedSubstring: "err [world.host] physical input devices are off (--devices none)", actualString: await ExecAsync(command: "host.log text \"physical input devices\" stream err", world: startedProcess));
+            Assert.Contains(expectedSubstring: "err [world.host] physical input devices are off (--devices none)", actualString: await ExecAsync(command: "host.log match \"physical input devices\" stream err", world: startedProcess));
 
             var foreignStop = await CallAsync(tool: "puck_world_stop", arguments: new() { ["world"] = foreign.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) });
 

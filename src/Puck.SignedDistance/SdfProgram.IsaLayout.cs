@@ -83,7 +83,7 @@ public sealed partial class SdfProgram {
     /// leaves, within the lane below it holding the tail count (<c>SDF_RIGID_PLAN_HEAD_SHIFT</c>).</summary>
     public const int RigidPlanHeadShift = 24;
     /// <summary>The bits of a rigid plan directory entry's last lane that hold its tail count, the scope instructions the
-    /// generic loop runs after the leaves (<c>SDF_RIGID_PLAN_TAIL_MASK</c>).</summary>
+    /// generic interpreter runs after the leaves (<c>SDF_RIGID_PLAN_TAIL_MASK</c>).</summary>
     public const uint RigidPlanTailMask = ((1u << RigidPlanHeadShift) - 1u);
     /// <summary>The largest head count a rigid plan directory entry packs above <see cref="RigidPlanHeadShift"/>; a segment
     /// leading with more PushFields stays on the generic interpreter.</summary>

@@ -12,9 +12,10 @@ internal sealed unsafe class DirectXQueueTimeline : GpuQueueTimeline {
     private readonly DirectXDeviceContext m_context;
     private readonly nint m_fence;
 
-    internal DirectXQueueTimeline(DirectXDeviceContext context) {
+    // The device is the caller's hold's (DirectXGpuQueueSubmitter.Timeline).
+    internal DirectXQueueTimeline(DirectXDeviceContext context, ID3D12Device* device) {
         m_context = context;
-        ((ID3D12Device*)context.Device.Handle)->CreateFence(Flags: default, InitialValue: 0, ppFence: out ID3D12Fence* fence);
+        device->CreateFence(Flags: default, InitialValue: 0, ppFence: out ID3D12Fence* fence);
         m_fence = (nint)fence;
     }
 

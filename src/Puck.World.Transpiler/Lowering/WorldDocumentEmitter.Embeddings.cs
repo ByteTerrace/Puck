@@ -11,14 +11,15 @@ using Puck.World.Transpiler.Embeddings;
 namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
-    internal static string? FindDefaultSpace(JsonObject parent) {
-        if ((parent["state"]?["spaces"] is JsonArray spacesArr) && (spacesArr.Count == 1)) {
+    // Each reads the document's state section as the statements lowered so far wrote it (WorldDocumentView.Member).
+    internal static string? FindDefaultSpace(JsonNode? state) {
+        if ((state?["spaces"] is JsonArray spacesArr) && (spacesArr.Count == 1)) {
             return spacesArr[0]?["name"]?.ToString();
         }
         return null;
     }
-    internal static string? FindRowSpace(JsonObject? rootObj, string rowName) {
-        if ((rootObj is not null) && (rootObj["state"]?["world"] is JsonArray worldArr)) {
+    internal static string? FindRowSpace(JsonNode? state, string rowName) {
+        if (state?["world"] is JsonArray worldArr) {
             foreach (var row in worldArr) {
                 if ((row is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: rowName, comparisonType: StringComparison.Ordinal)) {
                     return obj["space"]?.ToString();
@@ -54,12 +55,12 @@ public static partial class WorldDocumentEmitter {
         );
     }
 
-    internal static EmbeddingIdentity? FindSpaceIdentity(JsonObject? parent, string? spaceName) =>
-        ((FindSpace(parent: parent, spaceName: spaceName) is { } space) ? ReadSpaceIdentity(space: space) : null);
+    internal static EmbeddingIdentity? FindSpaceIdentity(JsonNode? state, string? spaceName) =>
+        ((FindSpace(spaceName: spaceName, state: state) is { } space) ? ReadSpaceIdentity(space: space) : null);
 
     // The lowered declaration of the named space, or of the only one declared when no name is given.
-    internal static JsonObject? FindSpace(JsonObject? parent, string? spaceName) {
-        if ((parent is null) || (parent["state"]?["spaces"] is not JsonArray spacesArr)) {
+    internal static JsonObject? FindSpace(JsonNode? state, string? spaceName) {
+        if (state?["spaces"] is not JsonArray spacesArr) {
             return null;
         }
 
@@ -97,9 +98,9 @@ public static partial class WorldDocumentEmitter {
     // as many components as the space it lands in has dimensions. A literal with no space to hold it against — none
     // named and more than one declared — is held to its encoding alone.
     internal static bool TryAdmitVectorLiteral(string text, string? space, DocumentScope scope, SourceSpan span) {
-        var root = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) && (rootNode is JsonObject rootObj)) ? rootObj : null);
+        var state = WorldDocumentView.Member(name: "state", scope: scope);
         string? error;
-        var declaration = FindSpace(parent: root, spaceName: space);
+        var declaration = FindSpace(spaceName: space, state: state);
         var metric = ((declaration is null) ? VectorMetric.Euclidean : ReadSpaceMetric(space: declaration).Metric);
         var admitted = (((declaration is not null) && (ReadSpaceIdentity(space: declaration) is { Dimensions: > 0 } info))
             ? StateVector.TryParseBase64Url(dimensions: info.Dimensions, error: out error, metric: metric, text: text, vector: out _)
@@ -118,15 +119,14 @@ public static partial class WorldDocumentEmitter {
         base64 = "";
         var resolvedSpace = space;
 
+        var state = WorldDocumentView.Member(name: "state", scope: scope);
+
         if (string.IsNullOrEmpty(value: resolvedSpace)) {
-            if (scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var pObj) && (pObj is JsonObject parent)) {
-                resolvedSpace = FindDefaultSpace(parent: parent);
-            }
+            resolvedSpace = FindDefaultSpace(state: state);
         }
 
         if (!string.IsNullOrEmpty(value: resolvedSpace) &&
-            scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) &&
-            (FindSpace(parent: (rootNode as JsonObject), spaceName: resolvedSpace) is { } declaration) &&
+            (FindSpace(spaceName: resolvedSpace, state: state) is { } declaration) &&
             (ReadSpaceMetric(space: declaration).Metric == VectorMetric.Euclidean)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.VectorOperandMismatch,
@@ -173,8 +173,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         // Check if space is stale against document declaration
-        if (scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootObj) && (rootObj is JsonObject rootParent) &&
-            (rootParent["state"]?["spaces"] is JsonArray spacesArr)) {
+        if (state?["spaces"] is JsonArray spacesArr) {
             foreach (var spNode in spacesArr) {
                 if ((spNode is JsonObject spObj) && string.Equals(a: spObj["name"]?.ToString(), b: resolvedSpace, comparisonType: StringComparison.Ordinal)) {
                     if (lockFile.IsSpaceStale(identity: ReadSpaceIdentity(space: spObj), spaceName: resolvedSpace)) {
@@ -413,9 +412,7 @@ public static partial class WorldDocumentEmitter {
     // spelling, the base64url of its components quantized by the space's scale (StateSpace.TryQuantize's rule: each value
     // divided by the scale, rounded half to even, exactly).
     private static JsonNode? LowerEuclideanPoint(ArrayExpressionNode point, string context, string spaceName, DocumentScope scope) {
-        var root = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) && (rootNode is JsonObject rootObj)) ? rootObj : null);
-
-        if ((FindSpace(parent: root, spaceName: spaceName) is not { } declaration) ||
+        if ((FindSpace(spaceName: spaceName, state: WorldDocumentView.Member(name: "state", scope: scope)) is not { } declaration) ||
             (ReadSpaceMetric(space: declaration) is not { Metric: VectorMetric.Euclidean, ScaleRaw: > 0L } metric)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.VectorOperandMismatch,
@@ -602,7 +599,7 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> textCells,
         StateModifierNode embedsMod,
         JsonObject textRowObj,
-        JsonObject rootObj,
+        JsonNode? state,
         DocumentScope scope,
         ref long totalVectorBytes
     ) {
@@ -636,7 +633,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         if (string.IsNullOrEmpty(value: spaceName)) {
-            spaceName = FindDefaultSpace(parent: rootObj);
+            spaceName = FindDefaultSpace(state: state);
         }
 
         if (string.IsNullOrEmpty(value: spaceName)) {
@@ -648,7 +645,7 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
 
-        var spaceInfo = FindSpaceIdentity(parent: rootObj, spaceName: spaceName);
+        var spaceInfo = FindSpaceIdentity(spaceName: spaceName, state: state);
 
         if (!spaceInfo.HasValue) {
             scope.Diagnostics.ReportError(
@@ -825,13 +822,8 @@ public static partial class WorldDocumentEmitter {
             } else if (string.Equals(a: arg.Name, b: "from", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 if (arg.Value is ArrayExpressionNode values) {
                     foreach (var value in values.Elements) {
-                        from.Add(item: WorldExpressionJson.Node(
-                            diagnostics: scope.Diagnostics,
-                            text: DocumentExpression(text: BindOperand(
-                                operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(expression: value, form: DocumentValueForm.Expression),
-                                scope: scope
-                            ))
-                        ));
+                        from.Add(ExpressionProgramJsonConverter.ToNode(BindOperand(
+                            Puck.Transpiler.Parsing.PuckParser.CreateOperand(value, DocumentValueForm.Expression), scope)));
                     }
                 } else {
                     scope.Diagnostics.ReportError(
@@ -1029,7 +1021,7 @@ public static partial class WorldDocumentEmitter {
 
         if (expr is LiteralExpressionNode { Value: string literalText }) { return literalText; }
         var operand = Puck.Transpiler.Parsing.PuckParser.CreateOperand(expr, DocumentValueForm.Expression);
-        return BindOperand(operand, scope);
+        return ExpressionSpelling.Print(BindOperand(operand, scope));
     }
     private static string? GetStringOrIdent(ExpressionNode? expr, DocumentScope scope) => expr switch {
         LiteralExpressionNode { Value: string s } => s,
@@ -1068,12 +1060,12 @@ public static partial class WorldDocumentEmitter {
                     string? leftRowSpace = null;
                     string? rightRowSpace = null;
 
-                    if (scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rObj) && (rObj is JsonObject root)) {
+                    if (WorldDocumentView.Member(name: "state", scope: scope) is { } state) {
                         if (left is VectorOperand.Cell lc) {
-                            leftRowSpace = FindRowSpace(rootObj: root, rowName: lc.Name.Spelling);
+                            leftRowSpace = FindRowSpace(rowName: lc.Name.Spelling, state: state);
                         }
                         if (right is VectorOperand.Cell rc) {
-                            rightRowSpace = FindRowSpace(rootObj: root, rowName: rc.Name.Spelling);
+                            rightRowSpace = FindRowSpace(rowName: rc.Name.Spelling, state: state);
                         }
                     }
 

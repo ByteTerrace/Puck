@@ -13,8 +13,9 @@ internal sealed class FaultingDevice(IGpuDeviceContext gpu, GpuCreationFaults fa
     public GpuMemoryProfile MemoryProfile => gpu.MemoryProfile;
     public GpuMemoryReading MemoryReading => gpu.MemoryReading;
     public void RefreshMemoryReading() => gpu.RefreshMemoryReading();
-    public GpuDeviceServices Services { get; } = GpuCreationFaults.Wrap(
+    public GpuDeviceServices Services { get; } = GpuCreationDoor.Wrap(
         faults: faults,
+        hold: static () => default,
         services: gpu.Services
     );
 

@@ -48,7 +48,8 @@ public sealed unsafe class DirectXGpuImage : IGpuImage {
             width: width
         );
 
-        var device = ((ID3D12Device*)deviceContext.Device.Handle);
+        using var hold = deviceContext.HoldDevice();
+        var device = hold.Device;
         var (resourceFormat, viewFormat) = DirectXTextures.FormatsOf(format: dxgiFormat, usage: usage);
 
         // A shader samples the view's format: a sampled depth image's typeless resource is read as R32_FLOAT.
@@ -72,7 +73,7 @@ public sealed unsafe class DirectXGpuImage : IGpuImage {
         );
 
         m_resource = ((nint)DirectXTextures.Create(
-            arena: (deviceContext as DirectXDeviceContext)?.HeapArena,
+            arena: hold.HeapArena,
             clearValue: clearValue,
             device: device,
             family: family,

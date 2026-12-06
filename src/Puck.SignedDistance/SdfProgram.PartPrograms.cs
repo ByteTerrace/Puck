@@ -27,7 +27,8 @@ public sealed partial class SdfProgram {
     // A part is one complete hard-union field scope. Its direct leaf program is shared by geometry identity;
     // poses/materials stay in a separate binding run per placement. Original instructions remain the CPU/dual
     // reference and supply canonical primitive payloads, including the packed polygon profile pointer.
-    // KEEP IN SYNC with sdfComposePartProgram in field/sdf-parts.hlsli and the instance-header .y pointer mapCore reads.
+    // KEEP IN SYNC with sdfPartLeafPoint in field/sdf-parts.hlsli, mapCore's part phase and the instance-header .y
+    // pointer mapCore reads.
     private PartProgramPlan CompilePartPrograms() {
         var assets = new List<PartLeafPlan[]>();
         var instances = new PartInstancePlan?[m_instances.Length];

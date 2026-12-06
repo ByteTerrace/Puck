@@ -332,7 +332,7 @@ internal sealed class RemoteMcpFixture : IAsyncDisposable {
 
         public override bool IsReady => true;
     }
-    // Runs `puck_state_vector_write` against a real WorldServer's `world.state.cell.set` handler — the granted
+    // Runs `puck_exec`'s `world.state.cell.set` against a real WorldServer's handler — the granted
     // and ungranted principals it maps callers to carry real WorldGrant rows, so a write's ultimate fate is
     // decided by WorldServer's own tick-boundary authorization, not by a session stub.
     private sealed class RealWorldHost : RemoteMcpHost, IDisposable {

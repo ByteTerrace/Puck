@@ -662,13 +662,12 @@ expression. A function can also fill a collection callback, as in
 `map([-2, 3], abs)`. A call that reaches its own declaration during
 expansion draws PUCK048. Storing, comparing or printing a function draws PUCK042.
 
-A function's arguments and a template's are bound the same way, by need: each argument is evaluated where the call
-wrote it, at most once, when the body first reads it, so an argument the body never reads is never evaluated (a bad
-one is not refused), and a function costs the same whether its body reads a parameter once or many times. A default
-is written in the declaration and reads the parameters before it: `function f(a, b = a * 2) = a + b` makes `f(1)` 3
-whatever any document `let a` holds. In a rule, a parameter its body reads more than once, given an argument that
-reads state, is evaluated once, as a `let … in` is (below). A function's argument held in its canonical unit (an angle
-in radians) reads in the unit of the field the body fills, so `yawDegrees: yawOf(30deg)` is 30.
+During document evaluation, a function or template argument is evaluated where the call wrote it, when the body
+first reads it. Later reads reuse that value and an unused argument is never evaluated. A default is written in the
+declaration and reads the parameters before it. In `function f(a, b = a * 2) = a + b`, `f(1)` evaluates to 3
+regardless of any document `let a`. A function argument that reads live state follows the rule operand's
+[`let … in` binding](#let--in-a-name-for-one-expression). A function argument held in its canonical unit
+(an angle in radians) reads in the unit of the field the body fills, so `yawDegrees: yawOf(30deg)` is 30.
 
 ### Folds over a list
 
@@ -838,12 +837,10 @@ truncates toward zero, so `-7 / 2` is -3 there, while `floor(-7 / 2)` in a docum
 
 ## State engine dependency
 
-`Puck.State`, for the expression language on both of its seams. An operand span inside a `when`/`bind`/effect
-expression is handed to `ExpressionSpelling.TryParse` rather than re-parsed here, so the DSL and a compiled rule can
-never disagree about what `a + b * c` means; a scalar function call in ordinary value position is handed to
-`ExpressionVocabulary`/`DocumentScalars` for the reasons above. A comparison's operator and document spellings are
-the same choice: `ExpressionComparisons` reads both from the expression operator table's comparison rows, so a
-comparison operator can never mean one thing in a gate and another in an expression.
+`ExpressionSpelling` parses an operand into a syntax tree and emits its bound tree as an
+`ExpressionProgram`. World documents hold programs and structured state channels. Decompiling a
+document prints the program in the source grammar, with the enclosing rule's locals in scope.
+`ExpressionComparisons` reads operators from the same table for gates and expressions.
 
 ## Values keyed on clocks
 

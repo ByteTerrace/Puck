@@ -38,14 +38,17 @@ public static partial class HostThreads {
     /// <param name="threadClass">What the thread does, by how soon the frame needs it.</param>
     /// <param name="isBackground">Whether the thread keeps the process alive: <see langword="true"/> lets the process end
     /// while it runs.</param>
+    /// <param name="stackBytes">The bytes of address space the thread's stack reserves, or zero for the process's
+    /// default; the host commits only the pages the thread touches.</param>
     /// <returns>The thread, not yet started.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="start"/> or <paramref name="name"/> is
     /// <see langword="null"/>.</exception>
-    public static Thread Create(ThreadStart start, string name, HostThreadClass threadClass, bool isBackground = true) {
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stackBytes"/> is negative.</exception>
+    public static Thread Create(ThreadStart start, string name, HostThreadClass threadClass, bool isBackground = true, int stackBytes = 0) {
         ArgumentNullException.ThrowIfNull(argument: start);
         ArgumentNullException.ThrowIfNull(argument: name);
 
-        var thread = new Thread(start: () => {
+        var thread = new Thread(maxStackSize: stackBytes, start: () => {
             ApplyToCurrent(threadClass: threadClass);
             // The runtime's events name a thread by its operating-system id; the registry names it back (CollectorWatch).
             Puck.Abstractions.Counting.RuntimeEvents.NameCurrentThread(name: name);

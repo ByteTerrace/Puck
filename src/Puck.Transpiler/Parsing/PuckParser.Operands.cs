@@ -199,6 +199,7 @@ public static partial class PuckParser {
         }
 
         if (!ExpressionSpelling.TryParse(
+            locals: ((PuckParseContext)context).RuleLocals,
             error: out var error,
             program: out var parsed,
             text: text

@@ -171,7 +171,12 @@ public sealed unsafe class VulkanGpuMappedBuffer : IGpuMappedBuffer {
         }
     }
     /// <inheritdoc/>
+    /// <exception cref="DeviceLostException">The buffer's device is being destroyed.</exception>
     public void Map(ulong offset, ulong bytes) {
+        // A chunk's pages may need a new allocation on the device, made on whichever thread maps (a residency lane beside
+        // the frame included), so the buffer's own device is held while they are placed and bound.
+        using var hold = m_device.Hold();
+
         lock (m_gate) {
             ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
             GpuMappedChunks.RequireRange(bytes: bytes, offset: offset, sizeBytes: SizeBytes);

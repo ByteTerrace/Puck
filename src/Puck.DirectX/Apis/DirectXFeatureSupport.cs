@@ -290,8 +290,10 @@ public static unsafe class DirectXFeatureReads {
 
         return string.Empty;
     }
+    // Asked from the top of the 6.x range (0x6F, 6.15) down rather than from the newest model these bindings name: a
+    // runtime fails a model it does not know, so each runtime, the Agility SDK's included, reports the newest it has.
     private static string HighestShaderModel<TSupport>(TSupport support) where TSupport : IDirectXFeatureSupport {
-        for (var model = ((int)D3D_SHADER_MODEL.D3D_SHADER_MODEL_6_9); (model >= ((int)D3D_SHADER_MODEL.D3D_SHADER_MODEL_6_0)); model--) {
+        for (var model = 0x6F; (model >= ((int)D3D_SHADER_MODEL.D3D_SHADER_MODEL_6_0)); model--) {
             var data = new D3D12_FEATURE_DATA_SHADER_MODEL {
                 HighestShaderModel = ((D3D_SHADER_MODEL)model),
             };

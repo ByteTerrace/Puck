@@ -1323,7 +1323,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
 
     /// <inheritdoc/>
     public bool TryPrepare(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out string? reason,
-        WorldDefinitionAdmission? admission = null, bool reload = false) {
+        WorldDefinitionAdmission? admission = null, bool reload = false, bool validated = false) {
         ArgumentNullException.ThrowIfNull(argument: candidate);
 
         if ((admission is not null) && !admission.AppliesTo(definition: candidate, machines: Catalog)) {
@@ -1331,7 +1331,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
             reason = "the admission result belongs to a different definition or machine catalog";
             return false;
         }
-        if ((admission is null) && !WorldDefinitionValidator.TryValidateLocally(
+        if ((admission is null) && !validated && !WorldDefinitionValidator.TryValidateLocally(
             definition: candidate,
             machines: Catalog,
             reason: out var validationReason

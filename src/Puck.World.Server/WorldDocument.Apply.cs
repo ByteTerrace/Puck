@@ -614,9 +614,12 @@ public sealed partial class WorldDocument {
         var compilation = admitted?.Compilation;
         var validationReason = string.Empty;
 
+        // Validated against the machine catalog the machine host prepares against, so the host reads this verdict
+        // instead of validating the candidate again (InstallRequest.Validated).
         if ((compilation is null) && !WorldDefinitionValidator.TryValidateLocally(
             compilation: out compilation,
             definition: candidate,
+            machines: Host.Machines.ValidationCatalog,
             reason: out validationReason
         )) {
             RejectRebuild(
@@ -705,6 +708,9 @@ public sealed partial class WorldDocument {
                 Admission = admitted,
                 Arena = rebuildArena,
                 Compilation = compilation,
+                // Without an admission, TryValidateLocally passed `candidate` above; `installed` differs from it in the
+                // state rows its arena settled alone.
+                Validated = ((admitted is null) ? candidate : null),
                 Continuity = ((reloadEdit is null) ? WorldArenaContinuity.Load : WorldArenaContinuity.Edit),
                 Rebuild = request.Kind,
                 ResetAuthority = !keepAuthority,

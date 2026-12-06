@@ -2,6 +2,7 @@ using Puck.Confinement;
 using Puck.Abstractions;
 using Puck.Abstractions.Documents;
 using Puck.Assets.Documents;
+using Puck.Transpiler.Diagnostics;
 using Puck.World.Transpiler;
 using Puck.World.Transpiler.Composition;
 using Puck.World.Transpiler.Validation;
@@ -81,11 +82,63 @@ public static partial class CompileCommand {
             Console.WriteLine(value: $"  {milliseconds,10} {line.WorkUnits,10} {line.Name} x{line.Multiplier} check {line.CheckUnits} fire {line.FiringUnits}: {line.Response}");
         }
     }
+    // The typed document model's serializer metadata, configured once per process on a background thread from the first
+    // world compile on. Configuring it compiles thousands of generated metadata methods and the serializer's generic
+    // instantiations over every value type in the graph, which this unprecompiled CLI does on first use, about a third of
+    // a lab's validated compile; begun here, it runs while the root lowers and composes rather than when validation
+    // first reads the composed document.
+    private static readonly Lazy<Thread> DocumentMetadata = new(valueFactory: WorldJsonContext.StartPreparing);
+
+    /// <summary>Compiles and, when asked, validates one world source through the process's one compile session, as
+    /// <c>puck compile --validate</c> does, without writing anything: the check the local Operator's <c>puck_compile</c>
+    /// runs, whose session stays warm for the adapter's life.</summary>
+    /// <param name="sourcePath">The world source's full path.</param>
+    /// <param name="validate">Whether each root the source emits is composed and validated, as <c>--validate</c> does.</param>
+    /// <returns>The check: its acknowledged diagnostics, the document names it emits, its evaluation work and the
+    /// source text the diagnostics' spans index; or a refusal for a source this check does not read.</returns>
+    public static WorldSourceCheck CheckWorldSource(string sourcePath, bool validate) {
+        string source;
+
+        try {
+            source = File.ReadAllText(path: sourcePath);
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            return new WorldSourceCheck(Diagnostics: [], Documents: [], EvaluationWork: 0, Refusal: $"could not read '{CliPaths.ToDisplay(fullPath: sourcePath)}': {error.Message}", Source: string.Empty, Success: false);
+        }
+        if (ReferenceEquals(objA: Puck.Cli.Format.CliVocabularyResolver.Instance.Resolve(source: source), objB: Puck.GamingBricks.Transpiler.CartridgeVocabulary.Instance)) {
+            return new WorldSourceCheck(Diagnostics: [], Documents: [], EvaluationWork: 0, Refusal: "a cartridge source is compiled by `puck compile`, which writes its document; this check reads world sources.", Source: source, Success: false);
+        }
+
+        var (compilation, diagnostics, outputs, _) = CompileWorld(budgetLines: 0, imports: ImportHandling.Validate, ruleCalibration: null, source: source, sourcePath: sourcePath, updateAssets: false, validate: validate);
+
+        return new WorldSourceCheck(
+            Diagnostics: [.. diagnostics],
+            Documents: [.. outputs.Select(selector: static output => output.Name)],
+            EvaluationWork: compilation.EvaluationWork,
+            Refusal: null,
+            Source: source,
+            Success: (compilation.Success && !diagnostics.HasErrors)
+        );
+    }
     private static int ExecuteWorldCompilation(string source, string sourcePath, string? outputPath, ImportHandling imports, bool strict, bool validate, bool updateAssets, IDictionary<string, string>? written = null, int budgetLines = 0, Puck.State.Rules.RuleCostCalibration? ruleCalibration = null) {
-        var compilation = WorldCompileSession.Shared.Compile(source, sourcePath: sourcePath, imports: imports, allowMultiple: true, updateAssets: updateAssets);
+        var (compilation, diagnostics, outputs, sourceCompilation) = CompileWorld(budgetLines: budgetLines, imports: imports, ruleCalibration: ruleCalibration, source: source, sourcePath: sourcePath, updateAssets: updateAssets, validate: validate);
+
+        PrintDiagnostics(diagnostics: diagnostics, filePath: sourcePath, sourceText: source);
+        if (diagnostics.HasErrors || (strict && diagnostics.HasWarnings) || !compilation.Success) { return 1; }
+        return WriteWorldOutputs(compilation: compilation, diagnostics: diagnostics, outputPath: outputPath, outputs: outputs, source: source, sourceCompilation: sourceCompilation, sourcePath: sourcePath, validate: validate, written: written);
+    }
+    // The compile and the validation a world source's every check shares, with acknowledged warnings removed; nothing is
+    // printed or written.
+    private static (WorldCompilation Compilation, DiagnosticBag Diagnostics, WorldOutput[] Outputs, WorldCompiledSource? SourceCompilation) CompileWorld(string source, string sourcePath, ImportHandling imports, bool validate, bool updateAssets, int budgetLines, Puck.State.Rules.RuleCostCalibration? ruleCalibration) {
+        _ = DocumentMetadata.Value;
+
+        // A compile whose every input is unchanged since the last is served whole; refreshing an asset lock reads the
+        // assets afresh, so it compiles.
+        var compilation = (updateAssets
+            ? WorldCompileSession.Shared.Compile(source, sourcePath: sourcePath, imports: imports, allowMultiple: true, updateAssets: true)
+            : WorldCompileSession.Shared.CompileHeld(allowMultiple: true, imports: imports, source: source, sourcePath: sourcePath));
         var diagnostics = compilation.Diagnostics;
 
-        CompilationMeasurement.Note(path: sourcePath, work: compilation.EvaluationWork);
+        CompilationMeasurement.Note(done: (compilation.EvaluationWork - compilation.KeptWork), path: sourcePath, work: compilation.EvaluationWork);
 
         var sourceCompilation = (compilation.Success ? WorldCompiledSource.From(compilation: compilation) : null);
         // One output per document name the source emits (WorldCompilation.DocumentNames): each world a composition
@@ -121,9 +174,10 @@ public static partial class CompileCommand {
             }
         }
         compilation.Acknowledgements.Acknowledge(diagnostics: diagnostics);
-        PrintDiagnostics(diagnostics: diagnostics, filePath: sourcePath, sourceText: source);
-        if (diagnostics.HasErrors || (strict && diagnostics.HasWarnings) || !compilation.Success) { return 1; }
-
+        return (compilation, diagnostics, outputs, sourceCompilation);
+    }
+    // Writes what a checked world source emits, as `puck compile` does once its check passes.
+    private static int WriteWorldOutputs(WorldCompilation compilation, DiagnosticBag diagnostics, WorldOutput[] outputs, string source, WorldCompiledSource? sourceCompilation, string sourcePath, string? outputPath, bool validate, IDictionary<string, string>? written) {
         // A module library declares no world and lowers to an empty document, so it has no document to write; the
         // sources that import it carry what it defines. This is the design, not a notable outcome, so a tree build
         // compiling every module fragment beside its worlds prints nothing for it.
@@ -258,3 +312,12 @@ public static partial class CompileCommand {
         }
     }
 }
+
+/// <summary>What <see cref="CompileCommand.CheckWorldSource"/> found for one world source.</summary>
+/// <param name="Success">Whether the source compiled and every root it emits validated with no error.</param>
+/// <param name="Diagnostics">The findings, acknowledged warnings removed.</param>
+/// <param name="Documents">The document names the source emits; none for a module library.</param>
+/// <param name="EvaluationWork">The compile's evaluation work, in the budget's units.</param>
+/// <param name="Source">The source text the diagnostics' spans index.</param>
+/// <param name="Refusal">Why the source was not checked at all, or <see langword="null"/> when it was.</param>
+public sealed record WorldSourceCheck(bool Success, IReadOnlyList<Puck.Transpiler.Diagnostics.Diagnostic> Diagnostics, IReadOnlyList<string> Documents, long EvaluationWork, string Source, string? Refusal);

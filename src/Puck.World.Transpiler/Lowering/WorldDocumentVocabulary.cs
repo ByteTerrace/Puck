@@ -305,7 +305,7 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         if (
             (memberType == typeof(Puck.World.Authoring.ShadeReference)) ||
             (memberType == typeof(Puck.SignedDistance.SdfSpatialDefinition)) ||
-            (memberType == typeof(Puck.State.StateChannelRef))
+            ((Nullable.GetUnderlyingType(memberType) ?? memberType) == typeof(Puck.State.StateChannelRef))
         ) {
             return memberType;
         }
@@ -352,8 +352,9 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
     );
     /// <inheritdoc />
     public System.Text.Json.Nodes.JsonNode? NormalizeMemberValue(System.Text.Json.Nodes.JsonNode? value, DocumentValueForm form, DocumentScope scope) => (
-        ((form == DocumentValueForm.Name) &&
-        (ModelTypeOf(context: DocumentLowering.MemberContext(scope: scope)) == typeof(Puck.State.StateChannelRef)))
+        ((form is DocumentValueForm.Name or DocumentValueForm.Key) &&
+        (ModelTypeOf(context: DocumentLowering.MemberContext(scope: scope)) is { } type) &&
+        ((Nullable.GetUnderlyingType(type) ?? type) == typeof(Puck.State.StateChannelRef)))
             ? WorldDocumentEmitter.NormalizeChannelReference(value: value)
             : value
     );
@@ -403,8 +404,7 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             return null;
         }
         if (
-            (scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot") is System.Text.Json.Nodes.JsonObject root) &&
-            (root["timeline"] is System.Text.Json.Nodes.JsonObject timeline) &&
+            (WorldDocumentView.Member(name: "timeline", scope: scope) is System.Text.Json.Nodes.JsonObject timeline) &&
             (timeline["clocks"] is System.Text.Json.Nodes.JsonArray clocks)
         ) {
             foreach (var entry in clocks) {

@@ -22,9 +22,9 @@ public static partial class PuckParser {
     // The names a block declares with `local` at its own depth (or inside nested rule-body `if`/`for` blocks when
     // `nested` is true), read ahead of the block's statements because a gate may read a local declared after it. A
     // local of an enclosing scope stays in force.
-    private static HashSet<string> DeclaredLocals(string buffer, int offset, bool nested = false) {
+    private static HashSet<string> DeclaredLocals(string buffer, int offset, IReadOnlySet<string>? outer, bool nested = false) {
         var names = new HashSet<string>(
-            collection: (ExpressionSpelling.CurrentLocals ?? ((IReadOnlySet<string>)new HashSet<string>())),
+            collection: (outer ?? (IEnumerable<string>)Array.Empty<string>()),
             comparer: StringComparer.Ordinal
         );
         var depth = 0;
@@ -78,12 +78,18 @@ public static partial class PuckParser {
 
         return names;
     }
+    private static IDisposable ReadRuleLocals(ParseContext context, bool nested = false) {
+        var parser = (PuckParseContext)context;
+        var previous = parser.RuleLocals;
+        parser.RuleLocals = DeclaredLocals(context.Scanner.Buffer, context.Scanner.Cursor.Offset, previous, nested: nested);
+        return new RestoreParseLocals(parser, previous);
+    }
+    private sealed record RestoreParseLocals(PuckParseContext Context, IReadOnlySet<string>? Previous) : IDisposable {
+        public void Dispose() => Context.RuleLocals = Previous;
+    }
+
     private static RuleBlockNode ParseRuleBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
-        using var locals = ExpressionSpelling.WithLocals(locals: DeclaredLocals(
-            buffer: context.Scanner.Buffer,
-            nested: true,
-            offset: context.Scanner.Cursor.Offset
-        ));
+        using var locals = ReadRuleLocals(context, nested: true);
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);

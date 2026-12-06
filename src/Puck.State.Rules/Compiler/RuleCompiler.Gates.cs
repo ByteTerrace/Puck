@@ -59,17 +59,17 @@ public static partial class RuleCompiler {
         return ((stack.Count == 0) ? [] : stack.Pop());
     }
 
-    /// <summary>Compiles an expression key evaluated where it is read or written. Repeated spellings
+    /// <summary>Compiles an expression key evaluated where it is read or written. Identical programs
     /// in the same binding scope share compiled code, never a pre-gate value.</summary>
-    /// <param name="text">The expression's canonical infix spelling.</param>
+    /// <param name="expression">The bound key program.</param>
     /// <param name="ruleName">The rule being compiled.</param>
     /// <param name="context">The compile context.</param>
     /// <param name="where">The field the key was spelled in, for refusal text.</param>
     /// <returns>The key that evaluates the expression.</returns>
-    public static CompiledCellRef CompileKeyExpression(string text, string ruleName, RuleCompileContext context, string where) {
+    public static CompiledCellRef CompileKeyExpression(ExpressionProgram expression, string ruleName, RuleCompileContext context, string where) {
         ArgumentNullException.ThrowIfNull(argument: context);
 
-        var cacheKey = (text, context.BindingScope);
+        var cacheKey = (expression, context.BindingScope);
 
         if (context.KeyExpressions.TryGetValue(
             key: cacheKey,
@@ -78,18 +78,6 @@ public static partial class RuleCompiler {
             context.LocalReads?.UnionWith(other: cached.Locals);
             return cached.Reference;
         }
-        if (!ExpressionSpelling.TryParse(
-            error: out var error,
-            program: out var parsed,
-            text: text
-        )) {
-            throw new RuleException(
-                detail: $"{where} key expression '{text}' does not parse: {error}",
-                refusal: RuleRefusal.StateCellUnaddressable,
-                ruleName: ruleName
-            );
-        }
-
         var outer = context.LocalReads;
         var reads = new HashSet<int>();
         CompiledExpressionToken[] program;
@@ -98,7 +86,7 @@ public static partial class RuleCompiler {
         try {
             program = CompileExpression(
                 context: context,
-                expression: parsed,
+                expression: expression,
                 kind: CellKind.Int,
                 ruleName: ruleName,
                 verb: $"{where} key expression"
@@ -496,11 +484,20 @@ public static partial class RuleCompiler {
 
                 return true;
             }
-            if (call?.Channel == "expr") {
+            if (call is { Channel: "expr" }) {
+                var expression = call.Arguments switch {
+                    [ChannelArgument.Expression argument] => argument.Program,
+                    [ChannelArgument.Number number] => new ExpressionProgram([Instruction.Constant(number.Value)]),
+                    _ => throw new RuleException(
+                        detail: $"'{verb}' {keyFieldLabel} '{key}' needs one expression argument",
+                        refusal: RuleRefusal.StateCellUnaddressable,
+                        ruleName: ruleName
+                    ),
+                };
                 cell = CompileKeyExpression(
                     context: context,
+                    expression: expression,
                     ruleName: ruleName,
-                    text: key![RuleFacts.ExpressionKeyPrefix.Length..],
                     where: $"'{verb}' {keyFieldLabel}"
                 );
 
@@ -619,11 +616,11 @@ public static partial class RuleCompiler {
             // An entry of a family table is live at any index, a literal one included: `$zones[2]` is entry 2's member
             // at the binding's own key, which differs per binding, so a fixed index there still selects a row live; a
             // literal family index (`pile[2]`, read as `pile[2][card]`) selects its one member.
-            if ((!overZones || (context.Zones is { PerBinding: true })) && long.TryParse(s: inner, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out _)) {
+            if ((!overZones || (context.Zones is { PerBinding: true })) && long.TryParse(s: inner, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var literal)) {
                 index = CompileKeyExpression(
                     context: context,
+                    expression: new ExpressionProgram([Instruction.Constant(literal)]),
                     ruleName: ruleName,
-                    text: inner,
                     where: where
                 );
             } else if (!TryResolveDynamicKey(

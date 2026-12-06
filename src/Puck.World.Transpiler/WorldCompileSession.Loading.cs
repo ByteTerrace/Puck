@@ -38,6 +38,7 @@ public sealed partial class WorldCompileSession {
         if (!TryComposeBytes(
             catalog: catalog,
             catalogFingerprint: catalogFingerprint,
+            contentPin: out var contentPin,
             document: document,
             json: out var json,
             path: path,
@@ -64,6 +65,7 @@ public sealed partial class WorldCompileSession {
             overrides: overrides,
             compiled: compiled,
             reason: out reason,
+            sourceContentHash: contentPin,
             sourceName: path,
             utf8: json
         );
@@ -99,6 +101,7 @@ public sealed partial class WorldCompileSession {
         return (TryComposeBytes(
             catalog: catalog,
             catalogFingerprint: catalogFingerprint,
+            contentPin: out _,
             document: document,
             json: out composed,
             path: path,
@@ -156,18 +159,22 @@ public sealed partial class WorldCompileSession {
 
     /// <summary>Composes <paramref name="document"/>' basis-and-imports graph through this session as
     /// <see cref="TryCompose"/> does, taking the composed document as its bytes: a held composition's image, which is
-    /// shared and never to be written, or the composed tree written once; no tree is built for a held image.</summary>
+    /// shared and never to be written, or the composed tree written once; no tree is built for a held image. Hands back
+    /// the composition's content pin, the pin a reload's edit read of the same source computes
+    /// (<see cref="WorldDefinitionFileSource.TryComposeChainBytes(IWorldDocumentSource, string, byte[], out byte[], out string, out string, string, IMachineValidationCatalog)"/>),
+    /// so a boot can hold it as its source revision's.</summary>
     /// <param name="path">The document's resolved path.</param>
     /// <param name="document">The document's bytes.</param>
     /// <param name="json">The composed document's compact UTF-8 JSON, or <paramref name="document"/> itself when it
     /// names neither a basis nor imports.</param>
+    /// <param name="contentPin">The composition's content pin, or empty on refusal.</param>
     /// <param name="reason">The refusal, naming <paramref name="path"/>, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
     /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/>.</param>
     /// <param name="sourceCompilation">The compile of the root's own source, whose facts the composition keeps, or
     /// <see langword="null"/>.</param>
     /// <returns><see langword="true"/> when the graph composed.</returns>
-    public bool TryComposeBytes(string path, byte[] document, out byte[] json, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldCompiledSource? sourceCompilation = null) {
+    public bool TryComposeBytes(string path, byte[] document, out byte[] json, out string contentPin, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldCompiledSource? sourceCompilation = null) {
         json = document;
 
         using var pass = CompileInputs.Pass();
@@ -176,6 +183,7 @@ public sealed partial class WorldCompileSession {
             catalog: catalog,
             catalogFingerprint: catalogFingerprint,
             composedJson: out var composed,
+            contentPin: out contentPin,
             reason: out var composeReason,
             rootBytes: document,
             rootResolvedName: Puck.Abstractions.PuckPaths.Slashed(path: path),

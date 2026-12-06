@@ -3193,7 +3193,11 @@ and refuses a dangling name, and removing a still-referenced row is refused
 naming the referrer. `WorldCurveRow.Compiled` caches the row's derivation per
 row instance and shares it by shape across rows and instances—the same
 derivation `WorldDefinitionValidator` runs at the door as its own last
-compile-refusal gate, so a validated row always compiles again for free.
+compile-refusal gate, so a validated row always compiles again for free. Across
+processes the compiled spline is a derived product (`DerivedBytes`), keyed by
+the shape's fixed-point inputs and the code that compiles and encodes it, so a
+process that validates or boots a curve an earlier one compiled reads it back;
+`world.boot.curve-compiles` counts only the compiles that ran.
 Authored with `world.row.set curves <row-json>` /
 `world.row.remove curves <name>`; read back with `world.curves`
 (`Puck.World.Console`), which reports every row's form and authored count (a

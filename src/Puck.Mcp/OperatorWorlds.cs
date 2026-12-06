@@ -65,11 +65,14 @@ public sealed record OperatorWorldLaunch(
 /// <see cref="OperatorWorlds.AdmitsEnvironment"/>; <see langword="null"/> for none.</param>
 /// <param name="Measure">Whether the World is started for measurement: under the machine's quiet reservation, held for its
 /// whole life, so its timing readings can stamp quiet.</param>
+/// <param name="Direct3DAgility">Whether the World's build carries the Direct3D 12 Agility SDK in its <c>D3D12</c> folder
+/// (<c>-p:PuckDirect3DAgility=true</c>), so its Direct3D 12 devices come from that runtime; the build without it uses the
+/// operating system's.</param>
 public sealed record OperatorWorldRequest(string Checkout, string Document, Puck.World.WorldBackendPreference? Backend, string? CacheDirectory, string? CaptureTool, string Holder, string? Lane,
     bool Windowed, bool OwnerPlay, bool Paused, bool Lockstep, string StateDirectory, string TemporaryDirectory, TimeSpan Wait,
     string? Listen = null, string? Connect = null, string? AuthorityNamespace = null, string? FederationKeyFile = null, string? FederationSubject = null, string? ConnectKey = null, int? Width = null, int? Height = null, string? FrameBar = null,
     IReadOnlyList<string>? WithheldGpu = null, Puck.Abstractions.Gpu.GpuValidation DebugLayers = Puck.Abstractions.Gpu.GpuValidation.Off,
-    IReadOnlyDictionary<string, string>? Environment = null, bool Measure = false);
+    IReadOnlyDictionary<string, string>? Environment = null, bool Measure = false, bool Direct3DAgility = false);
 /// <summary>A started World, or why none started.</summary>
 /// <param name="Process">The started World, its streams redirected and unread, or <see langword="null"/> when none started.</param>
 /// <param name="Build">The full path of the <c>Puck.World.dll</c> it runs, or <see langword="null"/>.</param>
@@ -114,6 +117,61 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         name.All(predicate: static character => (char.IsAsciiLetterUpper(c: character) || char.IsAsciiDigit(c: character) || (character == '_')));
     /// <summary>The longest single wait on a pending start, in milliseconds; the same ceiling a console call has.</summary>
     internal const int MaxWaitMilliseconds = 120_000;
+
+    /// <summary>The arguments <c>puck_world_start</c> takes.</summary>
+    internal static readonly McpInput StartArguments = new(
+        McpParameter.Text(name: "document", description: "World package, .puck source, or JSON: relative to the checkout (its worlds/), or an absolute path such as a tree puck world federate staged.", @default: DefaultDocument),
+        McpParameter.Text(name: "checkout", description: "Absolute path to the adapter's checkout (default) or a worktree of its repository."),
+        McpParameter.Shaped(name: "backend", admits: static value => ((value.ValueKind == JsonValueKind.String) && (Puck.World.WorldBackendTokens.Parse(token: value.GetString()) is not null)),
+            schema: """{"type":"string","enum":["directx","vulkan"],"description":"Graphics backend (--backend); vulkan builds SPIR-V."}"""),
+        McpParameter.Text(name: "cacheDir", description: "Absolute path of a private device-cache root (--cache-dir): held compiles, compiled worlds and baked meshes live in subdirectories of it. An empty directory boots as a machine's first boot does, baking every mesh; omitted, the World uses the per-user cache.", admits: AbsolutePath),
+        McpParameter.Choice(name: "captureTool", description: "Load the capture tool before device creation and name GPU objects; requires windowed. PIX requires Direct3D 12. Capture settled frames with gpu.capture.", values: ["pix", "renderdoc"]),
+        McpParameter.Shaped(name: "withholdGpu",
+            admits: static value => ((OperatorMcpServer.StringsOf(value: value) is { } names) && names.All(predicate: static name => Puck.Abstractions.Gpu.GpuOptionalCapabilitiesSpelling.TryParse(capability: out _, name: name)) && (names.Distinct(comparer: StringComparer.Ordinal).Count() == names.Length)),
+            schema: $$$"""{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","enum":{{{OperatorMcpServer.JsonStrings(values: Puck.Abstractions.Gpu.GpuOptionalCapabilitiesSpelling.All)}}}},"description":"Optional GPU capabilities the device is created without (--withhold-gpu), so the path each replaces runs on the same device: ray-query (inline ray queries and acceleration structures), mapped-buffers (buffers backed a chunk at a time). Requires windowed."}"""),
+        McpParameter.Shaped(name: "debugLayers",
+            admits: static value => ((value.ValueKind == JsonValueKind.String) && Puck.Abstractions.Documents.EnumWireName<Puck.Abstractions.Gpu.GpuValidation>.TryParse(name: (value.GetString() ?? string.Empty), value: out _)),
+            schema: $$$"""{"type":"string","enum":{{{OperatorMcpServer.JsonStrings(values: [.. Enum.GetValues<Puck.Abstractions.Gpu.GpuValidation>().Select(selector: static level => Puck.Abstractions.Documents.EnumWireName<Puck.Abstractions.Gpu.GpuValidation>.Of(value: level))])}}},"description":"Create the device under its backend's validation (--debug-layers): basic is the API layer ([vulkan-debug] or [d3d12-debug] lines, read with host.log); full adds GPU-assisted validation and makes every frame much slower; off creates it without. Requires windowed."}"""),
+        McpParameter.Flag(name: "windowed", description: "Boot windowed under the GPU lease instead of headless."),
+        McpParameter.Integer(name: "width", description: "Window client width in pixels (--width), such as 2560 for the RTX 4070's frame bar; requires windowed. Omitted, the document's host.width decides.", maximum: 16384, minimum: 64),
+        McpParameter.Integer(name: "height", description: "Window client height in pixels (--height), such as 1440; requires windowed. Omitted, the document's host.height decides.", maximum: 16384, minimum: 64),
+        McpParameter.Text(name: "frameBar", description: "Open the window at a device profile's frame bar (--frame-bar), the size that device's frame time is judged at (render.devices' frameBar, such as 2560x1440 for rtx4070 and 1920x1080 for rtx2060): auto for the profile this machine's adapter selects, or a profile's name; requires windowed, and the World refuses it beside width or height.",
+            admits: static named => named.All(predicate: static character => (char.IsAsciiLetterOrDigit(c: character) || (character is '-' or '_' or '.')))),
+        McpParameter.Flag(name: "paused", description: "Pause the boot instance before host startup (--paused), so no simulation tick precedes attachment; useful for repeatable cold bakes. Resume with world.rate resume."),
+        McpParameter.Flag(name: "lockstep", description: "Pin presentation clocks to completed simulation ticks before host startup (--lockstep); combine with paused for identical cold-bake inputs."),
+        McpParameter.Flag(name: "measure", description: "Start the World for measurement: take the machine's quiet reservation (it drains every heavy, build and GPU holder, then waits for 30 seconds of idle machine and records the background load as its baseline) and hold it for the World's whole life, so its timing readings (host.frames, world.gpu-timing, world.iteration, the bake's seconds) stamp quiet instead of no verdict. It holds back every other lane's heavy, build and GPU work until the World stops."),
+        McpParameter.Flag(name: "ownerPlay", description: "Open physical input devices (--devices all) when the owner asked to play."),
+        McpParameter.Flag(name: "direct3dAgility", description: "Build the World with Microsoft's Direct3D 12 Agility SDK in its D3D12 folder (-p:PuckDirect3DAgility=true), so its Direct3D 12 devices come from that runtime instead of the operating system's (the [d3d12] runtime line says which). A different build than one without, kept apart in the build store."),
+        McpParameter.Flag(name: "pins", description: "Run world.pins restore once the World accepts its attachment, replaying the pins a puck_world_stop with pins saved for the same document (window size and place, levers, camera, operator state writes, seat body registers such as noclip, seat poses); its answer is the result's output."),
+        McpParameter.Text(name: "holder", description: "GPU lease holder name when windowed; defaults to the checkout's directory name.", admits: OneLine),
+        McpParameter.Text(name: "lane", description: "The lane the GPU lease rotates between; defaults to the first word of holder, or the checkout's directory name when neither is given.", admits: OneLine),
+        McpParameter.Text(name: "listen", description: "An ip:port the World listens on for peers (--listen); omitted, the document decides.", admits: static text => System.Net.IPEndPoint.TryParse(s: text, result: out _)),
+        McpParameter.Text(name: "connect", description: "An ip:port of a remote authority the seat joins at boot (--connect).", admits: static text => System.Net.IPEndPoint.TryParse(s: text, result: out _)),
+        McpParameter.Text(name: "authorityNamespace", description: "The authority namespace of the world this run plays (--authority-namespace). With connect, the namespace the remote must prove at its handshake, which a seat joining a remote authority must name; otherwise this run's own, in place of the document's host.authorityNamespace.", admits: OneLine),
+        McpParameter.Text(name: "federationKeyFile", description: "Absolute path of the PKCS8 ECDSA P-256 key file the World signs federation claims with (--federation-key-file).", admits: static text => (AbsolutePath(text: text) && File.Exists(path: text))),
+        McpParameter.Text(name: "federationSubject", description: "The subject the World signs its federation claims under (--federation-subject), which its peers' admission rows name; needs federationKeyFile. Absent uses the document's host.authorityNamespace, else the boot instance's name.", admits: OneLine),
+        McpParameter.Text(name: "connectKey", description: "With connect and federationKeyFile, the remote authority's lowercase SHA-256 transport key fingerprint (--connect-key): the peer= value of its [world.listen: bound …] line. The destination is authenticated by that key alone.",
+            admits: static text => (Puck.Abstractions.ContentDigest.IsHex(text: text) && (text.ToLowerInvariant() == text)), pattern: "^[0-9a-f]{64}$"),
+        McpParameter.Shaped(name: "environment", admits: static value => (value.ValueKind == JsonValueKind.Object),
+            schema: $$$"""{"type":"object","additionalProperties":{"type":"string"},"propertyNames":{"pattern":"^({{{string.Join(separator: '|', value: EnvironmentPrefixes)}}})[A-Z0-9_]+$"},"description":"Driver and profiler environment variables the World runs with, such as RADV_THREAD_TRACE=1 or RADV_THREAD_TRACE_TRIGGER for a RADV thread trace, MESA_*/RADV_*/ACO_* debug switches, VK_* loader and layer settings, or AMD_* profiling; any other name is refused, so a start cannot redirect the World's files or runtime."}"""),
+        McpParameter.Integer(name: "timeoutSeconds", description: "Deadline in seconds for this start, including its build, lease and admission waits, through the booted World accepting an attachment.", maximum: MaxStartSeconds, minimum: 1, @default: 900)
+    );
+    /// <summary>The arguments <c>puck_world_start_wait</c> takes.</summary>
+    internal static readonly McpInput WaitArguments = new(
+        McpParameter.Text(name: "startId", description: "The startId puck_world_start returned.", required: true),
+        McpParameter.Integer(name: "timeoutMs", description: "How long this call waits for the start, in milliseconds.", maximum: MaxWaitMilliseconds, minimum: 1, @default: 20_000),
+        McpParameter.Flag(name: "cancel", description: "Stop the unfinished start and any World it launched.")
+    );
+    /// <summary>The arguments <c>puck_world_stop</c> takes.</summary>
+    internal static readonly McpInput StopArguments = new(
+        McpParameter.Text(name: "world", description: "The started World's processId or attachmentId.", required: true),
+        McpParameter.Integer(name: "timeoutMs", description: "Grace period in milliseconds before killing the process tree.", maximum: ControlLimits.TimeoutMilliseconds, minimum: 1, @default: 30_000),
+        McpParameter.Flag(name: "pins", description: "Run world.pins save before quit, into the file the World keys by its document, so a later puck_world_start with pins restores them; its answer is the result's output.")
+    );
+
+    // A value a start passes on a command line or into a lease record: one line, with no NUL.
+    private static bool OneLine(string text) => (text.IndexOfAny(anyOf: ['\r', '\n', '\0']) < 0);
+    private static bool AbsolutePath(string text) => (Path.IsPathFullyQualified(path: text) && OneLine(text: text));
 
     private static readonly TimeSpan AttachPoll = TimeSpan.FromMilliseconds(milliseconds: 250);
     private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(seconds: 10);
@@ -185,88 +243,47 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     /// <param name="cancellationToken">Cancels admission; an admitted job belongs to the session.</param>
     /// <returns>A pending start id, or a refusal.</returns>
     public async Task<CallToolResult> StartAsync(IDictionary<string, JsonElement>? arguments, OperatorAttachment attachment, CancellationToken cancellationToken) {
-        Puck.World.WorldBackendPreference? backend = null;
-        string? cacheDirectory = null;
-        string? captureTool = null;
-        string? checkoutArgument = null;
-        var document = DefaultDocument;
-        string? holder = null;
-        string? lane = null;
-        var ownerPlay = false;
-        var paused = false;
-        var lockstep = false;
-        var measure = false;
-        var pins = false;
-        var seconds = 900;
-        var windowed = false;
-        string? listen = null;
-        string? connect = null;
-        string? authorityNamespace = null;
-        string? federationSubject = null;
-        string? connectKey = null;
-        string? federationKeyFile = null;
-        int? width = null;
-        int? height = null;
-        string? frameBar = null;
-        string[]? withheldGpu = null;
-        var debugLayers = Puck.Abstractions.Gpu.GpuValidation.Off;
+        if (!StartArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
+            return Refuse(output: $"Invalid argument: {refused}.");
+        }
+        var backend = ((read.Text(name: "backend") is { } backendToken) ? Puck.World.WorldBackendTokens.Parse(token: backendToken) : null);
+        var cacheDirectory = ((read.Text(name: "cacheDir") is { } cacheDir) ? Path.GetFullPath(path: cacheDir) : null);
+        var captureTool = read.Text(name: "captureTool");
+        var checkoutArgument = read.Text(name: "checkout");
+        var document = (read.Text(name: "document") ?? DefaultDocument);
+        var holder = read.Text(name: "holder");
+        var lane = read.Text(name: "lane");
+        var ownerPlay = read.Flag(name: "ownerPlay");
+        var paused = read.Flag(name: "paused");
+        var lockstep = read.Flag(name: "lockstep");
+        var measure = read.Flag(name: "measure");
+        var pins = read.Flag(name: "pins");
+        var seconds = (int)(read.Integer(name: "timeoutSeconds") ?? 900);
+        var windowed = read.Flag(name: "windowed");
+        var listen = read.Text(name: "listen");
+        var connect = read.Text(name: "connect");
+        var authorityNamespace = read.Text(name: "authorityNamespace");
+        var federationSubject = read.Text(name: "federationSubject");
+        var connectKey = read.Text(name: "connectKey");
+        var federationKeyFile = ((read.Text(name: "federationKeyFile") is { } keyFile) ? Path.GetFullPath(path: keyFile) : null);
+        var width = (int?)read.Integer(name: "width");
+        var height = (int?)read.Integer(name: "height");
+        var frameBar = read.Text(name: "frameBar");
+        var withheldGpu = ((read.Value(name: "withholdGpu") is { } withheld) ? OperatorMcpServer.StringsOf(value: withheld) : null);
+        var debugLayers = (((read.Text(name: "debugLayers") is { } layers) && Puck.Abstractions.Documents.EnumWireName<Puck.Abstractions.Gpu.GpuValidation>.TryParse(name: layers, value: out var level))
+            ? level
+            : Puck.Abstractions.Gpu.GpuValidation.Off);
+        var direct3dAgility = read.Flag(name: "direct3dAgility");
         Dictionary<string, string>? environment = null;
 
-        foreach (var (key, value) in (arguments ?? new Dictionary<string, JsonElement>())) {
-            if ((key == "document") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString())) {
-                document = value.GetString()!;
-            } else if ((key == "backend") && (value.ValueKind == JsonValueKind.String) && (Puck.World.WorldBackendTokens.Parse(token: value.GetString()) is { } parsedBackend)) {
-                backend = parsedBackend;
-            } else if ((key == "cacheDir") && (value.ValueKind == JsonValueKind.String) && Path.IsPathFullyQualified(path: (value.GetString() ?? string.Empty)) && (value.GetString()!.IndexOfAny(anyOf: ['\r', '\n', '\0']) < 0)) {
-                cacheDirectory = Path.GetFullPath(path: value.GetString()!);
-            } else if ((key == "captureTool") && (value.ValueKind == JsonValueKind.String) && (value.GetString() is "pix" or "renderdoc")) {
-                captureTool = value.GetString();
-            } else if ((key == "checkout") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString())) {
-                checkoutArgument = value.GetString();
-            } else if ((key == "windowed") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
-                windowed = value.GetBoolean();
-            } else if ((key == "ownerPlay") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
-                ownerPlay = value.GetBoolean();
-            } else if ((key == "paused") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
-                paused = value.GetBoolean();
-            } else if ((key == "lockstep") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
-                lockstep = value.GetBoolean();
-            } else if ((key == "measure") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
-                measure = value.GetBoolean();
-            } else if ((key == "pins") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
-                pins = value.GetBoolean();
-            } else if ((key == "holder") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString()) && (value.GetString()!.IndexOfAny(anyOf: ['\r', '\n']) < 0)) {
-                holder = value.GetString()!;
-            } else if ((key == "lane") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString()) && (value.GetString()!.IndexOfAny(anyOf: ['\r', '\n']) < 0)) {
-                lane = value.GetString()!;
-            } else if ((key is "listen" or "connect") && (value.ValueKind == JsonValueKind.String) && System.Net.IPEndPoint.TryParse(s: (value.GetString() ?? string.Empty), result: out _)) {
-                if (key == "listen") { listen = value.GetString(); } else { connect = value.GetString(); }
-            } else if ((key is "authorityNamespace" or "federationSubject") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString()) && (value.GetString()!.IndexOfAny(anyOf: ['\r', '\n', '\0']) < 0)) {
-                if (key == "authorityNamespace") { authorityNamespace = value.GetString(); } else { federationSubject = value.GetString(); }
-            } else if ((key == "connectKey") && (value.ValueKind == JsonValueKind.String) && Puck.Abstractions.ContentDigest.IsHex(text: value.GetString()) && (value.GetString()!.ToLowerInvariant() == value.GetString())) {
-                connectKey = value.GetString();
-            } else if ((key == "federationKeyFile") && (value.ValueKind == JsonValueKind.String) && Path.IsPathFullyQualified(path: (value.GetString() ?? string.Empty)) && File.Exists(path: value.GetString()!)) {
-                federationKeyFile = Path.GetFullPath(path: value.GetString()!);
-            } else if ((key is "width" or "height") && (value.ValueKind == JsonValueKind.Number) && value.TryGetInt32(value: out var pixels) && (pixels is >= 64 and <= 16384)) {
-                if (key == "width") { width = pixels; } else { height = pixels; }
-            } else if ((key == "frameBar") && (value.ValueKind == JsonValueKind.String) && (value.GetString() is { Length: > 0 } named) && named.All(predicate: static character => (char.IsAsciiLetterOrDigit(c: character) || (character is '-' or '_' or '.')))) {
-                frameBar = named;
-            } else if ((key == "withholdGpu") && (OperatorMcpServer.StringsOf(value: value) is { } withheld) && withheld.All(predicate: static name => Puck.Abstractions.Gpu.GpuOptionalCapabilitiesSpelling.TryParse(capability: out _, name: name)) && (withheld.Distinct(comparer: StringComparer.Ordinal).Count() == withheld.Length)) {
-                withheldGpu = withheld;
-            } else if ((key == "debugLayers") && (value.ValueKind == JsonValueKind.String) && Puck.Abstractions.Documents.EnumWireName<Puck.Abstractions.Gpu.GpuValidation>.TryParse(name: (value.GetString() ?? string.Empty), value: out var level)) {
-                debugLayers = level;
-            } else if ((key == "environment") && (value.ValueKind == JsonValueKind.Object)) {
-                environment = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-                foreach (var variable in value.EnumerateObject()) {
-                    if (!AdmitsEnvironment(name: variable.Name) || (variable.Value.ValueKind != JsonValueKind.String) || (variable.Value.GetString()!.IndexOfAny(anyOf: ['\r', '\n', '\0']) >= 0)) {
-                        return Refuse(output: $"Refused environment variable {variable.Name}: a start passes only string values of driver and profiler variables named {string.Join(separator: ", ", values: EnvironmentPrefixes.Select(selector: static prefix => (prefix + "*")))}.");
-                    }
-                    environment[variable.Name] = variable.Value.GetString()!;
+        // Each variable is judged by name so a refusal says which one and what passes.
+        if (read.Value(name: "environment") is { } variables) {
+            environment = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+            foreach (var variable in variables.EnumerateObject()) {
+                if (!AdmitsEnvironment(name: variable.Name) || (variable.Value.ValueKind != JsonValueKind.String) || !OneLine(text: variable.Value.GetString()!)) {
+                    return Refuse(output: $"Refused environment variable {variable.Name}: a start passes only string values of driver and profiler variables named {string.Join(separator: ", ", values: EnvironmentPrefixes.Select(selector: static prefix => (prefix + "*")))}.");
                 }
-            } else if ((key == "timeoutSeconds") &&(value.ValueKind == JsonValueKind.Number) && value.TryGetInt32(value: out var parsed) && (parsed is >= 1 and <= MaxStartSeconds)) {
-                seconds = parsed;
-            } else {
-                return Refuse(output: $"Invalid argument: {key}.");
+                environment[variable.Name] = variable.Value.GetString()!;
             }
         }
 
@@ -329,7 +346,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 CallToolResult result;
 
                 try {
-                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, direct3dAgility, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (OperationCanceledException) {
                     result = Refuse($"Start {id} was cancelled or reached its {seconds}-second deadline; any World it launched was stopped.");
                 } catch (Exception error) {
@@ -346,13 +363,14 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     }
     /// <summary>Waits up to <see cref="MaxWaitMilliseconds"/> for an admitted start, or explicitly cancels it. A request cancellation only ends the poll.</summary>
     public async Task<CallToolResult> WaitStartAsync(IDictionary<string, JsonElement>? arguments, CancellationToken cancellationToken) {
-        string? id = null;
-        var milliseconds = 20_000;
-        var cancel = false;
-
-        foreach (var (key, value) in (arguments ?? new Dictionary<string, JsonElement>())) {
-            if ((key == "startId") && (value.ValueKind == JsonValueKind.String)) { id = value.GetString(); } else if ((key == "timeoutMs") && (value.ValueKind == JsonValueKind.Number) && value.TryGetInt32(value: out var parsed) && (parsed is >= 1 and <= MaxWaitMilliseconds)) { milliseconds = parsed; } else if ((key == "cancel") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) { cancel = value.GetBoolean(); } else { return Refuse($"Invalid argument: {key}."); }
+        // A missing or empty startId names no start, so it answers as an unknown one does.
+        if (!WaitArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read) && (refused != "startId")) {
+            return Refuse($"Invalid argument: {refused}.");
         }
+        var id = read.Text(name: "startId");
+        var milliseconds = (int)(read.Integer(name: "timeoutMs") ?? 20_000);
+        var cancel = read.Flag(name: "cancel");
+
         if ((id is null) || !m_starts.TryGetValue(key: id, value: out var start)) { return Refuse("Unknown startId in this session; inspect puck_worlds before starting again."); }
         if (cancel && !start.Work.IsCompleted) {
             try { start.Stop.Cancel(); } catch (ObjectDisposedException) when (start.Work.IsCompleted) { }
@@ -372,7 +390,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     }
     private async Task<CallToolResult> StartWorldAsync(string checkout, string path, Puck.World.WorldBackendPreference? backend, string? cacheDirectory, string? captureTool, string holder, string? lane,
         bool windowed, bool ownerPlay, bool paused, bool lockstep, bool measure, string? listen, string? connect, string? authorityNamespace, string? federationKeyFile, string? federationSubject, string? connectKey, int? width, int? height, string? frameBar,
-        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, IReadOnlyDictionary<string, string>? environment, bool pins, int seconds, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
+        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, bool direct3dAgility, IReadOnlyDictionary<string, string>? environment, bool pins, int seconds, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
         var budget = TimeSpan.FromSeconds(seconds: seconds);
         var runDirectory = Path.Combine(
             path1: attachment.Target,
@@ -391,7 +409,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             start = await launch!.Start(
                 new OperatorWorldRequest(Backend: backend, CacheDirectory: cacheDirectory, CaptureTool: captureTool, Checkout: checkout, Document: path, Holder: holder, Lane: lane,
                     Lockstep: lockstep, OwnerPlay: ownerPlay, Paused: paused, StateDirectory: state, TemporaryDirectory: attachment.Target, Wait: budget, Windowed: windowed,
-                    Listen: listen, Connect: connect, AuthorityNamespace: authorityNamespace, FederationKeyFile: federationKeyFile, FederationSubject: federationSubject, ConnectKey: connectKey, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Environment: environment, Measure: measure),
+                    Listen: listen, Connect: connect, AuthorityNamespace: authorityNamespace, FederationKeyFile: federationKeyFile, FederationSubject: federationSubject, ConnectKey: connectKey, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Direct3DAgility: direct3dAgility, Environment: environment, Measure: measure),
                 text => progress.Stage = text,
                 cancellationToken
             ).ConfigureAwait(continueOnCapturedContext: false);
@@ -468,25 +486,14 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     /// <param name="cancellationToken">Cancels waiting for the World to quit; its process tree is then killed.</param>
     /// <returns>The World's exit, or a refusal that touched nothing.</returns>
     public async Task<CallToolResult> StopAsync(IDictionary<string, JsonElement>? arguments, OperatorAttachment attachment, CancellationToken cancellationToken) {
-        string? selector = null;
-        var timeout = 30_000;
-        var pins = false;
-
-        foreach (var (key, value) in (arguments ?? new Dictionary<string, JsonElement>())) {
-            if ((key == "world") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString())) {
-                selector = value.GetString()!.Trim();
-            } else if ((key == "timeoutMs") && (value.ValueKind == JsonValueKind.Number) && value.TryGetInt32(value: out var parsed) && (parsed is >= 1 and <= ControlLimits.TimeoutMilliseconds)) {
-                timeout = parsed;
-            } else if ((key == "pins") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
-                pins = value.GetBoolean();
-            } else {
-                return Refuse(output: $"Invalid argument: {key}.");
-            }
+        if (!StopArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
+            return Refuse(output: ((refused == "world")
+                ? "Invalid argument: world. Give the processId or attachmentId puck_world_start returned."
+                : $"Invalid argument: {refused}."));
         }
-
-        if (selector is null) {
-            return Refuse(output: "Invalid argument: world. Give the processId or attachmentId puck_world_start returned.");
-        }
+        var selector = read.Text(name: "world")!.Trim();
+        var timeout = (int)(read.Integer(name: "timeoutMs") ?? 30_000);
+        var pins = read.Flag(name: "pins");
 
         var started = m_started.Values.FirstOrDefault(predicate: entry =>
             (string.Equals(a: entry.AttachmentId, b: selector, comparisonType: StringComparison.OrdinalIgnoreCase) ||

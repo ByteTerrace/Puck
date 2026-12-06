@@ -484,12 +484,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         return (compiled is not null);
     }
     private void WriteCompile(string key, WorldCompiledSource compiled) => ScheduleWrite(key: key, write: writer => {
-        writer.Write(value: compiled.Inputs.Count);
-        foreach (var input in compiled.Inputs) {
-            writer.Write(value: input.ContentHash);
-            writer.Write(value: ((byte)input.Kind));
-            writer.Write(value: input.Path);
-        }
+        WriteInputs(inputs: compiled.Inputs, writer: writer);
         writer.Write(value: (compiled.Document is not null));
         if (compiled.Document is { } document) {
             writer.Write(value: document.Length);
@@ -521,7 +516,16 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             writer.Write(value: WorldTestForeign.ToJson(expectations: test.Foreign));
         }
     });
-    // A compile entry's file facts, the first thing it holds after its identity and key (WriteCompile).
+    // A compile entry's file facts, the first thing it holds after its identity and key (WriteCompile), as ReadInputs
+    // reads them back.
+    private static void WriteInputs(BinaryWriter writer, IReadOnlyList<CompileInput> inputs) {
+        writer.Write(value: inputs.Count);
+        foreach (var input in inputs) {
+            writer.Write(value: input.ContentHash);
+            writer.Write(value: ((byte)input.Kind));
+            writer.Write(value: input.Path);
+        }
+    }
     private static CompileInput[] ReadInputs(BinaryReader reader) {
         var inputs = new CompileInput[Puck.Assets.BinaryCacheEntry.ReadCount(reader: reader)];
 

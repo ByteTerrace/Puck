@@ -89,7 +89,10 @@ public sealed unsafe class DirectXGpuExportableImage : IGpuExportableImage {
             : D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAGS.D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
         );
         var initialState = D3D12_RESOURCE_STATES.D3D12_RESOURCE_STATE_COMMON;
-        var device = ((ID3D12Device*)deviceContext.Device.Handle);
+
+        // An exporter is reached off the device's services, so its creations hold the device themselves.
+        using var hold = deviceContext.HoldDevice();
+        var device = hold.Device;
         var resource = DirectXTextures.Create(
             clearValue: null,
             device: device,

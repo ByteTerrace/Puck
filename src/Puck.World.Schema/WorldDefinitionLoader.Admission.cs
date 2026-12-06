@@ -48,10 +48,25 @@ public static partial class WorldDefinitionLoader {
     /// (<see cref="WorldDefinition.DocumentDirectory"/>), or null for bytes that came from no file.</param>
     /// <returns>Whether the document loaded and validated.</returns>
     /// <param name="keys">The installed world sampler, required for private draws.</param>
+    /// <param name="sourceContentHash">The content pin of the composition <paramref name="utf8"/> is
+    /// (<see cref="WorldDefinitionFileSource.TryComposeChainBytes(IWorldDocumentSource, string, byte[], out byte[], out string, out string, string, IMachineValidationCatalog)"/>),
+    /// carried on the admission as <see cref="WorldDefinitionAdmission.SourceContentHash"/>, or <see langword="null"/>
+    /// for bytes no reload reads again.</param>
     public static bool TryLoadForAdmission(ReadOnlyMemory<byte> utf8, string sourceName,
         out WorldDefinitionAdmission? admission, out string reason, string instanceIdentity = BootInstanceName,
         IWorldNeighbourResolver? neighbours = null, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null,
-        Func<WorldDefinition, WorldDefinition>? overrides = null, CompiledWorldRequest? compiled = null, string? documentDirectory = null, WorldDrawSampler? keys = null) {
+        Func<WorldDefinition, WorldDefinition>? overrides = null, CompiledWorldRequest? compiled = null, string? documentDirectory = null, WorldDrawSampler? keys = null,
+        string? sourceContentHash = null) {
+        if (!TryLoadAdmitted(admission: out admission, catalog: catalog, compiled: compiled, documentDirectory: documentDirectory, instanceIdentity: instanceIdentity,
+            keys: keys, neighbours: neighbours, overrides: overrides, reason: out reason, sourceName: sourceName, utf8: utf8)) {
+            return false;
+        }
+        admission!.SourceContentHash = sourceContentHash;
+        return true;
+    }
+    private static bool TryLoadAdmitted(ReadOnlyMemory<byte> utf8, string sourceName, out WorldDefinitionAdmission? admission, out string reason, string instanceIdentity,
+        IWorldNeighbourResolver? neighbours, IMachineValidationCatalog? catalog, Func<WorldDefinition, WorldDefinition>? overrides, CompiledWorldRequest? compiled,
+        string? documentDirectory, WorldDrawSampler? keys) {
         admission = null;
         if (!TryDecode(json: out var json, reason: out reason, sourceName: sourceName, utf8: utf8)) { return false; }
         if (compiled is null) {
@@ -255,6 +270,7 @@ public static partial class WorldDefinitionLoader {
                 return false;
             }
 
+            admission!.SourceContentHash = parsedHash;
             contentHash = parsedHash;
             return true;
         } catch (Exception exception) {

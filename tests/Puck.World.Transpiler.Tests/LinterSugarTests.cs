@@ -9,6 +9,8 @@ namespace Puck.World.Transpiler.Tests;
 /// <summary><see cref="PuckLinter.LintReferences"/> — the symbol-resolution pass over lowered JSON — exercised
 /// against every shipped world's decompiled form, plus a fixture per diagnostic code and per root/module mode.</summary>
 public class LinterSugarTests {
+    private static JsonObject Operand(string text) => ExpressionProgramJsonConverter.ToNode(ExpressionProgram.Parse(text));
+
     // Leaves `document` without a schema, so it lints as a module (`resolveGlobalReferences: false`) — the sourcePath
     // is never touched, since a module composes nothing.
     private static DiagnosticBag LintReferencesAsModule(JsonObject document) {
@@ -56,8 +58,8 @@ public class LinterSugarTests {
             ["interactions"] = new JsonObject {
                 ["interactions"] = new JsonArray(new JsonObject {
                     ["name"] = "i",
-                    ["left"] = WorldExpressionJson.Node(text: "hound"),
-                    ["right"] = WorldExpressionJson.Node(text: "bone"),
+                    ["left"] = Operand(text: "hound"),
+                    ["right"] = Operand(text: "bone"),
                     ["coOccurrence"] = "Region",
                     ["range"] = 0,
                     ["effects"] = new JsonArray(),
@@ -108,8 +110,8 @@ public class LinterSugarTests {
                     ["$type"] = "compareValue",
                     ["comparison"] = "Equal",
                     ["kind"] = "Fixed",
-                    ["left"] = WorldExpressionJson.Node(text: "$tabl:power:1"),
-                    ["right"] = WorldExpressionJson.Node(text: "1"),
+                    ["left"] = Operand(text: "$tabl:power:1"),
+                    ["right"] = Operand(text: "1"),
                 },
                 ["effects"] = new JsonArray(),
             }),
@@ -223,8 +225,8 @@ public class LinterSugarTests {
                     ["$type"] = "compareValue",
                     ["comparison"] = "Equal",
                     ["kind"] = "Fixed",
-                    ["left"] = WorldExpressionJson.Node(text: channel),
-                    ["right"] = WorldExpressionJson.Node(text: "1"),
+                    ["left"] = Operand(text: channel),
+                    ["right"] = Operand(text: "1"),
                 },
                 ["effects"] = new JsonArray(),
             }),
@@ -379,8 +381,8 @@ public class LinterSugarTests {
                     ["$type"] = "compareValue",
                     ["comparison"] = "NotEqual",
                     ["kind"] = "Int",
-                    ["left"] = WorldExpressionJson.Node(text: "hp + 1"),
-                    ["right"] = WorldExpressionJson.Node(text: "mana"),
+                    ["left"] = Operand(text: "hp + 1"),
+                    ["right"] = Operand(text: "mana"),
                 },
                 ["effects"] = new JsonArray(),
             }),

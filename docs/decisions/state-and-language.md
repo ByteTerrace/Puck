@@ -92,13 +92,13 @@ the folded form. `compareState` and `compareValue` are two spellings of one
 comparison. No shipped source compared fractionally against an Int cell, so
 nothing argued for a looser rule.
 
-**D7 — One expression IR.** `ExpressionProgram`, a postfix program, is what a
-world document holds; the `.puck` grammar and infix strings are front ends that
-parse to it. Operator metadata (spelling, arity, kinds,
-cost, fold) lives in one table the parser, compiler, folder, printer, and
-evaluator consume. `puck.cartridge.v1` stays outside: its forge reads its
-vocabulary as text, so it spells a program as infix through one converter
-that writes the canonical spelling.
+**D7 — One expression IR.** Operand syntax binds to `ExpressionProgram`, the
+postfix program a world document holds. A kinded constant fold compiles the
+same syntax to that program and uses the rule compiler's arithmetic.
+`ExpressionOperators` supplies operator spelling, arity, kinds and cost to
+the parser, compiler, folder, printer and evaluator. The world decompiler
+prints programs as source through `ExpressionSpelling`. The cartridge format
+uses canonical infix at its document boundary.
 
 **D8 — Projects by concern, one layer.** `Puck.State` holds the model, arena,
 catalog, reader, hash, the authored rule vocabulary, the expression IR's data

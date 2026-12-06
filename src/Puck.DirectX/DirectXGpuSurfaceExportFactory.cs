@@ -68,8 +68,12 @@ public sealed class DirectXGpuSurfaceExportFactory(DirectXDeviceContext deviceCo
     /// <returns>The fence, at zero, owned by the caller.</returns>
     /// <exception cref="System.Runtime.InteropServices.COMException">The device refused the fence or its shared
     /// handle.</exception>
-    public unsafe IGpuExportableFence CreateExportableFence() =>
-        new DirectXExportableFence(device: ((Windows.Win32.Graphics.Direct3D12.ID3D12Device*)deviceContext.Device.Handle));
+    public unsafe IGpuExportableFence CreateExportableFence() {
+        // The exporter is reached off the device's services, so it holds the device for its creations itself.
+        using var hold = deviceContext.HoldDevice();
+
+        return new DirectXExportableFence(device: hold.Device);
+    }
 }
 /// <summary>
 /// Implements <see cref="IGpuImageFactory"/> for Direct3D 12 by creating <see cref="DirectXGpuImage"/> instances.

@@ -834,6 +834,10 @@ public sealed partial class WorldServer : IWorldServerHost {
         if ((admission is not null) && !admission.AppliesTo(definition: definition, machines: machines.ValidationCatalog)) {
             throw new ArgumentException(message: "The admission result belongs to a different definition or machine catalog.", paramName: nameof(admission));
         }
+        // The pin of the composition the boot document was loaded from: the source revision this authority holds from
+        // its first tick, so a reload whose source still composes to it is unchanged. Read before the draws below
+        // replace the admission: a draw changes the document, never the source it was read from.
+        var sourcePin = admission?.SourceContentHash;
         if (definition.AuthoredState.Any(r => r.Draw is { PrivateStream: true } draw && !DrawKeys.Owns(draw.Secret))) {
             if (!WorldDrawBootResolver.TryResolve(definition, instanceIdentity, out definition, out var reason, DrawKeys, restore: WorldPrivateDrawKeys.Positions(definition))) {
                 throw new InvalidDataException(reason);
@@ -917,6 +921,9 @@ public sealed partial class WorldServer : IWorldServerHost {
             definition: definition,
             host: this
         );
+        if (sourcePin is { Length: > 0 }) {
+            m_document.AdoptRevision(revision: new WorldSourceRevision(ContentHash: sourcePin, Definition: definition));
+        }
         m_document.AdoptBootMachineInputs(inputs: bootMachineInputs);
         m_persistence = new WorldPersistence(host: this);
         m_ruleHost = new WorldRuleHost(host: this);

@@ -7,6 +7,8 @@ namespace Puck.Hosting;
 public static class ControlLimits {
     /// <summary>Maximum nonblank, noncomment lines in one console script.</summary>
     public const int ScriptLines = 64;
+    /// <summary>Maximum length of one console line or script, in UTF-16 code units.</summary>
+    public const int CommandCharacters = 8192;
     /// <summary>Maximum completed PNG file size, in bytes.</summary>
     public const int ImageBytes = ((16 * 1024) * 1024);
     /// <summary>Maximum console output length, in UTF-16 code units. Output up to this length is delivered whole; longer

@@ -172,8 +172,8 @@ public sealed class InstallPruneLawTests : IDisposable {
         Assert.Equal(expected: ["1.0.0"], actual: Prune(keepVersions: 0).DeletedVersions);
         if (!OperatingSystem.IsWindows()) { DirectoryLinks.Remove(link: m_directory.PathOf(name: "alias")); }
     }
-    // A kept version without an install record keeps the content pins of the regular files it holds, a link among them
-    // included, and the sweep of everything else still runs.
+    // A version without an install record that the allowance keeps keeps the content pins of the regular files it holds,
+    // a link among them included, and the sweep of everything else still runs.
     [Fact]
     public void AKeptVersionWithoutARecordKeepsTheObjectsItHoldsAndTheSweepStillRuns() {
         var unrecorded = Install(healthy: true, version: "1.0.0");
@@ -186,7 +186,7 @@ public sealed class InstallPruneLawTests : IDisposable {
         // Its proof of health no longer matches an install record, so it is no rollback target either.
         Assert.Null(@object: InstallSeed.RollbackTarget(installRoot: Root));
 
-        var pass = Prune(keepVersions: 0);
+        var pass = Prune(keepVersions: 1);
 
         Assert.Equal(expected: ["1.0.1", "1.0.0"], actual: pass.KeptVersions);
         Assert.Empty(collection: pass.Refused);
@@ -365,8 +365,8 @@ public sealed class InstallPruneLawTests : IDisposable {
     }
     // Metadata that cannot be read or does not validate keeps what it might protect: an install record that cannot be
     // read, a channel manifest that fails validation, and an intent whose manifest fails validation each skip the whole
-    // pass, and a record with an invalid pin counts as no record, so its version is kept with the content pins of its
-    // files.
+    // pass, and a record with an invalid pin counts as no record, so its version ranks oldest and an allowance of none
+    // removes it.
     [Fact]
     public void MetadataThatCannotBeReadOrValidatedKeepsWhatItMightProtect() {
         var older = Install(healthy: true, version: "0.9.0");
@@ -400,10 +400,11 @@ public sealed class InstallPruneLawTests : IDisposable {
 
         var readable = Prune(keepVersions: 0);
 
-        // 1.0.0's proof no longer matches a valid record, so proven 0.9.0 is the rollback target and stays.
-        Assert.Empty(collection: readable.DeletedVersions);
+        // 1.0.0's proof no longer matches a valid record, so proven 0.9.0 is the rollback target and stays, and 1.0.0,
+        // counting as unrecorded, ranks oldest and goes.
+        Assert.Equal(expected: ["1.0.0"], actual: readable.DeletedVersions);
         Assert.True(condition: Objects.Contains(pin: older));
-        Assert.True(condition: Objects.Contains(pin: lastGood), userMessage: "a record with an invalid pin lost its version's object");
+        Assert.False(condition: Objects.Contains(pin: lastGood), userMessage: "the removed version's object survived the sweep");
         Assert.True(condition: Objects.Contains(pin: current));
         Assert.False(condition: Objects.Contains(pin: orphan));
         File.WriteAllText(path: Path.Combine(path1: Root, path2: "install-intent.json"), contents: """{"manifest":{"version":"1.0.1"}}""");
@@ -466,13 +467,10 @@ public sealed class InstallPruneLawTests : IDisposable {
         Assert.Null(@object: error);
         Assert.Null(@object: pass!.Skipped);
         Assert.Empty(collection: pass.Refused);
-        Assert.Equal(expected: ["0.9.0"], actual: pass.DeletedVersions);
+        // The recorded version goes first, then the unrecorded one, which ranks after it.
+        Assert.Equal(expected: ["0.9.0", "1.0.0"], actual: pass.DeletedVersions);
         Assert.Empty(collection: Directory.EnumerateFileSystemEntries(path: Trash));
-        Assert.True(condition: Objects.Contains(pin: unrecorded));
-        // The kept version's deep tree goes the same way, so the run directory's own cleanup never walks it.
-        using var cleanup = ConfinedDirectory.OpenAnchor(create: false, path: Version(version: "1.0.0"))!;
-
-        Assert.True(condition: cleanup.DeleteChild(name: "d"));
+        Assert.False(condition: Objects.Contains(pin: unrecorded));
     }
     // A release record that does not validate, names no current version, or names one that is not a version directory
     // skips the whole pass before anything, a trash/ leftover included, is deleted.
@@ -495,10 +493,10 @@ public sealed class InstallPruneLawTests : IDisposable {
         Assert.Contains(expectedSubstring: "is missing", actualString: InstallPruner.Prune(installRoot: Root, keepVersions: 0).Skipped);
         Assert.Equal(expected: ["1.0.0", "1.0.1"], actual: VersionNames());
     }
-    // A record that does not validate gives its version no rank, so the version is kept rather than ranked below older
-    // recorded ones.
+    // A record that does not validate gives its version no install order, so it ranks after every recorded version and
+    // the allowance keeps an older recorded one instead.
     [Fact]
-    public void ACorruptRecordKeepsItsVersion() {
+    public void ACorruptRecordRanksItsVersionOldest() {
         _ = Install(version: "1.0.0");
         var corrupted = Install(version: "1.0.1");
 
@@ -507,9 +505,9 @@ public sealed class InstallPruneLawTests : IDisposable {
 
         var pass = Prune(keepVersions: 1);
 
-        Assert.Empty(collection: pass.DeletedVersions);
-        Assert.Equal(expected: ["1.0.0", "1.0.1", "1.0.2"], actual: VersionNames());
-        Assert.True(condition: Objects.Contains(pin: corrupted));
+        Assert.Equal(expected: ["1.0.1"], actual: pass.DeletedVersions);
+        Assert.Equal(expected: ["1.0.0", "1.0.2"], actual: VersionNames());
+        Assert.False(condition: Objects.Contains(pin: corrupted));
     }
     // A record that names no files is no inventory: its version keeps the content pins of the files it holds.
     [Fact]

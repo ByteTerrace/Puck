@@ -83,7 +83,7 @@ public static class ResidualFold {
     /// <param name="node">The program.</param>
     /// <returns>The constant, or <see langword="null"/> where the kind of the place decides the value.</returns>
     public static Syntax.SyntaxNode? FoldContextFree(Syntax.SyntaxNode node) {
-        if (!Syntax.TryParse(error: out _, program: out var program, text: Syntax.PrintSyntax(atom: static _ => "0", syntax: node)) ||
+        if (!Syntax.TryCompileSyntax(syntax: node, program: out var program, error: out _) ||
             !RuleCompiler.TryFoldContextFree(expression: program, kind: out var kind, raw: out var raw)) {
             return null;
         }
