@@ -419,18 +419,26 @@ evaluates to no text is PUCK048.
 disambiguation (a name on the same line as the keyword) also covers `grid`; `pile` disambiguates on a name and the
 bare keyword `of` on the same line instead.
 
-**Lowering, one declaration to one row.** A `table` emits `"domain": {"$type": "keys"}` only when it has no cells
-and no capacity, the one shape `StateRow.InferDomain` would otherwise read as a slot; any other table's cells or
-capacity already infer a keyed row, exactly as the explicit row form does. A `table`'s cells populate `"cells"` (omitted when the table has none); a
+**Lowering, one declaration to one row.** A `table` emits `"domain": {"$type": "keys"}` only when it has no cells,
+no capacity, no explicit `domain(...)` modifier, and no `phase(...)` modifier, the one shape `StateRow.InferDomain`
+would otherwise read as a slot; any other table already establishes its domain, exactly as the explicit row form does.
+A `table`'s cells populate `"cells"` (omitted when the table has none); a
 `slot`'s `= value` populates the row-level `"value"` sugar (omitted when the slot has none, leaving the row to gain
-its cell from a later write, exactly as an authored `value`-less explicit row does). `capacity(n)` (table only —
+its cell from a later write, exactly as an authored `value`-less explicit row does). Every authored `WorldStateRow`
+and `StateCell` trait is admitted as a modifier through `WorldConstructs` and lowered against `WorldModelShape`:
+boolean flags (`evicts`, `ruleOwned`, `gatesDrive`, `cellVisibility`, written bare or with a boolean expression),
+references (`space`, `embeds`, `phaseOf`, `valuesFrom`, `witness`), ranges (`bounds(minimum..maximum, overflow:)`),
+rates (`advance(perSecond: rate)` or exact `advance(perSecondNumerator: n, perSecondDenominator: d)`), and structured
+traits (`domain`, `dynamics`, `cycle`, `draw`, `field`, `visibility`, `knowledge`, `phase`, `inverse`, `verdict`,
+`follows`; plus `dynamics`, `cycle`, `visibility`, `observation` on cells). A single positional expression evaluating
+to `null` omits the modifier so templates can forward optional traits without wrapping the whole declaration. `capacity(n)` (table/pile only —
 PUCK055 on a `slot`, since a slot is always exactly one cell) emits `"capacity"`. `bounds(minimum..maximum,
-overflow:)` requires both range endpoints and emits `"min"`/`"max"`/`"overflow"` (the last only when `Saturate`; `Refuse`
-is the wire default and, matching how an explicit row would spell it, is never written). `advance(perSecond: rate)`
+overflow:)` emits `"min"`/`"max"`/`"overflow"` (the last only when `Saturate`; `Refuse`
+is the wire default and, matching how an explicit row would spell it, is never written). `advance`
 emits `"advance": {"perSecondNumerator": n, "perSecondDenominator": d}`, the exact reduced fraction — see the rate
 rule below. `bounds`/`advance` are refused (PUCK055) on a `Bool`/`Text` row or cell, matching `StateRow`'s own
 Int/Fixed-only envelope and behavior. `behavior(none)` (cell-only) emits `"behavior": "None"`; combined with the
-same cell's own `advance`, or repeated, it is PUCK056. A value/bound literal is converted per the row's kind exactly
+same cell's own `advance`, `dynamics`, or `cycle`, or repeated, it is PUCK056. A value/bound literal is converted per the row's kind exactly
 as the explicit form spells it: a plain number for `Int`, `true`/`false` for `Bool`, a plain string for `Text`, and
 — `Fixed`'s convention throughout the engine — a decimal-text JSON STRING, never raw Q48.16 bits (parsed through
 `FixedQ4816.TryParse`, reprinted through `FixedQ4816.ToString()`, so `10.0` and `10` both emit `"10"`). A literal
@@ -457,10 +465,9 @@ from the JSON at its default exactly as an explicit topology would be hand-autho
 `"domain": {"$type": "cellsOf", "topology": name, "empty": v}` (`empty` omitted at its kind's zero — a raw `long`
 on the wire regardless of `Kind`, so a `Bool` grid's `empty(true)` still lowers to the numeric `1`
 `StateDomain.CellsOf.Empty` requires). `dimensions`/`wrap`/`cellSize`/`origin`/`band`/`empty` are the only fields a
-`grid` declaration ever generates on the topology or the domain — nothing else `LatticeTopology.Grid` or
-`StateDomain.CellsOf` carries is reachable from this sugar; author a `row { }` alongside a hand-authored
-`state.lattices` entry for anything past that (custom `directions`/`elementAliases`, a second board over the same
-topology). A `{ "cellOrdinal" = value ... }` body populates `"cells"` with literal topology-ordinal keys (quoted,
+`grid` declaration ever generates on the topology or the domain — for custom `directions`/`elementAliases` or a second
+board over the same topology, author a `table` with `domain(cellsOf(topology: ...))` alongside a hand-authored
+`state.lattices` entry. A `{ "cellOrdinal" = value ... }` body populates `"cells"` with literal topology-ordinal keys (quoted,
 since a bare identifier can't spell a number); a key that is not a whole number inside `0..width*depth-1` is
 PUCK064, and a repeated key is PUCK061. `positions(tokenRow)` sets `"valuesFrom"` on `tokenRow` — checked the same
 way `pile`'s `of` is, refusing an unknown row (PUCK059) or one that is not an integer `keysOf` row (PUCK060).

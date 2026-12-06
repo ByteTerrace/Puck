@@ -18,9 +18,24 @@ public static partial class WorldDocumentEmitter {
     // The type a record field's `: Type` names: a cell kind (`Fixed`), or else an enum, whose cells are Int ordinals.
     private static (string Kind, string? Enum) AnnotatedKind(string annotation) =>
         (AdmittedRowKinds.Contains(item: annotation) ? (annotation, null) : ("Int", annotation));
-    // A row declaration's kind: the one written after its name (`table x: Fixed`), which a computed whole value cannot
-    // show; Int for an enum's ordinals; else the kind its values and modifiers infer.
-    private static readonly HashSet<string> TableCellModifiers = WorldConstructs.CellModifiersOf(enclosing: "world", keyword: "table");
+    // Resolves `: Type` on a row declaration when `Type` names a compile-time text binding (such as a template's
+    // `kind` parameter) rather than a declared enum or record.
+    private static (string Kind, string? Enum) ResolveDeclarationAnnotation(string kind, string? enumName, DocumentScope scope) {
+        if (
+            (kind.Length == 0) &&
+            (enumName is not null) &&
+            !GetOrCreateEnums(scope: scope).ContainsKey(key: enumName) &&
+            !GetOrCreateRecords(scope: scope).ContainsKey(key: enumName) &&
+            scope.TryReadBinding(fieldKey: null, name: enumName, value: out var bound) &&
+            (bound is JsonValue value) &&
+            value.TryGetValue<string>(value: out var text) &&
+            (text.Length > 0)
+        ) {
+            return AnnotatedKind(annotation: text);
+        }
+
+        return (kind, enumName);
+    }
 
     private static bool LowerStateSectionBlock(BlockNode block, JsonObject parent, DocumentScope scope) {
         if (parent["state"] is not JsonObject stateObj) {
@@ -333,6 +348,10 @@ public static partial class WorldDocumentEmitter {
         companionRow = null;
 
         table = (StateTableDeclarationNode)StateRowKinds.Canonical(table);
+        var (resolvedTableKind, resolvedTableEnum) = ResolveDeclarationAnnotation(kind: table.Kind, enumName: table.Enum, scope: scope);
+        if ((resolvedTableKind != table.Kind) || (resolvedTableEnum != table.Enum)) {
+            table = table with { Kind = resolvedTableKind, Enum = resolvedTableEnum };
+        }
         var written = DocumentLowering.ExpandCellBody(body: table.Cells, scope: scope).ToList();
         var initial = ((table.Initializer is { } initializer)
             ? InitializerCells(initializer: initializer, rowName: table.Name, scope: scope)
@@ -418,78 +437,15 @@ public static partial class WorldDocumentEmitter {
                 );
             }
 
-            var sawCellAdvance = false;
-            var sawCellNone = false;
-
-            foreach (var modifier in cell.Modifiers) {
-                switch (modifier.Name) {
-                    case "advance" when AdmitsKind(
-                        enclosing: "world",
-                        keyword: "table",
-                        kind: table.Kind,
-                        member: "advance",
-                        position: WorldMemberPosition.Cell,
-                        scope: scope
-                    ):
-                        if (sawCellAdvance) {
-                            scope.Diagnostics.ReportError(
-                                code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                                message: $"table '{table.Name}' cell '{cell.Key}' declares 'advance' more than once",
-                                span: modifier.Span
-                            );
-
-                            break;
-                        }
-
-                        sawCellAdvance = true;
-                        cellObj["advance"] = LowerStateAdvanceModifier(
-                            context: $"table '{table.Name}' cell '{cell.Key}' advance",
-                            modifier: modifier,
-                            scope: scope
-                        );
-
-                        break;
-                    case "advance":
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
-                            message: $"'advance' is only legal where the row's kind is {KindList(kinds: AdmittedKindsOf(
-                                enclosing: "world",
-                                keyword: "table",
-                                member: "advance",
-                                position: WorldMemberPosition.Cell,
-                                scope: scope
-                            ))} — table '{table.Name}' cell '{cell.Key}' is {table.Kind}",
-                            span: modifier.Span
-                        );
-
-                        break;
-                    case "behavior":
-                        sawCellNone = LowerStateBehaviorModifier(
-                            cellObj: cellObj,
-                            context: $"table '{table.Name}' cell '{cell.Key}'",
-                            modifier: modifier,
-                            scope: scope
-                        );
-
-                        break;
-                    default:
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
-                            message: $"'{modifier.Name}' is not a modifier a table cell admits — expected 'advance' or 'behavior'",
-                            span: modifier.Span
-                        );
-
-                        break;
-                }
-            }
-
-            if (sawCellAdvance && sawCellNone) {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                    message: $"table '{table.Name}' cell '{cell.Key}' declares both 'advance' and 'behavior(none)' — a cell opting out of its row's behavior carries no trait of its own",
-                    span: cell.Span
-                );
-            }
+            ApplyStateCellModifiers(
+                cellKey: cell.Key,
+                cellObj: cellObj,
+                cellSpan: cell.Span,
+                kind: table.Kind,
+                modifiers: cell.Modifiers,
+                rowName: table.Name,
+                scope: scope
+            );
 
             cellsArr.AppendNode(item: cellObj);
         }
@@ -542,11 +498,13 @@ public static partial class WorldDocumentEmitter {
             );
         }
 
-        // Cells or a capacity already infer a keyed row; only a table with neither needs its domain spelled, or it
-        // would be read back as a slot.
+        // Cells, a capacity, an explicit domain, or a phase trait already establish a non-slot row; only a table
+        // with none of them needs its domain spelled, or it would be read back as a slot.
         if (
             (cellsArr.Count == 0) &&
-            !rowObj.ContainsKey(propertyName: "capacity")
+            !rowObj.ContainsKey(propertyName: "capacity") &&
+            !rowObj.ContainsKey(propertyName: "domain") &&
+            !rowObj.ContainsKey(propertyName: "phase")
         ) {
             rowObj["domain"] = new JsonObject { ["$type"] = "keys" };
         }
@@ -621,6 +579,10 @@ public static partial class WorldDocumentEmitter {
         ref long totalVectorBytes
     ) {
         slot = (StateSlotDeclarationNode)StateRowKinds.Canonical(slot);
+        var (resolvedSlotKind, resolvedSlotEnum) = ResolveDeclarationAnnotation(kind: slot.Kind, enumName: slot.Enum, scope: scope);
+        if ((resolvedSlotKind != slot.Kind) || (resolvedSlotEnum != slot.Enum)) {
+            slot = slot with { Kind = resolvedSlotKind, Enum = resolvedSlotEnum };
+        }
         if (slot.Kind.Length == 0) {
             slot = slot with { Kind = (slot.Enum is null ? InferSlotKind(scope: scope, slot: slot) : "Int") };
         }
@@ -788,44 +750,20 @@ public static partial class WorldDocumentEmitter {
         // A pile's body is its cells, so an empty body lowers to an empty cells array rather than none.
         rowObj["cells"] = cellsArr;
 
-        int? capacity = null;
-        var sawCapacity = false;
+        ApplyStateRowModifiers(
+            authoredCellCount: cellsArr.Count,
+            keyword: "pile",
+            kind: nameof(Puck.State.CellKind.Bool),
+            modifiers: pile.Modifiers,
+            rowName: pile.Name,
+            rowObj: rowObj,
+            scope: scope
+        );
 
-        foreach (var modifier in pile.Modifiers) {
-            if (modifier.Name != "capacity") {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
-                    message: $"'{modifier.Name}' is not a modifier 'pile {pile.Name}' admits — expected 'capacity'",
-                    span: modifier.Span
-                );
-
-                continue;
-            }
-            if (sawCapacity) {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                    message: $"pile '{pile.Name}' declares 'capacity' more than once",
-                    span: modifier.Span
-                );
-
-                continue;
-            }
-
-            sawCapacity = true;
-
-            var capNode = LowerStateCapacityModifier(
-                authoredCellCount: cellsArr.Count,
-                modifier: modifier,
-                rowName: pile.Name,
-                scope: scope
-            );
-
-            rowObj["capacity"] = capNode;
-            capacity = (((capNode is JsonValue capVal) && capVal.TryGetValue<int>(value: out var cap))
-                ? cap
-                : null
-            );
-        }
+        var capacity = (((rowObj["capacity"] is JsonValue capVal) && capVal.TryGetValue<int>(value: out var cap))
+            ? ((int?)cap)
+            : null
+        );
 
         if (
             (capacity is { } declaredCapacity) &&
@@ -849,10 +787,11 @@ public static partial class WorldDocumentEmitter {
         return rowObj;
     }
 
-    private static readonly HashSet<string> GridModifierNames = new(comparer: StringComparer.Ordinal) { "dimensions", "wrap", "cellSize", "origin", "band", "empty", "positions", "inverse", "bounds" };
-    private static readonly HashSet<string> GridWrapNames = new(comparer: StringComparer.Ordinal) { "None", "X", "Y", "Both" };
-
     private static JsonObject LowerStateGridDeclaration(StateGridDeclarationNode grid, DocumentScope scope, JsonObject stateObj, List<PendingStateReference> pending) {
+        var (resolvedGridKind, resolvedGridEnum) = ResolveDeclarationAnnotation(kind: grid.Kind, enumName: grid.Enum, scope: scope);
+        if ((resolvedGridKind != grid.Kind) || (resolvedGridEnum != grid.Enum)) {
+            grid = grid with { Kind = resolvedGridKind, Enum = resolvedGridEnum };
+        }
         var written = DocumentLowering.ExpandCellBody(body: grid.Cells, scope: scope).ToList();
 
         if (grid.Kind.Length == 0) {
@@ -904,6 +843,12 @@ public static partial class WorldDocumentEmitter {
         if (grid.Enum is { } gridEnum) {
             rowObj["enum"] = gridEnum;
         }
+
+        var gridWrapChoices = Constructs(scope: scope).TryGet(construct: out var gridConstruct, enclosing: "world", keyword: "grid") &&
+            gridConstruct!.TryGetMember(member: out var wrapMember, name: "wrap")
+            ? wrapMember!.Choices
+            : [];
+        var sharedModifiers = new List<StateModifierNode>();
 
         foreach (var modifier in grid.Modifiers) {
             switch (modifier.Name) {
@@ -988,7 +933,7 @@ public static partial class WorldDocumentEmitter {
                         (modifier.Arguments.Count == 1) &&
                         (modifier.Arguments[0].Name is null) &&
                         (modifier.Arguments[0].Value is IdentifierExpressionNode { Name: { } wrapName }) &&
-                        GridWrapNames.Contains(item: wrapName)
+                        gridWrapChoices.Contains(value: wrapName, comparer: StringComparer.Ordinal)
                     ) {
                         wrap = wrapName;
                     } else {
@@ -1256,16 +1201,21 @@ public static partial class WorldDocumentEmitter {
 
                     break;
                 default:
-                    scope.Diagnostics.ReportError(
-                        code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
-                        message: ((modifier.Name == "enum")
-                            ? EnumModifierRefusal(keyword: "grid", rowName: grid.Name)
-                            : $"'{modifier.Name}' is not a modifier 'grid {grid.Name}' admits — expected {string.Join(separator: ", ", values: GridModifierNames.Order(comparer: StringComparer.Ordinal))}"),
-                        span: modifier.Span
-                    );
+                    sharedModifiers.Add(item: modifier);
 
                     break;
             }
+        }
+
+        if (sharedModifiers.Count > 0) {
+            ApplyStateRowModifiers(
+                keyword: "grid",
+                kind: grid.Kind,
+                modifiers: sharedModifiers,
+                rowName: grid.Name,
+                rowObj: rowObj,
+                scope: scope
+            );
         }
 
         if (!sawDimensions) {
@@ -1531,12 +1481,106 @@ public static partial class WorldDocumentEmitter {
             );
         }
     }
+    private static void ApplyStateCellModifiers(
+        JsonObject cellObj,
+        IReadOnlyList<StateModifierNode> modifiers,
+        string kind,
+        string rowName,
+        string cellKey,
+        SourceSpan cellSpan,
+        DocumentScope scope
+    ) {
+        if (modifiers.Count == 0) {
+            return;
+        }
+
+        _ = Constructs(scope: scope).TryGet(construct: out var construct, enclosing: "world", keyword: "table");
+        var cellMembers = ((construct?.Members ?? [])
+            .Where(predicate: static m => ((m.Position == WorldMemberPosition.Cell) && !m.Required))
+            .ToDictionary(keySelector: static m => m.Name, comparer: StringComparer.Ordinal));
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var sawCellNone = false;
+        var context = $"table '{rowName}' cell '{cellKey}'";
+
+        foreach (var modifier in modifiers) {
+            if (!cellMembers.TryGetValue(key: modifier.Name, value: out var member)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
+                    message: $"'{modifier.Name}' is not a modifier a table cell admits — expected {string.Join(separator: ", ", values: cellMembers.Keys.Order(comparer: StringComparer.Ordinal))}",
+                    span: modifier.Span
+                );
+
+                continue;
+            }
+            if ((member.AdmittedKinds.Count > 0) && !member.AdmittedKinds.Contains(value: kind, comparer: StringComparer.Ordinal)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
+                    message: $"'{modifier.Name}' is only legal where the row's kind is {KindList(kinds: member.AdmittedKinds)} — {context} is {kind}",
+                    span: modifier.Span
+                );
+
+                continue;
+            }
+            if (!seen.Add(item: modifier.Name)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
+                    message: $"{context} declares '{modifier.Name}' more than once",
+                    span: modifier.Span
+                );
+
+                continue;
+            }
+
+            switch (modifier.Name) {
+                case "advance":
+                    cellObj["advance"] = LowerStateAdvanceModifier(
+                        context: $"{context} advance",
+                        modifier: modifier,
+                        scope: scope
+                    );
+
+                    break;
+                case "behavior":
+                    sawCellNone = LowerStateBehaviorModifier(
+                        cellObj: cellObj,
+                        context: context,
+                        modifier: modifier,
+                        scope: scope
+                    );
+
+                    break;
+                default:
+                    if (member.DocumentKeys.Count == 1) {
+                        var documentKey = member.DocumentKeys[0];
+                        var modelType = WorldDocumentWalker.MemberType(name: documentKey, owner: typeof(StateCell));
+
+                        ApplyStateObjectModifier(
+                            context: context,
+                            documentKey: documentKey,
+                            modelType: modelType,
+                            modifier: modifier,
+                            scope: scope,
+                            target: cellObj
+                        );
+                    }
+
+                    break;
+            }
+        }
+
+        if (sawCellNone && (cellObj.ContainsKey(propertyName: "advance") || cellObj.ContainsKey(propertyName: "dynamics") || cellObj.ContainsKey(propertyName: "cycle"))) {
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
+                message: $"{context} declares both 'behavior(none)' and a cell trait — a cell opting out of its row's behavior carries no trait of its own",
+                span: cellSpan
+            );
+        }
+    }
     private static void ApplyStateRowModifiers(JsonObject rowObj, IReadOnlyList<StateModifierNode> modifiers, string kind, string keyword, string rowName, DocumentScope scope, int authoredCellCount = -1) {
-        var admitted = ModifiersOf(
-            enclosing: "world",
-            keyword: keyword,
-            scope: scope
-        );
+        _ = Constructs(scope: scope).TryGet(construct: out var construct, enclosing: "world", keyword: keyword);
+        var admittedMembers = ((construct?.Members ?? [])
+            .Where(predicate: static m => (m.Position == WorldMemberPosition.Modifier))
+            .ToDictionary(keySelector: static m => m.Name, comparer: StringComparer.Ordinal));
         var slotModifiers = ModifiersOf(
             enclosing: "world",
             keyword: "slot",
@@ -1554,14 +1598,10 @@ public static partial class WorldDocumentEmitter {
         );
 
         tableOnly.ExceptWith(other: slotModifiers);
-        var sawCapacity = false;
-        var sawBounds = false;
-        var sawAdvance = false;
-        var sawEvicts = false;
-        var sawSpace = false;
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         foreach (var modifier in modifiers) {
-            if (!admitted.Contains(item: modifier.Name)) {
+            if (!admittedMembers.TryGetValue(key: modifier.Name, value: out var member)) {
                 scope.Diagnostics.ReportError(
                     code: ((slotModifiers.Contains(item: modifier.Name) || tableOnly.Contains(item: modifier.Name))
                         ? PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted
@@ -1569,10 +1609,30 @@ public static partial class WorldDocumentEmitter {
                     ),
                     message: ((modifier.Name == "enum")
                         ? EnumModifierRefusal(keyword: keyword, rowName: rowName)
-                        : (tableOnly.Contains(item: modifier.Name)
+                        : (((keyword == "slot") && tableOnly.Contains(item: modifier.Name))
                         ? $"'{modifier.Name}' is only legal on a 'table' declaration — 'slot {rowName}' is always exactly one cell"
-                        : $"'{modifier.Name}' is not a modifier '{rowName}' admits — expected {string.Join(separator: ", ", values: admitted.Order(comparer: StringComparer.Ordinal))}")
+                        : $"'{modifier.Name}' is not a modifier '{keyword} {rowName}' admits — expected {string.Join(separator: ", ", values: admittedMembers.Keys.Order(comparer: StringComparer.Ordinal))}")
                     ),
+                    span: modifier.Span
+                );
+
+                continue;
+            }
+            if ((member.AdmittedKinds.Count > 0) && !member.AdmittedKinds.Contains(value: kind, comparer: StringComparer.Ordinal)) {
+                var (code, message) = modifier.Name switch {
+                    "space" => (PuckDiagnosticCodes.EmbeddingSpaceUnknown, $"Row '{rowName}' of kind '{kind}' cannot declare 'space' — only a row whose kind is {KindList(kinds: member.AdmittedKinds)} names a space."),
+                    "embeds" => (PuckDiagnosticCodes.EmbedsInvalid, $"'embeds' is only legal where the row's kind is {KindList(kinds: member.AdmittedKinds)} — table '{rowName}' is {kind}."),
+                    _ => (PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted, $"'{modifier.Name}' is only legal where the row's kind is {KindList(kinds: member.AdmittedKinds)} — '{rowName}' is {kind}"),
+                };
+
+                scope.Diagnostics.ReportError(code: code, message: message, span: modifier.Span);
+
+                continue;
+            }
+            if (!seen.Add(item: modifier.Name)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
+                    message: $"'{rowName}' declares '{modifier.Name}' more than once",
                     span: modifier.Span
                 );
 
@@ -1581,17 +1641,6 @@ public static partial class WorldDocumentEmitter {
 
             switch (modifier.Name) {
                 case "capacity":
-                    if (sawCapacity) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                            message: $"table '{rowName}' declares 'capacity' more than once",
-                            span: modifier.Span
-                        );
-
-                        break;
-                    }
-
-                    sawCapacity = true;
                     rowObj["capacity"] = LowerStateCapacityModifier(
                         authoredCellCount: authoredCellCount,
                         modifier: modifier,
@@ -1600,51 +1649,7 @@ public static partial class WorldDocumentEmitter {
                     );
 
                     break;
-                case "evicts":
-                    if (sawEvicts) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                            message: $"table '{rowName}' declares 'evicts' more than once",
-                            span: modifier.Span
-                        );
-
-                        break;
-                    }
-
-                    sawEvicts = true;
-                    rowObj["evicts"] = true;
-                    break;
                 case "space":
-                    if (!AdmitsKind(
-                        enclosing: "world",
-                        keyword: keyword,
-                        kind: kind,
-                        member: "space",
-                        position: WorldMemberPosition.Modifier,
-                        scope: scope
-                    )) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,
-                            message: $"Row '{rowName}' of kind '{kind}' cannot declare 'space' — only a row whose kind is {KindList(kinds: AdmittedKindsOf(
-                                enclosing: "world",
-                                keyword: keyword,
-                                member: "space",
-                                position: WorldMemberPosition.Modifier,
-                                scope: scope
-                            ))} names a space.",
-                            span: modifier.Span
-                        );
-                        break;
-                    }
-                    if (sawSpace) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                            message: $"'{rowName}' declares 'space' more than once",
-                            span: modifier.Span
-                        );
-                        break;
-                    }
-                    sawSpace = true;
                     var spaceName = ((modifier.Arguments.Count > 0) ? ResolveNameArgument(expr: modifier.Arguments[0].Value, scope: scope) : null);
                     if (string.IsNullOrEmpty(value: spaceName)) {
                         scope.Diagnostics.ReportError(
@@ -1657,61 +1662,8 @@ public static partial class WorldDocumentEmitter {
                     rowObj["space"] = spaceName;
                     break;
                 case "embeds":
-                    if (!AdmitsKind(
-                        enclosing: "world",
-                        keyword: keyword,
-                        kind: kind,
-                        member: "embeds",
-                        position: WorldMemberPosition.Modifier,
-                        scope: scope
-                    )) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.EmbedsInvalid,
-                            message: $"'embeds' is only legal where the row's kind is {KindList(kinds: AdmittedKindsOf(
-                                enclosing: "world",
-                                keyword: keyword,
-                                member: "embeds",
-                                position: WorldMemberPosition.Modifier,
-                                scope: scope
-                            ))} — table '{rowName}' is {kind}.",
-                            span: modifier.Span
-                        );
-                    }
                     break;
                 case "bounds":
-                    if (!AdmitsKind(
-                        enclosing: "world",
-                        keyword: keyword,
-                        kind: kind,
-                        member: "bounds",
-                        position: WorldMemberPosition.Modifier,
-                        scope: scope
-                    )) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
-                            message: $"'bounds' is only legal where the row's kind is {KindList(kinds: AdmittedKindsOf(
-                                enclosing: "world",
-                                keyword: keyword,
-                                member: "bounds",
-                                position: WorldMemberPosition.Modifier,
-                                scope: scope
-                            ))} — '{rowName}' is {kind}",
-                            span: modifier.Span
-                        );
-
-                        break;
-                    }
-                    if (sawBounds) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                            message: $"'{rowName}' declares 'bounds' more than once",
-                            span: modifier.Span
-                        );
-
-                        break;
-                    }
-
-                    sawBounds = true;
                     LowerStateBoundsModifier(
                         kind: kind,
                         modifier: modifier,
@@ -1722,39 +1674,6 @@ public static partial class WorldDocumentEmitter {
 
                     break;
                 case "advance":
-                    if (!AdmitsKind(
-                        enclosing: "world",
-                        keyword: keyword,
-                        kind: kind,
-                        member: "advance",
-                        position: WorldMemberPosition.Modifier,
-                        scope: scope
-                    )) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
-                            message: $"'advance' is only legal where the row's kind is {KindList(kinds: AdmittedKindsOf(
-                                enclosing: "world",
-                                keyword: keyword,
-                                member: "advance",
-                                position: WorldMemberPosition.Modifier,
-                                scope: scope
-                            ))} — '{rowName}' is {kind}",
-                            span: modifier.Span
-                        );
-
-                        break;
-                    }
-                    if (sawAdvance) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                            message: $"'{rowName}' declares 'advance' more than once",
-                            span: modifier.Span
-                        );
-
-                        break;
-                    }
-
-                    sawAdvance = true;
                     rowObj["advance"] = LowerStateAdvanceModifier(
                         context: $"'{rowName}' advance",
                         modifier: modifier,
@@ -1763,26 +1682,240 @@ public static partial class WorldDocumentEmitter {
 
                     break;
                 default:
-                    // The admission above comes from the construct table, so a modifier described for this
-                    // declaration but not lowered here would otherwise be accepted and dropped. A description is
-                    // honoured or refused by name, never inert.
-                    scope.Diagnostics.ReportError(
-                        code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
-                        message: $"'{modifier.Name}' is described for '{rowName}' but this vocabulary does not lower it",
-                        span: modifier.Span
-                    );
+                    if (member.DocumentKeys.Count != 1) {
+                        // The admission above comes from the construct table, so a modifier described for this
+                        // declaration but not lowered here would otherwise be accepted and dropped. A description is
+                        // honoured or refused by name, never inert.
+                        scope.Diagnostics.ReportError(
+                            code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
+                            message: $"'{modifier.Name}' is described for '{rowName}' but this vocabulary does not lower it",
+                            span: modifier.Span
+                        );
+
+                        break;
+                    }
+
+                    var documentKey = member.DocumentKeys[0];
+
+                    switch (member.Kind) {
+                        case WorldMemberKind.Flag:
+                            ApplyStateFlagModifier(
+                                context: $"'{rowName}'",
+                                documentKey: documentKey,
+                                modifier: modifier,
+                                scope: scope,
+                                target: rowObj
+                            );
+
+                            break;
+                        case WorldMemberKind.Reference:
+                            ApplyStateReferenceModifier(
+                                context: $"'{rowName}'",
+                                documentKey: documentKey,
+                                modifier: modifier,
+                                scope: scope,
+                                target: rowObj
+                            );
+
+                            break;
+                        case WorldMemberKind.Value:
+                            ApplyStateObjectModifier(
+                                context: $"'{rowName}'",
+                                documentKey: documentKey,
+                                modelType: WorldDocumentWalker.MemberType(name: documentKey, owner: typeof(WorldStateRow)),
+                                modifier: modifier,
+                                scope: scope,
+                                target: rowObj
+                            );
+
+                            break;
+                        default:
+                            scope.Diagnostics.ReportError(
+                                code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
+                                message: $"'{modifier.Name}' is described for '{rowName}' but this vocabulary does not lower it",
+                                span: modifier.Span
+                            );
+
+                            break;
+                    }
 
                     break;
             }
         }
 
-        if (sawEvicts && !sawCapacity) {
+        if ((rowObj["evicts"] is JsonValue evictsValue) && evictsValue.TryGetValue<bool>(value: out var evictsEnabled) && evictsEnabled && !rowObj.ContainsKey(propertyName: "capacity")) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.StateDeclarationModifierNotAdmitted,
                 message: $"table '{rowName}' declares 'evicts' without 'capacity' — evicts requires capacity",
                 span: modifiers.First(predicate: m => (m.Name == "evicts")).Span
             );
         }
+    }
+    private static void ApplyStateFlagModifier(StateModifierNode modifier, string documentKey, JsonObject target, string context, DocumentScope scope) {
+        if (modifier.Arguments.Count == 0) {
+            target[documentKey] = true;
+
+            return;
+        }
+        if ((modifier.Arguments.Count == 1) && (modifier.Arguments[0].Name is null)) {
+            var lowered = DocumentLowering.LowerValue(expr: modifier.Arguments[0].Value, scope: scope);
+
+            if ((lowered is JsonValue value) && value.TryGetValue<bool>(value: out var flag)) {
+                if (flag) {
+                    target[documentKey] = true;
+                }
+
+                return;
+            }
+        }
+
+        scope.Diagnostics.ReportError(
+            code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+            message: $"'{modifier.Name}' on {context} is a flag — write it bare or with a boolean expression",
+            span: modifier.Span
+        );
+    }
+    private static void ApplyStateReferenceModifier(StateModifierNode modifier, string documentKey, JsonObject target, string context, DocumentScope scope) {
+        if ((modifier.Arguments.Count == 1) && (modifier.Arguments[0].Name is null)) {
+            var expr = modifier.Arguments[0].Value;
+
+            if (expr is LiteralExpressionNode { Value: null }) {
+                return;
+            }
+            if ((expr is IdentifierExpressionNode id) && scope.TryReadBinding(fieldKey: null, name: id.Name, value: out var bound)) {
+                if (bound is null) {
+                    return;
+                }
+                if ((bound is JsonValue boundVal) && boundVal.TryGetValue<string>(value: out var boundText) && (boundText.Length > 0)) {
+                    target[documentKey] = boundText;
+
+                    return;
+                }
+            }
+            if (ResolveRowArgument(expr: expr, scope: scope) is { Length: > 0 } resolved) {
+                target[documentKey] = resolved;
+
+                return;
+            }
+        }
+
+        scope.Diagnostics.ReportError(
+            code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+            message: $"'{modifier.Name}' on {context} takes one name argument",
+            span: modifier.Span
+        );
+    }
+    private static void ApplyStateObjectModifier(
+        StateModifierNode modifier,
+        string documentKey,
+        Type? modelType,
+        JsonObject target,
+        string context,
+        DocumentScope scope
+    ) {
+        if (modifier.Arguments.Count == 0) {
+            target[documentKey] = new JsonObject();
+
+            return;
+        }
+        if ((modifier.Arguments.Count == 1) && (modifier.Arguments[0].Name is null)) {
+            var expr = modifier.Arguments[0].Value;
+
+            if ((documentKey == "domain") && (expr is IdentifierExpressionNode { Name: "keys" or "slot" } domainWord) &&
+                !scope.TryReadBinding(fieldKey: null, name: domainWord.Name, value: out _)) {
+                target[documentKey] = new JsonObject { ["$type"] = domainWord.Name };
+
+                return;
+            }
+            if (modelType == typeof(StateDynamics)) {
+                if (expr is LiteralExpressionNode { Value: null }) {
+                    return;
+                }
+                if ((expr is IdentifierExpressionNode id) && scope.TryReadBinding(fieldKey: null, name: id.Name, value: out var bound)) {
+                    if (bound is null) {
+                        return;
+                    }
+                    if (bound is JsonObject boundObj) {
+                        target[documentKey] = boundObj.DeepClone();
+
+                        return;
+                    }
+                    if ((bound is JsonValue boundVal) && boundVal.TryGetValue<string>(value: out var boundRow) && (boundRow.Length > 0)) {
+                        target[documentKey] = new JsonObject { ["row"] = boundRow };
+
+                        return;
+                    }
+                }
+                if (expr is not ObjectExpressionNode) {
+                    var loweredRow = DocumentLowering.LowerMember(
+                        fieldKey: "row",
+                        holder: typeof(StateDynamics),
+                        holderName: modifier.Name,
+                        memberName: "row",
+                        scope: scope,
+                        value: expr
+                    );
+
+                    if ((loweredRow is JsonValue rowVal) && rowVal.TryGetValue<string>(value: out var rowText) && (rowText.Length > 0)) {
+                        target[documentKey] = new JsonObject { ["row"] = rowText };
+
+                        return;
+                    }
+                    if (loweredRow is null) {
+                        return;
+                    }
+                }
+            }
+
+            var lowered = DocumentLowering.At(
+                context: modelType,
+                lower: static state => DocumentLowering.LowerValue(expr: state.Expr, scope: state.Scope),
+                scope: scope,
+                state: (Expr: expr, Scope: scope)
+            );
+
+            if (lowered is null) {
+                return;
+            }
+            if (lowered is JsonObject obj) {
+                target[documentKey] = obj;
+
+                return;
+            }
+
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                message: $"'{modifier.Name}' on {context} expects named arguments or an object value",
+                span: modifier.Span
+            );
+
+            return;
+        }
+
+        var result = new JsonObject();
+
+        foreach (var arg in modifier.Arguments) {
+            if (arg.Name is null) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
+                    message: $"'{modifier.Name}' on {context} expects named arguments — not a positional argument",
+                    span: arg.Span
+                );
+
+                continue;
+            }
+
+            result[arg.Name] = DocumentLowering.LowerMember(
+                fieldKey: arg.Name,
+                holder: modelType,
+                holderName: modifier.Name,
+                memberName: arg.Name,
+                scope: scope,
+                value: arg.Value
+            );
+        }
+
+        target[documentKey] = result;
     }
     private static JsonNode LowerStateCapacityModifier(StateModifierNode modifier, string rowName, DocumentScope scope, int authoredCellCount = -1) {
         if (
@@ -1891,6 +2024,8 @@ public static partial class WorldDocumentEmitter {
     }
     private static JsonObject LowerStateAdvanceModifier(StateModifierNode modifier, string context, DocumentScope scope) {
         ExpressionNode? rateExpr = null;
+        ExpressionNode? numeratorExpr = null;
+        ExpressionNode? denominatorExpr = null;
 
         foreach (var arg in modifier.Arguments) {
             if (arg.Name is "perSecond" or null) {
@@ -1905,19 +2040,53 @@ public static partial class WorldDocumentEmitter {
                 }
 
                 rateExpr = arg.Value;
+            } else if (arg.Name == "perSecondNumerator") {
+                numeratorExpr = arg.Value;
+            } else if (arg.Name == "perSecondDenominator") {
+                denominatorExpr = arg.Value;
             } else {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
-                    message: $"{context} admits only 'perSecond' — not '{arg.Name}'",
+                    message: $"{context} admits 'perSecond' or 'perSecondNumerator'/'perSecondDenominator' — not '{arg.Name}'",
                     span: arg.Span
                 );
             }
         }
 
+        if ((numeratorExpr is not null) || (denominatorExpr is not null)) {
+            if (rateExpr is not null) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
+                    message: $"{context} cannot combine 'perSecond' with 'perSecondNumerator'/'perSecondDenominator'",
+                    span: modifier.Span
+                );
+            }
+            if ((numeratorExpr is null) || !TryResolveStateWholeNumber(expr: numeratorExpr, scope: scope, value: out var exactNum)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                    message: $"{context} requires a whole-number 'perSecondNumerator'",
+                    span: (numeratorExpr?.Span ?? modifier.Span)
+                );
+
+                return new JsonObject { ["perSecondNumerator"] = 0L, ["perSecondDenominator"] = 1L };
+            }
+            if ((denominatorExpr is null) || !TryResolveStatePositiveWholeNumber(expr: denominatorExpr, scope: scope, value: out var exactDen)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                    message: $"{context} requires a positive whole-number 'perSecondDenominator'",
+                    span: (denominatorExpr?.Span ?? modifier.Span)
+                );
+
+                return new JsonObject { ["perSecondNumerator"] = 0L, ["perSecondDenominator"] = 1L };
+            }
+
+            return new JsonObject { ["perSecondNumerator"] = exactNum, ["perSecondDenominator"] = exactDen };
+        }
+
         if (rateExpr is null) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.StateDeclarationUnknownModifier,
-                message: $"{context} requires a 'perSecond' rate",
+                message: $"{context} requires a 'perSecond' rate or 'perSecondNumerator'/'perSecondDenominator'",
                 span: modifier.Span
             );
 

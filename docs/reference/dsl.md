@@ -189,11 +189,20 @@ Family folds retain their runtime subprograms. Embedded vector literals resolve 
 including its subprograms. A vocabulary that classifies nothing leaves values to the compile-time grammar.
 The world vocabulary's [README](../../src/Puck.World.Transpiler/README.md) describes its member positions.
 
-For world state, `table speeds: Fixed { walk = 2 }` and `table speeds { walk = toFixed(2) }` declare the same row.
+For world state, `: Kind` (`Int`, `Fixed`, `Bool`, `Text`, `Vector`) or `: Enum` is always allowed in a declaration
+header (`table speeds: Fixed { walk = 2 }`, `slot status: Text = ""`, `table name: kind` when `kind` is a template
+parameter); `table speeds: Fixed { walk = 2 }` and `table speeds { walk = toFixed(2) }` declare the same row.
 Format and decompile use the header annotation for this spelling. Whole numbers widen exactly to `Fixed`.
 An `Int` annotation with a `Fixed` value requires an explicit `toInt(...)` on the value.
 Without an annotation or conversion, the row kind comes from its values and bindings, `space(...)`, and fractional
 bounds or advances. A Fixed cell written inside a loop keeps the kind when the loop produces no cells.
+Every authored `StateRow` and `StateCell` member has a declaration modifier in `WorldConstructs` — flags (`evicts`,
+`ruleOwned`, `gatesDrive`, `cellVisibility`, written bare or with a boolean expression), references (`space`,
+`embeds`, `phaseOf`, `valuesFrom`, `witness`), ranges (`bounds`), rates (`advance(perSecond: …)` or exact
+`advance(perSecondNumerator: …, perSecondDenominator: …)`), and structured traits (`domain`, `dynamics`, `cycle`,
+`draw`, `field`, `visibility`, `knowledge`, `phase`, `inverse`, `verdict`, `follows`; and `dynamics`, `cycle`,
+`visibility`, `observation`, `behavior` on cells) — so authored sources write declarations rather than `row { }`,
+and `WorldDecompiler` prints every representable row back as sugar.
 The word after `:` can also name an enum. `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document reads the enums carried by its
 composed document imports before it lowers its own declarations and rules. Put shared enums in a

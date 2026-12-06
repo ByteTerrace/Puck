@@ -39,13 +39,16 @@ public sealed partial record FamilyMemberNode(
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
+/// <param name="Bare">Whether the modifier was written as a bare flag without parentheses (e.g. <c>evicts</c>,
+/// <c>ruleOwned</c>).</param>
 public sealed partial record StateModifierNode(
     string Name,
     IReadOnlyList<ArgumentNode> Arguments,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    bool Bare = false
 ) : SyntaxNode(
     Offset,
     Length,
