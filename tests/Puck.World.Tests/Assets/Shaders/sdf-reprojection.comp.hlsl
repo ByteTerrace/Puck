@@ -24,6 +24,7 @@ struct MotionPass {
     float flowClock;
     float4 previousFlowLanes;
     float4 worldLanes;
+    float4 thinViewer;
 };
 static MotionPass passGroup;
 void puckCountRejectedHit() {

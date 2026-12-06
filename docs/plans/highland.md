@@ -63,9 +63,9 @@ retired.
 1. The look, which two critic rounds failed (the second found the guy wires, the orange blocks, the overhanging
    boulders, the ground's arc line and the HUD box fixed, and the excavation, the flowers, the rim, the ledges and the
    value masses better). What the second named, most important first:
-   - The meadow beyond the cover is a flat lime lawn and the cover ends at a line: the ground needs its own clumped
-     gold-and-green paint and flower colour masses, the cover fading by density into a matching ground tint, and the
-     turf pulled from lime toward golden-green.
+   - The meadow beyond the cover is a flat lime lawn: the ground needs its own clumped gold-and-green paint and flower
+     colour masses in a tint the cover's blades fade into, and the turf pulled from lime toward golden-green. The
+     cover's edge itself now fades (each copy shrinks into the ground over its last share of the band).
    - The cliff reads as stacked boxes: long continuous flows of varied thickness, columnar jointing within each face
      instead of block cells, partings that follow each flow and stay off the pinnacles, teal in the slate, tapered
      jagged pinnacles, and a talus apron at every foot. Black slots show between some blocks.

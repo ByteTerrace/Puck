@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-glass' (sha256/2d7c5d08c86ec3ebfb6ced13b58de640fc3780e4a560009eb9dfdd364437d068). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-glass' (sha256/592c24de6f6ee7bb79ddfcb005b3ebb4a7880fb4a143d3592e20ca8ee2bf14d8). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_GLASS
 #define PUCK_SHADER_INTERFACE_SDF_GLASS
 
@@ -263,25 +263,30 @@ struct SdfGlassPass {
     [[vk::offset(3376)]] float tanHalfFieldOfView;
     [[vk::offset(3380)]] uint temporal;
     [[vk::offset(3384)]] uint temporalMoved;
-    [[vk::offset(3388)]] uint viewBase;
-    [[vk::offset(3392)]] float4 viewClip;
-    [[vk::offset(3408)]] float3 viewForward;
+    [[vk::offset(3388)]] uint _pad3388;
+    [[vk::offset(3392)]] float4 thinViewer;
+    [[vk::offset(3408)]] uint viewBase;
+    [[vk::offset(3412)]] uint _pad3412;
+    [[vk::offset(3416)]] uint _pad3416;
     [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float3 viewPosition;
-    [[vk::offset(3436)]] uint _pad3436;
-    [[vk::offset(3440)]] float3 viewRight;
+    [[vk::offset(3424)]] float4 viewClip;
+    [[vk::offset(3440)]] float3 viewForward;
     [[vk::offset(3452)]] uint _pad3452;
-    [[vk::offset(3456)]] float3 viewUp;
-    [[vk::offset(3468)]] uint viewportCount;
-    [[vk::offset(3472)]] uint4 viewsRate;
-    [[vk::offset(3488)]] uint workCounterRow;
-    [[vk::offset(3492)]] uint workCounterRowDetail;
-    [[vk::offset(3496)]] uint _pad3496;
-    [[vk::offset(3500)]] uint _pad3500;
-    [[vk::offset(3504)]] float4 worldLanes;
+    [[vk::offset(3456)]] float3 viewPosition;
+    [[vk::offset(3468)]] uint _pad3468;
+    [[vk::offset(3472)]] float3 viewRight;
+    [[vk::offset(3484)]] uint _pad3484;
+    [[vk::offset(3488)]] float3 viewUp;
+    [[vk::offset(3500)]] uint viewportCount;
+    [[vk::offset(3504)]] uint4 viewsRate;
+    [[vk::offset(3520)]] uint workCounterRow;
+    [[vk::offset(3524)]] uint workCounterRowDetail;
+    [[vk::offset(3528)]] uint _pad3528;
+    [[vk::offset(3532)]] uint _pad3532;
+    [[vk::offset(3536)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa08232432 : register(b0, space3);
-#define passGroup passGroupIsa08232432
+[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa56A4C117 : register(b0, space3);
+#define passGroup passGroupIsa56A4C117
 [[vk::binding(1, 3)]] Texture2D<float4> lit : register(t1, space3);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t3, space3);

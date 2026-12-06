@@ -500,12 +500,15 @@ function highlandScrubProgram() = {
   density: terrainBandScatterDensity(highlandTurfBand, breakup: highlandBreakup) * smoothstep(5, 8, surface.position.y) * highlandClumps(0.05, 61)
   scale: 0.7 + 0.6 * scatterRandom(1)
 }
-// One cover's placement: its spacing, cell and stream radius in metres, where it starts thinning, how far its copies
-// lean with the ground, its variants and its program (a call of one above, which the scatter compiles where it is
-// written). It projects its samples down onto the ground and the cliff and streams round the viewer, thinning toward its
-// stream radius. Solid cover has its collision built round a body as it nears, and a table overrides single copies. Its
-// bounds are in its own frame, so a placement set `at` a point and turned by `yaw` degrees moves and turns its cells.
-// `targets` names what it lands on: the ground and the cliff by default.
+// One cover's placement: its spacing, cell and reach in metres, where it starts thinning (zero for none), how far its
+// copies lean with the ground, its variants and its program (a call of one above, which the scatter compiles where it is
+// written). It projects its samples down onto the ground and the cliff and streams round the viewer. Thinned cover
+// streams to its reach and thins from `thinFrom` out to it, each copy shrinking into the ground over the last
+// `highlandShrink` of its life in the band, so the cover's edge is a fade and not a line. Solid cover is never thinned
+// (what collides is drawn): it streams to its reach whole, has its collision built round a body as it nears, and a
+// table overrides single copies. Its bounds are in its own frame, so a placement set `at` a point and turned by `yaw`
+// degrees moves and turns its cells. `targets` names what it lands on: the ground and the cliff by default.
+let highlandShrink = 0.6
 template highlandCoverPlacement(cover, program, at = [0, 0, 0], yaw = 0, targets = ["highland-ground", "highland-cliff"]) {
   placement $"{cover.label}" {
     prototype: cover.variants[0].prototypeId
@@ -528,9 +531,10 @@ template highlandCoverPlacement(cover, program, at = [0, 0, 0], yaw = 0, targets
       bounds: scatterBounds([-140, -6, -140], [140, 40, 140]),
       minSpacing: cover.spacing,
       cellSize: cover.cell,
-      streamRadius: cover.radius,
+      streamRadius: ((cover.thinFrom > 0) ? 0 : cover.radius),
       thinFrom: cover.thinFrom,
-      thinTo: cover.radius,
+      thinTo: ((cover.thinFrom > 0) ? cover.radius : 0),
+      thinShrink: highlandShrink,
       alignToSurface: cover.align,
       maxTiltDegrees: cover.tilt,
       maxPerCell: 360,
@@ -557,7 +561,7 @@ let highlandReeds = {
   variants [scatterVariant("highland-reeds", weight: 1, scaleRange: [0.8, 1.2])]
 }
 let highlandBoulders = {
-  label: "highland-boulders", spacing: 3.2, cell: 24, radius: 120, thinFrom: 60, align: 0.5, tilt: 16, facing: 0.25, solid: true, table: "highlandSurvey"
+  label: "highland-boulders", spacing: 3.2, cell: 24, radius: 120, thinFrom: 0, align: 0.5, tilt: 16, facing: 0.25, solid: true, table: "highlandSurvey"
   variants [
     scatterVariant("highland-boulder", weight: 8, scaleRange: [0.6, 1.5]),
     scatterVariant("highland-boulder", weight: 4, scaleRange: [1.4, 2.4]),
