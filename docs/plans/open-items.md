@@ -2806,12 +2806,18 @@ left worse, then the valley sectors' buried colliders.
   contact.
 - [high] One body walking on relieved ground costs about 0.8 to 1.0 ms of
   motion a tick on the moon (the flat foot's axis probes included), against
-  about 0.15 ms standing: the region index keeps each contact sample to a few
-  dozen instructions, so the cost is presumably the relief itself (five
-  octaves of fixed-point noise and the pad's mask product at every sample),
-  unverified until a profile of the motion step says which. At a crowd's
-  scale that is the contact budget; a sample whose relief the bounds prove
-  flat, or a relief cached per region, would answer it.
+  about 0.15 ms standing. Measured, warm, on the moon ground's contact
+  lowering (`WorldSolidContact`, regional): a point sample costs 1.9 µs with
+  the relief and 0.3 µs without; a bounds walk over a body-sized box 21.7 µs
+  with it and 4.5 µs without; `Pcg3dLatticeNoise.Fbm3` alone 0.7 µs for five
+  octaves; a dependent chain of `FixedQ4816` products 10.6 ns a product. A
+  walking body asks about 220 samples and 53 bounds walks a tick
+  (`physics.contact.field-samples`, `field-bounds`), so the relief's bounds
+  (`Pcg3dLatticeNoise.Fbm3Bounds` per octave, and the pad mask's
+  `MaskProductBounds`) are most of the step. At a crowd's scale that is the
+  contact budget: a cheaper fixed-point product (bit-identical, under the
+  Maths laws), fewer bounds walks a step, or a relief bound cached per region
+  would each answer part of it.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking

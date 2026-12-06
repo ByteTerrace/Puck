@@ -252,24 +252,36 @@ public static partial class WorldPlacementStamper {
         var frontier = near.Frontier;
         var tests = 0;
         var radius = near.Floor;
+        var batch = new List<(Vector3 Low, Vector3 High)>(capacity: CoreBatch);
+        var halves = new (Vector3 Low, Vector3 High, int Sign)[(CoreBatch * 8)];
 
-        while (frontier.TryPeek(element: out var cell, priority: out var distance) && (distance < radius)) {
-            var extent = VectorFunctions.MaxComponent(value: (cell.High - cell.Low));
-
-            if ((extent <= CoreCell) || (tests >= CoreTests)) {
+        // Each round halves the nearest cells together, the halves tested in parallel: a round may halve a cell the
+        // sequential search would have stopped short of, which costs tests and never certifies less.
+        while (frontier.TryPeek(element: out var nearest, priority: out var distance) && (distance < radius)) {
+            if ((VectorFunctions.MaxComponent(value: (nearest.High - nearest.Low)) <= CoreCell) || (tests >= CoreTests)) {
                 radius = distance;
                 break;
             }
-            _ = frontier.Dequeue();
+            batch.Clear();
+            while ((batch.Count < CoreBatch) && frontier.TryPeek(element: out var cell, priority: out var reach) && (reach < radius) && (VectorFunctions.MaxComponent(value: (cell.High - cell.Low)) > CoreCell)) {
+                batch.Add(item: frontier.Dequeue());
+            }
 
-            var half = (0.5f * (cell.High - cell.Low));
+            var count = (batch.Count * 8);
 
-            for (var octant = 0; (octant < 8); octant++) {
+            Parallel.For(fromInclusive: 0, toExclusive: count, body: index => {
+                var cell = batch[(index >> 3)];
+                var octant = (index & 7);
+                var half = (0.5f * (cell.High - cell.Low));
                 var low = (cell.Low + new Vector3(x: (((octant & 1) != 0) ? half.X : 0f), y: (((octant & 2) != 0) ? half.Y : 0f), z: (((octant & 4) != 0) ? half.Z : 0f)));
                 var high = (low + half);
-                var sign = SignOver(field: field, low: low, high: high);
 
-                tests++;
+                halves[index] = (low, high, SignOver(field: field, low: low, high: high));
+            });
+            tests += count;
+            for (var index = 0; (index < count); index++) {
+                var (low, high, sign) = halves[index];
+
                 if (sign < 0) { continue; }
 
                 var reach = Outside(point: origin, low: low, high: high);
@@ -286,9 +298,10 @@ public static partial class WorldPlacementStamper {
         radius *= 0.999f;
         return ((radius > edge) && float.IsFinite(f: radius)) ? new SdfSolidCore(Center: origin, Radius: radius) : null;
     }
-    // The widest cell the core's search stops at, in metres, and the most boxes it tests.
-    private const float CoreCell = 2f;
+    // The widest cell the core's search stops at, in metres, the most boxes it tests, and the cells one round halves.
+    private const float CoreCell = 4f;
     private const int CoreTests = 65_536;
+    private const int CoreBatch = 32;
     // What the descent leaves of the copy for its core: the least distance from the origin to air or past the region, and
     // the cells that may hold surface, nearest first, which the core's search halves.
     private sealed class Nearest {
