@@ -4877,6 +4877,14 @@ calibration, delivered cues, haptics) and the standard's judge.
 Owner: play-feel lane, with the owner's feel sittings · ordinary · Next: the
 reversal brake, then a sitting.
 
+- [medium] Nothing shows a body's motion while it plays: `body.trace`,
+  `puck motion --trace` and the motion trials are text and offline. Build, in
+  order: a motion readout on the HUD (speed across up and along the drawn path,
+  grounded, the ground line's kind, step-ups and refusals), from a rule that
+  copies `kinematics` into state cells and a templated panel, so it reloads
+  live; the trace judge's pops and blips flagged on that readout as they
+  happen; then a `world.debug-view` mode that draws the collider, the ground
+  normal, a stair's ground line and the drawn foot against the body's.
 - [high] Engine gaps [instrument and dance play](instrument-play.md) names,
   each a lane of its first wave and ahead of further rig or move authoring:
   its step 9, the Moth's hand, is next, and step 8's windowed
