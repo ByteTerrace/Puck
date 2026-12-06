@@ -17,6 +17,7 @@ import "../../standard/skies"
 import "../../standard/terrain"
 import "../../standard/scatter"
 import "../../standard/foliage"
+import "../../standard/architecture"
 import "../../standard/styles"
 import "lab-kit"
 
@@ -70,6 +71,12 @@ let highlandStream = [
   { label: "stream-5", position [-63, -0.7, 50], half [3, 1, 9], rotation: rotate([0, 1, 0], 12), rounding: 0.9 }
 ]
 let highlandTerrace = { position [38, 5.6, -50], half [16, 0.6, 9] }
+// Where the outpost's pieces stand on the terrace's top (y 6.2): the relay mast at its west end, the drill rig over its
+// excavation at the east end and the cabin between them by the track's head.
+let highlandTerraceTop = 6.2
+let highlandMastAt = [26, highlandTerraceTop, -53]
+let highlandRigAt = [46, highlandTerraceTop, -51]
+let highlandCabinAt = [35, highlandTerraceTop, -46]
 
 // The service track: a graded gravel way from the meadow's south side east and north to the terrace, climbing onto it
 // over its last stretch. Each point is where the track's top runs; a segment is a slab between two points, 4 m wide,
@@ -95,9 +102,14 @@ let turn = compose(rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) 
   a: a
   b: b
   run: run
-  position: (((a + b) / 2) - rotatePoint(turn, [0, deep, 0]))
-  half [(highlandTrackWidth / 2), deep, ((run / 2) + 1)]
+  // The gravel: a slab 0.3 m deep whose top runs through the points.
+  position: (((a + b) / 2) - rotatePoint(turn, [0, 0.15, 0]))
+  half [(highlandTrackWidth / 2), 0.15, ((run / 2) + 1)]
   rotation: turn
+  // The embankment under it, in the ground's own paint, 1.2 m wider each side and its top 8 cm under the gravel's,
+  // reaching `deep` down so a raised stretch stands on it.
+  bankPosition: (((a + b) / 2) - rotatePoint(turn, [0, (deep + 0.08), 0]))
+  bankHalf [((highlandTrackWidth / 2) + 1.2), deep, ((run / 2) + 1)]
 }
 let highlandTrackSegments = map(range(0, (length(highlandTrack) - 1)), i => highlandTrackSegment(i))
 
@@ -220,8 +232,8 @@ prototypes {
               map(highlandTrackSegments, segment => {
                 type: "Box"
                 name: segment.label
-                position: segment.position
-                scale: (segment.half + [1.5, 0, 0])
+                position: segment.bankPosition
+                scale: (segment.bankHalf + [1.5, 0, 0])
                 rotation: segment.rotation
               })
             )
@@ -241,6 +253,15 @@ prototypes {
         rounding: 1.2
         position: (highlandTerrace.position + [0, -3, 0])
         scale: (highlandTerrace.half + [0, 3, 0])
+      }
+      // The drill rig's excavation, cut into the terrace under the rig.
+      shape Box "excavation" {
+        blend: Subtraction
+        smooth: 0.3
+        material: 0
+        rounding: 0.9
+        position: highlandRigAt
+        scale [3.2, 2.4, 3.2]
       }
       shape Superellipsoid "hollow" {
         blend: Subtraction
@@ -262,6 +283,13 @@ prototypes {
         }
       }
       for segment in highlandTrackSegments {
+        shape Box $"{segment.label}-bank" {
+          material: 0
+          rounding: 0.4
+          position: segment.bankPosition
+          scale: segment.bankHalf
+          rotation: segment.rotation
+        }
         shape Box $"{segment.label}" {
           material: 1
           rounding: 0.04
@@ -526,6 +554,310 @@ prototypes {
   }
 }
 
+// ---- The outpost and the ruins ----
+
+// The survey outpost wears the gallery's building language (architecture.puck's kit: cream shells, ochre bands, deep
+// teal steel, orange fan leaves) under the highland's cel style, so it reads as the same people's work in another place.
+// Each piece is a creation whose origin is its foot on the ground.
+let outpostPalette = map(kitPalette, row => celPaint(row, highlandStyle))
+// A thin rod `r` thick from `from` to `to` (a guy wire, a leg, a cable): a cylinder along +Y, centred on its middle,
+// turned onto the run. (A capsule stands on its lower end, so it would reach from the middle to past the far end.)
+function outpostRod(label, from, to, r, material) = let run = (to - from) in
+let length = squareRoot(dot(run, run)) in
+let d = (run / length) in
+{
+  label: label
+  position: ((from + to) / 2)
+  scale [r, (length / 2), r]
+  rotation: ((abs(d[1]) > 0.9999) ? [0, 0, 0, 1] : rotate([d[2], 0, (0 - d[0])], (arcCosine(d[1]) * 1rad)))
+  material: material
+}
+template outpostRods(rods) {
+  for rod in rods {
+    shape Cylinder $"{rod.label}" {
+      material: rod.material
+      position: rod.position
+      scale: rod.scale
+      rotation: rod.rotation
+    }
+  }
+}
+// The relay mast: a teal pole on a weighted foot with cream collars, an equipment case with an ochre band, three guy
+// wires to ground anchors, and its fan antenna (a separate creation, so its leaves animate) at the top.
+let outpostMastHeight = 9.8
+let outpostGuys = map(range(0, 3), i => outpostRod($"guy-{i}", [0, 8.4, 0], polarPoint(4.2, (90 + (120 * i)), 0), 0.018, kitHub))
+// The drill rig: three teal legs to a crown over the excavation, an ochre drill string into the pit, a terracotta
+// clamp at the collar, and a cream engine on a teal skid beside it.
+let outpostApex = [0, 7.2, 0]
+let outpostLegs = map(range(0, 3), i => outpostRod($"leg-{i}", polarPoint(3.3, (30 + (120 * i)), 0), outpostApex, 0.13, kitTeal))
+// The survey's stakes along both edges of the track's meadow reach: a post every quarter of each segment, 2.7 m out
+// from its middle line, each with an orange flag.
+function outpostStakes(i) = let segment = highlandTrackSegments[i] in
+let d = (segment.b - segment.a) in
+let across = ([d[2], 0, (0 - d[0])] / hypotenuse(d[0], d[2])) in
+flatMap([0.25, 0.75], t => map([-1, 1], side => {
+  label: $"stake-{i}-{floor((t * 4))}-{((side + 1) / 2)}"
+  at: ((segment.a + (d * t)) + (across * (2.7 * side)) - [0, 0.06, 0])
+}))
+let outpostStakePlaces = flatMap(range(0, 4), i => outpostStakes(i))
+dynamics [
+  { name: "highland-relay", f: 0.4, r: 0, zeta: 1 }
+]
+state {
+  world {
+    // Whether the relay is sending: its fan antenna spreads open while this reads 1 and folds while it reads 0.
+    slot highlandRelay = 1
+  }
+}
+prototypes {
+  prototype "outpost-mast" {
+    document {
+      name: "outpost-mast"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      shape Box "foot" {
+        material: kitTeal
+        rounding: 0.05
+        position [0, 0.2, 0]
+        scale [0.75, 0.2, 0.75]
+      }
+      shape Cylinder "pole" {
+        material: kitTeal
+        position [0, (outpostMastHeight / 2), 0]
+        scale [0.16, (outpostMastHeight / 2), 0.16]
+      }
+      for (height, i) in [3.2, 6.2, 8.6] {
+        shape Cylinder $"collar-{i}" {
+          material: kitCream
+          rounding: 0.03
+          position [0, height, 0]
+          scale [0.3, 0.09, 0.3]
+        }
+      }
+      shape Box "case" {
+        material: kitCream
+        rounding: 0.08
+        position [0, 1.7, -0.38]
+        scale [0.55, 0.5, 0.32]
+      }
+      shape Box "case-band" {
+        material: kitOchre
+        position [0, 1.85, -0.38]
+        scale [0.57, 0.08, 0.34]
+      }
+      outpostRods(outpostGuys)
+    }
+  }
+  prototype "outpost-relay" {
+    document {
+      name: "outpost-relay"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      fanShade(base: 0, signal: "state.highlandRelay", dynamics: "highland-relay", radius: 1.5)
+    }
+  }
+  prototype "outpost-rig" {
+    document {
+      name: "outpost-rig"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      outpostRods(outpostLegs)
+      shape Box "crown" {
+        material: kitCream
+        rounding: 0.08
+        position: (outpostApex + [0, 0.3, 0])
+        scale [0.55, 0.35, 0.55]
+      }
+      shape Cylinder "sheave" {
+        material: kitBrass
+        position: (outpostApex + [0, 0.3, -0.58])
+        rotation: structureAcross
+        scale [0.32, 0.05, 0.32]
+      }
+      shape Cylinder "string" {
+        material: kitOchre
+        position [0, 2.3, 0]
+        scale [0.2, 4.8, 0.2]
+      }
+      shape Cylinder "clamp" {
+        material: kitTerracotta
+        rounding: 0.04
+        position [0, 0.55, 0]
+        scale [0.42, 0.16, 0.42]
+      }
+      shape Box "skid" {
+        material: kitTeal
+        rounding: 0.04
+        position [4.6, 0.15, 0.6]
+        scale [1.5, 0.15, 1.1]
+      }
+      shape Box "engine" {
+        material: kitCream
+        rounding: 0.3
+        position [4.6, 1.15, 0.6]
+        scale [1.35, 0.85, 0.95]
+      }
+      shape Box "engine-band" {
+        material: kitOchre
+        position [4.6, 1.3, 0.6]
+        scale [1.37, 0.12, 0.97]
+      }
+      for k in range(0, 3) {
+        shape Box $"vent-{k}" {
+          material: (((k % 2) == 0) ? kitShade : kitShadeDeep)
+          rounding: 0.02
+          position [(4.1 + (0.45 * k)), 1.55, -0.38]
+          scale [0.16, 0.22, 0.04]
+        }
+      }
+    }
+  }
+  prototype "outpost-cabin" {
+    document {
+      name: "outpost-cabin"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      for side in [-1, 1] {
+        shape Box $"skid-{side}" {
+          material: kitTeal
+          position [0, 0.12, (0.9 * side)]
+          scale [2.5, 0.12, 0.16]
+        }
+      }
+      shape Box "shell" {
+        material: kitCream
+        rounding: 0.38
+        position [0, 1.5, 0]
+        scale [2.6, 1.28, 1.25]
+      }
+      shape Box "band" {
+        material: kitOchre
+        position [0, 1.15, 0]
+        scale [2.62, 0.16, 1.27]
+      }
+      shape Box "door" {
+        material: kitTeal
+        rounding: 0.04
+        position [-1.45, 1.2, 1.25]
+        scale [0.48, 0.92, 0.05]
+      }
+      shape Cylinder "window" {
+        material: kitGlass
+        position [0.9, 1.65, 1.24]
+        rotation: structureAcross
+        scale [0.38, 0.04, 0.38]
+      }
+      shape Cylinder "window-rim" {
+        material: kitTeal
+        position [0.9, 1.65, 1.23]
+        rotation: structureAcross
+        scale [0.46, 0.035, 0.46]
+      }
+    }
+  }
+  prototype "outpost-stake" {
+    document {
+      name: "outpost-stake"
+      schema: "puck.creation.v2"
+      palette: outpostPalette
+      shape Box "post" {
+        material: kitOchre
+        position [0, 0.55, 0]
+        scale [0.035, 0.65, 0.035]
+      }
+      shape Prism "flag" {
+        material: kitShade
+        position [0.17, 1.02, 0]
+        rotation [0, 0, -0.7071, 0.7071]
+        scale [0.11, 0.16, 0.008]
+        taper: 1
+      }
+    }
+  }
+}
+
+// The ruins of an ancient machine, half sunk in the boulder field east of the meadow: a great ring standing on edge,
+// four rib plates fallen round it and a split dome shell with its core still faintly lit. Its shell is a pale weathered
+// alloy, edged lighter and mossed where it faces up, so it reads as old and as made.
+let ruinShell = celPaint(landscapeSurface(
+  { color: "#C4BDA4", roughness: 0.9, specular: 0.03 },
+  under: "#8E9796",
+  deposit: "#7F9A4A",
+  seed: 9917,
+  scale: 0.35,
+  edge: 0.8,
+  reach: 0.6,
+  noise: 0.5,
+  threshold: 0.58,
+  softness: 0.3,
+  settle: 1,
+  settleThreshold: 0.4,
+  settleWidth: 0.24
+), highlandStyle)
+let ruinCore = { color: "#4FD6C8", roughness: 0.4, specular: 0.04, emissive: 420 }
+let highlandRuinsAt = [76, 0, -18]
+let ruinRibs = [
+  { position [9.5, 1.2, -3], half [0.7, 4.2, 1.7], rotation: compose(rotate([0, 1, 0], 25), rotate([0, 0, 1], 38)) }
+  { position [6, 0.8, 7.5], half [0.6, 3.6, 1.5], rotation: compose(rotate([0, 1, 0], -40), rotate([0, 0, 1], -52)) }
+  { position [-4, 0.6, -8], half [0.65, 3.8, 1.6], rotation: compose(rotate([0, 1, 0], 70), rotate([1, 0, 0], 47)) }
+  { position [13, 0.4, 4], half [0.55, 3, 1.3], rotation: compose(rotate([0, 1, 0], -10), rotate([0, 0, 1], 70)) }
+]
+prototypes {
+  prototype "highland-ruins" {
+    document {
+      name: "highland-ruins"
+      schema: "puck.creation.v2"
+      palette [ruinShell, ruinCore]
+      // The ring: a washer 16 m across stood on edge east to west, leaning a little, its lower third underground.
+      shape Cylinder "ring" {
+        material: 0
+        rounding: 0.3
+        position [0, 3, 0]
+        rotation: compose(rotate([0, 1, 0], 15), rotate([0, 0, 1], 80))
+        scale [8, 1.2, 8]
+      }
+      shape Cylinder "ring-bore" {
+        blend: Subtraction
+        smooth: 0.2
+        material: 0
+        position [0, 3, 0]
+        rotation: compose(rotate([0, 1, 0], 15), rotate([0, 0, 1], 80))
+        scale [6.3, 2, 6.3]
+      }
+      for (rib, i) in ruinRibs {
+        shape Box $"rib-{i}" {
+          material: 0
+          rounding: 0.35
+          position: rib.position
+          scale: rib.half
+          rotation: rib.rotation
+        }
+      }
+      // The dome: a shell split open to the south-west, half sunk, the core inside it.
+      shape Superellipsoid "dome" {
+        material: 0
+        exponent: 2
+        onion: 0.35
+        position [-11, -0.5, 9]
+        scale [5.5, 4.2, 5.5]
+      }
+      shape Box "dome-split" {
+        blend: Subtraction
+        smooth: 0.25
+        material: 0
+        position [-14.5, 2.5, 12.5]
+        rotation: rotate([0, 1, 0], 45)
+        scale [3.2, 3.5, 3.2]
+      }
+      shape Sphere "core" {
+        material: 1
+        position [-11, 1.2, 9]
+        scale [1.1, 1.1, 1.1]
+      }
+    }
+  }
+}
+
 // The far rim: sectors of a ring of walls 210 m to 260 m out, each its own creation (terrain.puck's sector frame), so
 // each bakes as its own group and the basin closes on every side the cliff does not.
 let highlandRim = [
@@ -587,6 +919,43 @@ placements {
   highlandCoverPlacement(highlandReeds, highlandReedProgram())
   highlandCoverPlacement(highlandBoulders, highlandBoulderProgram())
   highlandCoverPlacement(highlandScrub, highlandScrubProgram())
+  // The outpost on the terrace, its relay's fan at the mast's head facing the meadow, the stakes along the track, and
+  // the ruins in the boulder field.
+  placement "outpost-mast" {
+    prototype: "outpost-mast"
+    position: highlandMastAt
+    solid
+  }
+  placement "outpost-relay" {
+    prototype: "outpost-relay"
+    position: (highlandMastAt + [0, (outpostMastHeight + 0.15), 0])
+    yawDegrees: 180
+  }
+  placement "outpost-rig" {
+    prototype: "outpost-rig"
+    position: highlandRigAt
+    solid
+  }
+  placement "outpost-cabin" {
+    prototype: "outpost-cabin"
+    position: highlandCabinAt
+    yawDegrees: 8
+    solid
+  }
+  for stake in outpostStakePlaces {
+    placement $"outpost-{stake.label}" {
+      prototype: "outpost-stake"
+      position: stake.at
+    }
+  }
+  placement "highland-ruins" {
+    prototype: "highland-ruins"
+    position: highlandRuinsAt
+    solid
+    grip {
+      holdable: true
+    }
+  }
   // Stepping stones across the stream bed's middle reach: one solid stone a hashed jitter repeats.
   placement "highland-stepping-stones" {
     prototype: "highland-stepping-stone"
@@ -606,6 +975,7 @@ let highlandPlaces = [
   { id: "cliff-foot", position [-4, 0.4, -40], yaw: 0 }
   { id: "hollow", position [-40, 0.4, 14], yaw: 20 }
   { id: "terrace", position [38, 6.4, -36], yaw: 0 }
+  { id: "ruins", position [60, 0.4, 0], yaw: -50 }
 ]
 spawnPoints: map(highlandPlaces, p => { id: p.id, position: p.position, yawDegrees: p.yaw })
 
@@ -621,6 +991,7 @@ let highlandCameras = [
   { name: "highland-hollow", eye [-26, 6, 20], target [-50, 0, -10], fov: 0.9 }
   { name: "highland-terrace", eye [60, 12, -20], target [36, 6, -52], fov: 0.9 }
   { name: "highland-rim", eye [-20, 4, 40], target [120, 20, 120], fov: 0.9 }
+  { name: "highland-ruins", eye [54, 7, 6], target [74, 2.5, -16], fov: 0.9 }
 ]
 
 cameras: map(highlandCameras, camera => lookCamera(camera.name, camera.eye, camera.target, camera.fov))
@@ -633,7 +1004,7 @@ views {
 
 commands [
   goCommand(
-    help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace).",
+    help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace, ruins).",
     home: "hero"
   )
 ]
