@@ -321,45 +321,55 @@ public static partial class WorldDocumentEmitter {
     }
 
     // A row position a rule resolves live rather than by name: `$zones[i]`, or `<family>[i]`. The head is the whole
-    // bracketed spelling and the remainder, if any, is the cell key inside the selected row.
+    // bracketed spelling and the remainder, if any, is the cell key inside the selected row, split from the parsed
+    // operand tree so nested brackets (`fam[idx[a]].k`) never truncate at an inner `]`.
     internal static bool TryLiveRowHead(string text, DocumentScope scope, out string head, out string? key) {
         head = text;
         key = null;
 
-        var bracket = text.IndexOf(value: '[');
-
-        if (bracket < 0) {
+        if (!ExpressionSpelling.TryParseSyntax(atoms: [], error: out _, syntax: out var syntax, text: text) || (syntax is null)) {
             return false;
         }
 
-        var name = text[..bracket];
+        var node = ExpressionSpelling.Ungrouped(node: syntax);
+        ExpressionSpelling.SyntaxNode? headNode = null;
+        ExpressionSpelling.SyntaxNode? keyNode = null;
+        string? accessKey = null;
 
-        if (!text.StartsWith(comparisonType: StringComparison.Ordinal, value: RuleFacts.LiveZonePrefix)) {
-            if (!GetOrCreateStateFamilies(scope: scope).ContainsKey(key: name)) {
-                return false;
+        if (node is ExpressionSpelling.SourceIndex outerIndex) {
+            if (IsLiveHead(candidate: outerIndex.Target, scope: scope)) {
+                headNode = outerIndex.Target;
+                keyNode = outerIndex.Index;
+            } else if (IsLiveHead(candidate: outerIndex, scope: scope)) {
+                headNode = outerIndex;
             }
+        } else if ((node is ExpressionSpelling.SourceAccess outerAccess) && IsLiveHead(candidate: outerAccess.Target, scope: scope)) {
+            headNode = outerAccess.Target;
+            accessKey = outerAccess.Member;
         }
 
-        var close = text.IndexOf(value: ']');
-
-        if (close < 0) {
+        if (headNode is null) {
             return false;
         }
 
-        head = text[..(close + 1)];
+        head = ExpressionSpelling.PrintSyntax(atom: static _ => string.Empty, syntax: headNode);
+        if (accessKey is not null) {
+            key = accessKey;
+        } else if (keyNode is not null) {
+            var keyExpr = ExpressionSpelling.Ungrouped(node: keyNode);
 
-        if ((close + 1) >= text.Length) {
-            return true;
+            key = ((keyExpr is ExpressionSpelling.SourceName { Quoted: false } bareKey)
+                ? bareKey.Name
+                : (RuleFacts.ExpressionKeyPrefix + ExpressionSpelling.PrintSyntax(atom: static _ => string.Empty, syntax: keyNode)));
         }
-        if (text[(close + 1)] != '[') {
-            return false;
-        }
-
-        var last = text.LastIndexOf(value: ']');
-
-        key = ((last > (close + 1)) ? text[(close + 2)..last] : text[(close + 2)..]);
 
         return true;
+
+        static bool IsLiveHead(ExpressionSpelling.SyntaxNode candidate, DocumentScope scope) =>
+            (ExpressionSpelling.Ungrouped(node: candidate) is ExpressionSpelling.SourceIndex { Target: var target }) &&
+            (ExpressionSpelling.Ungrouped(node: target) is ExpressionSpelling.SourceName { Name: var name }) &&
+            (string.Equals(a: name, b: "$zones", comparisonType: StringComparison.Ordinal) ||
+             GetOrCreateStateFamilies(scope: scope).ContainsKey(key: name));
     }
 
     // Row references already carry their row/key split. Only a reference whose head names a declared family needs

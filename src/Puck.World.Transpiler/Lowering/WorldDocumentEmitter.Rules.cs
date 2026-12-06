@@ -127,9 +127,14 @@ public static partial class WorldDocumentEmitter {
             obj["poolForEach"] = new JsonObject { ["pool"] = resolvedPool, ["binding"] = poolBinding };
         }
 
+        var declaredLocals = new HashSet<string>(comparer: StringComparer.Ordinal);
+
         if (scopeContext?.Locals is { Count: > 0 } parentLocals) {
             locals = [];
             foreach (var l in parentLocals) {
+                if (l["name"]?.ToString() is { Length: > 0 } inheritedName) {
+                    _ = declaredLocals.Add(item: inheritedName);
+                }
                 locals.AppendNode(item: l.DeepClone());
             }
         }
@@ -155,14 +160,25 @@ public static partial class WorldDocumentEmitter {
                     );
                     obj["gate"] = CombineGates(existing: (obj["gate"] as JsonObject), newGate: ruleGate);
                     break;
-                case LocalStatementNode local:
-                    locals ??= [];
-                    scope.SourceMap?.Register(
-                        jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
-                        span: local.Span
-                    );
-                    locals.AppendNode(item: LowerLocal(local: local, scope: stmtScope));
-                    break;
+                case LocalStatementNode local: {
+                        var localName = DocumentLowering.ResolveLocalName(local: local, scope: stmtScope);
+
+                        RefuseForwardLocalReferences(
+                            allLocals: localNames,
+                            declaredSoFar: declaredLocals,
+                            local: local,
+                            localName: localName,
+                            scope: stmtScope
+                        );
+                        locals ??= [];
+                        scope.SourceMap?.Register(
+                            jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
+                            span: local.Span
+                        );
+                        locals.AppendNode(item: LowerLocal(local: local, scope: stmtScope));
+                        _ = declaredLocals.Add(item: localName);
+                        break;
+                    }
                 case DecisionBlockNode decision:
                     scope.SourceMap?.Register(
                         jsonPointer: DocumentJsonPointer.Child(name: "decision", pointer: rulePointer),
@@ -187,6 +203,9 @@ public static partial class WorldDocumentEmitter {
 
                             arr.Clear();
                             foreach (var item in items) {
+                                if ((item is JsonObject decl) && (decl["name"]?.ToString() is { Length: > 0 } explicitName)) {
+                                    _ = declaredLocals.Add(item: explicitName);
+                                }
                                 scope.SourceMap?.Register(
                                     jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
                                     span: prop.Span
@@ -361,6 +380,75 @@ public static partial class WorldDocumentEmitter {
         scope: scope,
         value: property.Value
     );
+    internal static void RefuseForwardLocalReferences(
+        LocalStatementNode local,
+        string localName,
+        IReadOnlySet<string> allLocals,
+        IReadOnlySet<string> declaredSoFar,
+        DocumentScope scope
+    ) {
+        if (local.Expression.Syntax is not { } root) {
+            return;
+        }
+
+        var reported = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        Visit(node: root, shadowed: []);
+
+        void Visit(ExpressionSpelling.SyntaxNode node, HashSet<string> shadowed) {
+            switch (node) {
+                case ExpressionSpelling.SourceName { Quoted: false } sn:
+                    if (allLocals.Contains(item: sn.Name) &&
+                        !declaredSoFar.Contains(item: sn.Name) &&
+                        !shadowed.Contains(item: sn.Name) &&
+                        !scope.RuleBinders.Contains(item: sn.Name) &&
+                        reported.Add(item: sn.Name)) {
+                        var message = (string.Equals(a: sn.Name, b: localName, comparisonType: StringComparison.Ordinal)
+                            ? DiagnosticText.Compose(
+                                fix: $"Remove the self-reference to '{localName}' from its own initializer",
+                                problem: $"local '{localName}' reads itself before it is declared")
+                            : DiagnosticText.Compose(
+                                fix: $"Move 'local {sn.Name} = ...' before 'local {localName} = ...'",
+                                problem: $"local '{localName}' reads local '{sn.Name}' before '{sn.Name}' is declared"));
+
+                        scope.Diagnostics.ReportError(
+                            code: PuckDiagnosticCodes.InvalidValue,
+                            message: message,
+                            span: local.Expression.Span
+                        );
+                    }
+                    break;
+
+                case ExpressionSpelling.SourceAccess access:
+                    Visit(node: access.Target, shadowed: shadowed);
+                    break;
+
+                case ExpressionSpelling.SourceLambda lambda: {
+                        var inner = new HashSet<string>(collection: shadowed, comparer: StringComparer.Ordinal) { lambda.Binder };
+
+                        foreach (var param in lambda.AdditionalParameters) {
+                            _ = inner.Add(item: param);
+                        }
+                        Visit(node: lambda.Body, shadowed: inner);
+                        break;
+                    }
+
+                case ExpressionSpelling.SourceLet letNode: {
+                        Visit(node: letNode.Value, shadowed: shadowed);
+                        var inner = new HashSet<string>(collection: shadowed, comparer: StringComparer.Ordinal) { letNode.Name };
+
+                        Visit(node: letNode.Body, shadowed: inner);
+                        break;
+                    }
+
+                default:
+                    foreach (var child in ExpressionSpelling.SourceChildren(node: node)) {
+                        Visit(node: child, shadowed: shadowed);
+                    }
+                    break;
+            }
+        }
+    }
     private static JsonObject LowerLocal(LocalStatementNode local, DocumentScope scope) {
         var text = BindOperand(operand: local.Expression, scope: scope);
 
@@ -1301,11 +1389,26 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
         if (compound.Operator == "-") {
+            var negatedExpression = ((operand.Expression.Syntax is { } syntax)
+                ? PuckParser.RebuildOperand(
+                    atoms: [.. operand.Expression.Atoms.Select(selector: static atom => atom.Value)],
+                    original: operand.Expression,
+                    syntax: new ExpressionSpelling.Unary(
+                        Operand: new ExpressionSpelling.SourceGroup(Value: syntax),
+                        Operator: "-"
+                    )
+                )
+                : PuckParser.CreateOperand(
+                    column: operand.Expression.Column,
+                    form: DocumentValueForm.Expression,
+                    length: operand.Expression.Length,
+                    line: operand.Expression.Line,
+                    offset: operand.Expression.Offset,
+                    text: $"-({operand.Expression.Text})"
+                ));
+
             return LowerCellEffect(discriminator: "addState", target: compound.Target,
-                rhs: operand with {
-                    Expression = Puck.Transpiler.Parsing.PuckParser.CreateOperand(
-                    form: DocumentValueForm.Expression, text: $"-({operand.Expression.Text})"),
-                },
+                rhs: operand with { Expression = negatedExpression },
                 allowText: false, scope: scope, ruleObj: ruleObj);
         }
         var resolved = ResolveEffectTarget(target: compound.Target, scope: scope);
@@ -1395,7 +1498,7 @@ public static partial class WorldDocumentEmitter {
     }
     // An assignment target's key is a key like any read's: a bare word is that key, and anything else is an
     // expression whose compile-time bindings bind here, exactly as they do in a read of the same cell.
-    private static string BindTargetKey(string key, DocumentScope scope) {
+    private static string BindTargetKey(string key, SourceSpan span, DocumentScope scope) {
         // A key never holds a dot, so a dotted key over a pool binding is the field it reads, as it is in a read.
         if ((QualifiedName.Parse(text: key) is { IsQualified: true, Head.Length: > 0 } dotted) && GetPoolBindings(scope: scope).Contains(item: dotted.Head)) {
             key = (RuleFacts.ExpressionKeyPrefix + key);
@@ -1406,7 +1509,11 @@ public static partial class WorldDocumentEmitter {
 
         return ExplicitLocalsKey(key: (RuleFacts.ExpressionKeyPrefix + BindOperand(
             operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(
+                column: span.Column,
                 form: DocumentValueForm.Expression,
+                length: span.Length,
+                line: span.Line,
+                offset: span.Offset,
                 text: key[RuleFacts.ExpressionKeyPrefix.Length..]
             ),
             scope: scope
@@ -1821,7 +1928,9 @@ public static partial class WorldDocumentEmitter {
             return new EffectTarget(Key: null, Row: written, State: StateChannelRefJsonConverter.ToNode(value: staticField));
         }
 
-        var resolved = BindRowReference(scope: scope, span: target.Span, text: written);
+        var expressionKey = (target.Key?.StartsWith(comparisonType: StringComparison.Ordinal, value: RuleFacts.ExpressionKeyPrefix) == true);
+        var referenceText = (expressionKey ? target.Name : written);
+        var resolved = BindRowReference(scope: scope, span: target.Span, text: referenceText);
         var row = target.Name;
         var key = target.Key;
 
@@ -1829,20 +1938,24 @@ public static partial class WorldDocumentEmitter {
         // it and the remainder, if any, is the cell key inside that row.
         if (TryLiveRowHead(head: out var liveHead, key: out var liveKey, scope: scope, text: resolved)) {
             row = liveHead;
-            key = liveKey;
-        } else if (resolved != written) {
+            if (!expressionKey) {
+                key = liveKey;
+            }
+        } else if (resolved != referenceText) {
             var open = resolved.IndexOf(value: '[');
             var close = resolved.LastIndexOf(value: ']');
 
             row = ((open < 0) ? resolved : resolved[..open]);
-            key = ((open < 0) ? null : ((close > open) ? resolved[(open + 1)..close] : resolved[(open + 1)..]));
+            if (!expressionKey) {
+                key = ((open < 0) ? null : ((close > open) ? resolved[(open + 1)..close] : resolved[(open + 1)..]));
+            }
         }
         if ((row.Length >= 2) && (row[0] == '`') && (row[^1] == '`')) {
             row = row[1..^1];
         }
 
         return new EffectTarget(
-            Key: ((key is null) ? null : BindTargetKey(key: key, scope: scope)),
+            Key: ((key is null) ? null : BindTargetKey(key: key, scope: scope, span: target.Span)),
             Row: row,
             State: JsonValue.Create(value: row)
         );

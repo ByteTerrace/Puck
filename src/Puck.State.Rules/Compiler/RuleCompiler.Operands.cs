@@ -631,7 +631,7 @@ public static partial class RuleCompiler {
         }
 
         throw new RuleException(
-            detail: $"'{name}' names no binding declared before it — a rule's 'bindings' list is read in declared order by later bindings, the gate, and the effects",
+            detail: $"local '{bound}' is read before it is declared — a rule's 'locals' are evaluated in declared order; declare 'local {bound} = ...' before any local that reads it",
             refusal: RuleRefusal.StateCellUnaddressable,
             ruleName: ruleName
         );

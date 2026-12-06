@@ -25,12 +25,14 @@ public static partial class WorldDocumentEmitter {
         RefuseLateLocals(statements: expanded, scope: scope, afterGate: false);
 
         var localNames = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var declaredLocals = new HashSet<string>(comparer: StringComparer.Ordinal);
         var localsList = new List<JsonObject>();
 
         if (parentContext?.Locals is { Count: > 0 } parentLocals) {
             foreach (var l in parentLocals) {
                 if (l["name"]?.ToString() is { Length: > 0 } inheritedName) {
                     _ = localNames.Add(item: inheritedName);
+                    _ = declaredLocals.Add(item: inheritedName);
                 }
                 localsList.Add(item: ((JsonObject)l.DeepClone()));
             }
@@ -55,8 +57,17 @@ public static partial class WorldDocumentEmitter {
             foreach (var (stmt, stmtScope) in expanded) {
                 if (stmt is LocalStatementNode localStmt) {
                     using var origin = stmtScope.EnterOrigin();
+                    var localName = DocumentLowering.ResolveLocalName(local: localStmt, scope: stmtScope);
 
+                    RefuseForwardLocalReferences(
+                        allLocals: localNames,
+                        declaredSoFar: declaredLocals,
+                        local: localStmt,
+                        localName: localName,
+                        scope: stmtScope
+                    );
                     localsList.Add(item: LowerLocal(local: localStmt, scope: stmtScope));
+                    _ = declaredLocals.Add(item: localName);
                 }
             }
 
