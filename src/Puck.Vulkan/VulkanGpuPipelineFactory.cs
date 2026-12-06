@@ -209,6 +209,10 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
         GpuGraphicsPipelineDescription description,
         in GpuObjectName name
     ) {
+        // Refused before the device is read: a description its render pass cannot take never reaches the device.
+        ArgumentNullException.ThrowIfNull(description);
+        description.ValidateAgainst(renderPass: renderPass);
+
         var logicalDevice = deviceContext.LogicalDevice;
         var pipeline = CreateGraphics(
             description: description,
@@ -228,9 +232,6 @@ public sealed class VulkanGpuPipelineFactory(IVulkanDeviceContext deviceContext,
     }
 
     private VulkanGraphicsPipeline CreateGraphics(VulkanLogicalDevice logicalDevice, IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
-        ArgumentNullException.ThrowIfNull(description);
-        description.ValidateAgainst(renderPass: renderPass);
-
         var pass = ((VulkanGpuRenderPass)renderPass);
         var vertexShader = ((VulkanShaderModule)vertexShaderModule);
         var fragmentShader = ((VulkanShaderModule?)fragmentShaderModule);

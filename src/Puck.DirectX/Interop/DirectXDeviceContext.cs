@@ -485,6 +485,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         // Made here, under the creation gate, so every hold finds the one arena its device has; it creates no heap yet.
         m_heapArena = new DirectXHeapArena(
             calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device.Handle)),
+            creations: m_creations,
             device: m_device.Handle,
             memory: Memory,
             prioritized: m_capabilities.HasBacking(required: GpuBackingSupport.MemoryPriority)

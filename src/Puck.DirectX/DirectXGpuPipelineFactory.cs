@@ -48,8 +48,12 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
         IGpuShaderModule? fragmentShaderModule,
         GpuGraphicsPipelineDescription description,
         in GpuObjectName name
-    ) =>
-        CreateHeld(
+    ) {
+        // Refused before the device is held: a description its render pass cannot take never reaches the device.
+        ArgumentNullException.ThrowIfNull(description);
+        description.ValidateAgainst(renderPass: renderPass);
+
+        return CreateHeld(
             name: in name,
             state: (RenderPass: renderPass, Vertex: vertexShaderModule, Fragment: fragmentShaderModule, Description: description),
             work: static (hold, state) => CreateGraphics(
@@ -60,6 +64,7 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
                 vertexShaderModule: state.Vertex
             )
         );
+    }
 
     // The one door every pipeline creation goes through: holds the device (DirectXDeviceContext.HoldDevice) for the
     // creation's whole length, runs the work on a thread whose stack the driver's compiler cannot overflow and waits for
@@ -83,9 +88,6 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
         return pipeline;
     }
     private static DirectXGpuPipeline CreateGraphics(DirectXDeviceHold hold, IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description) {
-        ArgumentNullException.ThrowIfNull(description);
-        description.ValidateAgainst(renderPass: renderPass);
-
         var device = hold.Device;
         var vs = ((DirectXGpuShaderModule)vertexShaderModule);
         var ps = ((DirectXGpuShaderModule?)fragmentShaderModule);

@@ -320,6 +320,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         ArgumentNullException.ThrowIfNull(argument: logicalDeviceApi);
 
         Commands = device;
+        device.Creations = m_creations;
         PhysicalDevice = physicalDevice;
         m_graphicsQueue = graphicsQueue;
         m_presentQueue = presentQueue;

@@ -2564,7 +2564,13 @@ and the pixel-pass gap at locked clocks.
   and find the access violation in the recovery path. The system's WARP never
   finishes compiling the mesh bake's value kernel; WARP 1.0.23 compiles it in
   about 2 s, so these losses are what stand between a software device and a
-  baked lab.
+  baked lab. The access violations were seen before the device creation gate
+  (`GpuCreationDoor`), which stops a release freeing the device under a
+  pipeline creation in flight; read the recoveries again before treating them
+  as WARP's. A World started through `puck_world_start` is a publish, which
+  carries no `WARP/` folder (`CopyToPublishDirectory="Never"`), so its
+  software device is the system's WARP: a lab run on WARP 1.0.23 is a boot of
+  the build output until a start option carries it.
 - [low] **Feature queries under the Agility runtime**: its debug layer warns on
   every `ID3D12Device::CheckFeatureSupport` that
   `ID3D12Device16::CheckFeatureSupport1` supersedes it, about 75 lines a boot
@@ -2574,19 +2580,16 @@ and the pixel-pass gap at locked clocks.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.
-- [high] **`DirectXHeapArena.Trim` races `FreeAll`.** The arena subscribes
-  `Trim` to `GpuDeviceMemoryWork.TrimRequested` (`DirectXHeapArena.cs:75`), which is
-  raised on whatever thread notices pressure, while `FreeAll`
-  (`DirectXHeapArena.cs:210`) runs on the releasing thread during a device
-  release. Neither takes the device's `ReleaseGate` or a shared lock, so a trim
-  can free heaps the release is freeing. Trim under a hold, or unsubscribe and
-  drain before `FreeAll`.
 - [medium] **Destroys and uses after a device release are outside the creation
   gate.** The gate covers creations only. An object destroyed or used after its
   device is released, such as the `GpuImageLeases` background disposer
-  (`GpuImageLeases.cs:67`, `DisposeLater`) or a `vkDestroy*` reaching an object
-  whose device is gone, is not ordered against the release. Decide whether
-  destruction holds the device, or the release drains every disposer first.
+  (`DisposeLater`) or a `vkDestroy*` reaching an object whose device is gone,
+  is not ordered against the release, and nor is a Vulkan drain
+  (`VulkanLogicalDevice.WaitIdle`: only its fence's creation holds the device,
+  while the batch split, the sparse issue and the fence wait run unheld,
+  ordered against `Dispose` only by the drain lock around the fence's
+  destruction). Decide whether destruction and drains hold the device, or the
+  release drains every disposer first.
 - [low] **Naming outside a creation is unheld.** `DirectXGpuObjectNaming`
   (`SetName`, `DirectXGpuObjectNaming.cs:38`) and Vulkan's
   `vkSetDebugUtilsObjectNameEXT` (`VulkanDeviceCommands.cs:604`) run under a
