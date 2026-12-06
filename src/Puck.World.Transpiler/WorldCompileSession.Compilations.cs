@@ -55,13 +55,8 @@ public sealed partial class WorldCompileSession {
     // reads), then everything a reporter of the compile reads.
     private static void WriteCompilation(BinaryWriter writer, string text, WorldCompilation compilation) {
         writer.Write(value: text);
-        writer.Write(value: compilation.Inputs.Count);
-        foreach (var input in compilation.Inputs) {
-            writer.Write(value: input.ContentHash);
-            writer.Write(value: ((byte)input.Kind));
-            writer.Write(value: input.Path);
-        }
-        WriteText(text: compilation.Schema, writer: writer);
+        WriteInputs(inputs: compilation.Inputs, writer: writer);
+        BinaryCacheEntry.WriteOptionalText(text: compilation.Schema, writer: writer);
         writer.Write(value: (compilation.Declaration is not null));
         if (compilation.Declaration is { } declaration) {
             writer.Write(value: declaration.EmitsDocument);
@@ -99,9 +94,9 @@ public sealed partial class WorldCompileSession {
     private static WorldCompilation ReadCompilation(BinaryReader reader) {
         _ = reader.ReadString();
         var inputs = ReadInputs(reader: reader);
-        var schema = ReadText(reader: reader);
+        var schema = BinaryCacheEntry.ReadOptionalText(reader: reader);
         var declaration = (reader.ReadBoolean()
-            ? new WorldSourceDeclaration(EmitsDocument: reader.ReadBoolean(), Worlds: ReadStrings(reader: reader))
+            ? new WorldSourceDeclaration(EmitsDocument: reader.ReadBoolean(), Worlds: BinaryCacheEntry.ReadTexts(reader: reader))
             : null);
         var work = reader.ReadInt64();
         var acknowledgements = SourceAcknowledgements.Read(reader: reader);
@@ -112,7 +107,7 @@ public sealed partial class WorldCompileSession {
         var embeddings = new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal);
 
         for (var count = reader.ReadInt32(); (count > 0); count--) {
-            embeddings[reader.ReadString()] = new HashSet<string>(collection: ReadStrings(reader: reader), comparer: StringComparer.Ordinal);
+            embeddings[reader.ReadString()] = new HashSet<string>(collection: BinaryCacheEntry.ReadTexts(reader: reader), comparer: StringComparer.Ordinal);
         }
 
         var worlds = new WorldOutput[reader.ReadInt32()];
@@ -140,20 +135,9 @@ public sealed partial class WorldCompileSession {
         };
     }
 
-    private static void WriteText(BinaryWriter writer, string? text) {
-        writer.Write(value: (text is not null));
-        if (text is not null) { writer.Write(value: text); }
-    }
-    private static string? ReadText(BinaryReader reader) => (reader.ReadBoolean() ? reader.ReadString() : null);
-    private static string[] ReadStrings(BinaryReader reader) {
-        var strings = new string[reader.ReadInt32()];
-
-        for (var index = 0; (index < strings.Length); index++) { strings[index] = reader.ReadString(); }
-        return strings;
-    }
     // A document as its compact JSON text, which parses back to a tree writing the same text.
-    private static void WriteJson(BinaryWriter writer, JsonNode? node) => WriteText(text: node?.ToJsonString(), writer: writer);
-    private static JsonNode? ReadJson(BinaryReader reader) => ((ReadText(reader: reader) is { } text) ? JsonNode.Parse(json: text) : null);
+    private static void WriteJson(BinaryWriter writer, JsonNode? node) => BinaryCacheEntry.WriteOptionalText(text: node?.ToJsonString(), writer: writer);
+    private static JsonNode? ReadJson(BinaryReader reader) => ((BinaryCacheEntry.ReadOptionalText(reader: reader) is { } text) ? JsonNode.Parse(json: text) : null);
     private static void WriteSpan(BinaryWriter writer, SourceSpan span) {
         writer.Write(value: span.Offset);
         writer.Write(value: span.Length);
@@ -168,8 +152,8 @@ public sealed partial class WorldCompileSession {
         foreach (var (pointer, origin) in entries) {
             writer.Write(value: pointer);
             WriteSpan(span: origin.Span, writer: writer);
-            WriteText(text: origin.SourcePath, writer: writer);
-            WriteText(text: origin.ModuleInstancePath, writer: writer);
+            BinaryCacheEntry.WriteOptionalText(text: origin.SourcePath, writer: writer);
+            BinaryCacheEntry.WriteOptionalText(text: origin.ModuleInstancePath, writer: writer);
             writer.Write(value: origin.DefinesNode);
             writer.Write(value: (origin.ValueSpan is not null));
             if (origin.ValueSpan is { } value) { WriteSpan(span: value, writer: writer); }
@@ -183,8 +167,8 @@ public sealed partial class WorldCompileSession {
         for (var index = 0; (index < count); index++) {
             var pointer = reader.ReadString();
             var span = ReadSpan(reader: reader);
-            var sourcePath = ReadText(reader: reader);
-            var moduleInstancePath = ReadText(reader: reader);
+            var sourcePath = BinaryCacheEntry.ReadOptionalText(reader: reader);
+            var moduleInstancePath = BinaryCacheEntry.ReadOptionalText(reader: reader);
             var definesNode = reader.ReadBoolean();
             SourceSpan? value = (reader.ReadBoolean() ? ReadSpan(reader: reader) : null);
 
@@ -205,13 +189,13 @@ public sealed partial class WorldCompileSession {
         writer.Write(value: diagnostic.Message);
         writer.Write(value: ((byte)diagnostic.Severity));
         WriteSpan(span: diagnostic.Span, writer: writer);
-        WriteText(text: diagnostic.SourcePath, writer: writer);
+        BinaryCacheEntry.WriteOptionalText(text: diagnostic.SourcePath, writer: writer);
 
         var links = (diagnostic.Related?.Chain().ToArray() ?? []);
 
         writer.Write(value: links.Length);
         foreach (var link in links) {
-            WriteText(text: link.SourcePath, writer: writer);
+            BinaryCacheEntry.WriteOptionalText(text: link.SourcePath, writer: writer);
             WriteSpan(span: link.Span, writer: writer);
             writer.Write(value: link.Message);
         }
@@ -221,11 +205,11 @@ public sealed partial class WorldCompileSession {
         var message = reader.ReadString();
         var severity = ((DiagnosticSeverity)reader.ReadByte());
         var span = ReadSpan(reader: reader);
-        var sourcePath = ReadText(reader: reader);
+        var sourcePath = BinaryCacheEntry.ReadOptionalText(reader: reader);
         var links = new (string? SourcePath, SourceSpan Span, string Message)[reader.ReadInt32()];
 
         for (var index = 0; (index < links.Length); index++) {
-            links[index] = (ReadText(reader: reader), ReadSpan(reader: reader), reader.ReadString());
+            links[index] = (BinaryCacheEntry.ReadOptionalText(reader: reader), ReadSpan(reader: reader), reader.ReadString());
         }
 
         DiagnosticRelated? related = null;
@@ -241,7 +225,7 @@ public sealed partial class WorldCompileSession {
         foreach (var test in tests) {
             writer.Write(value: test.Name);
             writer.Write(value: test.Test);
-            WriteText(text: test.Subject, writer: writer);
+            BinaryCacheEntry.WriteOptionalText(text: test.Subject, writer: writer);
             WriteJson(node: test.Json, writer: writer);
             writer.Write(value: test.Siblings.Count);
             foreach (var sibling in test.Siblings) {
@@ -257,7 +241,7 @@ public sealed partial class WorldCompileSession {
         for (var index = 0; (index < tests.Length); index++) {
             var name = reader.ReadString();
             var test = reader.ReadString();
-            var subject = ReadText(reader: reader);
+            var subject = BinaryCacheEntry.ReadOptionalText(reader: reader);
             var json = (ReadJson(reader: reader) as JsonObject)!;
             var siblings = new WorldTestSibling[reader.ReadInt32()];
 

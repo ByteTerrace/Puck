@@ -57,12 +57,12 @@ Serving merges a copy of the overlay, registers the moved entries, replays the j
 
 **Invariant and enforcer.** An expansion is served only when its key matches and every read in its record answers the same, asked again in order in the scope it stands in. Everything it wrote is in its record. `DocumentKeptEvaluations.Through` and its proof (`Stands`) enforce the reads. The overlay and the journal are the only writes an expansion being recorded can make: a direct write to the target or to the shared source map marks it unkept.
 
-**Order of the work.**
+**Order of the work.** A warm `puck compile` of an unchanged root is already served whole (`WorldCompileSession.CompileHeld`); what remains is the edit that changes something:
 
-1. Hold the CLI's root compile. `WorldCompileSession.TryCompile` persists a source's compile against its inputs, but the CLI compiles the root unheld, because the held product carries no source map, diagnostics or acknowledgements. Persisting those lets a warm `puck compile --validate` of an unchanged root skip its expansion.
-2. Build the overlay door for template calls, using the module-use isolation the emitter already has.
-3. Widen the records to template-scope reads and locals, with the scope rule above.
-4. Key calls by the reads their bodies make of their arguments, evaluated by need, rather than by argument values.
+1. Route the emitter's reads of the document being built through one accessor. Today about twenty sites read `WorldDocumentRoot` directly (declared clocks for units, the state section, embeddings), and several compare their target with it by reference (`ReferenceEquals(target, WorldDocumentRoot)` for root-only statements). An expansion writing into an overlay would see neither. The accessor answers from the target with the overlay over it, and records the digest of each member read.
+2. Bind a call's or a template's arguments so a record can read them. A parameter is a binding the evaluation made itself, so reading its value marks the record unkept today (`DocumentKeptEvaluations.NoteValue`). A read of a parameter becomes an argument read, proved by evaluating the new call's argument where the call wrote it. The argument's memo (`LazyArgument`) is made before the proof and handed to the evaluation, so a proof that fails costs no second evaluation and reports nothing twice.
+3. Build the overlay door for template calls, using the module-use isolation the emitter already has.
+4. Widen the records to template-scope reads and locals, with the scope rule above, and key calls by the argument reads of step 2 rather than by argument values.
 
 *Check:*
 
