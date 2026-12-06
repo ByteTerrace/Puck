@@ -392,7 +392,8 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
   }
 
   // What the companion senses this tick: the world's threat and sound, the nearest interest within its attention (its
-  // owner's face when none is), and the guide. One fold over the world's interests finds the nearest.
+  // owner's face when none is), and the guide. One fold over the world's interests finds the nearest; a world that
+  // offers none folds to -1, whose reads stand in the owner's own point.
   rule $"companion{owner}-senses" {
     local ox = bodyPosition(body, owner, x)
     local oy = bodyPosition(body, owner, y) + 1.5
@@ -403,9 +404,9 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
         (companionInterestY[i] - oy) * (companionInterestY[i] - oy) +
         (companionInterestZ[i] - oz) * (companionInterestZ[i] - oz)
     ) ?? -1
-    local dx = companionInterestX[interest] - ox
-    local dy = companionInterestY[interest] - oy
-    local dz = companionInterestZ[interest] - oz
+    local dx = (companionInterestX[interest] ?? ox) - ox
+    local dy = (companionInterestY[interest] ?? oy) - oy
+    local dz = (companionInterestZ[interest] ?? oz) - oz
     local noticed = (
       (interest >= 0) and ((dx * dx + dy * dy + dz * dz) < ($"companionReach{owner}" * $"companionReach{owner}"))
     )

@@ -824,10 +824,7 @@ port from and are never booted.
   `companionTorch`, `questWaypoints`, `companionQuest`) and the companion's own
   eye (`companionEye`). Remaining: the done list judged in the lab; the lock-on
   sign (the companion flies to the target query's candidate before the press,
-  [play](../decisions/play.md#the-game)); the senses rule's fault in a world
-  that gives it no interests (`companion0-senses` faults every tick in the
-  gallery on its `interest` binding, a guarded read did not stop it); and the
-  torch's aim. Its beam
+  [play](../decisions/play.md#the-game)); and the torch's aim. Its beam
   keeps the flashlight's 7° downward pitch from about 1.4 m, landing about
   11 m ahead, because `faceAt` turns yaw only: the carried light needs a pitch
   aim at its target (an attached light that tracks a point, or a pitched
@@ -842,11 +839,10 @@ port from and are never booted.
 - **The companion's introduction of a place** ([play](../decisions/play.md#the-game)):
   the gallery's prototype (`worlds/gallery/introduction.puck`, `gallery.intro`)
   flies keys interpreted from the owner's recorded rough
-  (`world.view.trace begin now`) as a centripetal Catmull-Rom path walked by
-  distance, eased gaze windows and pace changes, seen through the companion's
-  eye as a seat framing. Remaining, in order:
-  - move its path onto the engine's `curves` points form and rule reads, and
-    delete `distanceSpline` and its helpers from `worlds/standard/paths.puck`;
+  (`world.view.trace begin now`) as an engine `curves` points-form path walked
+  by distance, eased gaze windows and pace changes, seen through the
+  companion's eye as a seat framing the seat's camera flies into from the
+  player's shoulder (judged with `puck motion --trace`). Remaining, in order:
   - a `puck` verb that fits keys from a recorded camera track (smoothed path,
     gaze subjects found where the look converges), hosted by an existing
     authoring verb if one fits;
