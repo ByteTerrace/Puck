@@ -254,7 +254,10 @@ template shellWalls(level, has) {
         y1: run.top,
         z0: skin.near,
         z1: skin.far,
-        openings: map(filter(shellFaceBays(level, "south"), at => ((at > run.x0) and (at < run.x1))), at => bayOpening(at)),
+        openings: map(
+          filter(shellFaceBays(level, "south"), at => ((at > run.x0) and (at < run.x1))),
+          at => bayOpening(at)
+        ),
         slot: skin.slot
       )
     }
@@ -319,7 +322,10 @@ template shellWalls(level, has) {
         y1: galleryCeiling[level],
         z0: (wingSouth + skin.near),
         z1: (wingSouth + skin.far),
-        openings: map(shellFaceBays(level, "wing"), at => (bayOpening(at) with { y0: (bayOpening(at).y0 - wingRise), y1: (bayOpening(at).y1 - wingRise) })),
+        openings: map(
+          shellFaceBays(level, "wing"),
+          at => (bayOpening(at) with { y0: (bayOpening(at).y0 - wingRise), y1: (bayOpening(at).y1 - wingRise) })
+        ),
         slot: skin.slot
       )
       boundsBox(
@@ -340,7 +346,10 @@ template shellWalls(level, has) {
         y1: galleryCeiling[level],
         z0: (wingSouth + galleryWall),
         z1: galleryWall,
-        openings: map(filter(eastOpenings, open => (open.a1 <= galleryWall)), open => (open with { y0: (open.y0 - wingRise), y1: (open.y1 - wingRise) })),
+        openings: map(
+          filter(eastOpenings, open => (open.a1 <= galleryWall)),
+          open => (open with { y0: (open.y0 - wingRise), y1: (open.y1 - wingRise) })
+        ),
         slot: skin.slot
       )
     }
@@ -1662,7 +1671,15 @@ template shellPrototypes(frame, has) {
       name: "gallery-bay"
       schema: "puck.creation.v2"
       palette: shellKit
-      windowBay(base: 0, width: bayWidth, height: bayHeight, sill: baySill, wall: galleryWall, jamb: bayJamb, overhang: bayOverhang)
+      windowBay(
+        base: 0,
+        width: bayWidth,
+        height: bayHeight,
+        sill: baySill,
+        wall: galleryWall,
+        jamb: bayJamb,
+        overhang: bayOverhang
+      )
     }
   }
   prototype "gallery-bay-tall" {
@@ -1737,7 +1754,13 @@ template shellPrototypes(frame, has) {
         name: kind.id
         schema: "puck.creation.v2"
         palette: shellKit
-        balustrade(base: 0, length: kind.length, spans: balustradeSpans(kind.length), ends: kind.ends, footDepth: shellRailFoot)
+        balustrade(
+          base: 0,
+          length: kind.length,
+          spans: balustradeSpans(kind.length),
+          ends: kind.ends,
+          footDepth: shellRailFoot
+        )
       }
     }
   }

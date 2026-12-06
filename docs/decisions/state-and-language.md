@@ -806,7 +806,7 @@ a kind annotation.
 Rule locals run in declaration order before the rule's gate and effects, so a
 local may stand anywhere in the body and the gate and every effect read every
 local. A local may read earlier locals, never a later declaration or itself
-(PUCK142, which names both locals as written), which keeps the runtime's
+(PUCK146, which names both locals as written), which keeps the runtime's
 evaluation order visible where it matters: between locals.
 
 ### Numeric kinds

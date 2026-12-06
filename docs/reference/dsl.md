@@ -415,14 +415,19 @@ chain it stands for, `stage == 0 ? windows[0] : stage == 1 ? windows[1] : …`, 
 `first` fold would be. Under `??` an index outside the list reads the right side; without it the last element ends
 the chain. A list too long for one program's chain is refused (PUCK002).
 
-The `[` must be ADJACENT to what it indexes, with no line break between them: an array literal's own elements are
-newline-separated with no comma, so a `[` opening the next line is always the next element, never an index on the
-line above.
+Write an index's `[` immediately after the value it indexes. Whitespace and comments break that adjacency, so
+`[[1] [2]]` contains two arrays.
+
+At the outer level of a newline-separated list, a line starting with `-`, `(`, or `[` starts the next item. Thus
+`[1` followed by `-2]` contains two numbers. The expression continues if the previous line ends in an operator,
+as in `[1 -` followed by `2]`. It also continues if the next line starts with an operator that can only follow a
+value, as in `[1` followed by `+2]`. Line breaks inside a nested expression are interpreted by that expression's
+own delimiters. Calls and parameter lists require commas between items.
 
 ```puck
 let grid = [
     [0, 1]      // element 0 of grid
-    [2, 3]      // element 1 of grid — NOT an index into element 0
+    [2, 3]      // element 1 of grid
 ]
 
 grid[1][0]      // indexing: adjacent brackets on one line -> 2

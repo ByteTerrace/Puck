@@ -26,6 +26,12 @@ public sealed record SyntaxTrivia {
     public IReadOnlyList<TriviaPiece> Alternate { get; init; } = [];
     /// <summary>The comments standing inside a construct's header, between its first token and its opening brace.</summary>
     public IReadOnlyList<TriviaPiece> Header { get; init; } = [];
+    /// <summary>The comments immediately before an operator or separator.</summary>
+    public IReadOnlyList<TriviaPiece> BeforeToken { get; init; } = [];
+    /// <summary>The comments immediately after an operator or separator.</summary>
+    public IReadOnlyList<TriviaPiece> AfterToken { get; init; } = [];
+    /// <summary>The original spelling of an operand whose comments are inside its expression.</summary>
+    public string? CommentedOperand { get; init; }
     /// <summary>The comment the author left on the node's own last line, or <see langword="null"/>.</summary>
     public string? Trailing { get; init; }
     /// <summary>The comment standing on the same line as a container's opening delimiter, or <see langword="null"/>.</summary>
@@ -45,6 +51,9 @@ public sealed record SyntaxTrivia {
         (Inner.Count == 0) &&
         (Alternate.Count == 0) &&
         (Header.Count == 0) &&
+        (BeforeToken.Count == 0) &&
+        (AfterToken.Count == 0) &&
+        (CommentedOperand is null) &&
         (Trailing is null) &&
         (Opening is null) &&
         !Separated &&

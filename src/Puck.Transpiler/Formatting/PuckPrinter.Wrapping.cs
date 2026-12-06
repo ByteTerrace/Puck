@@ -218,6 +218,10 @@ public static partial class PuckPrinter {
         // (`enclose`) wraps an operator chain at the text's own top level in parentheses first, which a program reads
         // the same. The author's own breaks are joined first, so the layout is the printer's.
         private void OperandText(string text, int level, bool enclose) {
+            if (text.Contains('/') && new SourceLexemes.Index(text).Comments.Count > 0) {
+                m_builder.Append(text);
+                return;
+            }
             var line = JoinedOperand(text: text);
 
             if (!Wraps || ((Column() + line.Length) <= LineWidth)) {

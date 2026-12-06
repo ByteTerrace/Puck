@@ -191,21 +191,33 @@ placements {
     prototype: "block-tile"
     parent: "build-plate"
     position [0, 0, 0]
-    mount { socket: "deck", plug: "base", cell [0, 0, 0] }
+    mount {
+      socket: "deck"
+      plug: "base"
+      cell [0, 0, 0]
+    }
     solid
   }
   placement "block-post" {
     prototype: "block-post"
     parent: "block-tile"
     position [0, 0, 0]
-    mount { socket: "top", plug: "base" }
+    mount {
+      socket: "top"
+      plug: "base"
+    }
     solid
   }
   placement "block-panel" {
     prototype: "block-panel"
     parent: "build-plate"
     position [0, 0, 0]
-    mount { socket: "deck", plug: "base", cell [2, 0, 0], turn: 1 }
+    mount {
+      socket: "deck"
+      plug: "base"
+      cell [2, 0, 0]
+      turn: 1
+    }
     solid
   }
 }

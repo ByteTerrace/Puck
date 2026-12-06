@@ -653,7 +653,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
   shape Prism $"shin-{side}" {
     id: base + 25
     lift: "Revolve"
-    position: mirrorX(isRight, [suitLegLine,0.36, -0.004])
+    position: mirrorX(isRight, [suitLegLine, 0.36, -0.004])
     rotation: suitHalfTurn
     scale [0.16, 0.285, 0]
     material: matGreave
@@ -681,7 +681,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
 
   shape Cylinder $"shinArch-{side}" {
     id: base + 26
-    position: mirrorX(isRight, [suitLegLine,0.092, -0.14])
+    position: mirrorX(isRight, [suitLegLine, 0.092, -0.14])
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
     scale [0.1, 0.145, 0.056]
     material: matGreave
@@ -694,7 +694,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
   if backArch {
     shape Cylinder $"shinArchBack-{side}" {
       id: base + 27
-      position: mirrorX(isRight, [suitLegLine,0.094, 0.135])
+      position: mirrorX(isRight, [suitLegLine, 0.094, 0.135])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
       scale [0.1, 0.13, 0.058]
       material: matGreave
@@ -768,7 +768,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
   shape Prism $"shinCollarShell-{side}" {
     id: base + 36
     lift: "Revolve"
-    position: mirrorX(isRight, [suitLegLine,0.36, -0.004])
+    position: mirrorX(isRight, [suitLegLine, 0.36, -0.004])
     rotation: suitHalfTurn
     scale [0.174, 0.285, 0]
     material: matPlainIvory
@@ -788,7 +788,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
 
   shape Prism $"shinCollarTopArch-{side}" {
     id: base + 39
-    position: mirrorX(isRight, [suitLegLine,0.168, -0.014])
+    position: mirrorX(isRight, [suitLegLine, 0.168, -0.014])
     rotation: rotate([0, 1, 0], 90)
     scale [0.195, 0.098, 0.245]
     material: matPlainIvory
@@ -805,7 +805,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
 
   shape Cylinder $"shinCollarFrontArch-{side}" {
     id: base + 37
-    position: mirrorX(isRight, [suitLegLine,0.094, -0.14])
+    position: mirrorX(isRight, [suitLegLine, 0.094, -0.14])
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
     scale [0.104, 0.16, 0.052]
     material: matPlainIvory
@@ -818,7 +818,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
   if backArch {
     shape Cylinder $"shinCollarBackArch-{side}" {
       id: base + 38
-      position: mirrorX(isRight, [suitLegLine,0.094, 0.135])
+      position: mirrorX(isRight, [suitLegLine, 0.094, 0.135])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
       scale [0.104, 0.145, 0.058]
       material: matPlainIvory
@@ -831,7 +831,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
 
   shape Prism $"boot-{side}" {
     id: base + 45
-    position: mirrorX(isRight, [suitLegLine,0.088, -0.004])
+    position: mirrorX(isRight, [suitLegLine, 0.088, -0.004])
     rotation: compose(suitHalfTurn, [0, -suitDiagonal, 0, suitDiagonal])
     scale [0.256, 0.114, 0.136]
     material: bootMaterial
@@ -847,7 +847,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
 
   shape Prism $"bootPlan-{side}" {
     id: base + 46
-    position: mirrorX(isRight, [suitLegLine,0.126, -0.094])
+    position: mirrorX(isRight, [suitLegLine, 0.126, -0.094])
     rotation: compose(suitHalfTurn, [suitDiagonal, 0, 0, suitDiagonal])
     scale [0.138, 0.214, 0.2]
     material: bootMaterial
@@ -864,7 +864,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
 
   shape Superellipsoid $"ankle-{side}" {
     id: base + 47
-    position: mirrorX(isRight, [suitLegLine,0.142, -0.026])
+    position: mirrorX(isRight, [suitLegLine, 0.142, -0.026])
     scale [0.102, 0.052, 0.074]
     material: matCharcoal
     group: grpBoot(isRight)
@@ -874,7 +874,7 @@ template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
 
   shape Prism $"soleWall-{side}" {
     id: base + 49
-    position: mirrorX(isRight, [suitLegLine,0.022, -0.094])
+    position: mirrorX(isRight, [suitLegLine, 0.022, -0.094])
     rotation: compose(suitHalfTurn, [suitDiagonal, 0, 0, suitDiagonal])
     scale [0.142, 0.214, 0.022]
     rounding: 0.004

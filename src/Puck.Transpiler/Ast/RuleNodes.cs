@@ -12,7 +12,7 @@ namespace Puck.Transpiler.Ast;
 public sealed partial record RuleScopeNode(
     string Name,
     WhenStatementNode? HeaderWhen,
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody(nameof(RuleScopeNode.HeaderWhen))] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -28,7 +28,7 @@ public sealed partial record StabilizeGroupNode(
     string Name,
     ExpressionNode? MaxPasses,
     PredicateNode? UntilCondition,
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody(nameof(StabilizeGroupNode.Undo))] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -53,7 +53,7 @@ public sealed partial record WorkflowStepNode(
     PredicateNode? UntilCondition,
     string? ForEachVariable,
     ExpressionNode? ForEachCollection,
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody(nameof(WorkflowStepNode.ForEachCollection))] IReadOnlyList<StatementNode> Statements,
     bool Skip = false,
     int Offset = 0,
     int Length = 0,
@@ -68,7 +68,7 @@ public sealed partial record WorkflowStepNode(
 /// <summary><c>workflow name { step ... repeatStep ... forEachStep ... }</c>. A declarative staged workflow.</summary>
 public sealed partial record WorkflowNode(
     string Name,
-    IReadOnlyList<WorkflowStepNode> Steps,
+    [property: SyntaxBody(nameof(WorkflowNode.Undo))] IReadOnlyList<WorkflowStepNode> Steps,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -97,7 +97,7 @@ public sealed partial record WorkflowNode(
 /// <param name="PoolBinding">The lexical instance binding named by a whole-rule <c>for each</c> header, or none.</param>
 public sealed partial record RuleBlockNode(
     string Name,
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -143,7 +143,7 @@ public sealed partial record LocalStatementNode(
 /// <c>seed</c>, elided by the lowering stage on their C# default), at most one <see cref="InterruptStatementNode"/>,
 /// at most one <see cref="OnNoChoiceBlockNode"/>, and one or more <see cref="OptionBlockNode"/> entries.</summary>
 public sealed partial record DecisionBlockNode(
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -165,7 +165,7 @@ public sealed partial record DecisionBlockNode(
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record OptionBlockNode(
     string Name,
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -219,7 +219,7 @@ public sealed partial record InterruptStatementNode(
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record OnNoChoiceBlockNode(
-    IReadOnlyList<StatementNode> Effects,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Effects,
     int Offset = 0,
     int Length = 0,
     int Line = 1,

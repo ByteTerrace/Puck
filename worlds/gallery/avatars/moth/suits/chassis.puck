@@ -485,7 +485,9 @@ function suitUpperArmSwings(side, isRight) = concat(
     swing("cling", [-1, 0, 0], -2.2, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "constant" }
     swing("mantle", [-1, 0, 0], -2.4, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "curve:mantle-reach" }
     // A turn-around throws the arms out from her sides for balance.
-    swing("turn", [0, 0, -1], flip(isRight, -0.55), mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "curve:turn-arms" }
+    swing("turn", [0, 0, -1], flip(isRight, -0.55), mirrorX(isRight, [-0.228, 1.455, 0])) with {
+      wave: "curve:turn-arms"
+    }
   ],
   wornScreenSwings("upper", mothWristMount, side, isRight)
 )

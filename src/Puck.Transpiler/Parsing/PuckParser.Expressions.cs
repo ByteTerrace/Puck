@@ -134,7 +134,7 @@ public static partial class PuckParser {
         while (true) {
             SkipWhiteSpace(context: context);
 
-            if (MatchInfix(context: context) is not { } symbol) {
+            if (BreaksListItem(context) || MatchInfix(context: context) is not { } symbol) {
                 return left;
             }
 
@@ -195,49 +195,21 @@ public static partial class PuckParser {
         var startOffset = cursor.Offset;
 
         var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
-        var parameters = new List<string>();
-
-        if (cursor.Current == '(') {
-            cursor.Advance();
-            SkipWhiteSpace(context: context);
-
-            while (!cursor.Eof && (cursor.Current != ')')) {
-                if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var parameter)) {
-                    cursor.ResetPosition(position: savedPosition);
-
-                    return null;
-                }
-
-                parameters.Add(item: parameter);
-                SkipWhiteSpace(context: context);
-
-                if (cursor.Current == ',') {
-                    cursor.Advance();
-                    SkipWhiteSpace(context: context);
-                }
-            }
-
-            if (!TryConsume(c: ')', context: context)) {
-                cursor.ResetPosition(position: savedPosition);
-
-                return null;
-            }
-        } else if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var single)) {
-            parameters.Add(item: single);
-        } else {
-            cursor.ResetPosition(position: savedPosition);
-
+        var tokens = Tokens(context);
+        var parenthesized = cursor.Current == '(';
+        var nameEnd = parenthesized
+            ? tokens.Close(startOffset) is var close && close >= 0 ? close + 1 : startOffset
+            : startOffset + IdentifierSpelling.ScanName(context.Scanner.Buffer, startOffset);
+        var arrow = tokens.SkipTrivia(nameEnd);
+        if (nameEnd == startOffset || !context.Scanner.Buffer.AsSpan(arrow).StartsWith("=>")) {
+            cursor.ResetPosition(savedPosition);
             return null;
         }
 
-        SkipWhiteSpace(context: context);
-
-        if ((cursor.Current != '=') || (cursor.PeekNext() != '>')) {
-            cursor.ResetPosition(position: savedPosition);
-
-            return null;
-        }
-
+        IReadOnlyList<string> parameters = parenthesized
+            ? ReadLambdaBinders(context)
+            : [ReadBinder(context, "lambda parameters", new Dictionary<string, SourceSpan>(StringComparer.Ordinal))];
+        SkipWhiteSpace(context);
         cursor.Advance(count: 2);
 
         var body = ParseExpression(context: context);
@@ -255,7 +227,7 @@ public static partial class PuckParser {
 
             cursor.Advance(count: 2);
             SkipWhiteSpace(context: context);
-            var right = ((cursor.Current is ')' or ',')
+            var right = ((cursor.Eof || cursor.Current is ')' or ']' or '}' or ',' or ';')
                 ? null
                 : ParseRangeEnd(context: context)
             );
@@ -270,7 +242,7 @@ public static partial class PuckParser {
         if ((context.Scanner.Cursor.Current == '.') && (context.Scanner.Cursor.PeekNext() == '.')) {
             context.Scanner.Cursor.Advance(count: 2);
             SkipWhiteSpace(context: context);
-            var right = ((context.Scanner.Cursor.Current is ')' or ',')
+            var right = ((cursor.Eof || cursor.Current is ')' or ']' or '}' or ',' or ';')
                 ? null
                 : ParseRangeEnd(context: context)
             );
@@ -290,8 +262,22 @@ public static partial class PuckParser {
     // the sign into the literal is what lets a unit suffix read against the value it signs; intercepting `-1.5m` here
     // would sign a unit-converted quantity instead. A bitwise complement `~` has no literal form, so it is read here in
     // front of anything.
-    private static ExpressionNode ParseUnaryExpression(ParseContext context, int depth = 0) {
-        if (depth >= 64) { throw CreateException(context: context, message: "Unary expressions nest at most 64 levels"); }
+    private static ExpressionNode ParseUnaryExpression(ParseContext context) {
+        var puck = (PuckParseContext)context;
+        if (puck.ExpressionDepth >= ExpressionSpelling.MaxNesting) {
+            var offset = context.Scanner.Cursor.Offset;
+            var (line, column) = GetLineAndColumn(context.Scanner.Buffer, offset);
+            throw ExpressionNestingLimit(offset, line, column);
+        }
+        puck.ExpressionDepth++;
+        try {
+            return ParseUnaryExpressionCore(context);
+        } finally {
+            puck.ExpressionDepth--;
+        }
+    }
+
+    private static ExpressionNode ParseUnaryExpressionCore(ParseContext context) {
         SkipWhiteSpace(context: context);
         var cursor = context.Scanner.Cursor;
 
@@ -321,7 +307,7 @@ public static partial class PuckParser {
 
         cursor.Advance();
 
-        var operand = ParseUnaryExpression(context: context, depth: (depth + 1));
+        var operand = ParseUnaryExpression(context: context);
 
         return new UnaryExpressionNode(Operator: op, Operand: operand, Offset: startOffset, Length: (cursor.Offset - startOffset), Line: line, Column: col);
     }

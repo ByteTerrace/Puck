@@ -88,7 +88,13 @@ function constructionControls(restingPage = "base", pickupKeys = ["keyboard.b"],
             { command: "build.cut", id: "build.cut", label: "Cut", sources: useKeys }
             { command: "build.fill", id: "build.fill", label: "Fill", sources: fillKeys }
             { command: "build.brush", id: "build.brush.next", label: "Next brush", text: "next", sources: nextKeys }
-            { command: "build.brush", id: "build.brush.previous", label: "Previous brush", text: "prev", sources: previousKeys }
+            {
+              command: "build.brush"
+              id: "build.brush.previous"
+              label: "Previous brush"
+              text: "prev"
+              sources: previousKeys
+            }
             { command: "world.undo", id: "build.undo", label: "Undo", sources: undoKeys }
             { command: "world.redo", id: "build.redo", label: "Redo", sources: redoKeys }
           ]

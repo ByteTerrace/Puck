@@ -346,7 +346,8 @@ public static partial class ExpressionSpelling {
                     throw Fail(message: $"expected a value but found '{m_value}'");
             }
             while (true) {
-                if (Accept(punctuation: "[")) {
+                Prime();
+                if (m_start > 0 && !char.IsWhiteSpace(text[m_start - 1]) && Accept(punctuation: "[")) {
                     Descend();
                     postfixDepth++;
                     var index = ParseExpression();

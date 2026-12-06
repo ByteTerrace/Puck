@@ -237,7 +237,7 @@ public static partial class PuckParser {
             statements.Insert(index: at, item: headerWhen);
         }
 
-        if (!sawEffect) {
+        if (!sawEffect && !statements.Any(SyntaxWalk.Holds<ErrorStatementNode>)) {
             diagnostics?.ReportError(
                 code: PuckDiagnosticCodes.RuleWithoutEffects,
                 message: DiagnosticText.Compose(fix: "Add an effect, such as an assignment ('score += 1'), 'push', 'remove' or 'schedule', or delete the rule", problem: $"The rule '{name}' has no effect, so it can change nothing"),
@@ -547,7 +547,7 @@ public static partial class PuckParser {
             oCol
         );
 
-        var operand = CreateOperand(span: span, text: text);
+        var operand = CreateOperand(context, text, span);
 
         if (text.Length == 0) {
             diagnostics?.ReportError(
@@ -616,7 +616,7 @@ public static partial class PuckParser {
             );
         }
 
-        if (!sawPeriodSeconds) {
+        if (!sawPeriodSeconds && !statements.Any(SyntaxWalk.Holds<ErrorStatementNode>)) {
             diagnostics?.ReportError(
                 code: PuckDiagnosticCodes.DecisionPeriodMissing,
                 message: DiagnosticText.Compose(example: "'decision \"wander\" periodSeconds 2 { ... }'", fix: "Add 'periodSeconds' with how often the decision is made", problem: "A 'decision' does not say how often it is made"),
@@ -744,26 +744,28 @@ public static partial class PuckParser {
             )
         );
     }
-    private static OptionBlockNode ParseOptionBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
+    private static StatementNode ParseOptionBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.String, context: context, spelling: out _, text: out var name)) {
-            var (nLine, nCol) = GetLineAndColumn(
-                buffer: context.Scanner.Buffer,
-                offset: cursor.Offset
-            );
-            diagnostics?.ReportError(
-                code: PuckDiagnosticCodes.DecisionStructure,
-                message: DiagnosticText.Compose(example: "'option \"rest\" { ... }'", fix: "Name the option with a quoted string", problem: "An 'option' has no quoted name"),
-                span: new SourceSpan(
-                    cursor.Offset,
-                    1,
-                    nLine,
-                    nCol
-                )
-            );
-            name = string.Empty;
+        if (!TryReadName(context, NameForms.String, out var name, out _)) {
+            var tokens = Tokens(context);
+            var start = cursor.Offset;
+            var token = tokens.At(start);
+            var end = token.Kind == SourceLexemes.Kind.None
+                ? start + IdentifierSpelling.ScanName(tokens.Source, start)
+                : token.End;
+            var message = "An option needs a quoted name. Write a name such as 'option \"rest\" { ... }'.";
+            var fault = tokens.Fault(start, message, PuckDiagnosticCodes.DecisionStructure, Math.Max(1, end - start));
+            if (diagnostics is null) { throw fault; }
+            diagnostics.ReportError(fault.Code, fault.Reason, new SourceSpan(fault.Offset, fault.Length, fault.Line, fault.Column));
+            var open = tokens.SkipTrivia(end);
+            if (open < tokens.Source.Length && tokens.Source[open] == '{' && tokens.Close(open) is var close && close >= 0) {
+                cursor.Advance(close + 1 - start);
+            } else {
+                SynchronizeToStatementBoundary(context, startOffset);
+            }
+            return new ErrorStatementNode(message, startOffset, cursor.Offset - startOffset, line, col);
         }
 
         SkipWhiteSpace(context: context);
@@ -898,7 +900,7 @@ public static partial class PuckParser {
                 oCol
             );
 
-            var operand = ValidatedOperand(diagnostics: diagnostics, span: span, text: text);
+            var operand = ValidatedOperand(context, text, span, diagnostics);
             var len = (cursor.Offset - startOffset);
 
             return new ScoreStatementNode(
@@ -1336,6 +1338,7 @@ public static partial class PuckParser {
             ) {
                 cursor.Advance(count: 2);
                 var target = ResolveRowRef(
+                    context: context,
                     diagnostics: diagnostics,
                     span: rowRefSpan,
                     text: rowRefText
@@ -1361,6 +1364,7 @@ public static partial class PuckParser {
             if (cursor.Current == '=') {
                 cursor.Advance();
                 var target = ResolveRowRef(
+                    context: context,
                     diagnostics: diagnostics,
                     span: rowRefSpan,
                     text: rowRefText
@@ -1390,6 +1394,7 @@ public static partial class PuckParser {
             ) is { } compound) {
                 cursor.Advance(count: compound.Length);
                 var target = ResolveRowRef(
+                    context: context,
                     diagnostics: diagnostics,
                     span: rowRefSpan,
                     text: rowRefText
@@ -1840,7 +1845,7 @@ public static partial class PuckParser {
             var literal = ParseNumberWithOptionalUnit(context: context);
 
             if (AtEndOfLogicalStatement(
-                buffer: context.Scanner.Buffer,
+                context: context,
                 offset: cursor.Offset
             )) {
                 if (
@@ -1880,7 +1885,7 @@ public static partial class PuckParser {
                     var text = context.Scanner.Buffer[literal.Offset..(literal.Offset + literal.Length)];
 
                     return new RhsOperandNode(
-                        CreateOperand(text: text, span: literal.Span),
+                        CreateOperand(context, text, literal.Span),
                         literal.Offset,
                         literal.Length,
                         literal.Line,
@@ -1905,7 +1910,7 @@ public static partial class PuckParser {
             oCol
         );
 
-        var operand = ValidatedOperand(diagnostics: diagnostics, span: opSpan, text: opText);
+        var operand = ValidatedOperand(context, opText, opSpan, diagnostics);
 
         return new RhsOperandNode(
             operand,
@@ -1981,11 +1986,7 @@ public static partial class PuckParser {
 
         if (cursor.Current is ':' or '=') {
             cursor.Advance();
-            SkipWhiteSpace(context: context);
-            if (cursor.Current == '{') {
-                return null;
-            }
-            value = ((cursor.Current == '[') ? ParseArrayExpression(context: context) : ParseMemberValue(context: context));
+            value = ParseMemberValue(context: context);
         } else if (cursor.Current == '[') {
             value = ParseArrayExpression(context: context);
         } else {
@@ -2017,7 +2018,7 @@ public static partial class PuckParser {
         var (line, column) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: start);
 
         if (TryReadRowRefSpanRaw(context: context, span: out var span, text: out var text)) {
-            return ResolveRowRef(diagnostics: diagnostics, span: span, text: text);
+            return ResolveRowRef(context: context, diagnostics: diagnostics, span: span, text: text);
         }
         if (!TryReadBackquotedName(context: context, name: out var name) && !TryReadName(admitted: NameForms.String, context: context, spelling: out _, text: out name)) {
             throw CreateException(context: context, message: message);

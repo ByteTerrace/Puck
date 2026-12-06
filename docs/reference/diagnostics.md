@@ -503,6 +503,30 @@ Fix: report the file with the message; the source itself is not at fault.
 
 ### PUCK142
 
+A block comment opens with `/*` and reaches the end of the source.
+
+Close the comment with `*/`. The diagnostic marks the opening delimiter.
+
+### PUCK143
+
+A comma is missing between items in a call or parameter list.
+
+Insert a comma between the two items. The diagnostic marks the gap after the preceding item.
+
+### PUCK144
+
+A parameter or generator binding declares the same name twice in one list.
+
+Give the second binding a distinct name and update its uses. The diagnostic marks the duplicate and gives the
+position of the original declaration.
+
+### PUCK145
+
+Formatting would discard or duplicate a comment. The diagnostic quotes the comment and gives its position in
+the original source or the proposed output. Report the source with the diagnostic.
+
+### PUCK146
+
 A rule's `local` reads another local declared after it, such as `local a = b` above `local b = 2`, or reads itself.
 
 Cause: a rule evaluates its locals in the order they are declared, all of them before its gate and effects, so a gate,

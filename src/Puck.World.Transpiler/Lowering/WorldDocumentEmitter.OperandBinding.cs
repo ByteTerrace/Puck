@@ -700,6 +700,10 @@ public static partial class WorldDocumentEmitter {
             m_text.Append(value: ')');
         }
         private void WriteValue(JsonNode? value, DocumentValueForm form, SourceSpan span) {
+            if (DocumentLowering.IsRefusedRead(value)) {
+                m_text.Append('0');
+                return;
+            }
             if (value is JsonValue scalar) {
                 if (scalar.TryGetValue<string>(value: out var text)) {
                     if (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) {
@@ -726,7 +730,17 @@ public static partial class WorldDocumentEmitter {
                 m_text.Append(value: scalar.ToJsonString());
                 return;
             }
-            Refuse(message: DiagnosticText.Compose(fix: "Write one name, number or text, or an interpolated string that computes one", problem: $"A {form} operand takes one name or scalar value, and something else is written"), span: span);
+            var expected = form switch {
+                DocumentValueForm.Name => "A name",
+                DocumentValueForm.Key => "A cell key",
+                _ => "An expression operand",
+            };
+            var supplied = value switch {
+                JsonArray => "a list",
+                JsonObject => "an object",
+                _ => "null",
+            };
+            Refuse(message: DiagnosticText.Compose(fix: "Write one name, number or text, or an interpolated string that computes one", problem: $"{expected} takes one scalar value. This value is {supplied}"), span: span);
             m_text.Append(value: '0');
         }
         // The generated name an access names when its dotted spelling reads through a module instance of this scope

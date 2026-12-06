@@ -22,19 +22,14 @@ public static partial class DocumentLowering {
     // (DocumentScope.BindRefused), or a let whose arithmetic has none, was reported where it was read, and the
     // placeholder stands in its place. Evaluate marks the source of every such value (DiagnosticBag.MarkRefused), so
     // what judges it downstream is dropped rather than reporting the same mistake again as a value of the wrong kind.
-    internal static bool IsRefusedRead(JsonNode? value) => (
+    /// <summary>Whether evaluation returned the placeholder for an already reported failure.</summary>
+    public static bool IsRefusedRead(JsonNode? value) => (
         (value is not null) &&
         RefusedReads.TryGetValue(
             key: value,
             value: out _
         )
     );
-    /// <summary>Returns whether a value is the placeholder a refusal lowered to: the mistake is already reported, so
-    /// whatever reads the value propagates it without judging it again. <see langword="null"/> is never a refusal; it
-    /// means only that a value is absent.</summary>
-    /// <param name="value">The value.</param>
-    /// <returns><see langword="true"/> for a refusal's placeholder.</returns>
-    public static bool IsRefused(JsonNode? value) => IsRefusedRead(value: value);
     // A new placeholder for a refusal already reported where it was read (IsRefusedRead).
     internal static JsonValue RefusedRead() {
         var placeholder = JsonValue.Create(value: 0L);
@@ -2657,7 +2652,7 @@ public static partial class DocumentLowering {
             scope: scope
         );
 
-        return scope.Budget.Take(value: value, owned: owned, span: expr.Span);
+        return IsRefusedRead(value) ? RefusedRead() : scope.Budget.Take(value: value, owned: owned, span: expr.Span);
     }
     /// <summary>Narrows an integral result back to a long, so arithmetic and a written literal reach the document as
     /// the same JSON kind.</summary>

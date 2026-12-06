@@ -121,31 +121,7 @@ public static partial class PuckParser {
         throw CreateException(context: context, message: message);
     }
     // Skips bracketed span on the current line.
-    private static bool TrySkipBracketedSpanOnLine(ParseContext context) {
-        var cursor = context.Scanner.Cursor;
 
-        if (cursor.Eof || (cursor.Current != '[')) {
-            return false;
-        }
-
-        cursor.Advance(count: 1);
-        var depth = 1;
-
-        while (!cursor.Eof && (cursor.Current != '\n') && (cursor.Current != '\r')) {
-            if (cursor.Current == '[') {
-                depth++;
-            } else if (cursor.Current == ']') {
-                depth--;
-                if (depth == 0) {
-                    cursor.Advance(count: 1);
-                    return true;
-                }
-            }
-            cursor.Advance(count: 1);
-        }
-
-        return false;
-    }
     // Skips horizontal whitespace (spaces and tabs) on the current line.
     private static bool SkipSpacesOnLine(ParseContext context) {
         var cursor = context.Scanner.Cursor;
@@ -163,11 +139,16 @@ public static partial class PuckParser {
     private static string ReadDeclarationName(ParseContext context, string keyword, out ExpressionNode? expression, out string display) {
         SkipWhiteSpace(context: context);
         if (!TryReadName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, spelling: out var spelling, text: out var name)) {
-            throw CreateException(context: context, message: $"Expected a row name after '{keyword}'");
+            var token = Tokens(context).At(context.Scanner.Cursor.Offset);
+            if (token.Kind == SourceLexemes.Kind.String) {
+                context.Scanner.Cursor.Advance(token.End - token.Start);
+                throw Tokens(context).Fault(token.Start, $"A '{keyword}' row name must be an identifier or an interpolated string. Remove the quotes from an identifier.", length: token.End - token.Start);
+            }
+            throw CreateException(context, $"Expected a row name after '{keyword}'");
         }
         if (spelling.Expression is { } interpolation) {
             expression = interpolation;
-            display = $"$\"{name}\"";
+            display = context.Scanner.Buffer[interpolation.Offset..(interpolation.Offset + interpolation.Length)];
 
             return string.Empty;
         }
@@ -442,39 +423,6 @@ public static partial class PuckParser {
         var len = (cursor.Offset - startOffset);
 
         return new StateSlotDeclarationNode(Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, Kind: kind, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset, Value: value) { EnumSpan = enumSpan };
-    }
-    // `pile` opens a declaration only when a row name and the bare keyword 'of' follow on the same line, mirroring
-    // `TryMatchKeywordFollowedByName`'s guard — an ordinary `pile: ...` property still parses as it always has.
-    private static bool TryMatchPileKeyword(ParseContext context) {
-        var cursor = context.Scanner.Cursor;
-        var saved = cursor.Position;
-
-        if (TryMatchKeyword(context: context, keyword: "pile") && SkipSpacesOnLine(context: context)) {
-            if (TryReadName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, spelling: out _, text: out _)) {
-                SkipSpacesOnLine(context: context);
-
-                if (!cursor.Eof && (cursor.Current == '[')) {
-                    TrySkipBracketedSpanOnLine(context: context);
-                    SkipSpacesOnLine(context: context);
-
-                    // A family's member index binder stands between the bracket and 'of'.
-                    if (TryMatchKeyword(context: context, keyword: "as") && SkipSpacesOnLine(context: context)) {
-                        _ = TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out _);
-                        SkipSpacesOnLine(context: context);
-                    }
-                }
-
-                if (TryMatchKeyword(context: context, keyword: "of")) {
-                    cursor.ResetPosition(position: saved);
-
-                    return TryMatchKeyword(context: context, keyword: "pile");
-                }
-            }
-        }
-
-        cursor.ResetPosition(position: saved);
-
-        return false;
     }
     private static StatementNode ParseStatePileDeclaration(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, IDocumentVocabulary? vocabulary) {
         var cursor = context.Scanner.Cursor;
