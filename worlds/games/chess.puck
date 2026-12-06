@@ -560,10 +560,10 @@ template chessJudge(settleTicks, digital = false) {
       local clearUnique = (clear >= 0) and (clear < 64) and (clear != from) and (clear != to)
       local rookUnique = (rook >= 0) and (rook < 64) and (rook != from) and (rook != to) and (rook != clear)
       local footprint = (
-        (from >= 0) * (1 << maximum(from, 0)) |
-        (to >= 0) * (1 << maximum(to, 0)) |
-        clearUnique * (1 << clamp(clear, 0, 63)) |
-        rookUnique * (1 << clamp(rook, 0, 63))
+        (from >= 0 ? 1 << from : 0) |
+        (to >= 0 ? 1 << to : 0) |
+        (clearUnique ? 1 << clear : 0) |
+        (rookUnique ? 1 << rook : 0)
       )
       local landed = (
         (absolute(mover) == PieceKind.Pawn) and (to / 8 == (turn == TurnColor.White ? 7 : 0)) ? chessBoard[$member][to] :

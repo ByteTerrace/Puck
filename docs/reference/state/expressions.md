@@ -403,7 +403,7 @@ unheld cell as 0. Two operations accept
 an absent value:
 
 - `isAbsent(operand)` produces 1 when the read is absent and 0 otherwise.
-- `operand ?? fallback` produces the fallback when the read is absent.
+- `operand ?? fallback` evaluates the fallback only when the operand returns an absent value.
 
 Truth operators convert absence to false: `not` of an absence is true, and
 `and`/`or` use that conversion before short-circuiting. Other operations
@@ -429,13 +429,11 @@ An operation by its identity element leaves its live operand: `x + 0`, `0 + x`,
 is exact on every value, so dropping it changes no result and keeps every fault
 the operand has, and `x << 0` costs what `x` does.
 
-A constant subexpression that fails keeps its failure. Conditional expressions
-are eager, so an invalid expression still fails at run time even inside the
-unselected arm: `a != 0 ? 1 / a : 0` faults when `a` is zero. The linter warns
-with `PUCK_LINT_011` about `/` or `%` by a potentially zero divisor in a ternary
-arm. This warning covers that common trap, not every possible domain or overflow
-fault. Use an `if`/`else` effect or `and`/`or` short-circuiting to guard an operation.
-Work budgets price the program after folding.
+A constant subexpression that fails keeps its failure if evaluation reaches it.
+A choice evaluates its condition and then runs only the selected arm. For
+example, `a != 0 ? 1 / a : 0` returns zero when `a` is zero. A skipped operand
+contributes no state reads, absence, or faults. The work budget prices the
+condition and the more expensive arm after folding.
 
 This folder is the only one whose answer depends on a destination's kind: `5 / 2`
 is 2 in an Int destination and 2.5 in a Fixed one, and an Int destination refuses

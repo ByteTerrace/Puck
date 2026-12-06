@@ -125,25 +125,17 @@ public static partial class RuleWorkBudget {
                     ));
 
                     break;
-                case { Call: { } call }:
+                case { Call: { } call }: {
                     priced ??= new Dictionary<(CompiledExpressionToken[] Body, CellKind Kind), RuleWork>();
+                    var body = PriceBody(call.Body);
 
-                    if (!priced.TryGetValue(
-                        key: (call.Body, kind),
-                        value: out var body
-                    )) {
-                        body = ExpressionCost(
-                            context: context,
-                            kind: kind,
-                            priced: priced,
-                            tokens: call.Body
-                        );
-                        priced[(call.Body, kind)] = body;
+                    if (call.Alternative is { } alternative) {
+                        body = RuleWork.Max(left: body, right: PriceBody(alternative));
                     }
-
-                    cost += token.Operation is ExpressionOp.And or ExpressionOp.Or or ExpressionOp.Not ? 1L + body : body;
+                    cost += (token.Step == ExpressionStep.Call ? body : OperationCost(operation: token.Operation, kind: token.CarrierKind ?? kind) + body);
 
                     break;
+                }
                 default:
                     cost += OperationCost(
                         board: token.Board,
@@ -156,6 +148,17 @@ public static partial class RuleWorkBudget {
         }
 
         return cost;
+
+        RuleWork PriceBody(CompiledProgram program) {
+            var key = (program.Tokens, kind);
+
+            if (!priced!.TryGetValue(key: key, value: out var body)) {
+                body = ExpressionCost(context: context, kind: kind, priced: priced, tokens: program);
+                priced[key] = body;
+            }
+
+            return body;
+        }
     }
 
     /// <summary>Returns the work units a gate costs: each operand and expression read, plus one per comparison whose
