@@ -1640,6 +1640,7 @@ public sealed partial class PuckLanguageServer {
                 },
                 ["workspaceSymbolProvider"] = true,
                 ["referencesProvider"] = true,
+                ["inlayHintProvider"] = true,
                 ["renameProvider"] = new JsonObject { ["prepareProvider"] = true },
                 ["definitionProvider"] = true,
                 ["codeActionProvider"] = true,
@@ -1752,6 +1753,10 @@ public sealed partial class PuckLanguageServer {
 
             case "textDocument/references":
                 HandleReferences(id: id, @params: @params);
+                break;
+
+            case "textDocument/inlayHint":
+                HandleInlayHint(id: id, @params: @params);
                 break;
 
             case "textDocument/prepareRename":
