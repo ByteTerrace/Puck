@@ -149,14 +149,6 @@ public sealed record WorldTestForeign(string Document, int Line, string Gate, IR
             rows: rows,
             state: state
         );
-        // The verdict's copies were added as authored text after the rule itself was lowered (a record read's copy
-        // is an expression over its channel), so they are lowered the same way here, before the rule joins the staged
-        // copy; lowering what is already lowered changes nothing.
-        var holder = new JsonObject { ["rules"] = new JsonArray(rule) };
-
-        WorldExpressionJson.Lower(node: holder);
-        WorldChannelNodes.Lower(document: holder, type: typeof(WorldDefinition));
-        holder["rules"]!.AsArray().Clear();
         rules.AppendNode(item: rule);
         reason = null;
 
@@ -350,19 +342,21 @@ public static partial class WorldDocumentEmitter {
             : null
         );
     }
-    // Every (row, key) a lowered gate reads. A `compareValue` node holds operand text rather than a row, so it
+    // Every (row, key) a lowered gate reads. A `compareValue` node holds a program rather than a row, so it
     // folds nothing: what it read is an expression, and the verdict row holds cells.
+    private static string? ChannelText(JsonNode? node) => node is null ? null : StateChannelRefJsonConverter.FromNode(node).Spelling;
+
     private static void CollectGateReads(JsonNode? node, List<(string State, string? Key)> into) {
         switch (node) {
             case JsonObject obj:
                 if (
                     (obj["$type"]?.GetValue<string>() == "compareState") &&
-                    (obj["state"]?.GetValue<string>() is { } state)
+                    (obj["state"] is { } state)
                 ) {
-                    into.Add(item: (state, obj["key"]?.GetValue<string>()));
+                    into.Add(item: (StateChannelRefJsonConverter.FromNode(state).Spelling, ChannelText(obj["key"])));
 
-                    if (obj["comparandState"]?.GetValue<string>() is { } comparand) {
-                        into.Add(item: (comparand, obj["comparandKey"]?.GetValue<string>()));
+                    if (ChannelText(obj["comparandState"]) is { } comparand) {
+                        into.Add(item: (comparand, ChannelText(obj["comparandKey"])));
                     }
                 }
                 foreach (var (_, child) in obj) {
@@ -426,7 +420,7 @@ public static partial class WorldDocumentEmitter {
 
     private static JsonObject SetVerdictCell(string row, string key, long value) => new() {
         ["$type"] = "setState",
-        ["key"] = key,
+        ["key"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(key)),
         ["state"] = row,
         ["value"] = value,
     };
@@ -607,17 +601,6 @@ public static partial class WorldDocumentEmitter {
 
         ArmSiblings(targets: targets);
         RerootSiblingReferences(targets: targets);
-
-        foreach (var target in targets) {
-            WorldExpressionJson.Lower(
-                diagnostics: scope.Diagnostics,
-                node: target.Json
-            );
-            WorldChannelNodes.Lower(
-                document: target.Json,
-                type: typeof(WorldDefinition)
-            );
-        }
 
         return new WorldTestWorld(
             Json: ((JsonObject)DocumentLowering.Canonicalize(node: targets[0].Json)!),
@@ -1402,7 +1385,7 @@ public static partial class WorldDocumentEmitter {
                 ["gate"] = new JsonObject {
                     ["$type"] = "compareState",
                     ["comparison"] = "Equal",
-                    ["state"] = RuleFacts.Tick,
+                    ["state"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(RuleFacts.Tick)),
                     ["value"] = VerdictTick(
                     exportTick: exportTick,
                     target: target,
@@ -1441,18 +1424,6 @@ public static partial class WorldDocumentEmitter {
             ["mode"] = "Level",
             ["name"] = row,
         };
-        var holder = new JsonObject { ["rules"] = new JsonArray(rule) };
-
-        WorldExpressionJson.Lower(
-            diagnostics: scope.Diagnostics,
-            node: holder
-        );
-        WorldChannelNodes.Lower(
-            document: holder,
-            type: typeof(WorldDefinition)
-        );
-        holder["rules"]!.AsArray().Clear();
-
         return new WorldTestForeign(
             Document: document,
             Gate: PuckPrinter.PrintGate(predicate: expectation.Predicate),
@@ -1491,7 +1462,7 @@ public static partial class WorldDocumentEmitter {
                     cells.AppendNode(item: new JsonObject { ["key"] = reduceKey, ["value"] = 0 });
                     effects.AppendNode(item: new JsonObject {
                         ["$type"] = "setState",
-                        ["fromState"] = readState,
+                        ["fromState"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(readState)),
                         ["key"] = reduceKey,
                         ["state"] = row,
                     });
@@ -1515,7 +1486,8 @@ public static partial class WorldDocumentEmitter {
                     recordCells.AppendNode(item: new JsonObject { ["key"] = recordKey, ["value"] = UnseenValue(kind: CellKind.Fixed) });
                     effects.AppendNode(item: new JsonObject {
                         ["$type"] = "setState",
-                        ["expression"] = $"({readState}) ?? -1",
+                        ["expression"] = ExpressionProgramJsonConverter.ToNode(new ExpressionProgram(
+                            [Instruction.Operand(readState), Instruction.Constant(-1m), Instruction.Of(ExpressionOp.Coalesce)])),
                         ["key"] = recordKey,
                         ["state"] = WitnessRow(kind: CellKind.Fixed, verdict: row),
                     });
@@ -1609,13 +1581,13 @@ public static partial class WorldDocumentEmitter {
 
             var fold = new JsonObject {
                 ["$type"] = "setState",
-                ["fromState"] = fromState,
+                ["fromState"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(fromState)),
                 ["key"] = key,
                 ["state"] = into,
             };
 
             if (fromKey is not null) {
-                fold["fromKey"] = fromKey;
+                fold["fromKey"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(fromKey));
             }
             effects.AppendNode(item: fold);
         }

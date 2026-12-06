@@ -379,6 +379,8 @@ public static partial class WorldDocumentEmitter {
             text: text
         );
 
-        return DocumentReference(text: BindOperand(operand: operand, scope: scope));
+        var bound = BindSyntax(operand, scope);
+        return bound is ExpressionSpelling.SourceName name
+            ? name.Name : ExpressionSpelling.PrintSyntax(bound, static _ => string.Empty);
     }
 }

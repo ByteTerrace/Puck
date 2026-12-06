@@ -231,7 +231,7 @@ public static partial class WorldDocumentEmitter {
                     // the inlined body, so the local's name depends only on the document.
                     var local = (onceBound ? name[..name.LastIndexOf(value: "__", comparisonType: StringComparison.Ordinal)] : name);
 
-                    value = new Syntax.SourceName(Name: $"{Puck.State.RuleFacts.LocalPrefix}{hoists.Declare(name: local, expression: DocumentExpression(text: Write(node: value, operand: operand)))}");
+                    value = new Syntax.SourceName(Name: $"{Puck.State.RuleFacts.LocalPrefix}{hoists.Declare(name: local, expression: BindValue(node: value, operand: operand))}");
                 } else if (!onceBound) {
                     return null;
                 }
@@ -241,7 +241,7 @@ public static partial class WorldDocumentEmitter {
         // Whether a computed name in a value (`$"along{e}"`) names one of the rule's locals, which the value then reads as
         // the rule runs, as WriteValue spells it.
         private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
-            Syntax.SourceAtom atom => ((Syntax.CurrentLocals is { } locals) &&
+            Syntax.SourceAtom atom => ((RuleLocalsOf(scope) is { } locals) &&
                 (DocumentLowering.LowerValue(AtomAt(index: atom.Index, operand: operand), scope) is JsonValue computed) &&
                 computed.TryGetValue<string>(value: out var text) && locals.Contains(item: text)),
             _ => Syntax.SourceChildren(node: node).Any(predicate: child => ReadsLocalByComputedName(node: child, operand: operand)),
@@ -265,11 +265,10 @@ public static partial class WorldDocumentEmitter {
                 call.Arguments.All(predicate: static argument => (argument.Value is Syntax.Literal or Syntax.SourceName or Syntax.SourceString or Syntax.SourceAtom)),
             _ => false,
         };
-        // A value's program text, as an operand of its own holding it would write it.
-        private string Write(Syntax.SyntaxNode node, OperandExpressionNode operand) {
+        private Puck.State.ExpressionProgram BindValue(Syntax.SyntaxNode node, OperandExpressionNode operand) {
             var binder = new OperandBinder(scope: scope);
 
-            return binder.BindFolded(operand: PuckParser.RebuildOperand(atoms: [.. operand.Atoms.Select(selector: static atom => atom.Value), .. m_inlinedAtoms], original: operand, syntax: Fold(node: node, operand: operand)));
+            return binder.BindProgram(WithTree(operand, Fold(node: node, operand: operand), m_inlinedAtoms));
         }
         // How many times the body reads the name where it is not shadowed.
         private static int Reads(string name, Syntax.SyntaxNode node) => node switch {
