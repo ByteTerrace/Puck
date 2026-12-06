@@ -833,41 +833,41 @@ Its `test` block is the determinism proof (`puck test worlds/debug/labs/chance.p
 end where the scores put them and agree after the undo and the replay, the draws finish and cover their grids, the
 fractions are the simplest ones, and the live bag's odds follow a removal and a re-add.
 
-### Scatter
+### Wind
 
 [scatter-flow.puck](scatter-flow.puck) uses one world flow to bend and tint
 scattered grass and flowers. The `meadow-detail` camera shows planted roots
 and moving tips. The `meadow-fronts` camera shows the gusts across the patch.
 The `meadow-walk` benchmark follows the meadow from its edge.
 
-[scatter.puck](scatter.puck) isolates ground-coupled
-procedural scatter, background streaming, shared shading/density masks, and
-solid hashed `jitter` colliders.
+### Highland
 
-- Shared terrain bands (`turfBand`, `rockBand`, `ridgeBand`) drive both
-  `terrainMaterial` surface shading on `scatter-ground` and placement density
-  in `scatter-rocks` and `scatter-tufts` through `terrainBandScatterDensity` /
-  `terrainBandMask` (`terrain.puck` and `scatter.puck` in `worlds/standard/`).
-- Field-coupled thinning paints `moisture` across the `scatterGrid` lattice
-  inside the concave `damp-bowl`, sampled directly by `field("moisture",
-  surface.position)` in `moistTuftProgram()`, beside concave curvature
-  weighting and distance-based progressive thinning (`thinFrom`..`thinTo`).
-- Streamed multi-variant collision and distant plateau streaming place
-  `scatter-rocks` (`rock-boulder`, `rock-slab`) with zero-bake `materialOffset`
-  across both the near hillside/cliff and `distant-plateau` (`> 120 m` from the
-  hero spawn), plus sparse `scatterState` keyed overrides; `world.view.pick`
-  names a rock's key as `scatter=<id>`.
-- The scatter placements stand off the origin with bounds in their own frame,
-  and `scatter-tufts` is turned 25 degrees, so a placement's position and turn
-  move its cells.
-- Hashed solid `jitter` (`jitter-stone`, `flavor: Blue`) places solid
-  stepping stones at `jitter-pad` backed by exact physics contact.
+[highland.puck](highland.puck) is Puck's procedural generation in one place, at the gallery's visual bar: a remote upland
+basin part-way through being surveyed, somewhere else in the same universe (its design is
+[the highland plan](../../../docs/plans/highland.md)). A layered cliff of stacked flows closes it to the north, a meadow
+runs south from its foot, a damp hollow sends a stream bed south-west, a survey outpost stands on a terrace, and an
+ancient machine lies half sunk in a boulder field to the east.
 
-Places: `hero`, `slope-band`, `moisture-valley`, `jitter-pad` and `far-plateau`
-(`debug.go <place>`); cameras: `scatter-overview`, `scatter-slope-band`,
-`scatter-moisture-valley` and `scatter-far-stream`.
+- One set of terrain bands (`terrainBand`) paints the ground and the cliff by slope and altitude
+  (`terrainMaterial`) and gives the scatter its density (`terrainBandScatterDensity`), so turf, scree and slate are
+  where the cover says they are.
+- The survey's field lattice holds `moisture` (wet in the hollow and along the stream) and `track` (painted along the
+  service track). The reeds and tall grass read the first and every cover reads the second through `field(...)`, so
+  the track grows nothing.
+- Six covers stream round the viewer and thin toward their radius: a sward, flower drifts, tall grass, reeds, solid
+  slate boulders and scrub on the cliff's shelves. The boulders' collision is built round a body as it nears, the
+  survey's sparse table (`highlandSurvey`) overrides single boulders (`world.view.pick` names a boulder's key as
+  `scatter=<id>`), and a rare surveyed variant shows the survey's paint. The flowers stand off the origin and turned
+  25 degrees, so a placement's position and turn move its cells.
+- Every plant bends in one gust flow (`flowBend`).
+- Stepping stones across the stream are one solid hashed `jitter`.
+- The outpost (a relay mast whose fan antenna opens with the `highlandRelay` slot, a drill rig over an excavation, a
+  cabin and survey stakes) wears the architecture kit; the ruins wear a weathered, mossed alloy.
 
-[scatter-tests.puck](scatter-tests.puck) is the determinism proof (`puck test worlds/debug/labs/scatter-tests.puck
---reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the rocks' collision
-cells at the hill and at the far plateau, and the `moisture` field edited mid-run so the replay restores the edited
-lattice.
+Places: `hero`, `cliff-foot`, `hollow`, `terrace` and `ruins` (`debug.go <place>`); cameras: `highland-overview`,
+`highland-cliff`, `highland-hollow`, `highland-terrace`, `highland-rim` and `highland-ruins`.
+
+[highland-tests.puck](highland-tests.puck) is the determinism proof (`puck test worlds/debug/labs/highland-tests.puck
+--reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the boulders' collision
+cells in the boulder field and at the cliff's foot, and the `moisture` field edited mid-run so the replay restores the
+edited lattice.

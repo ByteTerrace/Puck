@@ -1560,8 +1560,8 @@ memory attribution, GPU instance buckets, and qualification at the bars.
   `terrainBandScatterDensity`, `field(...)` sampling, a cell-indexed contact
   source, job-pool streaming around every view, progressive thinning,
   `materialOffset`, `stateTable` overrides, hashed `jitter`) is built in
-  [the scatter lab](../../worlds/debug/labs/scatter.puck), which awaits the
-  lead's run.
+  [the highland lab](../../worlds/debug/labs/highland.puck), whose frame bar
+  on the Steam Machine is not yet read.
 - [medium] A `stateTable` override has no gameplay path: a rule cannot learn
   an instance's id, which only `world.view.pick` reports. A pick or contact
   that hands the id to a rule closes it.

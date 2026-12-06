@@ -464,11 +464,13 @@ function highlandScrubProgram() = {
 // One cover's placement: its spacing, cell and stream radius in metres, where it starts thinning, how far its copies
 // lean with the ground, its variants and its program (a call of one above, which the scatter compiles where it is
 // written). It projects its samples down onto the ground and the cliff and streams round the viewer, thinning toward its
-// stream radius. Solid cover has its collision built round a body as it nears, and a table overrides single copies.
-template highlandCoverPlacement(cover, program) {
+// stream radius. Solid cover has its collision built round a body as it nears, and a table overrides single copies. Its
+// bounds are in its own frame, so a placement set `at` a point and turned by `yaw` degrees moves and turns its cells.
+template highlandCoverPlacement(cover, program, at = [0, 0, 0], yaw = 0) {
   placement $"{cover.label}" {
     prototype: cover.variants[0].prototypeId
-    position [0, 0, 0]
+    position: at
+    yawDegrees: yaw
     if cover.solid {
       solid
       grip {
@@ -914,7 +916,9 @@ placements {
   }
   // The cover, nearest and densest first.
   highlandCoverPlacement(highlandSward, highlandSwardProgram())
-  highlandCoverPlacement(highlandFlowers, highlandFlowerProgram())
+  // The flowers stand off the origin and turned, which proves a placement's frame carries its cells; their drifts are
+  // world-space noise, so they lie where they would at the origin.
+  highlandCoverPlacement(highlandFlowers, highlandFlowerProgram(), at: [12, 0, -6], yaw: 25)
   highlandCoverPlacement(highlandTallGrass, highlandTallProgram())
   highlandCoverPlacement(highlandReeds, highlandReedProgram())
   highlandCoverPlacement(highlandBoulders, highlandBoulderProgram())

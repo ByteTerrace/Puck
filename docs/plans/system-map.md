@@ -423,10 +423,10 @@ make the shown density min(d, 1 − t), where d × (1 − t) was meant:
 - Once 1 − t falls to a region's density, that region shows the same density
   as every denser one, so the authored pattern is gone.
 
-The failing case is in the scatter lab (`worlds/debug/labs/scatter.puck`). Its
-tufts thin from 18 m to 52 m, and their program scales density by the moisture
-field. Where the program writes 0.3, no copy thins before 41.8 m, and beyond
-that the dry and the wet ground show the same density. This is a cause of the
+The failing case is in the highland lab (`worlds/debug/labs/highland.puck`).
+Its tall grass thins from 26 m to 52 m, and its program scales density by the
+moisture field. Where the program writes 0.3, no copy thins before 44.2 m, and
+beyond that the dry and the wet ground show the same density. This is a cause of the
 coverage loss the open item on detail that conserves what it replaces names
 ([wave](wave.md#items)).
 
@@ -449,9 +449,9 @@ The validator checks only that 0 ≤ `thinFrom` < `thinTo`
   share of 1 − t. No live document writes this, and the validator accepts it.
 - **`thinTo` inside the streamed cells.** The outer cells are generated, with
   each candidate projected onto the ground and run through the program, for
-  copies that are all dropped. The scatter lab's tufts stream every 16 m cell
-  whose box lies within 56 m of the box of the view's cell, and thinning keeps
-  no copy beyond 52 m.
+  copies that are all dropped. The highland lab's tall grass streams every
+  12 m cell whose box lies within 52 m of the box of the view's cell, so cells
+  reach past 60 m, and thinning keeps no copy beyond 52 m.
 
 One reach answers both:
 
@@ -779,10 +779,10 @@ Each item is a request to the lead.
   across its cuts.
 - **The probe and upload estimate errors** (235× and 154×).
 - **How the density pattern looks with the band.** The arithmetic is read from
-  the code. In the scatter lab, from the `hero` spawn, compare the tufts across
-  the moisture gradient with and without `thinFrom` and `thinTo`.
-- **What thinning costs the lighting and the shadows.** Walk the scatter lab's
-  tufts along one path with and without the band, and count the boxes the
+  the code. In the highland lab, from the `hollow` spawn, compare the tall grass
+  across the moisture gradient with and without `thinFrom` and `thinTo`.
+- **What thinning costs the lighting and the shadows.** Walk the highland lab's
+  sward along one path with and without the band, and count the boxes the
   lighting relights and the distant shadow map's redraws.
 - **Whether one dropped copy restages every later copy.** The scatter's pool is
   filled in order (`m_pool[used]` in `WorldScatterView.LayOut`), so dropping a

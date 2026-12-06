@@ -3340,9 +3340,9 @@ one-shape edit cost beyond that. It is an instrument, never a gate: it records n
 says only whether every window was read (`0`), a window failed (`1`) or the reading was refused (`2`).
 
 ```sh
-puck benchmark idle --world worlds/debug/labs/scatter.puck --backend vulkan \
-  --state-edit 'world.state.cell.set scatterState 0 1' \
-  --shape-edit 'world.row.set creations scatter-ground document.shapes[name=rolling-hill].position [16,-2.7,-42]'
+puck benchmark idle --world worlds/debug/labs/highland.puck --backend vulkan \
+  --state-edit 'world.state.cell.set highlandSurvey 0 1' \
+  --shape-edit 'world.row.set creations highland-ruins document.shapes[name=core].position [-11,1.4,9]'
 puck benchmark idle --attach <World process id> --ticks 1200
 puck benchmark idle --headless --no-trace
 ```
