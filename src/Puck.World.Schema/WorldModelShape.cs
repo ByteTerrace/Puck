@@ -43,6 +43,9 @@ public sealed record WorldModelMember(string Name, Type Type, Type DeclaringType
     /// <summary>Gets whether the member selects a render lane (<see cref="DocumentRenderLaneAttribute"/>), which an
     /// authored document may write as a world lane's name.</summary>
     public bool RenderLane { get; init; }
+    /// <summary>Gets the physical unit spelling of the member's numeric value (such as <c>m</c>, <c>s</c>, <c>deg</c>,
+    /// <c>rad</c>, <c>m/s</c>, <c>%</c>), or <see langword="null"/> when the member admits no unit.</summary>
+    public string? Unit { get; init; }
     /// <summary>Gets the generated reader for this document member.</summary>
     public Func<object, object?>? Get { get; init; }
 }
@@ -111,8 +114,8 @@ public static partial class WorldModelShape {
 #else
     private static WorldModelArm A(string? discriminator, Type type) =>
         new(Discriminator: discriminator, Type: type);
-    private static WorldModelMember M(string name, Type type, Type declaringType, string member, WorldModelAccess access, Func<object, object?>? get = null, WorldNameKind? kind = null, WorldNameRole role = WorldNameRole.Names, WorldExportFacet facet = WorldExportFacet.Read, string? text = null, bool lane = false) =>
-        new(Access: access, DeclaringType: declaringType, Member: member, Name: name, Type: type) { Get = get, NameField = kind is { } ns ? new(declaringType, member, ns, role, facet) : null, TextPurpose = text, RenderLane = lane };
+    private static WorldModelMember M(string name, Type type, Type declaringType, string member, WorldModelAccess access, Func<object, object?>? get = null, WorldNameKind? kind = null, WorldNameRole role = WorldNameRole.Names, WorldExportFacet facet = WorldExportFacet.Read, string? text = null, bool lane = false, string? unit = null) =>
+        new(Access: access, DeclaringType: declaringType, Member: member, Name: name, Type: type) { Get = get, NameField = kind is { } ns ? new(declaringType, member, ns, role, facet) : null, TextPurpose = text, RenderLane = lane, Unit = unit };
     private static WorldModelType T(Type type, bool described, JsonTypeInfoKind kind, Type? elementType, WorldModelArm[] arms, WorldModelMember[] members, WorldModelMember[] properties) =>
         new(Arms: arms, Described: described, ElementType: elementType, Kind: kind, Members: members, Properties: properties, Type: type);
 #endif

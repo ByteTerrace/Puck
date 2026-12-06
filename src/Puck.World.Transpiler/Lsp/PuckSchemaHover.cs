@@ -2,7 +2,6 @@ using System.Text.Json.Nodes;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Units;
 using Puck.World.Authoring;
-using Puck.World.Transpiler.Lowering;
 
 namespace Puck.World.Transpiler.Lsp;
 
@@ -48,6 +47,9 @@ internal sealed class PuckSchemaHover {
                 Root: m_schema.Root
             )));
         var owner = (document.Schema ?? "document");
+        var model = ((document.Schema == CreationDocument.CurrentSchema)
+            ? typeof(CreationDocument)
+            : typeof(WorldDefinition));
 
         for (var index = 1; (index < path.Count); ++index) {
             var node = path[index];
@@ -60,6 +62,14 @@ internal sealed class PuckSchemaHover {
                     ) {
                         continue;
                     }
+                    model = block.Identifier switch {
+                        "prototype" when (owner == "prototypes") => typeof(WorldPrototype),
+                        "shape" => typeof(ShapeDocument),
+                        "material" => typeof(PaletteEntryDocument),
+                        "addon" => typeof(WorldAddonRow),
+                        "placement" => typeof(WorldPlacement),
+                        _ => ((model is null) ? null : WorldCallArguments.MemberType(member: block.Identifier, owner: model)),
+                    };
                     current = block.Identifier switch {
                         "prototype" when (owner == "prototypes") => Item(cursor: current),
                         "shape" => Item(cursor: Property(
@@ -90,12 +100,12 @@ internal sealed class PuckSchemaHover {
                         (offset < (block.Statements.FirstOrDefault()?.Offset ?? (block.Offset + block.Length)))
                     ) {
                         return Card(
-                            Property(
+                            cursor: Property(
                                 cursor: current,
                                 name: "type"
                             ),
-                            "shape.type",
-                            word
+                            enumValue: word,
+                            name: "shape.type"
                         );
                     }
                     if (
@@ -110,6 +120,7 @@ internal sealed class PuckSchemaHover {
                     }
                     break;
                 case RuleBlockNode:
+                    model = typeof(WorldRule);
                     current = Item(cursor: Property(
                         cursor: current,
                         name: "rules"
@@ -118,6 +129,8 @@ internal sealed class PuckSchemaHover {
                     break;
                 case PropertyNode property:
                     var fieldOwner = owner;
+                    var propertyHolder = model;
+                    model = ((model is null) ? null : WorldCallArguments.MemberType(member: property.Name, owner: model));
                     current = Property(
                         cursor: current,
                         name: property.Name
@@ -128,9 +141,11 @@ internal sealed class PuckSchemaHover {
                         (offset < property.Value.Offset)
                     ) {
                         return Card(
-                            current,
-                            $"{fieldOwner}.{property.Name}",
-                            null
+                            cursor: current,
+                            enumValue: null,
+                            memberName: property.Name,
+                            modelHolder: propertyHolder,
+                            name: $"{fieldOwner}.{property.Name}"
                         );
                     }
                     break;
@@ -138,6 +153,7 @@ internal sealed class PuckSchemaHover {
                     current = Item(cursor: current);
                     break;
                 case CallExpressionNode call:
+                    model = WorldCallArguments.ArmType(baseType: model, discriminator: call.Name);
                     current = Operation(
                         context: current,
                         name: call.Name
@@ -156,6 +172,8 @@ internal sealed class PuckSchemaHover {
                     }
                     break;
                 case ArgumentNode argument:
+                    var argumentHolder = model;
+                    model = (((argument.Name is null) || (model is null)) ? null : WorldCallArguments.MemberType(member: argument.Name, owner: model));
                     current = ((argument.Name is null)
                         ? null
                         : Property(
@@ -170,6 +188,8 @@ internal sealed class PuckSchemaHover {
                         return Card(
                             cursor: current,
                             enumValue: null,
+                            memberName: argument.Name,
+                            modelHolder: argumentHolder,
                             name: $"{owner}.{word}"
                         );
                     }
@@ -183,6 +203,7 @@ internal sealed class PuckSchemaHover {
                     );
                 case LetNode:
                     // An arbitrary compile-time object has no document schema until it is assigned to a field.
+                    model = null;
                     current = null;
                     break;
             }
@@ -190,7 +211,7 @@ internal sealed class PuckSchemaHover {
         return null;
     }
 
-    private string? Card(Cursor? cursor, string name, string? enumValue) {
+    private string? Card(Cursor? cursor, string name, string? enumValue, Type? modelHolder = null, string? memberName = null) {
         var variants = Variants(cursor).ToArray();
 
         if (variants.Length == 0) {
@@ -226,13 +247,19 @@ internal sealed class PuckSchemaHover {
         var defaultNode = variants.FirstOrDefault(predicate: value => value.Node.AsObject().ContainsKey(propertyName: "default"));
 
         if (defaultNode.Node is not null) { lines.Add(item: $"Default: `{(defaultNode.Node["default"]?.ToJsonString() ?? "null")}`."); }
-        var dimension = WorldDocumentVocabulary.Instance.ClassifyField(fieldKey: name);
+        if (
+            (modelHolder is not null) &&
+            (memberName is not null) &&
+            (WorldCallArguments.MemberUnit(member: memberName, owner: modelHolder) is { } unitText) &&
+            FieldUnit.TryParse(result: out var fieldUnit, unit: unitText) &&
+            fieldUnit.AdmitsUnits
+        ) {
+            var accepted = UnitConversion.AcceptedUnits(dimension: fieldUnit.Dimension);
+            var label = (fieldUnit.Dimension.IsNone ? unitText : fieldUnit.Dimension.ToString());
 
-        if (dimension != UnitDimension.None) {
-            lines.Add(item: $"Units: {string.Join(
-            ", ",
-            UnitConversion.AcceptedUnits(dimension: dimension)
-        )} ({dimension}).");
+            lines.Add(item: ((accepted.Length > 0)
+                ? $"Units: {string.Join(separator: ", ", values: accepted)} ({label})."
+                : $"Unit: `{unitText}` ({label})."));
         }
         return string.Join(
             separator: "\n\n",

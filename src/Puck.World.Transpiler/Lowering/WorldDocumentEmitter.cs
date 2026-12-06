@@ -179,17 +179,21 @@ public static partial class WorldDocumentEmitter {
         scope.Annotations["ModuleAliases"] = new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance);
 
         scope.IndexDeclarations(statements: document.Statements);
-        if (inheritedState is not null) { PublishStateNames(state: inheritedState, scope: scope); }
-        IndexStateFamilies(statements: document.Statements, scope: scope);
         IndexInheritedEnums(document: document, enums: (inheritedEnums ?? []), scope: scope);
-        IndexTypesAndDerivedState(statements: document.Statements, scope: scope);
+        RegisterDirectEnums(statements: document.Statements, scope: scope);
+
+        var expandedRoot = ExpandRootStatements(statements: document.Statements, scope: scope, diagnostics: diagnostics);
+
+        IndexExpandedDeclarations(expandedRoot: expandedRoot, scope: scope);
         _ = DocumentLowering.At(
             context: typeof(WorldDefinition),
             lower: () => {
-                foreach (var statement in document.Statements) {
+                foreach (var (statement, stmtScope) in expandedRoot) {
+                    using var origin = stmtScope.EnterOrigin();
+
                     try {
                         ProcessStatement(
-                            scope: scope,
+                            scope: stmtScope,
                             statement: statement,
                             target: root
                         );
@@ -205,6 +209,7 @@ public static partial class WorldDocumentEmitter {
             },
             scope: scope
         );
+        ValidatePoolBindingCollisions(root: root, scope: scope);
 
         // The programs the uses lowered to keys stay out of every document until canonicalization places the rows each
         // document keeps (WorldDocumentMembers, over WorldShadeLowering.ProgramsOf), so no walk below reads them.
@@ -301,22 +306,45 @@ public static partial class WorldDocumentEmitter {
                 EnsureEnumRegistered(enumNode: enumNode, scope: scope);
                 break;
 
-            case FlagStatementNode { Name: "solid" }:
-                // LowerPlacementRow consumes the placement's bare solid flag after lowering its members.
+            case FlagStatementNode { Name: "solid" } flag:
+                if (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is PlacementRowState placementRow) {
+                    placementRow.SawBareSolid = true;
+                    placementRow.BareSolidSpan = flag.Span;
+                } else {
+                    ReportUnrecognizedSectionStatement(admitted: "document members and described constructs", scope: scope, section: "document", stmt: flag);
+                }
                 break;
 
             case RecordDeclarationNode recordNode: {
+                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                        ReportUnrecognizedSectionStatement(
+                            admitted: "document members (write 'record' directly at the document root or inside 'state { }')",
+                            scope: scope,
+                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
+                            stmt: recordNode
+                        );
+                        break;
+                    }
                     var state = ((target["state"] as JsonObject) ?? new JsonObject());
 
                     target["state"] = state;
                     var records = ((state["records"] as JsonArray) ?? new JsonArray());
 
                     state["records"] = records;
-                    records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var documentRoot) && ReferenceEquals(objA: target, objB: documentRoot)) ? DocumentJsonPointer.Child(index: records.Count, pointer: "/state/records") : null), scope: scope, state: state));
+                    records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: "/state/records"), scope: scope, state: state));
                     break;
                 }
 
             case StatePoolDeclarationNode poolNode: {
+                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                        ReportUnrecognizedSectionStatement(
+                            admitted: "document members (write 'pool' directly at the document root or inside 'state { }')",
+                            scope: scope,
+                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
+                            stmt: poolNode
+                        );
+                        break;
+                    }
                     var state = ((target["state"] as JsonObject) ?? new JsonObject());
 
                     target["state"] = state;
@@ -324,6 +352,26 @@ public static partial class WorldDocumentEmitter {
 
                     state["pools"] = pools;
                     pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: scope));
+                    break;
+                }
+
+            case StatePairPoolDeclarationNode pairPoolNode: {
+                    if (!ReferenceEquals(objA: target, objB: scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot"))) {
+                        ReportUnrecognizedSectionStatement(
+                            admitted: "document members (write 'pairPool' directly at the document root or inside 'state { }')",
+                            scope: scope,
+                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
+                            stmt: pairPoolNode
+                        );
+                        break;
+                    }
+                    var state = ((target["state"] as JsonObject) ?? new JsonObject());
+
+                    target["state"] = state;
+                    var pairPools = ((state["pairPools"] as JsonArray) ?? new JsonArray());
+
+                    state["pairPools"] = pairPools;
+                    pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: scope));
                     break;
                 }
 
@@ -439,10 +487,6 @@ public static partial class WorldDocumentEmitter {
                     }
 
                     var holderContext = DocumentLowering.MemberContext(scope: scope);
-
-                    if ((holderContext is null) && (propNode.Name == "scatter") && (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is true)) {
-                        holderContext = typeof(WorldPlacement);
-                    }
                     var lowered = DocumentLowering.LowerMember(
                         fieldKey: propNode.Name,
                         holder: holderContext,
@@ -453,6 +497,12 @@ public static partial class WorldDocumentEmitter {
                         sourcePointer: childPointer,
                         sourceIndexOffset: offset
                     );
+
+                    var refined = scope.Vocabulary.RefineContext(context: holderContext, memberName: propNode.Name, scope: scope, value: lowered);
+
+                    if (!ReferenceEquals(objA: refined, objB: holderContext)) {
+                        scope.Annotations[DocumentLowering.MemberContextKey] = refined;
+                    }
 
                     // An array written element by element maps each element to the text that wrote it, at the index it
                     // lands on once appended to whatever the member already held.
@@ -666,10 +716,6 @@ public static partial class WorldDocumentEmitter {
 
         var position = scope.Vocabulary.MemberContext(context: DocumentLowering.MemberContext(scope: scope), memberName: id);
 
-        if ((position is null) && (id == "scatter") && (block.Name is null) && (block.Target is null) && (block.NameExpression is null) && (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is true)) {
-            position = typeof(WorldPlacementScatter);
-        }
-
         // A section holding only its rows has one spelling, the array of them.
         if (
             (block.Name is null) &&
@@ -879,13 +925,25 @@ public static partial class WorldDocumentEmitter {
         var oldPointer = scope.CurrentPointer;
 
         scope.CurrentPointer = blockPointer;
-        foreach (var stmt in block.Statements) {
-            ProcessViewsStatement(
-                scope: scope,
-                stmt: stmt,
-                viewsObj: viewsObj
-            );
-        }
+        _ = DocumentLowering.At(
+            context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldViewDefaults)),
+            lower: () => {
+                foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
+                    statements: block.Statements,
+                    scope: scope,
+                    inRuleBody: false
+                )) {
+                    ProcessViewsStatement(
+                        scope: stmtScope,
+                        stmt: stmt,
+                        viewsObj: viewsObj
+                    );
+                }
+
+                return true;
+            },
+            scope: scope
+        );
         scope.CurrentPointer = oldPointer;
 
         return true;
@@ -896,7 +954,7 @@ public static partial class WorldDocumentEmitter {
     private static bool LowerRowCollectionBlock(BlockNode block, JsonObject parent, DocumentScope scope, string member, bool hashed, Type? row = null) {
         var rowObj = AppendNamedBlock(
             block: block,
-            row: row,
+            context: row,
             scope: scope,
             target: parent,
             targetKey: member
@@ -917,8 +975,12 @@ public static partial class WorldDocumentEmitter {
         var oldPointer = scope.CurrentPointer;
 
         scope.CurrentPointer = blockPointer;
-        var cartObj = LowerBlockToObject(
-            block: block,
+        var cartObj = DocumentLowering.At(
+            context: WorldDocumentVocabulary.CartridgePosition,
+            lower: () => LowerBlockToObject(
+                block: block,
+                scope: scope
+            ),
             scope: scope
         );
 
@@ -978,79 +1040,6 @@ public static partial class WorldDocumentEmitter {
         scope: scope
     );
 
-    // A value keyed on a clock (`{ clock, keys [ { at, value, ease } ] }`) lowers its keys' values against the field
-    // it stands in, so `value: 0.5deg` on an angle converts as the field's own literal would; `at` is a time.
-    internal static bool TryLowerKeyed(IReadOnlyList<PropertyNode> properties, string? fieldKey, DocumentScope scope, out JsonObject? value) {
-        value = null;
-
-        if (
-            (fieldKey is null) ||
-            (WorldDocumentEmitterUnits.Classify(fieldKey: fieldKey) == Puck.Transpiler.Units.UnitDimension.None) ||
-            !properties.Any(predicate: static property => (property.Name == "clock")) ||
-            !properties.Any(predicate: static property => ((property.Name == "keys") && (property.Value is ArrayExpressionNode)))
-        ) {
-            return false;
-        }
-
-        var keyed = new JsonObject();
-        // The keyed value's own position, which says its clock is a name; the keys' position says a key's ease is a
-        // closed word.
-        var holder = DocumentLowering.MemberContext(scope: scope);
-        var keysHolder = scope.Vocabulary.MemberContext(context: holder, memberName: "keys");
-
-        foreach (var property in properties) {
-            if ((property.Name != "keys") || (property.Value is not ArrayExpressionNode keys)) {
-                keyed[property.Name] = DocumentLowering.LowerMember(
-                    fieldKey: property.Name,
-                    holder: holder,
-                    holderName: null,
-                    memberName: property.Name,
-                    scope: scope,
-                    value: property.Value
-                );
-
-                continue;
-            }
-
-            var lowered = new JsonArray();
-
-            foreach (var element in keys.Elements) {
-                if (element is not ObjectExpressionNode key) {
-                    lowered.Add(item: DocumentLowering.LowerValue(expr: element, fieldKey: property.Name, scope: scope));
-
-                    continue;
-                }
-
-                var loweredKey = new JsonObject();
-
-                foreach (var member in key.Properties) {
-                    loweredKey[member.Name] = DocumentLowering.At(
-                        context: keysHolder,
-                        lower: () => DocumentLowering.LowerMember(
-                            fieldKey: ((member.Name == "value")
-                                ? fieldKey
-                                : member.Name),
-                            holder: keysHolder,
-                            holderName: null,
-                            memberName: member.Name,
-                            scope: scope,
-                            value: member.Value
-                        ),
-                        scope: scope
-                    );
-                }
-
-                lowered.Add(item: loweredKey);
-            }
-
-            keyed[property.Name] = lowered;
-        }
-
-        value = keyed;
-
-        return true;
-    }
-
     // `group "door" { shape …; shape … }` in a creation: its statements lower into the creation as if written in its
     // place, and every shape they write joins the group by its name, which the creation numbers when its document is
     // canonicalized (WorldDocumentMembers.NumberNamedGroups). A group composes in a scope of its own, so its booleans
@@ -1089,18 +1078,6 @@ public static partial class WorldDocumentEmitter {
         }
     }
     private static JsonObject LowerBlockToObject(BlockNode block, DocumentScope scope) {
-        if (
-            block.Statements.All(predicate: static statement => (statement is PropertyNode)) &&
-            TryLowerKeyed(
-            fieldKey: block.Identifier,
-            properties: [.. block.Statements.Cast<PropertyNode>()],
-            scope: scope,
-            value: out var keyed
-        )
-        ) {
-            return keyed!;
-        }
-
         var obj = new JsonObject();
 
         LowerMembers(block: block, parent: obj, scope: scope);
@@ -1112,25 +1089,41 @@ public static partial class WorldDocumentEmitter {
             fieldKey: fieldKey,
             scope: scope
         );
-    private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope, bool isViewsContext = false) {
+    private static List<(StatementNode Statement, DocumentScope Scope)> ExpandRootStatements(
+        IReadOnlyList<StatementNode> statements,
+        DocumentScope scope,
+        DiagnosticBag diagnostics
+    ) {
+        var expanded = new List<(StatementNode Statement, DocumentScope Scope)>(capacity: statements.Count);
+
+        foreach (var statement in statements) {
+            try {
+                foreach (var produced in DocumentLowering.ExpandBody(
+                    statements: [statement],
+                    scope: scope,
+                    inRuleBody: false,
+                    indexedTopLevel: true
+                )) {
+                    expanded.Add(item: produced);
+                }
+            } catch (DocumentEvaluationException error) {
+                diagnostics.Report(diagnostic: error.ToDiagnostic());
+                if ((error.Code == PuckDiagnosticCodes.EvaluationLimit) && (scope.Budget.Work >= DocumentEvaluationBudget.WorkLimit)) {
+                    break;
+                }
+            }
+        }
+
+        return expanded;
+    }
+    private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope) {
         DocumentLowering.ExpandTemplate(
             call: call,
-            initializeInvocation: InitializeInvocation,
             scope: scope,
-            sink: (isViewsContext
-            ? ProcessViewsStatement
-            : ProcessStatement),
+            sink: ProcessStatement,
             target: target
         );
     }
-    // Indexes what a template body declares before the body lowers, as the document's own statements are indexed
-    // before they do, so a family, type or derived row a template declares reads the same as one written in place.
-    // Every expansion route (a template call, one inside a state section, a module `use`) indexes through here.
-    private static void InitializeInvocation(DocumentScope invocationScope, IReadOnlyList<StatementNode> statements) {
-        IndexStateFamilies(scope: invocationScope, statements: statements);
-        IndexTypesAndDerivedState(scope: invocationScope, statements: statements);
-    }
-
     internal static bool ReadModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) {
         var expanded = new JsonObject();
         var call = new CallExpressionNode(name, [], span.Offset, span.Length, span.Line, span.Column);
@@ -1161,19 +1154,35 @@ public static partial class WorldDocumentEmitter {
         var before = scope.Diagnostics.ReportedErrors;
         using (scope.SourceMap?.PushOrigin(moduleInstance: (statement.UseAlias ?? call.Name)))
         using (scope.SourceMap?.PushIsolatedEntries()) {
+            var collected = new List<(StatementNode Statement, DocumentScope Scope)>();
+
             DocumentLowering.ExpandTemplate(
                 call,
                 expanded,
                 scope,
-                ProcessStatement,
+                (bodyStmt, _, bodyScope) => collected.Add(item: (bodyStmt, bodyScope)),
                 moduleAnnotations,
                 (parameter, value, bindingScope) => PreserveExternalReference(invocationAnnotations: moduleAnnotations, parameter: parameter, replacements: replacements, scope: bindingScope, value: value),
                 (invocationScope, statements) => {
                     expansionScope = invocationScope;
-                    InitializeInvocation(invocationScope: invocationScope, statements: statements);
+                    RegisterDirectEnums(statements: statements, scope: invocationScope);
                 }
             );
             if (expansionScope is not null) {
+                using var moduleOrigin = expansionScope.EnterOrigin();
+                var expandedModuleStatements = ExpandRootStatements(
+                    statements: [.. collected.Select(selector: static pair => pair.Statement)],
+                    scope: expansionScope,
+                    diagnostics: scope.Diagnostics
+                );
+
+                IndexExpandedDeclarations(expandedRoot: expandedModuleStatements, scope: expansionScope);
+                foreach (var (modStmt, modScope) in expandedModuleStatements) {
+                    using var modOrigin = modScope.EnterOrigin();
+
+                    ProcessStatement(scope: modScope, statement: modStmt, target: expanded);
+                }
+                ValidatePoolBindingCollisions(root: expanded, scope: expansionScope);
                 EmitStateFamilies(root: expanded, scope: expansionScope);
                 MaterializeDeclaredEnums(root: expanded, scope: expansionScope);
             }
@@ -1251,22 +1260,25 @@ public static partial class WorldDocumentEmitter {
 
         MergeExpandedModule(expanded: expanded, origin: statement, pointer: "", scope: scope, spans: expandedSpans, target: target);
     }
+    // Publishes the rows, gates and pools a lowered state object declares into the scope's catalogs: an inherited
+    // basis's state before the document lowers, and a used module's once it has expanded.
     private static void PublishStateNames(JsonObject state, DocumentScope scope) {
-        if ((state["world"] is JsonArray rows) && scope.Annotations.TryGetValue(key: "DeclaredRows", value: out var rowsValue)) {
+        if (state["world"] is JsonArray rows) {
             foreach (var row in rows.OfType<JsonObject>()) {
                 if (row["name"]?.GetValue<string>() is { } name) {
-                    ((ImmutableHashSet<string>.Builder)rowsValue!).Add(item: name);
-                    if (string.Equals(a: row["kind"]?.GetValue<string>(), b: "Bool", comparisonType: StringComparison.OrdinalIgnoreCase) && scope.Annotations.TryGetValue(key: "DeclaredGates", value: out var gatesValue)) {
-                        ((ImmutableHashSet<string>.Builder)gatesValue!).Add(item: name);
+                    RecordCatalogName(catalogName: "DeclaredRows", name: name, scope: scope);
+                    if (string.Equals(a: row["kind"]?.GetValue<string>(), b: "Bool", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                        RecordCatalogName(catalogName: "DeclaredGates", name: name, scope: scope);
                     }
                 }
             }
         }
-        if ((state["pools"] is JsonArray pools) && scope.Annotations.TryGetValue(key: "DeclaredPools", value: out var poolsValue)) {
+        foreach (var member in (ReadOnlySpan<string>)["pools", "pairPools"]) {
+            if (state[member] is not JsonArray pools) { continue; }
             foreach (var pool in pools.OfType<JsonObject>()) {
                 if (pool["name"]?.GetValue<string>() is { } name) {
-                    ((ImmutableHashSet<string>.Builder)poolsValue!).Add(item: name);
-                    if (scope.Annotations.TryGetValue(key: "DeclaredRows", value: out var declaredRows)) { ((ImmutableHashSet<string>.Builder)declaredRows!).Add(item: name); }
+                    RecordCatalogName(catalogName: "DeclaredPools", name: name, scope: scope);
+                    RecordCatalogName(catalogName: "DeclaredRows", name: name, scope: scope);
                 }
             }
         }
@@ -1374,28 +1386,13 @@ public static partial class WorldDocumentEmitter {
         }
     }
     private static void ProcessViewsStatement(StatementNode stmt, JsonObject viewsObj, DocumentScope scope) {
-        if (stmt is ForStatementNode loop) {
-            DocumentLowering.ExpandFor(
-                loop: loop,
-                scope: scope,
-                sink: ProcessViewsStatement,
-                target: viewsObj
-            );
-
-            return;
-        }
-        if (stmt is ConditionalStatementNode branch) {
-            DocumentLowering.ExpandConditional(branch: branch, scope: scope, sink: ProcessViewsStatement, target: viewsObj);
-
-            return;
-        }
-
         if (stmt is BlockNode subBlock) {
             var subId = subBlock.Identifier.ToLowerInvariant();
 
             if (subId is "layout" or "layouts") {
                 AppendNamedBlock(
                     block: subBlock,
+                    context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldViewLayout)),
                     scope: scope,
                     target: viewsObj,
                     targetKey: "layouts"
@@ -1403,7 +1400,7 @@ public static partial class WorldDocumentEmitter {
             } else if (subId is "graph" or "graphs") {
                 AppendNamedBlock(
                     block: subBlock,
-                    row: typeof(WorldViewGraph),
+                    context: typeof(WorldViewGraph),
                     scope: scope,
                     target: viewsObj,
                     targetKey: "graphs"
@@ -1411,6 +1408,7 @@ public static partial class WorldDocumentEmitter {
             } else if (subId is "post") {
                 AppendNamedBlock(
                     block: subBlock,
+                    context: typeof(WorldViewPostPass),
                     scope: scope,
                     target: viewsObj,
                     targetKey: "post"
@@ -1420,13 +1418,17 @@ public static partial class WorldDocumentEmitter {
                     jsonPointer: DocumentJsonPointer.Child(name: "seatRig", pointer: scope.CurrentPointer),
                     span: subBlock.Span
                 );
-                var seatRigObj = LowerBlockToObject(
-                    block: subBlock,
+                var seatRigObj = DocumentLowering.At(
+                    context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldCameraProgram)),
+                    lower: () => LowerBlockToObject(
+                        block: subBlock,
+                        scope: scope
+                    ),
                     scope: scope
                 );
 
-                if (subBlock.Name is not null) {
-                    seatRigObj["name"] = subBlock.Name;
+                if (DocumentLowering.ResolveBlockName(block: subBlock, scope: scope) is { Length: > 0 } rigName) {
+                    seatRigObj["name"] = rigName;
                 }
                 DocumentLowering.AssignMember(key: "seatRig", scope: scope, span: subBlock.Span, target: viewsObj, value: seatRigObj);
             } else if (subId is "seatcontrol") {
@@ -1439,34 +1441,46 @@ public static partial class WorldDocumentEmitter {
                     scope: scope,
                     span: subBlock.Span,
                     target: viewsObj,
-                    value: LowerBlockToObject(
-                        block: subBlock,
+                    value: DocumentLowering.At(
+                        context: typeof(WorldSeatViewControl),
+                        lower: () => LowerBlockToObject(
+                            block: subBlock,
+                            scope: scope
+                        ),
                         scope: scope
                     )
                 );
-            } else {
+            } else if (WorldCallArguments.HasMember(member: subBlock.Identifier, owner: typeof(WorldViewDefaults))) {
                 DocumentLowering.AssignMember(
                     key: subBlock.Identifier,
                     scope: scope,
                     span: subBlock.Span,
                     target: viewsObj,
-                    value: LowerBlockToObject(
-                        block: subBlock,
+                    value: DocumentLowering.At(
+                        context: scope.Vocabulary.MemberContext(context: DocumentLowering.MemberContext(scope: scope), memberName: subBlock.Identifier),
+                        lower: () => LowerBlockToObject(
+                            block: subBlock,
+                            scope: scope
+                        ),
                         scope: scope
                     )
                 );
+            } else {
+                ReportUnrecognizedSectionStatement(
+                    admitted: "'layout', 'graph', 'post', 'seatRig', 'seatControl' blocks and view properties",
+                    scope: scope,
+                    section: "views",
+                    stmt: subBlock
+                );
             }
-        } else if (stmt is PropertyNode prop) {
-            ProcessStatement(scope: scope, statement: prop, target: viewsObj);
-        } else if (
-            (stmt is ExpressionStatementNode exprStmt) &&
-            (exprStmt.Expression is CallExpressionNode call)
-        ) {
-            ExpandTemplateInvocation(
-                call,
-                viewsObj,
-                scope,
-                isViewsContext: true
+        } else if (stmt is PropertyNode or ExpressionStatementNode { IsUse: true }) {
+            ProcessStatement(scope: scope, statement: stmt, target: viewsObj);
+        } else {
+            ReportUnrecognizedSectionStatement(
+                admitted: "'layout', 'graph', 'post', 'seatRig', 'seatControl' blocks and view properties",
+                scope: scope,
+                section: "views",
+                stmt: stmt
             );
         }
     }
@@ -1478,7 +1492,7 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         JsonObject target,
         string targetKey,
-        Type? row = null
+        object? context = null
     ) {
         if (target[targetKey] is not JsonArray array) {
             array = [];
@@ -1492,9 +1506,9 @@ public static partial class WorldDocumentEmitter {
             span: block.Span
         );
         scope.CurrentPointer = rowPointer;
-        var obj = ((row is null)
+        var obj = ((context is null)
             ? LowerBlockToObject(block: block, scope: scope)
-            : DocumentLowering.At(context: row, lower: () => LowerBlockToObject(block: block, scope: scope), scope: scope)
+            : DocumentLowering.At(context: context, lower: () => LowerBlockToObject(block: block, scope: scope), scope: scope)
         );
 
         scope.CurrentPointer = oldPointer;

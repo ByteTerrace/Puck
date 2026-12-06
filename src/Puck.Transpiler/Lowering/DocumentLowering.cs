@@ -64,21 +64,69 @@ public static partial class DocumentLowering {
     private static bool EvaluatingField;
     [ThreadStatic]
     private static string? EvaluatedField;
+    [ThreadStatic]
+    private static FieldUnit? EvaluatedDestination;
+    [ThreadStatic]
+    private static FieldUnit? ActiveDestination;
 
-    // Whether a value evaluated now for `fieldKey` is entered within the evaluation of that same field, which checks its
-    // dimension once (Evaluate): part of what a kept evaluation is keyed by.
-    internal static bool EntersOwnField(string? fieldKey) => (EvaluatingField && string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal));
+    /// <summary>Gets the physical unit contract of the destination currently being lowered, or <see langword="null"/>
+    /// when no schema destination governs the current expression.</summary>
+    /// <param name="scope">The lowering scope.</param>
+    /// <returns>The active destination contract, or <see langword="null"/>.</returns>
+    public static FieldUnit? DestinationUnit(DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(argument: scope);
+
+        return ActiveDestination;
+    }
+    /// <summary>Runs <paramref name="lower"/> with <paramref name="destination"/> as the active physical unit contract.</summary>
+    /// <typeparam name="T">What <paramref name="lower"/> returns.</typeparam>
+    /// <param name="destination">The destination contract, or <see langword="null"/>.</param>
+    /// <param name="lower">The lowering to run.</param>
+    /// <returns>What <paramref name="lower"/> returned.</returns>
+    public static T AtDestination<T>(FieldUnit? destination, Func<T> lower) {
+        ArgumentNullException.ThrowIfNull(argument: lower);
+
+        return AtDestination(destination: destination, lower: static run => run(), state: lower);
+    }
+    /// <summary>Runs <paramref name="lower"/> over <paramref name="state"/> with <paramref name="destination"/> as the
+    /// active physical unit contract.</summary>
+    /// <typeparam name="TState">What <paramref name="lower"/> reads.</typeparam>
+    /// <typeparam name="T">What <paramref name="lower"/> returns.</typeparam>
+    /// <param name="destination">The destination contract, or <see langword="null"/>.</param>
+    /// <param name="state">The state handed to <paramref name="lower"/>.</param>
+    /// <param name="lower">The lowering to run.</param>
+    /// <returns>What <paramref name="lower"/> returned.</returns>
+    public static T AtDestination<TState, T>(FieldUnit? destination, TState state, Func<TState, T> lower) {
+        ArgumentNullException.ThrowIfNull(argument: lower);
+
+        var outer = ActiveDestination;
+
+        ActiveDestination = destination;
+        try {
+            return lower(arg: state);
+        } finally {
+            ActiveDestination = outer;
+        }
+    }
+
+    // Whether a value evaluated now for `fieldKey` is entered within the evaluation of that same field and destination,
+    // which checks its dimension once (Evaluate): part of what a kept evaluation is keyed by.
+    internal static bool EntersOwnField(string? fieldKey) => (
+        EvaluatingField &&
+        string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal) &&
+        (EvaluatedDestination == ((fieldKey is null) ? null : ActiveDestination))
+    );
     // The field being evaluated on this thread, for a kept evaluation's record of a read, and the scope that reads again
     // as it was read.
-    internal static (bool Evaluating, string? Field) FieldState => (EvaluatingField, EvaluatedField);
-    internal static FieldStateScope InFieldState((bool Evaluating, string? Field) state) {
-        var outer = (EvaluatingField, EvaluatedField);
+    internal static (bool Evaluating, string? Field, FieldUnit? Destination) FieldState => (EvaluatingField, EvaluatedField, EvaluatedDestination);
+    internal static FieldStateScope InFieldState((bool Evaluating, string? Field, FieldUnit? Destination) state) {
+        var outer = (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
 
-        (EvaluatingField, EvaluatedField) = state;
+        (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = (state.Evaluating, state.Field, state.Destination, state.Destination);
         return new FieldStateScope(outer: outer);
     }
-    internal readonly struct FieldStateScope((bool Evaluating, string? Field) outer) : IDisposable {
-        public void Dispose() => (EvaluatingField, EvaluatedField) = outer;
+    internal readonly struct FieldStateScope((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) outer) : IDisposable {
+        public void Dispose() => (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = outer;
     }
 
     /// <summary>Evaluates an expression and says whether the result is owned: a value this evaluation built from
@@ -97,13 +145,14 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(scope);
 
-        var (outerInField, outerField) = (EvaluatingField, EvaluatedField);
+        var currentDestination = ((fieldKey is null) ? null : ActiveDestination);
+        var (outerInField, outerField, outerDestination) = (EvaluatingField, EvaluatedField, EvaluatedDestination);
 
-        if (!outerInField || !string.Equals(a: outerField, b: fieldKey, comparisonType: StringComparison.Ordinal)) {
+        if (!outerInField || !string.Equals(a: outerField, b: fieldKey, comparisonType: StringComparison.Ordinal) || (outerDestination != currentDestination)) {
             DocumentDimensions.CheckField(expression: expr, fieldKey: fieldKey, scope: scope);
         }
 
-        (EvaluatingField, EvaluatedField) = (true, fieldKey);
+        (EvaluatingField, EvaluatedField, EvaluatedDestination) = (true, fieldKey, currentDestination);
 
         try {
             var value = EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope);
@@ -113,7 +162,7 @@ public static partial class DocumentLowering {
             if (IsRefusedRead(value: value)) { scope.Diagnostics.MarkRefused(span: expr.Span); }
             return value;
         } finally {
-            (EvaluatingField, EvaluatedField) = (outerInField, outerField);
+            (EvaluatingField, EvaluatedField, EvaluatedDestination) = (outerInField, outerField, outerDestination);
         }
     }
 
@@ -238,8 +287,9 @@ public static partial class DocumentLowering {
                 }
                 // A let holding a record lands where it is read as the record written there: its members take a row's
                 // spelling and lower at their own positions.
-                if (!scope.Locals.ContainsKey(key: ident.Name) && scope.Constants.TryGetValue(key: ident.Name, value: out var declared) &&
-                    (declared is ObjectExpressionNode or ArrayExpressionNode or WithExpressionNode) && (MemberContext(scope: scope) is { } position)) {
+                if ((fieldKey is not null and not DocumentDimensions.ArgumentPosition) && !scope.Locals.ContainsKey(key: ident.Name) && scope.Constants.TryGetValue(key: ident.Name, value: out var declared) &&
+                    (declared is not (LiteralExpressionNode or ColorExpressionNode or UnitAnnotationNode or InterpolatedStringNode or FunctionExpressionNode)) &&
+                    (MemberContext(scope: scope) is { } position)) {
                     if (scope.TryLowerBindingAt(fieldKey: fieldKey, name: ident.Name, position: position, value: out var placed)) {
                         return placed;
                     }
@@ -362,10 +412,33 @@ public static partial class DocumentLowering {
                         if (name is not null) { holder = (scope.Vocabulary.CallContext(callName: name, context: holder) ?? holder); }
                     }
 
-                    foreach (var prop in ObjectMembers(record: obj, scope: scope)) {
-                        var pointer = ValueChild(scope: scope, member: prop.Name);
+                    var members = ObjectMembers(record: obj, scope: scope);
+                    // Lower `clock` first when present alongside other properties so a keyed object's `keys` know
+                    // which clock governs `at` regardless of property order.
+                    var clockProperty = ((holder is not null) ? members.FirstOrDefault(predicate: static property => (property.Name == "clock")) : null);
 
-                        jsonObj[prop.Name] = LowerMember(
+                    if (clockProperty is not null) {
+                        var clockPointer = ValueChild(scope: scope, member: clockProperty.Name);
+                        var clockValue = LowerMember(
+                            fieldKey: clockProperty.Name,
+                            holder: holder,
+                            holderName: null,
+                            memberName: clockProperty.Name,
+                            scope: scope,
+                            value: clockProperty.Value,
+                            sourcePointer: clockPointer
+                        );
+
+                        jsonObj[clockProperty.Name] = clockValue;
+                        holder = scope.Vocabulary.RefineContext(context: holder, memberName: clockProperty.Name, scope: scope, value: clockValue);
+                    }
+
+                    foreach (var prop in members) {
+                        if (ReferenceEquals(objA: prop, objB: clockProperty)) {
+                            continue;
+                        }
+                        var pointer = ValueChild(scope: scope, member: prop.Name);
+                        var lowered = LowerMember(
                             fieldKey: prop.Name,
                             holder: holder,
                             holderName: null,
@@ -374,6 +447,9 @@ public static partial class DocumentLowering {
                             value: prop.Value,
                             sourcePointer: pointer
                         );
+
+                        jsonObj[prop.Name] = lowered;
+                        holder = scope.Vocabulary.RefineContext(context: holder, memberName: prop.Name, scope: scope, value: lowered);
                     }
 
                     return jsonObj;
@@ -848,22 +924,28 @@ public static partial class DocumentLowering {
             return JsonValue.Create(value: word.Name);
         }
 
+        var destination = scope.Vocabulary.ClassifyDestination(context: holder, memberName: memberName, scope: scope);
+
         // Static lambdas over the member's state, so lowering a member builds no closure.
         return AtValuePointer(
             indexOffset: sourceIndexOffset,
             lower: static member => At(
                 context: member.Scope.Vocabulary.MemberContext(context: member.Holder, memberName: member.MemberName),
-                lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
-                    form: member.Form,
-                    scope: member.Scope,
-                    value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                lower: static member => AtDestination(
+                    destination: member.Destination,
+                    lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
+                        form: member.Form,
+                        scope: member.Scope,
+                        value: LowerValue(expr: Operand(form: member.Form, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                    ),
+                    state: member
                 ),
                 scope: member.Scope,
                 state: member
             ),
             pointer: sourcePointer,
             scope: scope,
-            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey, Holder: holder, MemberName: memberName)
+            state: (Scope: scope, Form: form, Value: value, FieldKey: fieldKey, Holder: holder, MemberName: memberName, Destination: destination)
         );
     }
     /// <summary>Runs <paramref name="lower"/> with <paramref name="context"/> as the position its values fill.</summary>
@@ -1657,7 +1739,7 @@ public static partial class DocumentLowering {
     // unit here only converts; a unit no suffix spells is refused.
     private static JsonNode LowerUnitLiteral(double numVal, decimal? authored, string unit, string? fieldKey, SourceSpan span, DocumentScope scope) {
         if (!UnitConversion.TryRead(
-            degrees: (DocumentDimensions.Classify(fieldKey: fieldKey, scope: scope) == UnitDimension.Degrees),
+            degrees: (DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: scope)?.Degrees == true),
             unit: unit,
             value: out var read
         )) {
@@ -1986,8 +2068,10 @@ public static partial class DocumentLowering {
     /// <param name="bindLets">Whether to evaluate and bind compile-time <c>let</c> statements inside the loop body
     /// rather than yielding them (false for vocabularies such as <c>shade</c> whose <c>let</c>s hold runtime
     /// expressions).</param>
+    /// <param name="ruleBody">Whether the loop stands in a rule body, where a bound <c>let</c> shadows a rule local of
+    /// its name (<see cref="DocumentScope.WithRuleBinders"/>).</param>
     /// <returns>Each produced statement and the scope to lower it under.</returns>
-    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandForStatements(ForStatementNode loop, DocumentScope scope, bool bindLets = true) {
+    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandForStatements(ForStatementNode loop, DocumentScope scope, bool bindLets = true, bool ruleBody = false) {
         ArgumentNullException.ThrowIfNull(loop);
         ArgumentNullException.ThrowIfNull(scope);
         using var expansion = scope.Budget.Expand(label: "Expanded 'for' loop here.", sourcePath: scope.SourcePath, span: loop.Span);
@@ -2014,7 +2098,7 @@ public static partial class DocumentLowering {
                     span: statement.Span
                 );
                 if (bindLets && (statement is LetNode binding)) {
-                    active = BindLocalLet(binding: binding, scope: active);
+                    active = BindLocalLet(binding: binding, ruleBody: ruleBody, scope: active);
                     continue;
                 }
                 yield return (statement, active);
@@ -2042,8 +2126,10 @@ public static partial class DocumentLowering {
     /// <param name="scope">The enclosing scope.</param>
     /// <param name="bindLets">Whether to evaluate and bind compile-time <c>let</c> statements inside the branch rather
     /// than yielding them.</param>
+    /// <param name="ruleBody">Whether the branch stands in a rule body, where a bound <c>let</c> shadows a rule local
+    /// of its name (<see cref="DocumentScope.WithRuleBinders"/>).</param>
     /// <returns>Each produced statement and the scope to lower it under.</returns>
-    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandConditionalStatements(ConditionalStatementNode branch, DocumentScope scope, bool bindLets = true) {
+    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandConditionalStatements(ConditionalStatementNode branch, DocumentScope scope, bool bindLets = true, bool ruleBody = false) {
         ArgumentNullException.ThrowIfNull(branch);
         ArgumentNullException.ThrowIfNull(scope);
         using var expansion = scope.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: scope.SourcePath, span: branch.Span);
@@ -2054,11 +2140,11 @@ public static partial class DocumentLowering {
         foreach (var statement in (chosen ?? [])) {
             scope.Budget.Spend(count: 1, span: statement.Span);
             if (bindLets && (statement is LetNode binding)) {
-                active = BindLocalLet(binding: binding, scope: active);
+                active = BindLocalLet(binding: binding, ruleBody: ruleBody, scope: active);
                 continue;
             }
             if (statement is ConditionalStatementNode nested) {
-                foreach (var produced in ExpandConditionalStatements(bindLets: bindLets, branch: nested, scope: active)) {
+                foreach (var produced in ExpandConditionalStatements(bindLets: bindLets, branch: nested, ruleBody: ruleBody, scope: active)) {
                     yield return produced;
                 }
                 continue;
@@ -2103,12 +2189,16 @@ public static partial class DocumentLowering {
     /// function or a lambda is called by its name.</summary>
     /// <param name="binding">The <c>let</c> declaration.</param>
     /// <param name="scope">The enclosing scope.</param>
+    /// <param name="ruleBody">Whether the <c>let</c> stands in a rule body, where it shadows a rule local of its name
+    /// (<see cref="DocumentScope.WithRuleBinders"/>).</param>
     /// <returns>The child scope carrying the binding.</returns>
-    public static DocumentScope BindLocalLet(LetNode binding, DocumentScope scope) {
+    public static DocumentScope BindLocalLet(LetNode binding, DocumentScope scope, bool ruleBody = false) {
         ArgumentNullException.ThrowIfNull(binding);
         ArgumentNullException.ThrowIfNull(scope);
 
-        return BindLazily(name: binding.Name, scope: scope, value: binding.Value);
+        var bound = BindLazily(name: binding.Name, scope: scope, value: binding.Value);
+
+        return (ruleBody ? bound.WithRuleBinders(names: [binding.Name]) : bound);
     }
     /// <summary>Binds a name by need: the returned scope reads <paramref name="name"/> as <paramref name="value"/>
     /// evaluated in <paramref name="scope"/>, once for each field it fills, when it is first read, and never when nothing
@@ -2288,7 +2378,7 @@ public static partial class DocumentLowering {
             invocationConstants: definitionScope.Constants.Derive(),
             diagnostics: scope.Diagnostics,
             sourcePath: template.DefinitionPath
-        );
+        ).WithActiveTemplateParameters(names: template.Parameters.Select(selector: static parameter => parameter.Name));
         var consumed = new HashSet<int>();
         var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");
@@ -2458,6 +2548,8 @@ public static partial class DocumentLowering {
         var useSite = ((template.DefinitionPath is not null)
             ? new DiagnosticRelated(Message: $"Expanded from '{templateName}' here.", SourcePath: scope.SourcePath, Span: call.Span)
             : null);
+
+        invocationScope = invocationScope.WithOriginRelated(related: useSite);
 
         using var templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 
@@ -2678,73 +2770,149 @@ public static partial class DocumentLowering {
             written: local.Name
         ) ?? local.Name);
     }
-    /// <summary>Flattens a rule body's compile-time <c>for</c> loops into the statements they produce, each paired
-    /// with the scope its loop bindings are live in; every other statement stands in the enclosing scope.</summary>
-    /// <param name="statements">The body as written: a rule's, a step's, a branch's or a transaction's.</param>
+    /// <summary>Flattens a block or rule body's compile-time <c>let</c>, <c>if</c>, <c>for</c>, and template
+    /// invocations into the statements they produce, each paired with the scope its bindings are live in.</summary>
+    /// <param name="statements">The body as written.</param>
     /// <param name="scope">The enclosing scope.</param>
-    /// <returns>The statements in order, loops unrolled, nested loops included.</returns>
-    /// <remarks>A loop repeats locals and effects. A <c>when</c>, a <c>decision</c> or a nested <c>rule</c> inside
-    /// one is refused as <see cref="PuckDiagnosticCodes.ForRepeatsARuleMember"/> and produces nothing, since a rule
-    /// carries one of each; a field assignment is refused by <see cref="ValidateForBody"/>, and a sequence not known
-    /// at compile time by <see cref="PuckDiagnosticCodes.ForSequenceRefused"/>. Every produced statement is lowered
-    /// and priced like one written out by hand.</remarks>
-    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandBody(IReadOnlyList<StatementNode> statements, DocumentScope scope) {
+    /// <param name="inRuleBody">Whether the body stands inside a rule or effect list: <c>for</c> refuses repeated rule
+    /// members, loop/template binders shadow rule locals, and only <c>rule template</c> calls expand as templates (so
+    /// action effect calls pass through).</param>
+    /// <param name="initializeInvocation">An optional vocabulary initializer run on each template invocation.</param>
+    /// <param name="indexedTopLevel">Whether top-level <c>let</c> declarations in <paramref name="statements"/> were
+    /// already indexed lazily into <paramref name="scope"/>'s constants (as at document root or a template body).</param>
+    /// <returns>The statements in order, compile-time constructs expanded recursively.</returns>
+    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandBody(
+        IReadOnlyList<StatementNode> statements,
+        DocumentScope scope,
+        bool inRuleBody = true,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation = null,
+        bool indexedTopLevel = false
+    ) {
         ArgumentNullException.ThrowIfNull(statements);
         ArgumentNullException.ThrowIfNull(scope);
 
+        var active = scope;
+
         foreach (var statement in statements) {
-            // A rule template's call splices its body here under its bound arguments, as a `for` does its iterations.
-            if ((statement is ExpressionStatementNode { Expression: CallExpressionNode call }) && scope.Templates.TryGetValue(key: call.Name, value: out var template) && template.IsRuleBody) {
-                // The template's parameters are its body's inner bindings, above the calling rule's locals.
-                string[] binders = [.. scope.RuleBinders, .. template.Parameters.Select(selector: static parameter => parameter.Name)];
-
-                foreach (var (member, invocation) in TemplateStatements(call, scope, annotations: null, bindArgument: null, initializeInvocation: null, inRuleBody: true)) {
-                    foreach (var flattened in ExpandBody(scope: invocation.WithRuleBinders(names: binders), statements: [member])) {
-                        yield return flattened;
-                    }
-                }
-                continue;
-            }
-            if (statement is not ForStatementNode loop) {
-                yield return (statement, scope);
-
-                continue;
-            }
-
-            foreach (var member in loop.Body) {
-                if (member is WhenStatementNode or DecisionBlockNode or RuleBlockNode) {
-                    scope.Diagnostics.ReportError(
-                        code: PuckDiagnosticCodes.ForRepeatsARuleMember,
-                        message: (member switch {
-                            WhenStatementNode => DiagnosticText.Compose(
-                                fix: "Write the condition in the rule's own 'when', or in an 'if' inside the loop",
-                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'when', so a 'when' cannot be repeated"),
-                            DecisionBlockNode => DiagnosticText.Compose(
-                                fix: "Write the decision beside the loop, inside the rule",
-                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'decision', so a 'decision' cannot be repeated"),
-                            _ => DiagnosticText.Compose(
-                                fix: "Stamp rules with a 'for' outside any rule body",
-                                problem: "A 'for' inside a rule repeats its locals and effects, so it cannot repeat a nested 'rule'"),
-                        }),
-                        span: member.Span
-                    );
-                }
-            }
-
-            foreach (var (produced, iteration) in ExpandForStatements(
-                loop: loop,
-                scope: scope
-            )) {
-                if (produced is WhenStatementNode or DecisionBlockNode or RuleBlockNode) {
+            switch (statement) {
+                case ErrorStatementNode:
+                case TemplateNode:
                     continue;
-                }
 
-                foreach (var flattened in ExpandBody(
-                    scope: iteration.WithRuleBinders(names: [.. ((IEnumerable<string?>)[loop.Item, loop.Index]).OfType<string>()]),
-                    statements: [produced]
-                )) {
-                    yield return flattened;
-                }
+                case LetNode binding:
+                    if (!indexedTopLevel) {
+                        active = BindLocalLet(binding: binding, ruleBody: inRuleBody, scope: active);
+                    }
+                    continue;
+
+                case ConditionalStatementNode branch:
+                    foreach (var (produced, chosen) in ExpandConditionalStatements(branch: branch, ruleBody: inRuleBody, scope: active)) {
+                        foreach (var flattened in ExpandBody(
+                            statements: [produced],
+                            scope: chosen,
+                            inRuleBody: inRuleBody,
+                            initializeInvocation: initializeInvocation
+                        )) {
+                            yield return flattened;
+                        }
+                    }
+                    continue;
+
+                case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call }: {
+                        var resolvedName = call.Name;
+
+                        if (active.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
+                            resolvedName = boundName;
+                        }
+                        if (inRuleBody) {
+                            if (!active.Templates.TryGetValue(key: resolvedName, value: out var ruleTemplate) || !ruleTemplate.IsRuleBody) {
+                                yield return (statement, active);
+                                continue;
+                            }
+                            string[] binders = [
+                                .. active.RuleBinders,
+                                .. ruleTemplate.Parameters.Select(selector: static parameter => parameter.Name),
+                                .. ruleTemplate.Body.Statements.OfType<LetNode>().Select(selector: static binding => binding.Name),
+                            ];
+
+                            foreach (var (member, invocation) in TemplateStatements(call, active, annotations: null, bindArgument: null, initializeInvocation: initializeInvocation, inRuleBody: true)) {
+                                if (member is LetNode or TemplateNode) {
+                                    continue;
+                                }
+                                foreach (var flattened in ExpandBody(
+                                    statements: [member],
+                                    scope: invocation.WithRuleBinders(names: binders),
+                                    inRuleBody: true,
+                                    initializeInvocation: initializeInvocation,
+                                    indexedTopLevel: false
+                                )) {
+                                    yield return flattened;
+                                }
+                            }
+                            continue;
+                        }
+
+                        foreach (var (member, invocation) in TemplateStatements(call, active, annotations: null, bindArgument: null, initializeInvocation: initializeInvocation, inRuleBody: false)) {
+                            if (member is LetNode or TemplateNode) {
+                                continue;
+                            }
+                            foreach (var flattened in ExpandBody(
+                                statements: [member],
+                                scope: invocation,
+                                inRuleBody: false,
+                                initializeInvocation: initializeInvocation,
+                                indexedTopLevel: false
+                            )) {
+                                yield return flattened;
+                            }
+                        }
+                        continue;
+                    }
+
+                case ForStatementNode loop: {
+                        if (inRuleBody) {
+                            foreach (var member in loop.Body) {
+                                if (member is WhenStatementNode or DecisionBlockNode or RuleBlockNode) {
+                                    active.Diagnostics.ReportError(
+                                        code: PuckDiagnosticCodes.ForRepeatsARuleMember,
+                                        message: (member switch {
+                                            WhenStatementNode => DiagnosticText.Compose(
+                                                fix: "Write the condition in the rule's own 'when', or in an 'if' inside the loop",
+                                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'when', so a 'when' cannot be repeated"),
+                                            DecisionBlockNode => DiagnosticText.Compose(
+                                                fix: "Write the decision beside the loop, inside the rule",
+                                                problem: "A 'for' inside a rule repeats its locals and effects, and a rule has one 'decision', so a 'decision' cannot be repeated"),
+                                            _ => DiagnosticText.Compose(
+                                                fix: "Stamp rules with a 'for' outside any rule body",
+                                                problem: "A 'for' inside a rule repeats its locals and effects, so it cannot repeat a nested 'rule'"),
+                                        }),
+                                        span: member.Span
+                                    );
+                                }
+                            }
+                        }
+
+                        string[] loopBinders = (inRuleBody ? [.. ((IEnumerable<string?>)[loop.Item, loop.Index]).OfType<string>()] : []);
+
+                        foreach (var (produced, iteration) in ExpandForStatements(loop: loop, ruleBody: inRuleBody, scope: active)) {
+                            if (inRuleBody && (produced is WhenStatementNode or DecisionBlockNode or RuleBlockNode)) {
+                                continue;
+                            }
+                            foreach (var flattened in ExpandBody(
+                                statements: [produced],
+                                scope: (inRuleBody ? iteration.WithRuleBinders(names: loopBinders) : iteration),
+                                inRuleBody: inRuleBody,
+                                initializeInvocation: initializeInvocation
+                            )) {
+                                yield return flattened;
+                            }
+                        }
+                        continue;
+                    }
+
+                default:
+                    yield return (statement, active);
+                    continue;
             }
         }
     }

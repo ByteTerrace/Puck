@@ -1087,7 +1087,15 @@ public static partial class WorldDocumentEmitter {
         return 0L;
     }
     private static ulong TickCount(TestTicksStepNode ticks, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
-        if ((DocumentLowering.EvaluateValue(expr: ticks.Ticks, scope: Evaluating(bound: bound, scope: scope)) is JsonValue value) && value.TryGetValue(value: out long count) && (count > 0L)) {
+        var evalScope = Evaluating(bound: bound, scope: scope);
+        var inferred = DocumentDimensions.Infer(expression: ticks.Ticks, scope: evalScope);
+
+        if (
+            ((inferred.Knowledge != DimensionKnowledge.Known) || inferred.Dimension.IsNone) &&
+            (DocumentLowering.EvaluateValue(expr: ticks.Ticks, scope: evalScope) is JsonValue value) &&
+            value.TryGetValue(value: out long count) &&
+            (count > 0L)
+        ) {
             return (ulong)count;
         }
 

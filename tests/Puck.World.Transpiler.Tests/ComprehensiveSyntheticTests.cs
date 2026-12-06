@@ -164,7 +164,7 @@ public class ComprehensiveSyntheticTests {
                 seatControl {
                     maxPitch: 0.01
                     minPitch: -0.01
-                    yawReference: "World"
+                    yawReference: World
                 }
 
                 seatRigPreset("pilot", turnAngle, 2.5m)

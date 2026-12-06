@@ -33,14 +33,65 @@ public static partial class WorldNameRegistry {
         var property = model.DeclaringType.GetProperty(model.Member, BindingFlags.Instance | BindingFlags.Public);
         var name = property?.GetCustomAttribute<DocumentNameAttribute>();
         var text = property?.GetCustomAttribute<DocumentTextAttribute>();
+        var unitAttr = property?.GetCustomAttribute<DocumentUnitAttribute>();
         var field = name is null
             ? Implicit(model.DeclaringType, model.Member, model.Type)
             : new WorldNameField(model.DeclaringType, model.Member, name.Kind, name.Role, name.Facet);
         if (text is not null && (field is not null || string.IsNullOrWhiteSpace(text.Purpose))) {
             throw new InvalidOperationException($"{model.DeclaringType.Name}.{model.Member} must declare one spelling and give literal or local text a purpose.");
         }
-        return model with { NameField = field, TextPurpose = text?.Purpose, RenderLane = (property?.GetCustomAttribute<DocumentRenderLaneAttribute>() is not null) };
+        var unit = (unitAttr is not null)
+            ? (string.IsNullOrEmpty(value: unitAttr.Unit) ? null : unitAttr.Unit)
+            : ImplicitUnit(member: model.Member, type: model.Type);
+        return model with { NameField = field, TextPurpose = text?.Purpose, RenderLane = (property?.GetCustomAttribute<DocumentRenderLaneAttribute>() is not null), Unit = unit };
     }
+
+    private static string? ImplicitUnit(string member, Type type) {
+        var leaf = ValueType(type: type);
+
+        if (leaf == typeof(BindableAngle)) {
+            return (member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Degrees") ? "deg" : "rad");
+        }
+        if (leaf == typeof(WorldPlacementTranslation)) {
+            return "m";
+        }
+        if (!IsNumericOrVector(type: leaf)) {
+            return null;
+        }
+        if (member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Degrees")) { return "deg"; }
+        if (member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Radians")) { return "rad"; }
+        if (member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Seconds")) { return "s"; }
+        if (member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Meters")) { return "m"; }
+        if (member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Hertz")) { return "hz"; }
+        if (member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Fraction") ||
+            member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Ratio") ||
+            member.EndsWith(comparisonType: StringComparison.Ordinal, value: "Percent")) { return "%"; }
+        return null;
+    }
+
+    private static bool IsNumericOrVector(Type type) => (
+        (type == typeof(float)) ||
+        (type == typeof(double)) ||
+        (type == typeof(decimal)) ||
+        (type == typeof(int)) ||
+        (type == typeof(long)) ||
+        (type == typeof(uint)) ||
+        (type == typeof(ulong)) ||
+        (type == typeof(short)) ||
+        (type == typeof(ushort)) ||
+        (type == typeof(byte)) ||
+        (type == typeof(sbyte)) ||
+        (type == typeof(System.Numerics.Vector2)) ||
+        (type == typeof(System.Numerics.Vector3)) ||
+        (type == typeof(System.Numerics.Vector4)) ||
+        (type == typeof(Puck.Assets.Documents.DocumentScalar)) ||
+        (type == typeof(Puck.Assets.Documents.DocumentVector2)) ||
+        (type == typeof(Puck.Assets.Documents.DocumentVector3)) ||
+        (type == typeof(BindableScalar)) ||
+        (type == typeof(BindableVector2)) ||
+        (type == typeof(BindableVector3)) ||
+        (type == typeof(WorldLatticeScalar))
+    );
 
     /// <summary>Whether a member capable of spelling a name still needs a classification.</summary>
     /// <param name="model">The described document member.</param>

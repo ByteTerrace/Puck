@@ -6,16 +6,18 @@ namespace Puck.Transpiler.Parsing;
 
 public static partial class PuckParser {
     private static bool TryMatchStabilizeKeyword(ParseContext context) =>
-        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.String, context: context, keyword: "stabilize");
+        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, keyword: "stabilize");
     private static bool TryMatchWorkflowKeyword(ParseContext context) =>
-        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.String, context: context, keyword: "workflow");
+        TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, keyword: "workflow");
     private static StabilizeGroupNode ParseStabilizeBlock(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out _, text: out var name)) {
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a group name after 'stabilize'");
         }
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
+        var name = ((nameExpression is null) ? rawName : string.Empty);
 
         ExpressionNode? maxPasses = null;
         ExpressionNode? undo = null;
@@ -63,6 +65,7 @@ public static partial class PuckParser {
             Line: line,
             MaxPasses: maxPasses,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset,
             Statements: statements,
             Undo: undo,
@@ -73,9 +76,11 @@ public static partial class PuckParser {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out _, text: out var name)) {
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a workflow name after 'workflow'");
         }
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
+        var name = ((nameExpression is null) ? rawName : string.Empty);
 
         SkipWhiteSpace(context: context);
         ExpressionNode? undo = null;
@@ -112,6 +117,7 @@ public static partial class PuckParser {
             Length: len,
             Line: line,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset,
             Steps: steps,
             Undo: undo
@@ -140,9 +146,11 @@ public static partial class PuckParser {
 
         if (TryMatchKeyword(context: context, keyword: "repeatStep")) {
             SkipWhiteSpace(context: context);
-            if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out _, text: out var stepName)) {
+            if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var stepSpelling, text: out var rawStepName)) {
                 throw CreateException(context: context, message: "Expected a step name after 'repeatStep'");
             }
+            var stepNameExpression = (stepSpelling.Expression as InterpolatedStringNode);
+            var stepName = ((stepNameExpression is null) ? rawStepName : string.Empty);
 
             PredicateNode? untilCond = null;
 
@@ -152,7 +160,7 @@ public static partial class PuckParser {
                 untilCond = ParseGate(context: context, diagnostics: diagnostics);
             }
 
-            var stmts = ParseStepBody(context: context, diagnostics: diagnostics, stepName: stepName);
+            var stmts = ParseStepBody(context: context, diagnostics: diagnostics, stepName: rawStepName);
             var len = (cursor.Offset - startOffset);
 
             return new WorkflowStepNode(
@@ -163,6 +171,7 @@ public static partial class PuckParser {
                 Length: len,
                 Line: line,
                 Name: stepName,
+                NameExpression: stepNameExpression,
                 Offset: startOffset,
                 Statements: stmts,
                 UntilCondition: untilCond
@@ -203,14 +212,16 @@ public static partial class PuckParser {
 
         if (TryMatchKeyword(context: context, keyword: "step")) {
             SkipWhiteSpace(context: context);
-            if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out _, text: out var stepName)) {
+            if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var stepSpelling, text: out var rawStepName)) {
                 throw CreateException(context: context, message: "Expected a step name after 'step'");
             }
+            var stepNameExpression = (stepSpelling.Expression as InterpolatedStringNode);
+            var stepName = ((stepNameExpression is null) ? rawStepName : string.Empty);
 
             SkipWhiteSpace(context: context);
 
             var skip = TryMatchKeyword(context: context, keyword: "skip");
-            var stmts = ParseStepBody(context: context, diagnostics: diagnostics, stepName: stepName);
+            var stmts = ParseStepBody(context: context, diagnostics: diagnostics, stepName: rawStepName);
             var len = (cursor.Offset - startOffset);
 
             return new WorkflowStepNode(
@@ -221,6 +232,7 @@ public static partial class PuckParser {
                 Length: len,
                 Line: line,
                 Name: stepName,
+                NameExpression: stepNameExpression,
                 Offset: startOffset,
                 Skip: skip,
                 Statements: stmts,

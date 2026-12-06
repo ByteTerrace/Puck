@@ -19,6 +19,38 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
 
     // The position a file-path member's value fills: its value is re-expressed from the writing source's directory.
     private static readonly object FileReferencePosition = new();
+    // The position a content-pin (`hash`) member's value fills: `auto` or `"sha256/<hex64>"`.
+    private static readonly object HashReferencePosition = new();
+    // The position of a root `cartridge { }` block, which is not a member on WorldDefinition.
+    internal static readonly object CartridgePosition = new();
+
+    // A model position whose schema supplies units, hash/shade contracts and child positions without enforcing
+    // bare-word spelling on legacy quoted-string blocks (placements, prototypes, shapes, views).
+    internal sealed record ModelContext(Type ModelType);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ModelContext> RelaxedContexts = new();
+    internal static ModelContext Relaxed(Type modelType) => RelaxedContexts.GetOrAdd(key: modelType, valueFactory: static type => new ModelContext(ModelType: type));
+    // A bindable value position carrying the owning field's physical unit and (once seen) its clock name.
+    internal sealed record KeyedValueContext(Type ValueType, FieldUnit? ValueUnit, string? Clock = null);
+    // A key-array element position carrying the parent field's value unit and clock name.
+    internal sealed record KeyedKeysContext(Type KeyType, FieldUnit? ValueUnit, string? Clock);
+    // A clocked section (WorldRenderLighting / WorldRenderSky) carrying the clock name for its `keys` array.
+    internal sealed record KeyedSectionContext(Type SectionType, string? Clock);
+
+    internal static Type? ModelTypeOf(object? context) => context switch {
+        Type type => type,
+        ModelContext relaxed => relaxed.ModelType,
+        KeyedValueContext keyed => keyed.ValueType,
+        KeyedKeysContext keys => keys.KeyType,
+        KeyedSectionContext section => section.SectionType,
+        _ => null,
+    };
+
+    private static FieldUnit? ParseMemberUnit(Type owner, string memberName) => (
+        (WorldCallArguments.MemberUnit(member: memberName, owner: owner) is { } unitText) &&
+        FieldUnit.TryParse(result: out var parsed, unit: unitText)
+            ? parsed
+            : null
+    );
 
     /// <summary>Re-expresses a file path written relative to one source's directory for the document being
     /// lowered: the one relocation every file reference takes, whichever source uses the module that wrote it
@@ -80,13 +112,27 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
     public bool TryLowerValue(ExpressionNode expression, DocumentScope scope, string? fieldKey, out System.Text.Json.Nodes.JsonNode? value) {
         // A program member held null clears what a basis brings, as any member held null does, so it is no program to lower.
         var held = (expression is LiteralExpressionNode { Value: null });
+        var context = DocumentLowering.MemberContext(scope: scope);
 
-        if ((fieldKey == "shade") && !held) {
-            value = WorldShadeLowering.Lower(expression: expression, scope: scope);
+        // A shade position lowers its program; a `shade` member of data no schema position governs (a material row a
+        // function builds) lowers one only when written in a program's own form, so `{ shade: 42 }` stays data.
+        if (!held && (((context is Type shadeType) && (shadeType == typeof(Puck.World.Authoring.ShadeReference))) ||
+            ((context is null) && (fieldKey == "shade") && WorldShadeLowering.WritesProgram(expression: expression, scope: scope)))) {
+            value = DocumentLowering.At(
+                context: null,
+                lower: static state => WorldShadeLowering.Lower(expression: state.Expression, scope: state.Scope),
+                scope: scope,
+                state: (Expression: expression, Scope: scope)
+            );
             return true;
         }
-        if (!held && (DocumentLowering.MemberContext(scope: scope) is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialDefinition))) {
-            value = WorldShadeLowering.LowerSpatial(expression: expression, scope: scope);
+        if (!held && (context is Type spatialType) && (spatialType == typeof(Puck.SignedDistance.SdfSpatialDefinition))) {
+            value = DocumentLowering.At(
+                context: null,
+                lower: static state => WorldShadeLowering.LowerSpatial(expression: state.Expression, scope: state.Scope),
+                scope: scope,
+                state: (Expression: expression, Scope: scope)
+            );
             return true;
         }
         if (expression is CallExpressionNode { Name: "blueNoisePoints" } blue2D) {
@@ -97,12 +143,16 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             value = WorldDocumentSampling.BlueNoise3D(call: blue3D, scope: scope);
             return true;
         }
-        if (fieldKey == "hash") {
+        if (ReferenceEquals(objA: context, objB: HashReferencePosition)) {
+            if (held) {
+                value = null;
+                return true;
+            }
             if (expression is IdentifierExpressionNode { Name: "auto" } or OperandExpressionNode { Text: "auto" }) {
                 value = System.Text.Json.Nodes.JsonValue.Create(value: "auto");
                 return true;
             }
-            value = DocumentLowering.EvaluateValue(expr: expression, fieldKey: null, scope: scope);
+            value = DocumentLowering.EvaluateAtNoPosition(expr: expression, fieldKey: null, scope: scope);
             var spelling = value?.ToString();
 
             if (ContentPin.TryParse(pin: out _, text: spelling)) {
@@ -112,31 +162,18 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
                 message: $"Hash '{spelling}' is not an authored content pin; write hash: auto for automatic hashing or hash: \"sha256/<64 lowercase hex>\" for a digest. Quoted 'auto', bare digests and 'sha256-64/' are refused.", span: expression.Span);
             return true;
         }
-        if (
-            (expression is ObjectExpressionNode keyed) &&
-            WorldDocumentEmitter.TryLowerKeyed(
-            fieldKey: fieldKey,
-            properties: keyed.Properties,
-            scope: scope,
-            value: out var keys
-        )
-        ) {
-            value = keys;
-
-            return true;
-        }
         if (expression is AssetExpressionNode asset) {
             value = null;
-            if ((scope.Annotations.GetValueOrDefault(key: "AssetContext") is not Assets.AssetCompilationContext context) || (scope.BasePath is null)) {
+            if ((scope.Annotations.GetValueOrDefault(key: "AssetContext") is not Assets.AssetCompilationContext assetContext) || (scope.BasePath is null)) {
                 scope.Diagnostics.ReportError(code: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.InvalidValue, message: "An asset reference requires a source path and its sibling asset lock.", span: asset.Span);
-            } else if (context.TryResolve(asset.Path, scope.BasePath, asset.Span, scope.Diagnostics, out _)) {
+            } else if (assetContext.TryResolve(asset.Path, scope.BasePath, asset.Span, scope.Diagnostics, out _)) {
                 value = System.Text.Json.Nodes.JsonValue.Create(value: RelocateFileReference(path: asset.Path, scope: scope, writtenBeside: scope.BasePath));
             }
             return true;
         }
         // A file path is written relative to the source that wrote its literal, which a module used from another
         // directory is not the document's own, so the value is re-expressed from there whatever expression carries it.
-        if (ReferenceEquals(objA: DocumentLowering.MemberContext(scope: scope), objB: FileReferencePosition)) {
+        if (ReferenceEquals(objA: context, objB: FileReferencePosition)) {
             var borrowed = DocumentLowering.EvaluateAtNoPosition(expr: expression, fieldKey: fieldKey, scope: scope);
 
             value = (((borrowed is System.Text.Json.Nodes.JsonValue written) && written.TryGetValue<string>(value: out var path) && (path.Length > 0))
@@ -154,7 +191,7 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         }
         if (
             (expression is IdentifierExpressionNode binding) &&
-            (DocumentLowering.MemberContext(scope: scope) is Type model) &&
+            (context is Type model) &&
             ((model == typeof(WorldInteractionsSection)) || (model == typeof(WorldInteraction))) &&
             scope.TryLowerContextualBinding(fieldKey: fieldKey, name: binding.Name, value: out value)
         ) {
@@ -179,15 +216,25 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         return false;
     }
     /// <inheritdoc />
-    /// <remarks>A file path is re-expressed for the document's directory, and an interaction's values read the pool
-    /// bindings of the rule they stand in, so neither position is kept.</remarks>
-    public bool KeepsAt(object? context) => !(ReferenceEquals(objA: context, objB: FileReferencePosition) ||
-        ((context is Type model) && ((model == typeof(WorldInteractionsSection)) || (model == typeof(WorldInteraction)))));
+    /// <remarks>A file path is re-expressed for the document's directory, a shade program writes into the compilation's
+    /// program table, a keyed key reads the document's timeline clocks, and an interaction's values read the pool
+    /// bindings of the rule they stand in, so none of those positions is kept.</remarks>
+    public bool KeepsAt(object? context) => !(
+        ReferenceEquals(objA: context, objB: FileReferencePosition) ||
+        ReferenceEquals(objA: context, objB: HashReferencePosition) ||
+        (context is KeyedKeysContext) ||
+        ((context is Type model) && (
+            (model == typeof(WorldInteractionsSection)) ||
+            (model == typeof(WorldInteraction)) ||
+            (model == typeof(Puck.World.Authoring.ShadeReference)) ||
+            (model == typeof(Puck.SignedDistance.SdfSpatialDefinition))
+        ))
+    );
     /// <inheritdoc />
     /// <remarks>A position is the model type a value fills. A call names an arm of the polymorphic type at its
     /// position, or the first arm any type declares under that name when the position is unknown, so a call the
     /// model does not declare (a template, a builtin) has no position.</remarks>
-    public object? CallContext(object? context, string callName) => WorldCallArguments.ArmType(baseType: (context as Type), discriminator: callName);
+    public object? CallContext(object? context, string callName) => WorldCallArguments.ArmType(baseType: ModelTypeOf(context: context), discriminator: callName);
     /// <inheritdoc />
     /// <remarks>An arm is any <c>$type</c> the model declares under any polymorphic base.</remarks>
     public bool NamesArm(string callName) => (WorldCallArguments.ArmType(
@@ -196,41 +243,189 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
     ) is not null);
     /// <inheritdoc />
     /// <remarks>A member holding a file path (<see cref="WorldArgumentForm.Path"/>) is positioned as a file reference,
-    /// so the value written there is re-expressed for the document being lowered.</remarks>
-    public object? MemberContext(object? context, string memberName) => ((context is Type owner)
-        ? ((WorldCallArguments.Classify(member: memberName, owner: owner) == WorldArgumentForm.Path)
-            ? FileReferencePosition
-            : WorldCallArguments.MemberType(member: memberName, owner: owner))
-        : null
-    );
+    /// a content pin (<see cref="WorldArgumentForm.Hash"/>) as a hash reference, and a bindable value carries its
+    /// owning field's physical unit into its keys.</remarks>
+    public object? MemberContext(object? context, string memberName) {
+        if (ReferenceEquals(objA: context, objB: CartridgePosition)) {
+            return memberName switch {
+                "hash" => HashReferencePosition,
+                "rom" or "source" or "path" or "modulePath" => FileReferencePosition,
+                _ => null,
+            };
+        }
+        if (context is KeyedValueContext keyed) {
+            if (memberName == "keys") {
+                return new KeyedKeysContext(
+                    Clock: keyed.Clock,
+                    KeyType: (WorldCallArguments.MemberType(member: "keys", owner: keyed.ValueType) ?? typeof(WorldKey<>)),
+                    ValueUnit: keyed.ValueUnit
+                );
+            }
+
+            return WorldCallArguments.MemberType(member: memberName, owner: keyed.ValueType);
+        }
+        if (context is KeyedKeysContext keys) {
+            var nestedType = WorldCallArguments.MemberType(member: memberName, owner: keys.KeyType);
+
+            if ((memberName == "value") && (nestedType is not null) && WorldKeyedValues.IsKeyable(type: nestedType)) {
+                return new KeyedValueContext(ValueType: nestedType, ValueUnit: keys.ValueUnit);
+            }
+
+            return nestedType;
+        }
+        if (context is KeyedSectionContext section) {
+            if ((memberName == "keys") && (WorldCallArguments.MemberType(member: "keys", owner: section.SectionType) is { } sectionKeyType)) {
+                return new KeyedKeysContext(Clock: section.Clock, KeyType: sectionKeyType, ValueUnit: null);
+            }
+
+            context = section.SectionType;
+        }
+
+        if (ModelTypeOf(context: context) is not { } owner) {
+            return null;
+        }
+
+        var form = WorldCallArguments.Classify(member: memberName, owner: owner);
+
+        if (form == WorldArgumentForm.Path) {
+            return FileReferencePosition;
+        }
+        if (form == WorldArgumentForm.Hash) {
+            return HashReferencePosition;
+        }
+
+        var memberType = WorldCallArguments.MemberType(member: memberName, owner: owner);
+
+        if (memberType is null) {
+            return null;
+        }
+        if (WorldKeyedValues.IsKeyable(type: memberType)) {
+            return new KeyedValueContext(ValueType: memberType, ValueUnit: ParseMemberUnit(memberName: memberName, owner: owner));
+        }
+        if (
+            (memberType == typeof(Puck.World.Authoring.ShadeReference)) ||
+            (memberType == typeof(Puck.SignedDistance.SdfSpatialDefinition)) ||
+            (memberType == typeof(Puck.State.StateChannelRef))
+        ) {
+            return memberType;
+        }
+        if (!WorldCallArguments.HasStructure(owner: memberType)) {
+            return null;
+        }
+        if (context is ModelContext) {
+            if (
+                (memberType == typeof(WorldPlacementScatter)) ||
+                (memberType == typeof(WorldRenderLight)) ||
+                (memberType == typeof(WorldSeatViewControl)) ||
+                (memberType == typeof(WorldViewGraph)) ||
+                (memberType == typeof(WorldViewPostPass))
+            ) {
+                return memberType;
+            }
+
+            return Relaxed(modelType: memberType);
+        }
+
+        return memberType;
+    }
     /// <inheritdoc />
     /// <remarks>The form is the document model's: <see cref="WorldCallArguments"/> reads it from the member's name
     /// registry role where it carries one and from its type otherwise.</remarks>
-    public DocumentValueForm ClassifyMember(object? context, string memberName) => (((context is Type owner)
-        ? WorldCallArguments.Classify(member: memberName, owner: owner)
-        : WorldArgumentForm.Unclassified
-    ) switch {
-        WorldArgumentForm.Name => DocumentValueForm.Name,
-        WorldArgumentForm.Key => DocumentValueForm.Key,
-        WorldArgumentForm.Expression => DocumentValueForm.Expression,
-        WorldArgumentForm.Choice => DocumentValueForm.Choice,
-        WorldArgumentForm.Text or WorldArgumentForm.Path => DocumentValueForm.Text,
-        _ => DocumentValueForm.Unclassified,
-    });
+    public DocumentValueForm ClassifyMember(object? context, string memberName) => (
+        ((context is not ModelContext) && (ModelTypeOf(context: context) is { } owner)
+            ? WorldCallArguments.Classify(member: memberName, owner: owner)
+            : WorldArgumentForm.Unclassified
+        ) switch {
+            WorldArgumentForm.Name => DocumentValueForm.Name,
+            WorldArgumentForm.Key => DocumentValueForm.Key,
+            WorldArgumentForm.Expression => DocumentValueForm.Expression,
+            WorldArgumentForm.Choice => DocumentValueForm.Choice,
+            WorldArgumentForm.Text or WorldArgumentForm.Path => DocumentValueForm.Text,
+            _ => DocumentValueForm.Unclassified,
+        }
+    );
     /// <inheritdoc />
     public bool IsChoiceWord(object? context, string memberName, string word) => (
-        (context is Type owner) &&
+        (context is not ModelContext) &&
+        (ModelTypeOf(context: context) is { } owner) &&
         WorldCallArguments.IsChoiceWord(member: memberName, owner: owner, word: word)
     );
     /// <inheritdoc />
     public System.Text.Json.Nodes.JsonNode? NormalizeMemberValue(System.Text.Json.Nodes.JsonNode? value, DocumentValueForm form, DocumentScope scope) => (
         ((form == DocumentValueForm.Name) &&
-        (DocumentLowering.MemberContext(scope: scope) is Type type) && (type == typeof(Puck.State.StateChannelRef)))
+        (ModelTypeOf(context: DocumentLowering.MemberContext(scope: scope)) == typeof(Puck.State.StateChannelRef)))
             ? WorldDocumentEmitter.NormalizeChannelReference(value: value)
             : value
     );
     /// <inheritdoc />
-    public UnitDimension ClassifyField(string fieldKey) => WorldDocumentEmitterUnits.Classify(fieldKey: fieldKey);
+    public object? RefineContext(object? context, string memberName, System.Text.Json.Nodes.JsonNode? value, DocumentScope scope) {
+        if ((memberName != "clock") || (JsonNodeExtensions.StringValue(node: value) is not { Length: > 0 } clockName)) {
+            return context;
+        }
+
+        return context switch {
+            KeyedValueContext keyed => (keyed with { Clock = clockName }),
+            Type type when ((type == typeof(WorldRenderLighting)) || (type == typeof(WorldRenderSky))) => new KeyedSectionContext(Clock: clockName, SectionType: type),
+            KeyedSectionContext section => (section with { Clock = clockName }),
+            _ => context,
+        };
+    }
+    /// <inheritdoc />
+    public FieldUnit? ClassifyDestination(object? context, string? memberName, DocumentScope scope) {
+        if ((context is null) || (memberName is null)) {
+            return null;
+        }
+        if (ReferenceEquals(objA: context, objB: CartridgePosition)) {
+            return FieldUnit.RefuseUnits;
+        }
+        if (context is KeyedKeysContext keys) {
+            if (memberName == "value") {
+                return (keys.ValueUnit ?? FieldUnit.RefuseUnits);
+            }
+            if (memberName == "at") {
+                return ClockAtUnit(clockName: keys.Clock, scope: scope);
+            }
+
+            return (ParseMemberUnit(memberName: memberName, owner: keys.KeyType) ?? FieldUnit.RefuseUnits);
+        }
+        if (ModelTypeOf(context: context) is { } owner) {
+            if ((memberName == "at") && ((owner == typeof(WorldRenderLightingKey)) || (owner == typeof(WorldRenderSkyKey)))) {
+                return ClockAtUnit(clockName: null, scope: scope);
+            }
+
+            return (ParseMemberUnit(memberName: memberName, owner: owner) ?? FieldUnit.RefuseUnits);
+        }
+
+        return null;
+    }
+    private static FieldUnit? ClockAtUnit(string? clockName, DocumentScope scope) {
+        if (string.IsNullOrEmpty(value: clockName)) {
+            return null;
+        }
+        if (
+            (scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot") is System.Text.Json.Nodes.JsonObject root) &&
+            (root["timeline"] is System.Text.Json.Nodes.JsonObject timeline) &&
+            (timeline["clocks"] is System.Text.Json.Nodes.JsonArray clocks)
+        ) {
+            foreach (var entry in clocks) {
+                if ((entry is System.Text.Json.Nodes.JsonObject clock) && string.Equals(a: JsonNodeExtensions.StringValue(node: clock["name"]), b: clockName, comparisonType: StringComparison.Ordinal)) {
+                    if (clock["spanSeconds"] is not null) { return FieldUnit.Seconds; }
+                    if (clock["view"] is not null) { return FieldUnit.Meters; }
+                    if (clock["periodSeconds"] is not null) { return FieldUnit.Seconds; }
+                    if (clock["state"] is not null) { return FieldUnit.RefuseUnits; }
+                    return null;
+                }
+            }
+        }
+        if (
+            (scope.Annotations.GetValueOrDefault(key: "DeclaredClockUnits") is Dictionary<string, FieldUnit?> declared) &&
+            declared.TryGetValue(key: clockName, value: out var unit)
+        ) {
+            return unit;
+        }
+
+        return null;
+    }
     /// <inheritdoc />
     public bool TryResolveImport(string directory, string name, out string? path, out bool library, out string reason) =>
         Composition.WorldSourceIndex.TryResolveImport(directory, name, out path, out library, out reason);

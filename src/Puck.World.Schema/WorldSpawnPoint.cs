@@ -16,7 +16,7 @@ namespace Puck.World;
 /// moves or turns.</param>
 public readonly record struct WorldSpawnPoint(
     [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Declares)] string Id,
-    DocumentVector3 Position,
+    [property: DocumentUnit("m")] DocumentVector3 Position,
     float YawDegrees = 0f,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Parent = null
@@ -145,7 +145,7 @@ public sealed record WorldRowAssignment(
 /// <summary>An unnamed initial pose for the local seats.</summary>
 /// <param name="Position">The world-space position.</param>
 /// <param name="YawDegrees">Yaw in degrees.</param>
-public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
+public readonly record struct WorldSeatSpawnPose([property: DocumentUnit("m")] DocumentVector3 Position, float YawDegrees = 0f);
 /// <summary>Which body a remote player (a visitor, by connection or by crossing) takes and where it arrives. It takes
 /// the first free body of <see cref="Bodies"/> (absent, the lowest free peer body). Each arrival then takes an anchor
 /// by its arrival ordinal, the number of remote players already standing in the world (never the body it took), from
@@ -213,8 +213,8 @@ public enum WorldArrivalAnchors : byte {
 /// admission's search finite.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldArrivalSpread(
-    float Spacing,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Radius = null
+    [property: DocumentUnit("m")] float Spacing,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Radius = null
 );
 /// <summary>What an arrival does when no point its <see cref="WorldArrivals"/> offer qualifies.</summary>
 [JsonConverter(typeof(StrictEnumConverter<WorldArrivalFallback>))]

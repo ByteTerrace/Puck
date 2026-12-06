@@ -753,10 +753,10 @@ public static partial class PuckParser {
         // A row or pool declaration opens only when its name follows the keyword on the same line, so an ordinary
         // `table: ...`, `slot: ...` or `pool: ...` property, its colon right after the word, still parses as a property.
         // A row declaration's name may be an interpolation, which no property spells either.
-        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier, context: context, keyword: "pool")) {
+        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "pool")) {
             return ParseStatePoolDeclaration(col: col, context: context, line: line, startOffset: startOffset);
         }
-        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier, context: context, keyword: "pairPool")) {
+        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "pairPool")) {
             return ParseStatePairPoolDeclaration(col: col, context: context, line: line, startOffset: startOffset);
         }
 

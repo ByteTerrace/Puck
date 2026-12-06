@@ -626,37 +626,51 @@ public class EmitterSugarTests {
     }
     [Fact]
     public void PhotometricFieldsTakeTheirOneUnitAndPassItThrough() {
-        // Each light quantity is native in its one unit, which a suffix names and nothing converts; a point's and a
-        // spot's power and intensity qualify by the call, since a rim's `power` is an exponent.
+        // Each light quantity is native in its one unit, read from the light or sky layer model member; a rim's
+        // `power` is an exponent, while a point's `power` is lumens.
         var (json, diagnostics) = WorldSources.Lower(body: """
-            _host {
-                a: directional(illuminance: 100000lx, temperature: 5500K)
-                b: point(power: 800lm)
-                c: spot(intensity: 300cd, angle: 30deg)
-                d: rim(power: 3)
-                e: gradient(luminance: 10000nits)
+            render {
+                lighting {
+                    lights [
+                        directional(illuminance: 100000lx, temperature: 5500K)
+                        point(power: 800lm)
+                        spot(intensity: 300cd, angle: 30deg)
+                        rim(power: 3)
+                    ]
+                }
+                sky {
+                    layers [
+                        gradient(luminance: 10000nits)
+                    ]
+                }
             }
             """);
         Assert.False(
             condition: diagnostics.HasErrors,
             userMessage: diagnostics.FormatReport("")
         );
-        var host = Assert.IsType<JsonObject>(@object: json["_host"]);
+        var render = Assert.IsType<JsonObject>(@object: json["render"]);
+        var lights = Assert.IsType<JsonArray>(@object: render["lighting"]!["lights"]);
+        var layers = Assert.IsType<JsonArray>(@object: render["sky"]!["layers"]);
 
-        Assert.Equal(100000d, LoweredNumbers.AsDouble(node: host["a"]!["illuminance"]));
-        Assert.Equal(5500d, LoweredNumbers.AsDouble(node: host["a"]!["temperature"]));
-        Assert.Equal(800d, LoweredNumbers.AsDouble(node: host["b"]!["power"]));
-        Assert.Equal(300d, LoweredNumbers.AsDouble(node: host["c"]!["intensity"]));
-        Assert.Equal(Math.Round(digits: 6, value: (Math.PI / 6d)), LoweredNumbers.AsDouble(node: host["c"]!["angle"]), 6);
-        Assert.Equal(10000d, LoweredNumbers.AsDouble(node: host["e"]!["luminance"]));
+        Assert.Equal(100000d, LoweredNumbers.AsDouble(node: lights[0]!["illuminance"]));
+        Assert.Equal(5500d, LoweredNumbers.AsDouble(node: lights[0]!["temperature"]));
+        Assert.Equal(800d, LoweredNumbers.AsDouble(node: lights[1]!["power"]));
+        Assert.Equal(300d, LoweredNumbers.AsDouble(node: lights[2]!["intensity"]));
+        Assert.Equal(Math.Round(digits: 6, value: (Math.PI / 6d)), LoweredNumbers.AsDouble(node: lights[2]!["angle"]), 6);
+        Assert.Equal(10000d, LoweredNumbers.AsDouble(node: layers[0]!["luminance"]));
     }
     [Fact]
     public void APhotometricFieldWithAnotherQuantitysUnitReportsPuck025() => WorldSources.AssertRefused(
         label: nameof(APhotometricFieldWithAnotherQuantitysUnitReportsPuck025),
         refusal: new(
             Body: """
-                _host {
-                    a: point(power: 800lx)
+                render {
+                    lighting {
+                        lights [
+                            point(power: 800lx)
+                        ]
+                    }
                 }
                 """,
             Code: "PUCK025",
@@ -984,7 +998,7 @@ public class EmitterSugarTests {
         label: nameof(UnknownFieldWithUnitReportsPuck024),
         refusal: new(
             Body: """
-                _host {
+                host {
                     width: 5m
                 }
                 """,

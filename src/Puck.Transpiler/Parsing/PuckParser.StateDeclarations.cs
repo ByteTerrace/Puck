@@ -13,18 +13,21 @@ public static partial class PuckParser {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var name)) {
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a pool name after 'pool'");
         }
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
+        var name = ((nameExpression is null) ? rawName : string.Empty);
+        var displayName = nameSpelling.Shown(text: rawName);
 
         SkipWhiteSpace(context: context);
         if (!TryMatchKeyword(context: context, keyword: "of")) {
-            throw CreateException(context: context, message: $"Expected 'of' and a record type after 'pool {name}'");
+            throw CreateException(context: context, message: $"Expected 'of' and a record type after 'pool {displayName}'");
         }
 
         SkipWhiteSpace(context: context);
         if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var recordName)) {
-            throw CreateException(context: context, message: $"Expected a record type after 'pool {name}:'");
+            throw CreateException(context: context, message: $"Expected a record type after 'pool {displayName}:'");
         }
 
         ExpressionNode? capacity = null;
@@ -33,12 +36,12 @@ public static partial class PuckParser {
         if (TryMatchKeyword(context: context, keyword: "capacity")) {
             SkipWhiteSpace(context: context);
             if (!TryConsume(c: '(', context: context)) {
-                throw CreateException(context: context, message: $"Expected '(' after pool '{name}' capacity");
+                throw CreateException(context: context, message: $"Expected '(' after pool '{displayName}' capacity");
             }
             capacity = ParseExpression(context: context);
             SkipWhiteSpace(context: context);
             if (!TryConsume(c: ')', context: context)) {
-                throw CreateException(context: context, message: $"Expected ')' closing pool capacity for '{name}'");
+                throw CreateException(context: context, message: $"Expected ')' closing pool capacity for '{displayName}'");
             }
         }
 
@@ -56,6 +59,7 @@ public static partial class PuckParser {
             Length: (cursor.Offset - startOffset),
             Line: line,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset,
             RecordName: recordName
         );
@@ -76,7 +80,12 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: message);
             }
         }
-        var name = ReadName(message: "Expected a pair-pool name after 'pairPool'");
+        SkipWhiteSpace(context: context);
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var pairNameSpelling, text: out var rawPairName)) {
+            throw CreateException(context: context, message: "Expected a pair-pool name after 'pairPool'");
+        }
+        var pairNameExpression = (pairNameSpelling.Expression as InterpolatedStringNode);
+        var name = ((pairNameExpression is null) ? rawPairName : string.Empty);
 
         ReadKeyword(keyword: "record", message: "Expected 'record <Record>' after a pair-pool name");
         var record = ReadName(message: "Expected a record name after 'record'");
@@ -108,7 +117,7 @@ public static partial class PuckParser {
             cursor.ResetPosition(position: saved);
             break;
         }
-        return new StatePairPoolDeclarationNode(name, record, leftPool, rightPool, maxLive, directed, allowSelf, startOffset, (cursor.Offset - startOffset), line, col);
+        return new StatePairPoolDeclarationNode(name, record, leftPool, rightPool, maxLive, directed, allowSelf, startOffset, (cursor.Offset - startOffset), line, col, pairNameExpression);
     }
     private static bool ReadBoolean(ParseContext context, string message) {
         SkipWhiteSpace(context: context);

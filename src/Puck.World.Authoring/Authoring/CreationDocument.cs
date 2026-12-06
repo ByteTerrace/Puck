@@ -54,7 +54,7 @@ namespace Puck.World.Authoring;
 /// <see cref="SdfMaterial.EmissiveAdaptation"/>).</param>
 public sealed record PaletteEntryDocument(
     [property: DocumentText("a color literal")] string Color,
-    float? Emissive,
+    [property: DocumentUnit("nit")] float? Emissive,
     float? Specular,
     float? Roughness,
     float? Sheen = null,
@@ -206,9 +206,9 @@ public sealed record ShapeDocument(
     int Id,
     DocumentIdentifier? Name,
     SdfSolidPrimitive Type,
-    DocumentVector3 Position,
+    [property: DocumentUnit("m")] DocumentVector3 Position,
     DocumentQuaternion Rotation,
-    DocumentVector3 Scale,
+    [property: DocumentUnit("m")] DocumentVector3 Scale,
     int? Material,
     SdfBlendOp? Blend,
     DocumentScalar? Smooth,

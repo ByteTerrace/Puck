@@ -442,7 +442,7 @@ template chessJudge(settleTicks, digital = false) {
 
   // Keep the established rule names while sharing the settled-board gate and edge mode.
   rules "" when chessSettleHold[$member] == settleTicks {
-    mode: "Edge"
+    mode: Edge
     rule "tabletop-board-collisions" {
       forEach: gameStationOf
       chessBoardCollisions[$member] = (

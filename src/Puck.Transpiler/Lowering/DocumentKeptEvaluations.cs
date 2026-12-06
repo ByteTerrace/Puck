@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using Puck.Assets;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Formatting;
+using Puck.Transpiler.Units;
 
 namespace Puck.Transpiler.Lowering;
 
@@ -116,9 +117,9 @@ public sealed class DocumentKeptEvaluations {
     // One read a recorded evaluation made, as it is proved again: the name, the field and position it was read for,
     // the field being evaluated when it was read (which decides whether a binding evaluated by the read checks its
     // dimension), and the digest of what it found.
-    private readonly record struct Read(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field) State, UInt128 Digest);
+    private readonly record struct Read(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination) State, UInt128 Digest);
     // A read as a recording holds it, the declaration or value it found still a node.
-    private readonly record struct Found(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field) State, object? Node);
+    private readonly record struct Found(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination) State, object? Node);
     // A record of one evaluation.
     private sealed class Kept(Read[] reads, UInt128[] expanded, int work, int nesting, int expansion, JsonNode? value, Mark[] marks, long weight) {
         public Read[] Reads { get; } = reads;
@@ -336,6 +337,9 @@ public sealed class DocumentKeptEvaluations {
         AppendDigest(digest: declared, hash: hash);
         AppendText(hash: hash, text: fieldKey);
         AppendText(hash: hash, text: (DocumentLowering.EntersOwnField(fieldKey: fieldKey) ? "=" : "~"));
+        var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: scope);
+
+        AppendText(hash: hash, text: ((destination is { } unit) ? $"{(unit.AdmitsUnits ? 'U' : 'R')}:{(unit.Degrees ? 'D' : 'C')}:{unit.Dimension}" : null));
         AppendText(hash: hash, text: scope.BasePath);
         foreach (var argument in arguments) {
             AppendValue(budget: budget, hash: hash, node: argument);

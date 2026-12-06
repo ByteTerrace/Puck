@@ -32,11 +32,23 @@ public interface IDocumentVocabulary {
     /// <param name="context">The position, in the vocabulary's own terms, or <see langword="null"/> for none.</param>
     /// <returns><see langword="true"/> when an evaluation lowering there may be kept.</returns>
     bool KeepsAt(object? context) => true;
-    /// <summary>Returns the physical dimension a field of this document carries, governing which unit suffixes its
-    /// values admit and what they convert to.</summary>
-    /// <param name="fieldKey">The bare property name, or the qualified <c>call.argument</c> key.</param>
-    /// <returns>The field's dimension, or <see cref="UnitDimension.None"/> when it admits no unit.</returns>
-    UnitDimension ClassifyField(string fieldKey);
+    /// <summary>Returns the physical unit contract of <paramref name="memberName"/> on <paramref name="context"/>:
+    /// <see langword="null"/> when the position carries no schema unit contract (such as a plain compile-time
+    /// <c>let</c> object), <see cref="FieldUnit.RefuseUnits"/> when the destination admits no unit suffix, or a
+    /// dimensioned <see cref="FieldUnit"/> when the destination takes a physical quantity.</summary>
+    /// <param name="context">The position of the object or call holding the member, or <see langword="null"/>.</param>
+    /// <param name="memberName">The member's name, or <see langword="null"/>.</param>
+    /// <param name="scope">The active lowering scope.</param>
+    /// <returns>The destination's unit contract, or <see langword="null"/> when none applies.</returns>
+    FieldUnit? ClassifyDestination(object? context, string? memberName, DocumentScope scope) => null;
+    /// <summary>Refines a container's position using a lowered member value (for example, recording which clock a
+    /// keyed object or block names so its <c>keys</c> know the unit of <c>at</c>).</summary>
+    /// <param name="context">The current container position.</param>
+    /// <param name="memberName">The member just lowered.</param>
+    /// <param name="value">The member's lowered value.</param>
+    /// <param name="scope">The active lowering scope.</param>
+    /// <returns>The refined container position.</returns>
+    object? RefineContext(object? context, string memberName, JsonNode? value, DocumentScope scope) => context;
     /// <summary>Returns the JSON key a call's positional argument fills.</summary>
     /// <param name="callName">The call's name as written.</param>
     /// <param name="positionalIndex">The argument's 0-based position.</param>
@@ -218,7 +230,7 @@ public sealed partial class DocumentScope {
         Dictionary<string, object?> annotations,
         DocumentBindings<JsonNode?> locals,
         DocumentEvaluationBudget budget,
-        Dictionary<(ByReference<ExpressionNode> Expression, string? Field), JsonNode?> values,
+        Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> values,
         DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports)> arguments,
         Dictionary<string, DocumentScope> templateScopes,
         HashSet<string> evaluating
@@ -271,9 +283,9 @@ public sealed partial class DocumentScope {
     [SideTable(reason: "records the refusal a vocabulary bound to each constant")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ExpressionNode, DocumentBindingRefusal> RefusedBindings = new();
 
-    // Each binding's value by the expression bound and the field it lowered for, memoized on the scope that owns it
-    // (MemoFor), shared with every scope derived without a fresh memo.
-    private readonly Dictionary<(ByReference<ExpressionNode> Expression, string? Field), JsonNode?> m_values;
+    // Each binding's value by the expression bound, the field it lowered for and the destination unit contract,
+    // memoized on the scope that owns it (MemoFor), shared with every scope derived without a fresh memo.
+    private readonly Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> m_values;
     private readonly DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports)> m_arguments;
     private readonly Dictionary<string, DocumentScope> m_templateScopes;
     private readonly HashSet<string> m_evaluating;
@@ -419,7 +431,8 @@ public sealed partial class DocumentScope {
         }
         var lexical = LexicalScopeOf(name: name);
         var memo = MemoFor(lexical: lexical);
-        (ByReference<ExpressionNode> Expression, string? Field) key = (expression, fieldKey);
+        var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
+        (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, fieldKey, destination);
 
         if (!memo.TryGetValue(key: key, value: out value)) {
             var arithmetic = DocumentLowering.CarriesArithmetic(expression: expression);
@@ -503,7 +516,8 @@ public sealed partial class DocumentScope {
         // Lowered once per position, so a let read in many places refuses a misspelling once, against its own source.
         var lexical = LexicalScopeOf(name: name);
         var memo = MemoFor(lexical: lexical);
-        (ByReference<ExpressionNode> Expression, string? Field) key = (expression, $"{fieldKey}\0{position}");
+        var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
+        (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, $"{fieldKey}\0{position}", destination);
 
         if (!memo.TryGetValue(key: key, value: out value)) {
             value = memo[key] = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position);
@@ -544,7 +558,7 @@ public sealed partial class DocumentScope {
     // locals is kept only for the invocation it was bound to. A memoized value depends only on bindings its owning
     // scope holds fixed: a scope without locals reads nothing a loop or lambda binds, and its bindings are keyed by the
     // expression node, so a name another expression rebinds misses.
-    private Dictionary<(ByReference<ExpressionNode> Expression, string? Field), JsonNode?> MemoFor(DocumentScope lexical) => (lexical.Locals.IsEmpty
+    private Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> MemoFor(DocumentScope lexical) => (lexical.Locals.IsEmpty
         ? lexical.m_values
         : m_values
     );
@@ -803,7 +817,7 @@ public sealed partial class DocumentScope {
         templateScopes: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(m_templateScopes, StringComparer.Ordinal) : m_templateScopes),
         values: [],
         vocabulary: Vocabulary
-    ) { RuleBinders = RuleBinders };
+    ) { ActiveTemplateParameters = ActiveTemplateParameters, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
     /// <summary>Creates a scope whose relative paths resolve from a defining source directory.</summary>
     /// <param name="basePath">The defining source directory.</param>
     /// <returns>The rebased lexical scope.</returns>
@@ -824,12 +838,12 @@ public sealed partial class DocumentScope {
         templateScopes: m_templateScopes,
         values: [],
         vocabulary: Vocabulary
-    ) { RuleBinders = RuleBinders };
+    ) { ActiveTemplateParameters = ActiveTemplateParameters, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
     /// <summary>Creates a scope identical to this one but carrying a different local set: the only locals a function's
     /// body sees, or another scope's locals carried over.</summary>
     /// <param name="lambdaLocals">The locals the nested scope sees.</param>
     /// <returns>The nested scope.</returns>
-    public DocumentScope WithLocals(DocumentBindings<JsonNode?> lambdaLocals) => Derive(locals: lambdaLocals, ruleBinders: RuleBinders);
+    public DocumentScope WithLocals(DocumentBindings<JsonNode?> lambdaLocals) => Derive(activeTemplateParameters: ActiveTemplateParameters, locals: lambdaLocals, ruleBinders: RuleBinders);
     /// <summary>Creates a scope identical to this one that also binds one local over its own, for one application of a
     /// lambda, an iteration of a loop or a value <c>let</c>.</summary>
     /// <param name="name">The local's name, hiding a local or constant of the same name.</param>
@@ -844,7 +858,7 @@ public sealed partial class DocumentScope {
     /// <param name="secondValue">The second local's already-lowered value.</param>
     /// <returns>The nested scope.</returns>
     public DocumentScope WithLocals(string first, JsonNode? firstValue, string second, JsonNode? secondValue) => WithLocals(lambdaLocals: Locals.With(first: first, firstValue: firstValue, second: second, secondValue: secondValue));
-    private DocumentScope Derive(DocumentBindings<JsonNode?> locals, IReadOnlySet<string> ruleBinders) => new(
+    private DocumentScope Derive(DocumentBindings<JsonNode?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false) => new(
         annotations: Annotations,
         arguments: m_arguments,
         basePath: BasePath,
@@ -861,7 +875,44 @@ public sealed partial class DocumentScope {
         templateScopes: m_templateScopes,
         values: m_values,
         vocabulary: Vocabulary
-    ) { RuleBinders = ruleBinders };
+    ) { ActiveTemplateParameters = activeTemplateParameters, OriginRelated = (overrideOriginRelated ? originRelated : OriginRelated), RuleBinders = ruleBinders };
+    /// <summary>Gets the related diagnostic link pointing at the template call site that produced this scope, if any.</summary>
+    public DiagnosticRelated? OriginRelated { get; private init; }
+    /// <summary>Creates a scope identical to this one carrying <paramref name="related"/> as its template expansion origin.</summary>
+    /// <param name="related">The call-site diagnostic link, or <see langword="null"/>.</param>
+    /// <returns>The nested scope.</returns>
+    public DocumentScope WithOriginRelated(DiagnosticRelated? related) =>
+        (ReferenceEquals(objA: OriginRelated, objB: related)
+            ? this
+            : Derive(activeTemplateParameters: ActiveTemplateParameters, locals: Locals, originRelated: related, overrideOriginRelated: true, ruleBinders: RuleBinders));
+    /// <summary>Re-enters this scope's defining source and template expansion link on <see cref="Diagnostics"/> and
+    /// <see cref="SourceMap"/> while a previously expanded statement lowers.</summary>
+    /// <returns>A guard that restores the enclosing source and origin on disposal.</returns>
+    public OriginGuard EnterOrigin() => new(
+        diagnostics: (((SourcePath is not null) || (OriginRelated is not null)) ? Diagnostics.PushSource(related: OriginRelated, sourcePath: SourcePath) : null),
+        sourceMap: ((SourcePath is not null) ? SourceMap?.PushOrigin(sourcePath: SourcePath) : null)
+    );
+    /// <summary>Restores the ambient diagnostic source and source-map origin pushed by <see cref="EnterOrigin"/>.</summary>
+    public readonly struct OriginGuard(IDisposable? diagnostics, IDisposable? sourceMap) : IDisposable {
+        /// <summary>Restores the enclosing origin.</summary>
+        public void Dispose() {
+            diagnostics?.Dispose();
+            sourceMap?.Dispose();
+        }
+    }
+    /// <summary>Gets the parameter names of the template or module currently being expanded, or empty at document root.</summary>
+    public IReadOnlySet<string> ActiveTemplateParameters { get; private init; } = System.Collections.Frozen.FrozenSet<string>.Empty;
+    /// <summary>Creates a scope identical to this one carrying <paramref name="names"/> as its active template parameters.</summary>
+    /// <param name="names">The active template parameter names.</param>
+    /// <returns>The nested scope.</returns>
+    public DocumentScope WithActiveTemplateParameters(IEnumerable<string> names) {
+        ArgumentNullException.ThrowIfNull(argument: names);
+        var set = new HashSet<string>(collection: names, comparer: StringComparer.Ordinal);
+
+        return ((set.Count == 0) && (ActiveTemplateParameters.Count == 0)
+            ? this
+            : Derive(activeTemplateParameters: set, locals: Locals, ruleBinders: RuleBinders));
+    }
     /// <summary>Gets the names a rule body's expansion binds above the rule's own locals: a spliced rule template's
     /// parameters and a compile-time <c>for</c>'s variables. Inside a rule they are the inner
     /// bindings, so such a name reads its binding even where one of the rule's locals has the same name; empty
@@ -877,7 +928,7 @@ public sealed partial class DocumentScope {
         var binders = new HashSet<string>(collection: RuleBinders, comparer: StringComparer.Ordinal);
 
         binders.UnionWith(other: names);
-        return ((binders.Count == RuleBinders.Count) ? this : Derive(locals: Locals, ruleBinders: binders));
+        return ((binders.Count == RuleBinders.Count) ? this : Derive(activeTemplateParameters: ActiveTemplateParameters, locals: Locals, ruleBinders: binders));
     }
 }
 /// <summary>JSON helpers every lowering pass needs and none should restate.</summary>

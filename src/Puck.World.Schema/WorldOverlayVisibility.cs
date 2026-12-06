@@ -91,7 +91,7 @@ public abstract record OverlayPredicate {
     /// <summary>The subject is within <paramref name="Distance"/> world units of <paramref name="Of"/> (the enclosing
     /// seat's avatar when <see langword="null"/>), read off the presentation poses each frame; an unresolvable subject
     /// is infinitely far.</summary>
-    public sealed record Near(OverlaySubject Subject, float Distance, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OverlaySubject? Of = null) : OverlayPredicate;
+    public sealed record Near(OverlaySubject Subject, [property: DocumentUnit("m")] float Distance, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OverlaySubject? Of = null) : OverlayPredicate;
     /// <summary>A state cell compares to a literal: <paramref name="Binding"/> is <c>state.&lt;row&gt;[.&lt;key&gt;]</c>,
     /// and exactly one of <paramref name="Value"/> (numeric rows) or <paramref name="Text"/> (text rows, compared
     /// ordinally; only <see cref="ExpressionOp.Equal"/>/<see cref="ExpressionOp.NotEqual"/>) is

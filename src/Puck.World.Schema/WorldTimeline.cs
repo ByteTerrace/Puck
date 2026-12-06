@@ -83,9 +83,9 @@ public sealed record WorldClock(
 /// length of the offset.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldClockView(
-    double To,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double From = 0d,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Origin = null,
+    [property: DocumentUnit("m")] double To,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double From = 0d,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Origin = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Axis = null
 ) {
     /// <summary>Gets the distance the clock covers, <see cref="To"/> less <see cref="From"/>, in metres.</summary>
