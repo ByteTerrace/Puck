@@ -545,6 +545,18 @@ nothing to read yet.
 
 Fix: declare the local that is read above the local that reads it.
 
+### PUCK147
+
+A `local`, `when`, `decision`, or rule property appears inside a rule-body `if` whose condition reads state.
+
+Cause: an `if` in a rule body expands at compile time only when its condition depends on compile-time names and values.
+When the condition reads a state row, a rule `local`, a pool binding, or a runtime fact call, the branch runs at
+runtime and can hold effect statements only. The diagnostic names what the condition reads.
+
+Fix: for a `local`, declare it outside the `if` and compute its value with a conditional expression (`condition ? a : b`);
+for a `when`, conjoin the condition into the rule's own `when` or split into a separate rule; or change the `if`
+condition to read compile-time names alone.
+
 ## Values and units
 
 ### PUCK024
@@ -893,8 +905,8 @@ Fix: write one `parameter <pass>.<member> = <value>` line per member inside the 
 Warning. An animated creation's blend group joins, by a blend other than `Union`, shapes that move independently. The
 seam stretches as they move.
 
-Fix: where the motion is meant, write `allow PUCK122 "why"` on the line before the row. Otherwise give both shapes one
-motion owner.
+Fix: where the motion is meant, put `allow PUCK122 "why"` above the statement that authors the flagged blend.
+Otherwise give both shapes one motion owner.
 
 ### PUCK126
 
@@ -960,7 +972,8 @@ Fix: add a part that covers the shape to the driver's `parts`, or remove the mot
 Warning. A later effector writes a shape an earlier effector's tip hangs from, so the later one can carry the earlier tip
 off its target.
 
-Fix: intended when the later contact should win. Otherwise reorder the effectors or split their chains.
+Fix: if the later contact should win, put `allow PUCK133 "why"` above the statement that authors its chain. Otherwise
+reorder the effectors or split their chains.
 
 ### PUCK138
 

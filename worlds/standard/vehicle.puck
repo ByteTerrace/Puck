@@ -331,13 +331,11 @@ template vehicleCrossings(vehicles, crossings) {
   }
 }
 
-// One stop coordinate of every vehicle as a Fixed row keyed by body number, each value on a 1/1024 m step: written out,
-// since a declaration would read a row whose coordinates are all whole metres as Int.
+// One stop coordinate of every vehicle as a Fixed row keyed by body number, each value on a 1/1024 m step.
 template vehicleStopRow(name, vehicles, values) {
-  row {
-    name: name
-    kind: "Fixed"
-    capacity: length(vehicles)
-    cells: map(range(0, length(vehicles)), i => { key: $"{vehicles[i].key}", value: (round(values[i] * 1024) / 1024) })
+  table name: Fixed capacity(length(vehicles)) {
+    for i in range(0, length(vehicles)) {
+      $"{vehicles[i].key}" = round(values[i] * 1024) / 1024
+    }
   }
 }

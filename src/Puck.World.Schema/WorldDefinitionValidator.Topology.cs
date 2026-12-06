@@ -540,7 +540,7 @@ public static partial class WorldDefinitionValidator {
         }
 
         try {
-            return WorldFactsCompiler.CompileAll(definition: definition);
+            return WorldFactsCompiler.CompileAll(definition, context ??= WorldFactsCompiler.Context(definition));
         } catch (RuleException exception) {
             errors.Add(item: LocateRuleRefusal(
                 definition: definition,

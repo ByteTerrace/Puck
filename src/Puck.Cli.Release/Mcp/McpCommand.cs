@@ -180,6 +180,94 @@ public static class McpCommand {
             }
         }
     }
+    // The standard library's declarations, indexed once per change to its sources: the newest write time and the file
+    // count stand for the tree, so an edit, an added file or a deleted one indexes it again.
+    private static (DateTime Newest, int Files, IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> Declarations)? HeldLibrary;
+    private static readonly Lock LibraryGate = new();
+
+    // One puck_library search over the checkout's standard library.
+    private static OperatorLibraryAnswer SearchLibrary(string checkout, string query, int limit) {
+        var directory = Path.Combine(path1: checkout, path2: "worlds", path3: "standard");
+        var files = new DirectoryInfo(path: directory).EnumerateFiles(searchPattern: "*.puck", searchOption: SearchOption.AllDirectories).ToArray();
+        var newest = ((files.Length == 0) ? DateTime.MinValue : files.Max(selector: static file => file.LastWriteTimeUtc));
+        IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> declarations;
+
+        lock (LibraryGate) {
+            if ((HeldLibrary is not { } held) || (held.Newest != newest) || (held.Files != files.Length)) {
+                HeldLibrary = (newest, files.Length, Puck.Cli.Library.LibraryCommand.Index(directory: directory).Declarations);
+            }
+            declarations = HeldLibrary.Value.Declarations;
+        }
+        var terms = query.Split(separator: ' ', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        return new OperatorLibraryAnswer(
+            Matches: [.. Puck.Transpiler.Modules.DocumentDeclarations.Search(declarations: declarations, limit: limit, terms: terms).Select(selector: static match => new OperatorLibraryMatch(
+                Kind: match.Kind, Line: match.Span.Line, Path: match.Path, Signature: match.Signature, Summary: match.Summary))],
+            Searched: declarations.Count
+        );
+    }
+    // One puck_test run: the request's test worlds, inside the adapter's checkout, run by the verb on the adapter's held
+    // workers, with what the verb printed captured for this call alone.
+    private static OperatorTestAnswer RunTest(string checkout, Puck.Cli.Test.TestWorkers workers, OperatorTestRequest request) {
+        var root = Path.GetFullPath(path: checkout);
+        var path = Path.GetFullPath(path: (Path.IsPathFullyQualified(path: request.Source) ? request.Source : Path.Combine(path1: root, path2: request.Source)));
+        var slashed = Puck.Abstractions.PuckPaths.Slashed(path: path);
+
+        if (!File.Exists(path: path) && !Directory.Exists(path: path)) {
+            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"no test world or directory at {slashed}", Transcript: string.Empty, WarmWorkers: 0);
+        }
+        // The verb builds the World of the checkout it runs in, so a test world in another checkout (a worktree nested
+        // under this one included) would run against code that is not its own.
+        var owner = RepositoryPaths.FindRootAbove(start: (Directory.Exists(path: path) ? path : Path.GetDirectoryName(path: path)!));
+
+        if ((owner is null) || !Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFullPath(path: owner), y: root) ||
+            !CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository) ||
+            !Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFullPath(path: repository), y: root)) {
+            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"{slashed} is outside the adapter's checkout {Puck.Abstractions.PuckPaths.Slashed(path: root)}; another worktree runs its tests with its own CLI (puck test)", Transcript: string.Empty, WarmWorkers: 0);
+        }
+        var warm = workers.Idle;
+        var transcript = new StringWriter();
+        int exit;
+
+        using (RoutedConsole.Capture(into: TextWriter.Synchronized(writer: transcript))) {
+            try {
+                exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, path: path, reproduce: request.Reproduce, runner: workers);
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)) {
+                Console.Error.WriteLine(value: $"ERROR: {exception.Message}");
+                exit = 2;
+            }
+        }
+        return new OperatorTestAnswer(ExitCode: exit, Refusal: null, Transcript: transcript.ToString(), WarmWorkers: warm);
+    }
+
+    // The worker's standard output and error. Standard output is the protocol's alone, so a stray write from any code a
+    // call runs lands on standard error; a call that opens a capture (puck_test) receives what its own flow writes, on
+    // either stream, and nothing another call writes meanwhile.
+    private sealed class RoutedConsole(TextWriter fallback) : TextWriter {
+        private static readonly AsyncLocal<TextWriter?> Open = new();
+
+        public override System.Text.Encoding Encoding => fallback.Encoding;
+        private TextWriter Target => (Open.Value ?? fallback);
+
+        public override void Write(char value) => Target.Write(value: value);
+        public override void Write(string? value) => Target.Write(value: value);
+        public override void Write(char[] buffer, int index, int count) => Target.Write(buffer: buffer, index: index, count: count);
+        public override void WriteLine(string? value) => Target.WriteLine(value: value);
+        public override void Flush() => Target.Flush();
+
+        // Sends what this flow writes to the capture until the scope ends.
+        public static IDisposable Capture(TextWriter into) {
+            var previous = Open.Value;
+
+            Open.Value = into;
+            return new Scope(restore: () => Open.Value = previous);
+        }
+
+        private sealed class Scope(Action restore) : IDisposable {
+            public void Dispose() => restore();
+        }
+    }
+
     // One puck_compile check: the source resolved against the adapter's checkout, compiled and validated as
     // `puck compile --validate` does, its findings located for the caller.
     private static OperatorCompileAnswer CheckSource(string checkout, string source, bool validate) {
@@ -267,18 +355,27 @@ public static class McpCommand {
             // waits for the host admission `puck lease` and the gate wait on.
             var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
             var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
-            // puck_compile runs this process's compiler, whose one compile session stays warm across calls.
-            var compile = ((checkout is null) ? null : new OperatorCompile(Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate)));
+            // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls;
+            // puck_test runs on test workers this process keeps serving, which end with it.
+            using var testWorkers = Puck.Cli.Test.TestWorkers.Held();
+            var language = ((checkout is null) ? null : new OperatorLanguage(
+                Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate),
+                Search: (query, limit) => SearchLibrary(checkout: checkout, limit: limit, query: query),
+                Test: request => RunTest(checkout: checkout, request: request, workers: testWorkers)
+            ));
 
             // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
-            // lands on standard error instead of corrupting a reply.
-            Console.SetOut(newOut: Console.Error);
+            // lands on standard error instead of corrupting a reply, unless the call opened a capture (RoutedConsole).
+            var standardError = Console.Error;
+
+            Console.SetOut(newOut: new RoutedConsole(fallback: standardError));
+            Console.SetError(newError: new RoutedConsole(fallback: standardError));
 
             // Worlds publish their capability files in the user's temporary directory, so following the newest World
             // is following that directory.
             await OperatorMcpServer
                 .RunAsync(
-                compile: compile,
+                language: language,
                 target: (((attachmentPath is null) || string.Equals(a: attachmentPath, b: "latest", comparisonType: StringComparison.OrdinalIgnoreCase))
                     ? Path.GetTempPath()
                     : attachmentPath),

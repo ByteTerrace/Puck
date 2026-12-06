@@ -95,6 +95,18 @@ nothing argued for a looser rule.
 **D7 — One expression IR.** Operand syntax binds to `ExpressionProgram`, the
 postfix program a world document holds. A kinded constant fold compiles the
 same syntax to that program and uses the rule compiler's arithmetic.
+
+The rule compile context owns a typed program graph for its catalog. `ProgramGraph`
+interns operations by kind, immediate, resolved operands and ordered children.
+`CompiledProgram` derives the postfix view for analysis from those nodes.
+`ProgramClosures` emits executable nodes from the graph. `ProgramReuse` assigns
+a frame slot when an earlier evaluation of a stable subexpression dominates a
+later use. The slot carries the raw result, halt and absence provenance.
+Branch bodies, bound calls, and fold members open their own regions. The gate
+can reuse a completed expression across the two sides of one comparison.
+`RuleEvaluator.ReadSources` can reuse a completed source while gathering the
+inputs to one effect. A fresh set of source reads follows every effect, since
+proposals can change arena values before the firing commits.
 `ExpressionOperators` supplies operator spelling, arity, kinds and cost to
 the parser, compiler, folder, printer and evaluator. The world decompiler
 prints programs as source through `ExpressionSpelling`. The cartridge format
@@ -546,6 +558,9 @@ lives there, so it never constrains expression, and a capability is removed
 only when nothing an author could want is lost. A spelling that costs more is a
 compiler or engine defect, never a style note.
 
+After lowering finishes, compiled JSON puts each object's `$type` discriminator
+first and orders its other members by ordinal name. Arrays retain their order.
+
 Confidence comes from three instruments:
 
 - a spelling-equivalence corpus, in which pairs that mean the same compile to
@@ -567,7 +582,9 @@ where a Fixed is, whether it is written there or read through a `let`. A `let`
 therefore carries its expression, and each place that reads it gives it a kind:
 a rule operand receives the expression itself, so the rule compiler decides it
 as it decides one written in place, and a cell's value in a row of kind Int or
-Fixed folds in that kind. An element of a compile-time array or record read
+Fixed folds in that kind. A rule operand evaluates a binding once per kind,
+at the first read of that kind in each evaluation of the declaring scope.
+An element of a compile-time array or record read
 into such a place carries its expression the same way. Every place the document
 itself reads (a size, a range bound, an index) holds a real and keeps the
 document's real arithmetic, so a count computed from real geometry floors a real
@@ -1068,8 +1085,11 @@ dropped at any time without moving a hash.
 - A replaced arena, or a latch whose scheduler caches were forgotten
   (`RuleLatch.SchedulerEpoch`), marks every rule due.
 - A deadline is a gate conjunct whose falsehood alone closes the gate
-  (`RuleDeadline.Find`); its wake is checked against the live tick read at
-  capture, and any doubt gives tick 0, which no skip trusts.
+  (`RuleDeadline.Find`). The affine proof bounds every varying intermediate's
+  carrier and keeps an absent input closed until a dependency moves or a
+  carrier runs out. An unproven wake gives tick 0, which no skip trusts. An
+  affine tick equality can fire for a single tick, so the firing allowance
+  always judges it on the tick it is due.
 
 **Considered, and set aside.**
 

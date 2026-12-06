@@ -25,15 +25,17 @@ public static class LeasedAdmission {
     /// <param name="stage">Receives what the wait is on, or null.</param>
     /// <param name="cancellationToken">Cancels acquisition.</param>
     /// <param name="exclusive">Whether the hold runs alone, keeping every other slot empty: a timing leg.</param>
+    /// <param name="reserved">Receives the reservation of a start that runs in a process that already stands
+    /// (<see cref="HostReservationSink"/>), or <see langword="null"/> for a start whose own new process ends it.</param>
     /// <returns>The held lease.</returns>
     public static Task<CliLease> AcquireAsync(string root, string name, string holder, string? lane, HostAdmit? admit,
         string checkout, string step, bool device, bool heavySuite, HostStartProfile profile, TimeProvider clock,
-        TimeSpan bound, TextWriter progress, Action<string>? stage, CancellationToken cancellationToken, bool exclusive = false) =>
+        TimeSpan bound, TextWriter progress, Action<string>? stage, CancellationToken cancellationToken, bool exclusive = false, HostReservationSink? reserved = null) =>
         CliLease.AcquireAsync(root: root, name: name, holder: holder, lane: lane, checkout: checkout,
             clock: clock, wait: bound, ancestor: ProcessInspection.IsAncestor, cancellationToken: cancellationToken,
             admission: admit is null ? null : (reserve, remaining, token) => {
                 stage?.Invoke("host-admission");
-                return admit(checkout, step, device, heavySuite, profile, remaining, reserve, progress, stage, token, null);
+                return admit(checkout, step, device, heavySuite, profile, remaining, reserve, progress, stage, token, reserved);
             }, profile: profile, device: device, exclusive: exclusive);
 }
 

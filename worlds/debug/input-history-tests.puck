@@ -11,66 +11,18 @@ channels [
 ]
 state {
   world {
-    row {
-      name: "inputOwner"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "dynamicOwnerPresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "presses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "releases"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "characters"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "correctKeys"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "textOrder"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "firstTextTime"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "lastTextTime"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "wordsPerMinute"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "keyAccuracy"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "simultaneous"
-      kind: Int
-      value: 0
-    }
+    slot inputOwner = 0
+    slot dynamicOwnerPresses = 0
+    slot presses = 0
+    slot releases = 0
+    slot characters: Fixed = 0
+    slot correctKeys: Fixed = 0
+    slot textOrder = 0
+    slot firstTextTime: Fixed = 0
+    slot lastTextTime: Fixed = 0
+    slot wordsPerMinute: Fixed = 0
+    slot keyAccuracy: Fixed = 0
+    slot simultaneous = 0
   }
 }
 // Seat 2 may drive seat 1's body, so its presses there are another actor's on the seat's channels.

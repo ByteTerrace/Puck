@@ -12,7 +12,7 @@ public static partial class ExpressionSpelling {
         ArgumentNullException.ThrowIfNull(syntax);
 
         try {
-            program = EmitProgram(ResolveSyntax(syntax, binder: null));
+            program = EmitProgram(ResolveSyntax(NumberBindings(syntax), binder: null));
             error = string.Empty;
             return true;
         } catch (Exception failure) when (failure is SyntaxException or ArgumentException or FormatException) {
@@ -29,7 +29,7 @@ public static partial class ExpressionSpelling {
     /// <returns>Whether the key can be emitted.</returns>
     public static bool TryCompileKey(SyntaxNode syntax, out StateChannelRef key, out string error) {
         try {
-            key = ResolveSyntaxKey(syntax, binder: null);
+            key = ResolveSyntaxKey(NumberBindings(syntax), binder: null);
             error = string.Empty;
             return true;
         } catch (Exception failure) when (failure is SyntaxException or FormatException) {
@@ -68,6 +68,27 @@ public static partial class ExpressionSpelling {
         var instructions = new List<Instruction>();
         syntax.Emit(into: instructions, builder: builder);
         return new ExpressionProgram(Instructions: instructions) { Subprograms = builder.Subprograms };
+    }
+
+    private static SyntaxNode NumberBindings(SyntaxNode syntax) {
+        Dictionary<BoundLetRead, int>? active = null;
+        var next = 0;
+        return Number(syntax);
+
+        SyntaxNode Number(SyntaxNode node) {
+            if (node is BoundLet let) {
+                var index = next++;
+                var value = Number(let.Value);
+                (active ??= new(ReferenceEqualityComparer.Instance)).Add(let.Binding, index);
+                var body = Number(let.Body);
+                active.Remove(let.Binding);
+                return let with { Binding = let.Binding with { Index = index }, Value = value, Body = body };
+            }
+            if (node is BoundLetRead read && active?.TryGetValue(read, out var bound) == true) {
+                return read with { Index = bound };
+            }
+            return MapSourceChildren(node, Number);
+        }
     }
 
     private static SyntaxNode ResolveSyntax(SyntaxNode node, string? binder) => node switch {
@@ -117,6 +138,11 @@ public static partial class ExpressionSpelling {
             return ReadState(StateChannelRef.OfCall(new ChannelCall("zones", [new ChannelArgument.Zone(EmitProgram(ResolveSyntax(index.Index, binder)))])));
         }
         if (index.Target is SourceIndex selection && selection.Target is SourceName { Quoted: false, Name: not "$zones" } family) {
+            if (ContainsLexicalSyntax(selection.Index)) {
+                var selected = EmitProgram(ResolveSyntax(selection.Index, binder));
+                return ReadState(StateChannelRef.OfCall(new ChannelCall("family", [new ChannelArgument.Word(family.Name),
+                    new ChannelArgument.Expression(selected)])), key);
+            }
             return ReadState(StateChannelRef.OfName(FamilySelection(family, selection.Index)), key);
         }
         if (ResolveSyntax(index.Target, binder) is not StateRead target || target.ReferenceKey is not null ||
@@ -164,15 +190,32 @@ public static partial class ExpressionSpelling {
         }
         var resolved = ResolveSyntax(syntax, binder);
         if (resolved is Member) { return StateChannelRef.Parse(RuleFacts.FoldMemberKey); }
-        if (resolved is StateRead { ReferenceKey: null } read && read.Reference.Call is { } channel &&
-            (channel.Channel == "local" || syntax is SourceCall)) {
-            return read.Reference;
+        if (resolved is StateRead { ReferenceKey: null } read && read.Reference.Call is { } channel) {
+            if (channel is { Channel: "expr", Arguments: [ChannelArgument.Expression computed] }) {
+                return ComputedKey(computed.Program);
+            }
+            if (channel.Channel == "local" || syntax is SourceCall) {
+                return read.Reference;
+            }
         }
         var program = EmitProgram(resolved);
         if (program.Instructions.Any(static instruction => instruction.Operation == ExpressionOp.Member)) {
             throw new SyntaxException($"a key computes from the fold member '{binder}'; a key reads the member only bare, as [{binder}]");
         }
-        return StateChannelRef.OfCall(new ChannelCall("expr", [ChannelSpelling.ExpressionArgument(program)]));
+        return ComputedKey(program);
+    }
+
+    /// <summary>Returns the key a computed program names: the rule local the program reads, when it is one bare read
+    /// of a local, and otherwise the <c>expr</c> channel over the program, so <c>expr(card)</c> and <c>[card]</c>
+    /// over a local <c>card</c> name one key.</summary>
+    /// <param name="program">The key's emitted program.</param>
+    /// <returns>The key.</returns>
+    public static StateChannelRef ComputedKey(ExpressionProgram program) {
+        ArgumentNullException.ThrowIfNull(program);
+
+        return program is { Instructions: [{ Payload: InstructionPayload.State { Name.Call.Channel: "local", Key: null } local }], Subprograms.Count: 0 }
+            ? local.Name
+            : StateChannelRef.OfCall(new ChannelCall("expr", [ChannelSpelling.ExpressionArgument(program)]));
     }
 
     private static IEnumerable<ChannelArgument> KeyWords(StateChannelRef key) {
@@ -186,6 +229,9 @@ public static partial class ExpressionSpelling {
     }
 
     private static string FamilySelection(SourceName name, SyntaxNode index) => $"{name.Name}[{PrintSyntax(index, static _ => throw new SyntaxException("an unresolved atom cannot select a family member"))}]";
+
+    private static bool ContainsLexicalSyntax(SyntaxNode node) => node is BoundLetRead or BoundLet ||
+        SourceChildren(node).Any(ContainsLexicalSyntax);
 
     private static SyntaxNode ResolveSyntaxCall(SourceCall call, string? binder) {
         var name = ExpressionVocabulary.Canonical(call.Name);

@@ -36,8 +36,10 @@ function coursePoint(points, i, t) = let p0 = points[maximum((i - 1), 0)] in
 let p1 = points[i] in
 let p2 = points[(i + 1)] in
 let p3 = points[minimum((i + 2), (length(points) - 1))] in
-((((p1 * 2) + ((p2 - p0) * t)) + (((((p0 * 2) - (p1 * 5)) + (p2 * 4)) - p3) * (t * t)) +
-  (((((p1 * 3) - p0) - (p2 * 3)) + p3) * ((t * t) * t))) * 0.5)
+((((p1 * 2) + ((p2 - p0) * t)) +
+  (((((p0 * 2) - (p1 * 5)) + (p2 * 4)) - p3) * (t * t)) +
+  (((((p1 * 3) - p0) - (p2 * 3)) + p3) * ((t * t) * t))) *
+  0.5)
 function course(points, steps) = concat(
   flatMap(range(0, (length(points) - 1)), i => map(range(0, steps), k => coursePoint(points, i, (k / steps)))),
   [points[(length(points) - 1)]]

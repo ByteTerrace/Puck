@@ -130,11 +130,12 @@ public sealed class DecimalValuesLawTests {
             Z: "(0.3333333333333333 == 1 / 3) + (0.2617993877991494 * 1.5 == (3.141592653589793 / 12) * 1.5)",
             Expected: ["0.2617993877991494", "0.2617993877991494", "2"]
         ),
+        // Written without an exponent, as every computed double is (DocumentNumberSpelling.Canonical).
         ["a magnitude a decimal cannot hold stays the double it was"] = (
             X: "1e-40",
             Y: "1e40",
             Z: "0.5",
-            Expected: ["1E-40", "1E+40", "0.5"]
+            Expected: [$"0.{new string(c: '0', count: 39)}1", $"1{new string(c: '0', count: 40)}", "0.5"]
         ),
         // A comparison is worth 1 or 0, and it is decided on the exact values, so it agrees with the exact
         // arithmetic beside it: a difference the subtraction keeps is a difference the comparison sees.
@@ -248,7 +249,7 @@ public sealed class DecimalValuesLawTests {
                 z: "0"
             ),
             expected: [
-                JsonValue.Create(value: (1e-28 * 0.1)).ToJsonString(),
+                DocumentNumberSpelling.Canonical(node: JsonValue.Create(value: (1e-28 * 0.1)))!.ToJsonString(),
                 "0.25",
                 "0",
             ]

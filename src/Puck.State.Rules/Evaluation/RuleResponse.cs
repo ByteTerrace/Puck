@@ -108,7 +108,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
         );
         var reads = new List<CellAccess>();
         var needs = new RuleNeedsBuilder();
-        var deadline = RuleDeadline.Find(gate: rule.Gate);
+        var deadline = rule.Gate.Deadline;
 
         RuleDataflow.CollectJudgement(deadline: deadline, facts: needs, reads: reads, rule: rule);
 
@@ -135,6 +135,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             var token = rule.Gate[deadline.Token];
 
             (deadline.TickOnLeft ? token.RightSource : token.LeftSource).CollectReads(into: due);
+            deadline.CollectTickSide(due);
 
             var ownDue = ((due.Count > 0) && due.TrueForAll(match: static access => (access.Each || access.OwnMember || access.MemberKey)));
 

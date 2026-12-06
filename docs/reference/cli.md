@@ -143,6 +143,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) |
 | [`puck qualify`](#puck-qualifypackage-qualification) |
 | [`puck reach`](#puck-reachspawn-and-walk-reach) |
+| [`puck library`](#puck-librarythe-standard-library) |
 | [`puck references`](#puck-referencessemantic-symbol-queries) |
 | [`puck registry`](#puck-registryworld-name-registry) |
 | [`puck scan`](#puck-scansource-sweep) |
@@ -2097,7 +2098,13 @@ the extra shutdown ticks). Executable build reuse is reported separately.
 A worker process stays alive across its scenarios (the first boot in a process
 pays the one-time start-up; later boots are cheaper) and boots each scenario
 through the normal World composition root into a fresh native host with its own
-state directory. No authority, clock, session allocator, guest memory, client
+state directory. The CLI runs one batch per worker (`--test-batch`). The local
+Operator's `puck_test` runs the same verb on workers it keeps serving between
+calls (`--test-serve`, `TestWorkers.Held`), so a later call reuses their compiled
+code and kept evaluations. A worker retires when the World's sources change, after
+ten idle minutes, or with the adapter. Each batch on a kept worker is admitted
+as work inside that standing process: its reservation lasts for the batch alone,
+and the worker's own growth is not counted beside it (`HostReservationSink`). No authority, clock, session allocator, guest memory, client
 input producer or schedule carries from one scenario to the next. Reproduction
 requires a capturable starting checkpoint. Native dependency validation,
 singleton identity in child scopes and caller ownership of supplied singleton
@@ -4066,6 +4073,31 @@ puck vocabulary -h / --help   this text
 Exit codes: **0** wrote or matched, **1** drift, **2** usage error or missing
 repository root.
 
+## `puck library`—the standard library
+
+Finds what the standard library (`worlds/standard`) offers, and writes its
+reference. Both read every top-level `template`, `function` and `let` and the
+comment lines directly above each (`Puck.Transpiler.Modules.DocumentDeclarations`),
+the description an editor's hover shows.
+
+```text
+puck library search <terms…>            the declarations every term finds in a name, a comment or a path,
+                                        best first: kind, signature with defaults, source:line, first sentence
+puck library search <terms…> --in <dir> search another package's sources
+puck library search <terms…> --limit 50 print more than the default 20
+puck library reference                  write docs/reference/standard-library.md
+puck library reference --check          regenerate in memory and compare; exit 1 naming the first differing line
+```
+
+The reference lists each source's templates and functions with their
+signatures and first sentences, then its values, and counts the templates and
+functions that have no comment. The local Operator's `puck_library` tool runs the
+same search in the adapter's process.
+
+Exit codes for `search`: **0** something matched, **1** nothing did, **2** usage
+error. For `reference`: **0** wrote or matched, **1** drift or a source that does
+not parse, **2** usage error or missing repository root.
+
 ## `puck scan`—source sweep
 
 Parses every `.cs` file under `<root>` **once** (through the shared `FileWalk`,
@@ -4659,6 +4691,18 @@ nothing, reporting the verdict in the exit code alone. Exit **0** means a
 declaration matched, **1** none matched, and **2** a source that does not parse
 or resolve its imports, or a usage error. `puck declarations` and
 `puck references` answer the same questions of C# code.
+
+`lsp` serves an editor over stdin and stdout:
+
+- diagnostics, completion, formatting and code actions;
+- hover and go-to-definition, across imports;
+- signature help inside a template or function call, with the parameter the cursor fills marked and the comment above the declaration;
+- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does;
+- find references, which reads the same declarations and uses as `symbol --uses` (`DocumentSymbolUses`), across the workspace's `worlds/` sources, using an open buffer's text in place of its file;
+- inlay hints:
+  - the value each computed top-level `let` in view folds to, evaluated for at most a quarter second per request;
+  - the kind a state row written without one is given, read from the buffer's last published compile;
+- rename, for templates, functions and lets. It edits the declaration and every use, or refuses when a use cannot be placed exactly. A state row or prototype is also named in strings no walk reads, so it is renamed by hand.
 
 `compile` requires source paths unless `--tree <root>` is supplied. With
 `--tree` and no source paths, it selects every world `.puck` source (one whose

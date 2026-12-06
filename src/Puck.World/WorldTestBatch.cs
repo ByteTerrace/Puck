@@ -64,6 +64,43 @@ internal sealed class WorldTestBatch {
 
     private WorldTestBatch(Leg[] legs, Output output, Output error) { m_legs = legs; m_output = output; m_error = error; }
 
+    /// <summary>Serves batches named on <paramref name="requests"/>, one legs file per line, each run as
+    /// <see cref="RunAsync"/> runs one, in this one process, so compiled code and the compile session's kept
+    /// evaluations stay warm from one batch to the next. Each batch is answered on standard output with a
+    /// <see cref="WorldTestWorker.Done"/> line; after it the process collects and returns what the batch held, so an idle
+    /// worker keeps only what stays warm.</summary>
+    /// <param name="requests">The reader the legs files' paths arrive on; end of input ends the worker.</param>
+    /// <param name="host">The worker's host builder, shared by every scenario it boots.</param>
+    /// <param name="boot">Boots one scenario's World with its arguments.</param>
+    /// <returns>0 at end of input.</returns>
+    public static async Task<int> ServeAsync(TextReader requests, WorldTestHost host, Func<string[], string?, Task<int>> boot) {
+        var answers = Console.Out;
+
+        answers.WriteLine(value: WorldTestWorker.Ready);
+        while (await requests.ReadLineAsync().ConfigureAwait(continueOnCapturedContext: false) is { } line) {
+            var path = line.Trim();
+
+            if (path.Length == 0) { continue; }
+            int exit;
+
+            try {
+                exit = (File.Exists(path: path) ? await RunAsync(boot: boot, host: host, path: path).ConfigureAwait(continueOnCapturedContext: false) : 2);
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)) {
+                Console.Error.WriteLine(value: $"[test.serve: {path}: {exception.Message}]");
+                exit = 2;
+            }
+            GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            answers.WriteLine(value: WorldTestWorker.Done(exitCode: exit));
+        }
+        return 0;
+    }
+
+    /// <summary>Runs one batch of scenarios, each in a fresh native host, writing each leg's verdict files under its
+    /// directory.</summary>
+    /// <param name="path">The legs file.</param>
+    /// <param name="host">The worker's host builder.</param>
+    /// <param name="boot">Boots one scenario's World with its arguments.</param>
+    /// <returns>0 when every leg reached its verdict and passed, otherwise 1.</returns>
     public static async Task<int> RunAsync(string path, WorldTestHost host, Func<string[], string?, Task<int>> boot) {
         var legs = (JsonSerializer.Deserialize<Leg[]>(File.ReadAllText(path: path)) ?? throw new InvalidDataException(message: "Missing test legs."));
 
@@ -72,7 +109,8 @@ internal sealed class WorldTestBatch {
         var previousError = Console.Error;
         using var output = new Output(progress: previousOut);
         using var error = new Output(progress: null);
-        var batch = new WorldTestBatch(error: error, legs: legs, output: output) { m_host = host };
+        // A serving worker's host has booted earlier batches' scenarios; each leg reports only its own boots.
+        var batch = new WorldTestBatch(error: error, legs: legs, output: output) { m_host = host, m_reportedBoots = host.Boots };
 
         batch.m_workingDirectory = Path.GetFullPath(path: Path.Combine(path1: Path.GetDirectoryName(path: legs[0].World)!, path2: "..",
             path3: ("worker-" + Path.GetFileName(path: Path.GetDirectoryName(path: legs[0].Directory)))));

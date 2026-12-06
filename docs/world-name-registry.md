@@ -3794,6 +3794,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.lattices[][field].travelResistance{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
 | `state.lattices[][field].name` | Topology | Declares |  | `LatticeTopology.Name` |
 | `state.lattices[][field].origin` | State | Binding | Binding | `LatticeTopology.Origin` |
+| `state.families[].name` | State | Declares |  | `StateFamily.Name` |
 | `state.families[].members` | State | Names | Read | `StateFamily.Members` |
 | `state.records[].name` | Record | Declares |  | `StateRecord.Name` |
 | `state.records[].fields[].advance.by` | State | Names | Read | `StateAdvance.By` |
@@ -8839,7 +8840,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.spaces[].scale` | `StateSpace.Scale` | the size of one component step, in the author's units; a coordinate spans ±127 × scale |
 | `state.enums[].name` | `StateEnum.Name` | an enum name declares a symbolic value domain local to the document |
 | `state.enums[].members` | `StateEnum.Members` | an enum member name is local to its enum |
-| `state.families[].name` | `StateFamily.Name` | a family name declares a row range local to the document |
 | `state.records[].fields[].name` | `StatePoolField.Name` | a field local to its record |
 | `state.records[].fields[].enum` | `StatePoolField.Enum` | an enum name is local to the document |
 | `state.records[].fields[].space` | `StatePoolField.Space` | a vector-space identifier, not a module declaration |

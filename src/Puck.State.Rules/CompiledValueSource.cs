@@ -33,7 +33,7 @@ public readonly record struct CompiledValueSource(long RawValue = 0L, IRuleOpera
     /// constant program its constant (Bool-normalized), and a lone operand read in its own kind with no computed
     /// address its fact. A fact read directly keeps a fact's semantics (a forever fact compares as infinity, and a
     /// copy of one skips), as <c>compareState</c> and <c>fromState</c> read it.</remarks>
-    public static CompiledValueSource FromExpression(CompiledExpressionToken[] expression, CellKind kind, CellKind? carrierKind = null) {
+    public static CompiledValueSource FromExpression(CompiledProgram expression, CellKind kind, CellKind? carrierKind = null) {
         ArgumentNullException.ThrowIfNull(argument: expression);
 
         if (expression is [{ Operation: ExpressionOp.Constant } constant]) {
@@ -50,7 +50,7 @@ public readonly record struct CompiledValueSource(long RawValue = 0L, IRuleOpera
             return FromOperand(operand: operand);
         }
 
-        return new(Expression: new CompiledProgram(tokens: expression), CarrierKind: carrierKind);
+        return new(Expression: expression, CarrierKind: carrierKind);
     }
     /// <summary>Creates an operand value source; a rule local bound to a compile-time constant is that constant.</summary>
     /// <param name="operand">The live operand.</param>

@@ -3,7 +3,7 @@ namespace Puck.State.Rules;
 /// <summary>The one evaluator of a compiled postfix program: the entry a gate side, a binding, an effect source, a
 /// decision's score and the compiler's own constant folder all evaluate through, so a folded constant and a live
 /// evaluation of the same operation agree bit for bit.</summary>
-/// <remarks>A program evaluates as the closure tree its tokens lower to (<see cref="CompiledProgram"/>), built once per
+/// <remarks>A program evaluates as the closure tree emitted from its graph (<see cref="CompiledProgram"/>), built once per
 /// kind and kept: each token is a node chosen when the tree is built, so evaluation dispatches on nothing a token
 /// carries, resolves no operand again and holds no value stack. Evaluation allocates nothing once the tree is built;
 /// a call's arguments sit in the calling node's frame, and a fold reads its family's cells straight off the
@@ -51,8 +51,8 @@ public static partial class RuleExpressions {
             root: program.Root(kind: kind)
         );
     }
-    /// <summary>Evaluates tokens a caller rewrites between evaluations (the constant folder's window, the bounds
-    /// enumerator's substituted program), as <see cref="EvaluateDetached(IStateReader?, CompiledProgram, CellKind)"/>
+    /// <summary>Evaluates transient tokens, such as the constant folder's window, as
+    /// <see cref="EvaluateDetached(IStateReader?, CompiledProgram, CellKind)"/>
     /// does, through a tree built for this evaluation and not kept.</summary>
     /// <param name="reader">The evaluation in flight, or <see langword="null"/> to fold constants.</param>
     /// <param name="program">The postfix tokens.</param>
@@ -63,7 +63,7 @@ public static partial class RuleExpressions {
 
         return Enter(
             frame: ref frame,
-            root: ProgramClosures.Build(kind: kind, persistent: false, tokens: program)
+            root: ProgramClosures.Build(kind: kind, nodes: ProgramGraph.Read(program), reuse: ProgramReuse.None)
         );
     }
 

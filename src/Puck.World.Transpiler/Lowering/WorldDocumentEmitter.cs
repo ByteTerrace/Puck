@@ -151,9 +151,7 @@ public static partial class WorldDocumentEmitter {
             Budget = (budget ?? new DocumentEvaluationBudget { CancellationToken = cancellationToken }),
         };
 
-        var textsMap = new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal);
-
-        scope.Annotations["DiscoveredEmbeddings"] = textsMap;
+        var textsMap = DiscoveredEmbeddings(scope: scope);
 
         if (embeddings is not null) {
             scope.Annotations["EmbeddingLock"] = embeddings;
@@ -164,11 +162,10 @@ public static partial class WorldDocumentEmitter {
         if (inheritedState is not null) { scope.Annotations[InheritedStateAnnotation] = inheritedState; }
         if (assets is not null) { scope.Annotations["AssetContext"] = assets; }
         if (basePath is not null) { scope.Annotations[WorldDocumentVocabulary.DocumentDirectoryAnnotation] = WorldDocumentPaths.FullDirectory(directory: basePath); }
-        var composition = new Composition(statements: document.Statements);
+        var composition = DocumentCatalog.Opaque(create: () => new Composition(statements: document.Statements), name: CompositionAnnotation, scope: scope);
 
-        scope.Annotations[CompositionAnnotation] = composition;
         _ = GetOrCreateGeneratedNames(scope: scope);
-        scope.Annotations["ModuleAliases"] = new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance);
+        _ = ModuleAliases(scope: scope);
 
         scope.IndexDeclarations(statements: document.Statements);
         IndexInheritedEnums(document: document, enums: (inheritedEnums ?? []), scope: scope);
@@ -236,17 +233,15 @@ public static partial class WorldDocumentEmitter {
         }
         if (composition.Links.Count > 0) { diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: "A border or door needs declared worlds.", span: document.Span); }
         root.Remove(propertyName: "$composition");
-        var canonicalRoot = ((JsonObject)DocumentLowering.Canonicalize(node: root)!);
-
         testWorlds = LowerTests(
-            document: canonicalRoot,
+            document: root,
             scope: scope,
             stem: (testStem ?? "world")
         );
 
         return new CompilationResult<JsonObject>(
             Diagnostics: diagnostics,
-            Value: canonicalRoot
+            Value: root
         ) { EvaluationWork = scope.Budget.Work };
     }
 
@@ -256,15 +251,22 @@ public static partial class WorldDocumentEmitter {
         ArgumentNullException.ThrowIfNull(spaceName);
         ArgumentNullException.ThrowIfNull(text);
 
-        if (scope.Annotations.TryGetValue(key: "DiscoveredEmbeddings", value: out var obj) &&
-            (obj is Dictionary<string, HashSet<string>> map)) {
-            if (!map.TryGetValue(key: spaceName, value: out var set)) {
-                set = new HashSet<string>(comparer: StringComparer.Ordinal);
-                map[spaceName] = set;
-            }
-            set.Add(item: text);
+        var map = DiscoveredEmbeddings(scope: scope);
+
+        if (!map.TryGetValue(key: spaceName, value: out var set)) {
+            set = new HashSet<string>(comparer: StringComparer.Ordinal);
+            map[spaceName] = set;
         }
+        set.Add(item: text);
     }
+    // The texts the document's lowering found to embed, by space: compile-wide state the compile reports once it lowers.
+    private static Dictionary<string, HashSet<string>> DiscoveredEmbeddings(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal), name: DiscoveredEmbeddingsAnnotation, scope: scope);
+    private const string DiscoveredEmbeddingsAnnotation = "DiscoveredEmbeddings";
+    // The module aliases each object a use wrote into holds, by the object's identity: state no fact can ask about.
+    private static Dictionary<JsonObject, HashSet<string>> ModuleAliases(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance), name: ModuleAliasesAnnotation, scope: scope);
+    private const string ModuleAliasesAnnotation = "ModuleAliases";
 
     private static void ProcessStatement(StatementNode statement, JsonObject target, DocumentScope scope) {
         scope.Budget.Step(span: statement.Span);
@@ -1091,22 +1093,103 @@ public static partial class WorldDocumentEmitter {
 
         return expanded;
     }
+    // A template call at a statement position: its body expands into an overlay, a fresh object with source-map entries
+    // of its own, standing for the root when the call does (WorldDocumentView.StandIn), and one merge lands it in the
+    // target (MergeOverlay). The overlay is the one thing the body writes into, so what the expansion wrote is the
+    // overlay and its entries.
     private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope) {
-        DocumentLowering.ExpandTemplate(
-            call: call,
-            scope: scope,
-            sink: ProcessStatement,
-            target: target
-        );
+        var overlay = new JsonObject();
+        var pointer = scope.CurrentPointer;
+
+        using (WorldDocumentView.StandIn(overlay: overlay, scope: scope, target: target)) {
+            var isolated = scope.SourceMap?.PushIsolatedEntries();
+
+            try {
+                DocumentLowering.ExpandTemplate(
+                    call: call,
+                    scope: scope,
+                    sink: ProcessStatement,
+                    target: overlay
+                );
+            } finally {
+                isolated?.Dispose();
+                MergeOverlay(entries: isolated?.Entries, overlay: overlay, pointer: pointer, scope: scope, target: target);
+            }
+        }
+    }
+    // Lands an overlay in its target as lowering its body in place would have left both: each member assigned as it was
+    // written (DocumentLowering.AssignMembers), and each source-map entry the body registered under the target's pointer
+    // registered again where its node lands, a row appended to an array the target held moved by that array's length.
+    private static void MergeOverlay(JsonObject target, JsonObject overlay, string pointer, IReadOnlyDictionary<string, SourceOrigin>? entries, DocumentScope scope) {
+        List<(string Landing, SourceOrigin Origin)>? landed = null;
+
+        // Where each entry's node lands is read before the merge moves anything, since a row's place depends on the rows
+        // the target held before it.
+        if ((entries is { Count: > 0 }) && (scope.SourceMap is not null)) {
+            landed = new(capacity: entries.Count);
+            foreach (var (source, origin) in entries) {
+                if (Landing(source: source) is { } landing) { landed.Add(item: (landing, origin)); }
+            }
+        }
+        DocumentLowering.AssignMembers(incoming: overlay, scope: scope, target: target);
+        if (landed is null) { return; }
+        foreach (var (landing, origin) in landed) {
+            scope.SourceMap!.Register(jsonPointer: landing, origin: origin);
+        }
+
+        // The pointer an entry's node lands at: each member under its own name, a row of an array the target already
+        // holds after that array's rows; null for an entry that names no node of the overlay. Only the first array the
+        // path passes that the target holds moves (a row appended there is new beneath it), so the pointer is the
+        // entry's own with that one index replaced.
+        string? Landing(string source) {
+            if (!source.StartsWith(value: pointer, comparisonType: StringComparison.Ordinal) || ((source.Length > pointer.Length) && (source[pointer.Length] != '/'))) {
+                return null;
+            }
+            JsonNode? node = overlay;
+            JsonNode? below = target;
+            var at = pointer.Length;
+            (int Start, int End, int Index)? moved = null;
+
+            while (at < source.Length) {
+                var end = source.IndexOf(value: '/', startIndex: (at + 1));
+
+                end = ((end < 0) ? source.Length : end);
+                var segment = source.AsSpan(start: (at + 1), length: (end - at - 1));
+
+                switch (node) {
+                    case JsonObject members: {
+                            var name = (segment.Contains(value: '~') ? DocumentJsonPointer.Unescape(value: segment.ToString()) : segment.ToString());
+
+                            if (!members.TryGetPropertyValue(jsonNode: out var member, propertyName: name)) { return null; }
+                            below = (below as JsonObject)?[name];
+                            node = member;
+                            break;
+                        }
+                    case JsonArray rows when int.TryParse(s: segment, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var index) && (index < rows.Count) && ((segment.Length == 1) || (segment[0] != '0')): {
+                            if ((below is JsonArray held) && (moved is null)) { moved = ((at + 1), end, (held.Count + index)); }
+                            below = null;
+                            node = rows[index];
+                            break;
+                        }
+                    default:
+                        return null;
+                }
+                at = end;
+            }
+            return ((moved is { } shift)
+                ? string.Concat(str0: source[..shift.Start], str1: shift.Index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), str2: source[shift.End..])
+                : source);
+        }
     }
     internal static bool ReadModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) {
         var expanded = new JsonObject();
         var call = new CallExpressionNode(name, [], span.Offset, span.Length, span.Line, span.Column);
         var annotations = CreateModuleAnnotations(expanded: expanded, scope: scope);
-        annotations.Remove(key: "ModuleAliases");
+        // A probe's own aliases, generated names and discovered texts start empty and are dropped with it.
+        annotations.Remove(key: ModuleAliasesAnnotation);
         annotations.Remove(key: GeneratedNamesAnnotation);
+        annotations.Remove(key: DiscoveredEmbeddingsAnnotation);
         annotations["IncludeTests"] = false;
-        annotations["DiscoveredEmbeddings"] = new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal);
         if (annotations.GetValueOrDefault(key: "AssetContext") is Assets.AssetCompilationContext assets) {
             annotations["AssetContext"] = new Assets.AssetCompilationContext(rootSourcePath: assets.RootSourcePath, updateLock: assets.UpdateLock);
         }
@@ -1114,6 +1197,12 @@ public static partial class WorldDocumentEmitter {
         using var entries = scope.SourceMap?.PushIsolatedEntries();
         ExpandModuleUse(new ExpressionStatementNode(call, span.Offset, span.Length, span.Line, span.Column) { IsUse = true },
             call, expanded, probe, out var invocation, required);
+        // A probe that ran out of evaluation budget cannot say what the module exports: the limit is the author's
+        // refusal, never a claim that the argument breaks the contract.
+        if (probe.Diagnostics.FirstOrDefault(predicate: static diagnostic => (diagnostic.Code == PuckDiagnosticCodes.EvaluationLimit)) is { } limit) {
+            scope.Diagnostics.Report(diagnostic: limit);
+            return true;
+        }
         return invocation is not null && !probe.Diagnostics.HasErrors;
     }
 
@@ -1144,6 +1233,10 @@ public static partial class WorldDocumentEmitter {
                 }
             );
             if (expansionScope is not null) {
+                // The template's own expansion level ended when its statements were collected; the body's statements,
+                // a nested `use` among them, lower inside this one, so a chain of modules nests against the same
+                // DepthLimit a chain of templates does.
+                using var nesting = scope.Budget.Expand(label: $"Expanded module '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
                 using var moduleOrigin = expansionScope.EnterOrigin();
                 var expandedModuleStatements = ExpandRootStatements(
                     statements: [.. collected.Select(selector: static pair => pair.Statement)],
@@ -1166,15 +1259,13 @@ public static partial class WorldDocumentEmitter {
         invocation = expansionScope;
 
         if (statement.UseAlias is { } alias) {
-            if (!scope.Annotations.TryGetValue(key: "ModuleAliases", value: out var aliasesValue)) {
-                aliasesValue = new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance);
-                scope.Annotations["ModuleAliases"] = aliasesValue;
-            }
-            var aliasesByTarget = ((Dictionary<JsonObject, HashSet<string>>)aliasesValue!);
+            var aliasesByTarget = ModuleAliases(scope: scope);
+            // Aliases are one namespace per object the uses land in, an overlay's being its target's.
+            var landing = WorldDocumentView.Landing(scope: scope, target: target);
 
-            if (!aliasesByTarget.TryGetValue(key: target, value: out var aliases)) {
+            if (!aliasesByTarget.TryGetValue(key: landing, value: out var aliases)) {
                 aliases = new HashSet<string>(comparer: StringComparer.Ordinal);
-                aliasesByTarget[target] = aliases;
+                aliasesByTarget[landing] = aliases;
             }
             if (!aliases.Add(item: alias)) {
                 scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module alias '{alias}' is used more than once.", span: statement.Span);
@@ -1182,7 +1273,7 @@ public static partial class WorldDocumentEmitter {
             }
             // `alias.name` reads the instance, so the alias cannot also be a row or constant the scope reads by name.
             if (
-                (scope.Annotations.TryGetValue(key: "DeclaredRows", value: out var declaredRows) && (declaredRows is ImmutableHashSet<string>.Builder rows) && rows.Contains(item: alias)) ||
+                scope.DeclaredRows.ContainsKey(key: alias) ||
                 scope.Constants.ContainsKey(key: alias)
             ) {
                 scope.Diagnostics.ReportError(
@@ -1263,12 +1354,11 @@ public static partial class WorldDocumentEmitter {
 
         WorldDocumentView.Install(annotations: annotations, root: expanded);
 
-        foreach (var catalogName in new[] { "DeclaredRows", "DeclaredPools", "DeclaredGates" }) {
-            if (scope.Annotations.TryGetValue(key: catalogName, value: out var value) && (value is ImmutableHashSet<string>.Builder catalog)) {
-                annotations[catalogName] = catalog.ToImmutable().ToBuilder();
-            }
-        }
-        foreach (var sharedName in new[] { "IncludeTests", "EmbeddingLock", "DiscoveredEmbeddings", "AssetContext", WorldDocumentVocabulary.DocumentDirectoryAnnotation, GeneratedNamesAnnotation, "ModuleAliases", DocumentLowering.MemberContextKey }) {
+        // A module's declared names start as the using scope's and change apart from them.
+        scope.DeclaredRows.Catalog.CopyInto(annotations: annotations);
+        scope.DeclaredPools.Catalog.CopyInto(annotations: annotations);
+        scope.DeclaredGates.Catalog.CopyInto(annotations: annotations);
+        foreach (var sharedName in new[] { "IncludeTests", "EmbeddingLock", DiscoveredEmbeddingsAnnotation, "AssetContext", WorldDocumentVocabulary.DocumentDirectoryAnnotation, GeneratedNamesAnnotation, ModuleAliasesAnnotation, DocumentLowering.MemberContextKey }) {
             if (scope.Annotations.TryGetValue(key: sharedName, value: out var value)) { annotations[sharedName] = value; }
         }
         return annotations;
@@ -1289,19 +1379,16 @@ public static partial class WorldDocumentEmitter {
 
         // The placeholder is a generated name, `arg$<n>`, so no name a document declares can be one; the only names
         // it must step around are the placeholders an enclosing expansion already stands in the catalogs.
-        var occupied = (scope.Annotations.GetValueOrDefault(key: "DeclaredRows") as ImmutableHashSet<string>.Builder);
+        var occupied = scope.DeclaredRows;
 
         string placeholder;
         var ordinal = replacements.Count;
 
-        do { placeholder = GeneratedName.Join("arg", (ordinal++).ToString(provider: System.Globalization.CultureInfo.InvariantCulture)); } while ((occupied?.Contains(item: placeholder) == true) || replacements.ContainsKey(key: placeholder));
+        do { placeholder = GeneratedName.Join("arg", (ordinal++).ToString(provider: System.Globalization.CultureInfo.InvariantCulture)); } while (occupied.ContainsKey(key: placeholder) || replacements.ContainsKey(key: placeholder));
         replacements.Add(key: placeholder, value: externalName);
-        if (parameter.Kind is "Row" or "Gate") { ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredRows"]!).Add(item: placeholder); }
-        if (parameter.Kind == "Pool") {
-            ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredPools"]!).Add(item: placeholder);
-            ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredRows"]!).Add(item: placeholder);
-        }
-        if (parameter.Kind == "Gate") { ((ImmutableHashSet<string>.Builder)invocationAnnotations["DeclaredGates"]!).Add(item: placeholder); }
+        if (parameter.Kind is "Row" or "Gate" or "Pool") { _ = DocumentCatalog<bool>.In(annotations: invocationAnnotations, name: DocumentScope.DeclaredRowsName).TryAdd(key: placeholder, value: true); }
+        if (parameter.Kind == "Pool") { _ = DocumentCatalog<bool>.In(annotations: invocationAnnotations, name: DocumentScope.DeclaredPoolsName).TryAdd(key: placeholder, value: true); }
+        if (parameter.Kind == "Gate") { _ = DocumentCatalog<bool>.In(annotations: invocationAnnotations, name: DocumentScope.DeclaredGatesName).TryAdd(key: placeholder, value: true); }
         return new LiteralExpressionNode(
             Value: placeholder,
             Offset: value.Offset,
@@ -1317,7 +1404,7 @@ public static partial class WorldDocumentEmitter {
         return spans;
 
         void Visit(JsonNode current, string pointer) {
-            if (sourceMap?.TryGetOrigin(jsonPointer: pointer, origin: out var origin) == true) { spans[pointer] = origin; }
+            if (sourceMap?.TryGetOrigin(jsonPointer: pointer, origin: out var origin, includeValues: true) == true) { spans[pointer] = origin; }
             if (current is JsonObject obj) {
                 foreach (var entry in obj) { if (entry.Value is not null) { Visit(current: entry.Value, pointer: DocumentJsonPointer.Child(name: entry.Key, pointer: pointer)); } }
             } else if (current is JsonArray array) {

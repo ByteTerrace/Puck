@@ -73,26 +73,10 @@ template galleryTimePuzzles(frame, players) {
   state {
     world {
       slot timeButtonHeld = 0
-      row {
-        name: "timeButtonDue"
-        kind: "Fixed"
-        value: "0"
-      }
-      row {
-        name: "timeButtonCap"
-        kind: "Fixed"
-        value: "0"
-      }
-      row {
-        name: "timeButtonPressed"
-        kind: "Fixed"
-        value: "0"
-      }
-      row {
-        name: "timeButtonFrom"
-        kind: "Fixed"
-        value: "0"
-      }
+      slot timeButtonDue: Fixed = 0
+      slot timeButtonCap: Fixed = 0
+      slot timeButtonPressed: Fixed = 0
+      slot timeButtonFrom: Fixed = 0
       slot timeNetOpen = 0
       table timeTileHeld capacity(timeTileCount) {
         for t in timeTiles {
@@ -104,11 +88,10 @@ template galleryTimePuzzles(frame, players) {
           [s.id] = 0
         }
       }
-      row {
-        name: "timeUnlockDue"
-        kind: "Fixed"
-        capacity: length(timeUnlockStations)
-        cells: map(timeUnlockStations, s => { key: s.id, value: 0 })
+      table timeUnlockDue: Fixed capacity(length(timeUnlockStations)) {
+        for s in timeUnlockStations {
+          [s.id] = 0
+        }
       }
     }
   }

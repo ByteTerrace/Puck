@@ -36,7 +36,7 @@ The command policy ([hooks](../../hooks/README.md)) and the auto-mode classifier
 
 | Refused | Passes |
 |---|---|
-| A process kill (`taskkill`, `Stop-Process`, `kill`, `pkill`) | `puck_world_stop` for a World; `TaskStop` for a background task. A process neither started goes under **Needs you** |
+| A process kill (`taskkill`, `Stop-Process`, `kill`, `pkill`) | `puck_world_stop` for a World; `TaskStop` for a background task. `TaskStop` on Windows ends the task's shell but not the programs that shell started: one keeps running, holding its memory against the lease (a stopped check's `puck compile --validate` held 2.5 GB). Run a long check as one literal program in the background, not inside a script that starts others. A process neither started goes under **Needs you** |
 | A computed program name (`$P compile`, `cmd /c $x`, `eval "$CMD"`) | The program as a literal word (`puck compile`); variables only as arguments. A multi-step command goes in a reviewed script file whose first word is a literal program |
 | A shell write to a tracked file: a redirect or `tee` that rewrites a document, `sed -i`, a `python` or `node` heredoc that opens a tracked path for writing | The edit tool (Edit, Write; `apply_patch` for Codex) for every tracked file. Scratch output under `.claude/scratch/`, `.tmp/`, `bin/` or `obj/`, which git ignores, may be written by shell |
 | `bash -c "until …"` or a `sleep` loop as a wait | `run_in_background` and its exit notice, or one `Monitor` with an until-loop condition |

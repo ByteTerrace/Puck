@@ -40,38 +40,26 @@ import "../standard/sealed"
 let sheddingCardCount = 24
 
 template sheddingPile(name, visibility, cards = []) {
-  row {
-    name: name
-    kind: "Bool"
-    domain: keysOf(ordered: true, row: sheddingCards)
-    capacity: sheddingCardCount
-    cells: map(cards, k => { key: $"{k}", value: true })
-    visibility: visibility
-  }
+  pile name of sheddingCards capacity(sheddingCardCount) visibility(visibility) = map(cards, k => $"{k}")
 }
 
 template sheddingState(seats, handSize) {
-  row {
-    name: "sheddingCards"
-    kind: "Int"
-    capacity: sheddingCardCount
-    cells: map(range(0, sheddingCardCount), k => { key: $"{k}", value: k })
+  table sheddingCards: Int capacity(sheddingCardCount) {
+    for k in range(0, sheddingCardCount) {
+      $"{k}" = k
+    }
   }
 
-  row {
-    name: "sheddingRank"
-    kind: "Int"
-    domain: keysOf(row: sheddingCards)
-    capacity: sheddingCardCount
-    cells: map(range(0, sheddingCardCount), k => { key: $"{k}", value: k % 6 + 1 })
+  table sheddingRank: Int domain(keysOf(row: sheddingCards)) capacity(sheddingCardCount) {
+    for k in range(0, sheddingCardCount) {
+      $"{k}" = k % 6 + 1
+    }
   }
 
-  row {
-    name: "sheddingSuit"
-    kind: "Int"
-    domain: keysOf(row: sheddingCards)
-    capacity: sheddingCardCount
-    cells: map(range(0, sheddingCardCount), k => { key: $"{k}", value: floor(k / 6) })
+  table sheddingSuit: Int domain(keysOf(row: sheddingCards)) capacity(sheddingCardCount) {
+    for k in range(0, sheddingCardCount) {
+      $"{k}" = floor(k / 6)
+    }
   }
 
   sheddingPile(name: "sheddingSealed", visibility: { readers [] }, cards: range(0, sheddingCardCount))
@@ -99,19 +87,7 @@ template sheddingState(seats, handSize) {
     plays = 0
   }
 
-  row {
-    name: "sheddingStream"
-    kind: "Int"
-    draw {
-      generator {
-        source: "StreamDraw"
-      }
-      timing: "Event"
-    }
-    visibility {
-      readers []
-    }
-  }
+  slot sheddingStream: Int draw(generator: { source: StreamDraw }, timing: Event) visibility(readers: [])
 }
 
 template sheddingRules(seats, handSize) {

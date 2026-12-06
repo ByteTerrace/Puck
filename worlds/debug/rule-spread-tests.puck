@@ -20,17 +20,9 @@ simulation {
 
 state {
   world {
-    row {
-      name: "spreadGo"
-      kind: Int
-      value: 0
-    }
+    slot spreadGo = 0
     // The marks set so far, over every sweep.
-    row {
-      name: "spreadMarked"
-      kind: Int
-      value: 0
-    }
+    slot spreadMarked = 0
     for g in range(0, spreadGroups) {
       table $"spreadMarks{g}" capacity(spreadKeys) = map(range(0, spreadKeys), k => 0)
     }

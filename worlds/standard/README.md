@@ -1,5 +1,11 @@
 # Puck standard
 
+Every template, function and value the standard declares is listed with its
+signature and what it does in [the standard library
+reference](../../docs/reference/standard-library.md), generated from the comments
+above the declarations. `puck library search <terms>` finds one by what it does.
+This page describes how the pieces fit together.
+
 [`benchmark.puck`](benchmark.puck) is an optional HUD panel imported by the
 debug world. `world.benchmark overlay on|off|auto` shows it on demand, hides
 it, or shows it during a run, and `route.play <route> quiet` plays a route with
