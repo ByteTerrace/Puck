@@ -15,11 +15,22 @@ namespace Puck.State;
 /// <param name="Instructions">The postfix instructions, in evaluation order.</param>
 [JsonConverter(typeof(ExpressionProgramJsonConverter))]
 public sealed record ExpressionProgram(IReadOnlyList<Instruction> Instructions) {
-    /// <summary>Gets the shared subprograms this program's <see cref="ExpressionOp.Call"/> and fold instructions
-    /// index into. The call graph is a directed acyclic graph over at most <c>RuleCapacity.MaxSubprograms</c>
-    /// entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at
-    /// most that many deep at evaluation.</summary>
+    /// <summary>Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles
+    /// and caps the number of callable subprograms at <c>RuleCapacity.MaxSubprograms</c>.</summary>
     public IReadOnlyList<Subprogram> Subprograms { get; init; } = [];
+
+    /// <summary>Returns whether this program or one of its bodies contains a lexical declaration or read.</summary>
+    public bool HasLexicalInstructions() => Contains(Instructions) || Subprograms.Any(static body => Contains(body.Instructions));
+
+    private static bool Contains(IReadOnlyList<Instruction> instructions) => instructions.Any(static instruction =>
+        instruction?.Operation is ExpressionOp.Let or ExpressionOp.LetRead ||
+        instruction?.Payload is InstructionPayload.State state && (Contains(state.Name) || Contains(state.Key)));
+
+    private static bool Contains(StateChannelRef? reference) => reference?.Call?.Arguments.Any(static argument => argument switch {
+        ChannelArgument.Expression expression => expression.Program.HasLexicalInstructions(),
+        ChannelArgument.Zone zone => zone.Program.HasLexicalInstructions(),
+        _ => false,
+    }) == true;
 
     /// <inheritdoc/>
     public bool Equals(ExpressionProgram? other) => other is not null &&

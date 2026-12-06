@@ -220,6 +220,7 @@ public static class RuleBounds {
         private readonly CellKind m_kind;
         private readonly List<(CompiledExpressionToken[] Tokens, int Index, int Variable, Template? Local)> m_sites = [];
         private readonly CompiledExpressionToken[] m_tokens;
+        private Dictionary<CompiledProgram, CompiledProgram>? m_bodies;
 
         private Template(CompiledExpressionToken[] tokens, CellKind kind) {
             m_kind = kind;
@@ -272,17 +273,13 @@ public static class RuleBounds {
                     return false;
                 }
                 if (token.Call is { } call) {
-                    var body = call.Body.ToArray();
-                    var alternative = call.Alternative?.ToArray();
-
-                    if (!Collect(assignments: assignments, tokens: body) ||
-                        (alternative is not null && !Collect(assignments: assignments, tokens: alternative))) {
+                    var body = Substitute(call.Body, assignments);
+                    var alternative = call.Alternative is { } other ? Substitute(other, assignments) : null;
+                    if (body is null || (call.Alternative is not null && alternative is null)) {
                         return false;
                     }
 
-                    tokens[index] = token with { Call = call with {
-                        Body = new CompiledProgram(tokens: body), Alternative = (CompiledProgram?)alternative,
-                    } };
+                    tokens[index] = token with { Call = call with { Body = body, Alternative = alternative } };
                 }
                 if (token.Operation != ExpressionOp.Operand) {
                     continue;
@@ -324,6 +321,15 @@ public static class RuleBounds {
 
             return true;
         }
+
+        private CompiledProgram? Substitute(CompiledProgram program, Assignments assignments) {
+            if ((m_bodies ??= []).TryGetValue(program, out var body)) { return body; }
+            var tokens = program.ToArray();
+            if (!Collect(tokens, assignments)) { return null; }
+            body = new CompiledProgram(tokens);
+            m_bodies.Add(program, body);
+            return body;
+        }
     }
 
     // The range form: one walk of the program over closed intervals of the real values its slots hold (a whole number
@@ -340,7 +346,7 @@ public static class RuleBounds {
             : ValueBounds.Between(lower: (answer.Lower.Value >> FixedQ4816.FractionBitCount), upper: (answer.Upper.Value >> FixedQ4816.FractionBitCount)));
     }
 
-    private static (FixedInterval Value, CellKind Kind) Interval(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals) {
+    private static (FixedInterval Value, CellKind Kind) Interval(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals, Dictionary<CompiledProgram, (FixedInterval Value, CellKind Kind)>? bodies = null) {
         if (program.IsEmpty) {
             return (FixedInterval.Entire, kind);
         }
@@ -352,7 +358,7 @@ public static class RuleBounds {
         foreach (var token in program) {
             var carrier = (token.CarrierKind ?? kind);
             var arity = (token.Operation switch {
-                ExpressionOp.Constant or ExpressionOp.Operand => 0,
+                ExpressionOp.Constant or ExpressionOp.Operand or ExpressionOp.Let or ExpressionOp.LetRead => 0,
                 ExpressionOp.Not => ((token.Call is null) ? 1 : 0),
                 ExpressionOp.Negate or ExpressionOp.Absolute or ExpressionOp.Sign or ExpressionOp.IsAbsent or ExpressionOp.And or ExpressionOp.Or or
                     ExpressionOp.ToFixed or ExpressionOp.ToInt or ExpressionOp.Select or ExpressionOp.Coalesce => 1,
@@ -372,6 +378,7 @@ public static class RuleBounds {
             var pushed = (token.Operation switch {
                 ExpressionOp.Constant => (Real(kind: carrier, lower: token.Constant, upper: token.Constant), carrier),
                 ExpressionOp.Operand => Read(context: context, locals: locals, operand: token.Operand!),
+                ExpressionOp.Let or ExpressionOp.LetRead when token.Call is { } lexical => BodyBound(lexical.Body),
                 ExpressionOp.Add => ((a.Value + b.Value), a.Kind),
                 ExpressionOp.Subtract => ((a.Value - b.Value), a.Kind),
                 ExpressionOp.Multiply => ((a.Value * b.Value), a.Kind),
@@ -399,7 +406,15 @@ public static class RuleBounds {
 
         return ((top == 1) ? stack[0] : (FixedInterval.Entire, kind));
 
-        FixedInterval Body(CompiledProgram body) => Interval(program: body, kind: kind, context: context, locals: locals).Value;
+        (FixedInterval Value, CellKind Kind) BodyBound(CompiledProgram body) {
+            if (!(bodies ??= []).TryGetValue(body, out var bound)) {
+                bound = Interval(body, kind, context, locals, bodies);
+                bodies.Add(body, bound);
+            }
+            return bound;
+        }
+
+        FixedInterval Body(CompiledProgram body) => BodyBound(body).Value;
 
         FixedInterval Select(FixedInterval condition, CompiledProgram whenTrue, CompiledProgram whenFalse) {
             if (!condition.Contains(value: FixedQ4816.Zero)) {

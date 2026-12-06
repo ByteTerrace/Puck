@@ -123,8 +123,8 @@ public static partial class WorldDecompiler {
         // Bootstrapped from a Puck world document. The '.puck' source is canonical: edit it and
         // compile, never the '.world.json' beside it.
         //
-        // Decompiling again would OVERWRITE this file and discard every 'let', 'template' and
-        // 'for' in it, none of which the document carries.
+        // Decompiling again would OVERWRITE this file. The document carries runtime bindings
+        // and generated values. Keep this source to preserve document-level 'let', 'template' and 'for'.
 
 
         """;

@@ -36,7 +36,7 @@ public static class RuleReads {
     /// <param name="kind">The encoding the fact carries.</param>
     /// <param name="absent">Whether the read answers absence.</param>
     /// <returns>The fact.</returns>
-    public static Fact Unheld(CellKind kind, bool absent) => (absent ? Fact.Absent(kind: kind) : Fact.Finite(kind: kind, value: 0L));
+    public static Fact Unheld(CellKind kind, bool absent) => (absent ? Fact.UnheldCell(kind: kind) : Fact.Finite(kind: kind, value: 0L));
     /// <summary>Reads the cell at one position of a lattice or ring row as a fact, the answer <see cref="ReadCell"/>
     /// gives for the key the position's decimal spelling interns, read straight from the position: the absent fact
     /// when the address named nothing, <see cref="Unheld"/> for a position the row does not hold, and the live value

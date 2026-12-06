@@ -108,9 +108,6 @@ public static partial class WorldDocumentEmitter {
             }
         }
 
-        using var hoisting = RuleLocalHoists.Begin(scope: scope, localNames: localNames);
-        var hoists = RuleLocalHoists.Of(scope: scope)!;
-
         var prevRule = (scope.Annotations.TryGetValue(key: "CurrentRule", value: out var pr) ? pr : null);
 
         scope.Annotations["CurrentRule"] = obj;
@@ -161,7 +158,6 @@ public static partial class WorldDocumentEmitter {
                     locals ??= [];
                     var loweredLocal = LowerLocal(local: local, scope: stmtScope);
 
-                    hoists.DrainInto(locals: locals);
                     scope.SourceMap?.Register(
                         jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
                         span: local.Span
@@ -296,10 +292,6 @@ public static partial class WorldDocumentEmitter {
         if ((effects.Count > 0) || !obj.ContainsKey(propertyName: "effects")) {
             obj["effects"] = effects;
         }
-        if (hoists.HasPending) {
-            locals ??= [];
-            hoists.DrainInto(locals: locals);
-        }
         if (locals is not null) {
             RefuseEarlyLocals(locals: [.. locals], scope: scope);
             obj["locals"] = locals;
@@ -392,47 +384,6 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
         return rhs with { Expression = operand with { Syntax = step } };
-    }
-    // The locals a rule's operands declare for values they read more than once (a `let … in` or a function parameter
-    // whose value reads state), so each is evaluated once. A local's operand declares its values ahead of that local;
-    // the gate's and the effects' are declared after every authored local, since all locals precede both.
-    internal sealed class RuleLocalHoists(IReadOnlySet<string> localNames) {
-        private const string Key = "RuleLocalHoists";
-        private readonly List<JsonObject> m_pending = [];
-        private readonly HashSet<string> m_names = new(comparer: StringComparer.Ordinal);
-
-        // The hoists of the rule `scope` is lowering, or null outside a rule body.
-        public static RuleLocalHoists? Of(DocumentScope scope) => (scope.Annotations.GetValueOrDefault(key: Key) as RuleLocalHoists);
-        // Installs a rule's hoists for the body being lowered, until disposed.
-        public static IDisposable Begin(DocumentScope scope, IReadOnlySet<string> localNames) {
-            var outer = scope.Annotations.GetValueOrDefault(key: Key);
-
-            scope.Annotations[Key] = new RuleLocalHoists(localNames);
-            return new Restore(Outer: outer, Scope: scope);
-        }
-        // Declares a local holding `expression`, named after `name` and unlike every local the rule has, and returns
-        // its name.
-        public string Declare(string name, ExpressionProgram expression) {
-            var declared = name;
-
-            for (var at = 2; ((localNames.Contains(declared)) || !m_names.Add(item: declared)); at++) {
-                declared = $"{name}_{at.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}";
-            }
-            m_pending.Add(item: new JsonObject { ["name"] = declared, ["expression"] = ExpressionProgramJsonConverter.ToNode(expression) });
-            return declared;
-        }
-        // Whether locals were declared since the last DrainInto.
-        public bool HasPending => (m_pending.Count > 0);
-        // Moves the locals declared since the last call into `locals`, in the order they were declared.
-        public void DrainInto(JsonArray locals) {
-            foreach (var local in m_pending) { locals.AppendNode(item: local); }
-            m_pending.Clear();
-        }
-        private sealed record Restore(object? Outer, DocumentScope Scope) : IDisposable {
-            public void Dispose() {
-                if (Outer is null) { Scope.Annotations.Remove(key: Key); } else { Scope.Annotations[Key] = Outer; }
-            }
-        }
     }
     // The statement each lowered local was written as, for a refusal that names it (RefuseEarlyLocals).
     [SideTable(reason: "attaches the authored statement to each lowered local, which no code derives from the lowered node")]

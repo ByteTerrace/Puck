@@ -122,14 +122,22 @@ public static partial class RuleCompiler {
     private static bool TrySlotMember(string name, StateChannelRef? cell, string ruleName, string where, RuleCompileContext context, out LiveRow? live, bool whole = false) {
         live = null;
 
-        return ((cell is not null) &&
+        if (!((cell is not null) &&
             (context.FindRow(name: name) is null) &&
             CellName.TryParse(candidate: name, name: out var familyName, reason: out _) &&
             context.Catalog.TryGetFamily(family: out var family, name: familyName) &&
             family.TryFirstOrdinal(ordinal: out var first) &&
             (context.FindRowAt(rowOrdinal: first) is { } member) &&
-            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))) &&
-            TryResolveLiveRow(context: context, name: $"{name}[{cell.Spelling}]", row: out live, ruleName: ruleName, where: where));
+            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))))) {
+            return false;
+        }
+        var spelling = $"{name}[{cell.Spelling}]";
+        if (cell.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression expression] }) {
+            live = LiveRow.OverFamily(family, CompileKeyExpression(expression.Program, ruleName, context, where),
+                spelling, sweepsFamily: context.ForEachFamily is not null);
+            return true;
+        }
+        return TryResolveLiveRow(context: context, name: spelling, row: out live, ruleName: ruleName, where: where);
     }
     /// <summary>Returns whether a name argument spells the binding's own member of a declared row family,
     /// <c>&lt;family&gt;[$member]</c>, inside a rule that sweeps a row family, so a channel or effect naming it is compiled
@@ -443,6 +451,13 @@ public static partial class RuleCompiler {
                 name: name,
                 site: in site
             );
+        }
+        if (call is { Channel: "family", Arguments: [ChannelArgument.Word familyName, ChannelArgument.Expression selector] } &&
+            CellName.TryParse(familyName.Text, out var familyCellName, out _) &&
+            context.Catalog.TryGetFamily(familyCellName, out var selectedFamily)) {
+            var index = CompileKeyExpression(selector.Program, ruleName, context, $"'{site.Verb}' {site.FieldLabel}");
+            return ResolveLiveRowCell(LiveRow.OverFamily(selectedFamily, index, name, context.ForEachFamily is not null),
+                cell, in site, context, describe);
         }
         if (TryResolveLiveRow(
             context: context,

@@ -257,9 +257,10 @@ public static class CartridgeOperand {
         ArgumentNullException.ThrowIfNull(scope);
         scope.Budget.Step(span: expression.Span);
 
-        // A value function is the expression it stands for: its body is spelled where it is called, and whatever part
-        // of it compile-time bindings decide is evaluated as any other compile-time value is.
+        // Cartridge operands keep argument expressions at their use sites. Stage the machine arithmetic through
+        // the same cartridge operations for both written expressions and inlined function calls.
         expression = DocumentLowering.InlineFunctions(
+            bindsOnce: false,
             expression: expression,
             scope: scope
         );
