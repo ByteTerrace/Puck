@@ -200,7 +200,8 @@ than writing a boot line:
   with a `startId`. It boots a world `document` (default `worlds/gallery/gallery.puck`) from the
   Release build of a `checkout`'s current `src/Puck.World` sources, headless
   unless `windowed`. The build comes from the CLI's World build store, one
-  build per source state: an unchanged checkout builds nothing, a changed one
+  build per state of Puck.World's source closure (`WorldArtifactKey`): a commit
+  or an edit outside that closure builds nothing, a changed closure
   is built first (before any GPU lease is taken, under the build's own timeout), so a
   start never boots a binary older than its sources and the checkout's
   `bin/Release` is neither read nor written. A build that fails refuses the
