@@ -443,16 +443,23 @@ public static partial class WorldDocumentEmitter {
                 }
             }
             if (field.Default is { } defaultExpr) {
+                var context = $"record '{recordName}' field '{field.Name}' default";
                 var loweredDefault = ((kind == "Vector")
                     ? DocumentLowering.LowerValue(expr: defaultExpr, scope: scope)
                     : LowerStateScalarValue(
-                        context: $"record '{recordName}' field '{field.Name}' default",
+                        context: context,
                         expr: defaultExpr,
                         kind: kind,
                         scope: scope
                     ));
 
-                fieldObj["default"] = TaggedCellValue(kind: kind, value: loweredDefault!);
+                fieldObj["default"] = TaggedCellValue(
+                    context: context,
+                    kind: kind,
+                    scope: scope,
+                    span: defaultExpr.Span,
+                    value: loweredDefault
+                );
             }
             foreach (var modifier in field.Modifiers) {
                 switch (modifier.Name) {
@@ -464,7 +471,7 @@ public static partial class WorldDocumentEmitter {
                             rowName: QualifiedName.Parse(text: recordName).Append(member: field.Name).ToString(),
                             scope: scope
                         );
-                        NormalizeRecordFixedBounds(field: fieldObj, kind: kind);
+                        NormalizeRecordFixedBounds(field: fieldObj, kind: kind, scope: scope, span: modifier.Span);
                         break;
                     case "space" when (modifier.Arguments.Count == 1):
                         fieldObj["space"] = DocumentLowering.LowerValue(expr: modifier.Arguments[0].Value, scope: scope);
@@ -567,14 +574,20 @@ public static partial class WorldDocumentEmitter {
 
         enums.Add(item: ((JsonNode)new JsonObject { ["name"] = name, ["members"] = new JsonArray([.. source.Members.Select(selector: static member => ((JsonNode)member))]) }));
     }
-    private static void NormalizeRecordFixedBounds(JsonObject field, string kind) {
+    private static void NormalizeRecordFixedBounds(JsonObject field, string kind, DocumentScope scope, SourceSpan span) {
         if (kind != "Fixed") {
             return;
         }
 
         foreach (var member in ((string[])["min", "max"])) {
             if (field[member] is { } value) {
-                field[member] = TaggedCellValue(kind: kind, value: value.DeepClone())["value"]!.DeepClone();
+                field[member] = TaggedCellValue(
+                    context: $"record field bounds {member}",
+                    kind: kind,
+                    scope: scope,
+                    span: span,
+                    value: value.DeepClone()
+                )["value"]!.DeepClone();
             }
         }
     }
@@ -604,51 +617,122 @@ public static partial class WorldDocumentEmitter {
         var seeds = new JsonArray();
 
         if (declaration.Initializer is { } initializer) {
-            var lowered = DocumentLowering.LowerValue(expr: initializer, scope: scope);
+            var seededCount = 0;
+            var hasAuthoredObjects = (initializer is ArrayExpressionNode authoredArray) &&
+                !authoredArray.Elements.Any(predicate: static element => (element is ForExpressionNode)) &&
+                authoredArray.Elements.All(predicate: static element => (element is ObjectExpressionNode));
 
-            if (lowered is JsonArray instances) {
-                for (var slot = 0; (slot < instances.Count); slot++) {
-                    if (instances[slot] is not JsonObject instance) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
-                            message: DiagnosticText.Compose(fix: "Write each initial entry as a block of the record's fields", problem: $"Entry {slot} of the initializer of the pool '{poolName}' is not a block"),
-                            span: declaration.Span
-                        );
-                        continue;
-                    }
+            if (hasAuthoredObjects && (initializer is ArrayExpressionNode directArray)) {
+                seededCount = directArray.Elements.Count;
+                for (var slot = 0; (slot < directArray.Elements.Count); slot++) {
+                    var instanceObj = ((ObjectExpressionNode)directArray.Elements[slot]);
                     var values = new JsonArray();
 
-                    foreach (var (field, value) in instance) {
-                        var recordField = record?.Fields.FirstOrDefault(predicate: candidate => string.Equals(a: candidate.Name, b: field, comparisonType: StringComparison.Ordinal));
+                    foreach (var prop in instanceObj.Properties) {
+                        var recordField = record?.Fields.FirstOrDefault(predicate: candidate => string.Equals(a: candidate.Name, b: prop.Name, comparisonType: StringComparison.Ordinal));
 
                         if ((record is not null) && (recordField is null)) {
                             scope.Diagnostics.ReportError(
                                 code: PuckDiagnosticCodes.StateDeclarationUnknownReference,
-                                message: DiagnosticText.Compose(fix: $"Use a field the record '{declaration.RecordName}' declares", problem: $"The initializer of the pool '{poolName}' names '{field}', which is not a field of the record '{declaration.RecordName}'"),
-                                span: declaration.Span
+                                message: DiagnosticText.Compose(fix: $"Use a field the record '{declaration.RecordName}' declares", problem: $"The initializer of the pool '{poolName}' names '{prop.Name}', which is not a field of the record '{declaration.RecordName}'"),
+                                span: prop.Span
                             );
                             continue;
                         }
+                        var fieldKind = ((recordField is null) ? "Int" : AnnotatedKind(annotation: recordField.TypeName).Kind);
+                        var fieldContext = $"pool '{poolName}' entry {slot} field '{prop.Name}'";
+                        var loweredField = ((fieldKind == "Vector")
+                            ? DocumentLowering.LowerValue(expr: prop.Value, scope: scope)
+                            : LowerStateScalarValue(
+                                context: fieldContext,
+                                expr: prop.Value,
+                                kind: fieldKind,
+                                scope: scope
+                            ));
+
                         values.Add(item: new JsonObject {
-                            ["field"] = field,
+                            ["field"] = prop.Name,
                             ["value"] = TaggedCellValue(
-                                kind: ((recordField is null) ? "Int" : AnnotatedKind(annotation: recordField.TypeName).Kind),
-                                value: (value?.DeepClone() ?? JsonValue.Create(0L)!)
+                                context: fieldContext,
+                                kind: fieldKind,
+                                scope: scope,
+                                span: prop.Value.Span,
+                                value: loweredField
                             ),
                         });
                     }
                     seeds.Add(item: new JsonObject { ["slot"] = slot, ["values"] = values });
                 }
-                if ((capacity > 0) && (instances.Count > capacity)) {
+            } else {
+                var lowered = DocumentLowering.LowerValue(expr: initializer, scope: scope);
+
+                if (lowered is not JsonArray instances) {
                     scope.Diagnostics.ReportError(
-                        code: PuckDiagnosticCodes.StateDeclarationCapacityTooSmall,
-                        message: DiagnosticText.Compose(fix: $"Raise the capacity to at least {instances.Count}, or remove instances", problem: $"The pool '{poolName}' has capacity {capacity}, and its initializer holds {instances.Count} instances"),
-                        span: declaration.Span
+                        code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                        message: DiagnosticText.Compose(
+                            example: $"'pool {poolName} of {declaration.RecordName} = [ {{ ... }} ]'",
+                            fix: "Write an array of record field blocks",
+                            problem: $"The initializer of the pool '{poolName}' is not an array"
+                        ),
+                        span: initializer.Span
                     );
+                } else {
+                    seededCount = instances.Count;
+                    var elementSpans = ((initializer is ArrayExpressionNode arr && !arr.Elements.Any(predicate: static element => (element is ForExpressionNode)))
+                        ? arr.Elements
+                        : null);
+
+                    for (var slot = 0; (slot < instances.Count); slot++) {
+                        var entrySpan = (((elementSpans is not null) && (slot < elementSpans.Count)) ? elementSpans[slot].Span : initializer.Span);
+
+                        if (instances[slot] is not JsonObject instance) {
+                            scope.Diagnostics.ReportError(
+                                code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                                message: DiagnosticText.Compose(fix: "Write each initial entry as a block of the record's fields", problem: $"Entry {slot} of the initializer of the pool '{poolName}' is not a block"),
+                                span: entrySpan
+                            );
+                            continue;
+                        }
+                        var values = new JsonArray();
+
+                        foreach (var (field, value) in instance) {
+                            var recordField = record?.Fields.FirstOrDefault(predicate: candidate => string.Equals(a: candidate.Name, b: field, comparisonType: StringComparison.Ordinal));
+
+                            if ((record is not null) && (recordField is null)) {
+                                scope.Diagnostics.ReportError(
+                                    code: PuckDiagnosticCodes.StateDeclarationUnknownReference,
+                                    message: DiagnosticText.Compose(fix: $"Use a field the record '{declaration.RecordName}' declares", problem: $"The initializer of the pool '{poolName}' names '{field}', which is not a field of the record '{declaration.RecordName}'"),
+                                    span: entrySpan
+                                );
+                                continue;
+                            }
+                            var fieldKind = ((recordField is null) ? "Int" : AnnotatedKind(annotation: recordField.TypeName).Kind);
+
+                            values.Add(item: new JsonObject {
+                                ["field"] = field,
+                                ["value"] = TaggedCellValue(
+                                    context: $"pool '{poolName}' entry {slot} field '{field}'",
+                                    kind: fieldKind,
+                                    scope: scope,
+                                    span: entrySpan,
+                                    value: value?.DeepClone()
+                                ),
+                            });
+                        }
+                        seeds.Add(item: new JsonObject { ["slot"] = slot, ["values"] = values });
+                    }
                 }
-                if (capacity == 0) {
-                    capacity = instances.Count;
-                }
+            }
+
+            if ((capacity > 0) && (seededCount > capacity)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.StateDeclarationCapacityTooSmall,
+                    message: DiagnosticText.Compose(fix: $"Raise the capacity to at least {seededCount}, or remove instances", problem: $"The pool '{poolName}' has capacity {capacity}, and its initializer holds {seededCount} instances"),
+                    span: declaration.Span
+                );
+            }
+            if ((capacity == 0) && (seededCount > 0)) {
+                capacity = seededCount;
             }
         }
 
@@ -675,17 +759,112 @@ public static partial class WorldDocumentEmitter {
         return pool;
     }
 
-    private static JsonObject TaggedCellValue(string kind, JsonNode value) {
-        if ((kind == "Fixed") && (value is JsonValue fixedValue) && fixedValue.TryGetValue<string>(value: out var text) &&
-            Puck.Maths.FixedQ4816.TryParse(text, CultureInfo.InvariantCulture, out var fixedNumber)) {
-            value = JsonValue.Create(fixedNumber.Value)!;
-        } else if ((kind == "Fixed") && (value is JsonValue numericValue) && numericValue.TryGetValue<double>(value: out var number)) {
-            value = JsonValue.Create(Puck.Maths.FixedQ4816.FromDouble(value: number).Value)!;
+    // The one typed cell-value converter shared by record defaults, record fixed bounds, and pool initializers:
+    // converts any lowered value into the wire representation its CellKind requires, refusing mismatches with PUCK053.
+    private static JsonObject TaggedCellValue(string kind, JsonNode? value, string context, DocumentScope scope, SourceSpan span) {
+        JsonNode converted;
+
+        switch (kind) {
+            case "Fixed":
+                if (TryConvertFixedRaw(node: value, rawBits: out var rawBits)) {
+                    converted = JsonValue.Create(value: rawBits)!;
+                } else {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                        message: DiagnosticText.Compose(
+                            fix: "Write a number (whole or decimal)",
+                            problem: $"{context} of a Fixed field takes a number, and '{value?.ToJsonString() ?? "null"}' is not one"
+                        ),
+                        span: span
+                    );
+                    converted = JsonValue.Create(value: 0L)!;
+                }
+                break;
+
+            case "Int":
+                if (DocumentNumbers.TryInteger(node: value, number: out var intVal)) {
+                    converted = JsonValue.Create(value: intVal)!;
+                } else {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                        message: DiagnosticText.Compose(
+                            fix: "Write a whole number, or use toInt(value) to convert a Fixed value explicitly",
+                            problem: $"{context} of an Int field takes a whole number, and '{value?.ToJsonString() ?? "null"}' is not one"
+                        ),
+                        span: span
+                    );
+                    converted = JsonValue.Create(value: 0L)!;
+                }
+                break;
+
+            case "Bool":
+                if ((value is JsonValue boolVal) && boolVal.TryGetValue<bool>(value: out var flag)) {
+                    converted = JsonValue.Create(value: flag)!;
+                } else {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                        message: DiagnosticText.Compose(
+                            fix: "Write 'true' or 'false'",
+                            problem: $"{context} of a Bool field takes true or false, and '{value?.ToJsonString() ?? "null"}' is not one"
+                        ),
+                        span: span
+                    );
+                    converted = JsonValue.Create(value: false)!;
+                }
+                break;
+
+            case "Text":
+            case "Vector":
+                if ((value is JsonValue textVal) && textVal.TryGetValue<string>(value: out var text)) {
+                    converted = JsonValue.Create(value: text)!;
+                } else {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
+                        message: DiagnosticText.Compose(
+                            fix: $"Write a {kind} value",
+                            problem: $"{context} of a {kind} field takes text, and '{value?.ToJsonString() ?? "null"}' is not one"
+                        ),
+                        span: span
+                    );
+                    converted = JsonValue.Create(value: string.Empty)!;
+                }
+                break;
+
+            default:
+                converted = (value ?? JsonValue.Create(value: 0L)!);
+                break;
         }
+
         return new JsonObject {
             ["kind"] = kind,
-            ["value"] = value,
+            ["value"] = converted,
         };
+
+        static bool TryConvertFixedRaw(JsonNode? node, out long rawBits) {
+            if (node is JsonValue v) {
+                if (v.TryGetValue<string>(value: out var str) &&
+                    Puck.Maths.FixedQ4816.TryParse(s: str, provider: CultureInfo.InvariantCulture, result: out var fromStr)) {
+                    rawBits = fromStr.Value;
+                    return true;
+                }
+                if (v.TryGetValue<long>(value: out var integer) &&
+                    Puck.Maths.FixedQ4816.TryParse(s: integer.ToString(provider: CultureInfo.InvariantCulture), provider: CultureInfo.InvariantCulture, result: out var fromInt)) {
+                    rawBits = fromInt.Value;
+                    return true;
+                }
+                if (v.TryGetValue<decimal>(value: out var exact) &&
+                    Puck.Maths.FixedQ4816.TryParse(s: exact.ToString(provider: CultureInfo.InvariantCulture), provider: CultureInfo.InvariantCulture, result: out var fromDec)) {
+                    rawBits = fromDec.Value;
+                    return true;
+                }
+                if (v.TryGetValue<double>(value: out var dbl) && double.IsFinite(d: dbl)) {
+                    rawBits = Puck.Maths.FixedQ4816.FromDouble(value: dbl).Value;
+                    return true;
+                }
+            }
+            rawBits = 0L;
+            return false;
+        }
     }
 
     internal static JsonObject LowerPairPoolDeclaration(StatePairPoolDeclarationNode declaration, DocumentScope scope) {
