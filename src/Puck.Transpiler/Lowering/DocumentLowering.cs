@@ -2381,16 +2381,81 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(sink);
-        foreach (var (statement, invocation) in TemplateStatements(annotations: annotations, bindArgument: bindArgument, call: call, inRuleBody: inRuleBody, initializeInvocation: initializeInvocation, scope: scope)) {
+        using var invocation = BindTemplate(annotations: annotations, bindArgument: bindArgument, call: call, inRuleBody: inRuleBody, initializeInvocation: initializeInvocation, scope: scope);
+
+        if (invocation is null) { return; }
+        ExpandInvocation(invocation: invocation, scope: scope, sink: sink, target: target);
+    }
+    // Feeds each statement of a bound invocation's body to the vocabulary's sink, under the invocation's scope.
+    private static void ExpandInvocation(TemplateInvocation invocation, JsonObject target, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink) {
+        foreach (var statement in invocation.Body) {
+            scope.Budget.Spend(count: 1, span: statement.Span);
             try {
-                sink(statement, target, invocation);
+                sink(statement, target, invocation.Scope);
             } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                 throw scope.Diagnostics.Attribute(error: error);
             }
         }
     }
 
+    /// <summary>A template invocation bound before any statement of its body expands: its arguments validated and
+    /// bound, its body's declarations indexed and its body renamed, under the expansion level, the defining source's
+    /// origin and the diagnostics' source it holds until it is disposed. A kept expansion's record begins after the
+    /// invocation is bound (<see cref="BoundAt"/>), so its parameters are bindings the expansion made, never reads of a
+    /// scope older than it, as a kept call's are (<see cref="DocumentKeptEvaluations"/>).</summary>
+    internal sealed class TemplateInvocation : IDisposable {
+        private readonly DocumentEvaluationBudget.DepthScope m_expansion;
+        private IDisposable? m_definitionOrigin;
+        private IDisposable? m_templateSource;
+        private bool m_disposed;
+
+        internal TemplateInvocation(TemplateNode template, string name, DocumentEvaluationBudget.DepthScope expansion, long boundAt) =>
+            (Template, Name, m_expansion, BoundAt) = (template, name, expansion, boundAt);
+
+        /// <summary>Gets the template invoked.</summary>
+        public TemplateNode Template { get; }
+        /// <summary>Gets the name the template was found under (the call's, or the name a binding of it held).</summary>
+        public string Name { get; }
+        /// <summary>Gets the serial taken before the invocation's scope was made, on this thread's clock
+        /// (<see cref="DocumentBindingSerials"/>): every binding the invocation made is at or after it.</summary>
+        public long BoundAt { get; }
+        /// <summary>Gets the scope the body's statements lower in, its parameters bound as constants.</summary>
+        public DocumentScope Scope { get; internal set; } = null!;
+        /// <summary>Gets the body's statements, renamed as the invocation names them.</summary>
+        public List<StatementNode> Body { get; } = [];
+
+        internal void Hold(IDisposable? definitionOrigin) => m_definitionOrigin = definitionOrigin;
+        internal void HoldSource(IDisposable? templateSource) => m_templateSource = templateSource;
+
+        /// <summary>Releases what the invocation holds, the innermost first.</summary>
+        public void Dispose() {
+            if (m_disposed) { return; }
+            m_disposed = true;
+            m_templateSource?.Dispose();
+            m_definitionOrigin?.Dispose();
+            m_expansion.Dispose();
+        }
+    }
+
     private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> TemplateStatements(
+        CallExpressionNode call,
+        DocumentScope scope,
+        Dictionary<string, object?>? annotations,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
+        bool inRuleBody
+    ) {
+        using var invocation = BindTemplate(annotations: annotations, bindArgument: bindArgument, call: call, inRuleBody: inRuleBody, initializeInvocation: initializeInvocation, scope: scope);
+
+        if (invocation is null) { yield break; }
+        foreach (var statement in invocation.Body) {
+            scope.Budget.Spend(count: 1, span: statement.Span);
+            yield return (statement, invocation.Scope);
+        }
+    }
+
+    // Binds a template invocation (TemplateInvocation): null after a refusal, which is reported at the call.
+    private static TemplateInvocation? BindTemplate(
         CallExpressionNode call,
         DocumentScope scope,
         Dictionary<string, object?>? annotations,
@@ -2406,11 +2471,30 @@ public static partial class DocumentLowering {
                 scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.TemplateArgument,
                     message: "A positional argument cannot follow a named argument. Put positional arguments first or name this argument.",
                     span: argument.Span);
-                yield break;
+                return null;
             }
         }
-        using var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+        var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+        TemplateInvocation? bound = null;
 
+        try {
+            bound = BindTemplate(call: call, scope: scope, annotations: annotations, bindArgument: bindArgument, initializeInvocation: initializeInvocation, inRuleBody: inRuleBody, expansion: expansion);
+        } finally {
+            if (bound is null) { expansion.Dispose(); }
+        }
+        return bound;
+    }
+    // BindTemplate under the expansion level it took: the invocation owns the level from when it is made, and a refusal
+    // before then leaves the caller to release it.
+    private static TemplateInvocation? BindTemplate(
+        CallExpressionNode call,
+        DocumentScope scope,
+        Dictionary<string, object?>? annotations,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
+        bool inRuleBody,
+        DocumentEvaluationBudget.DepthScope expansion
+    ) {
         var templateName = call.Name;
 
         if (scope.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
@@ -2421,7 +2505,7 @@ public static partial class DocumentLowering {
             key: templateName,
             value: out var template
         )) {
-            if (scope.Diagnostics.MayComeFromFailedImport(name: templateName)) { yield break; }
+            if (scope.Diagnostics.MayComeFromFailedImport(name: templateName)) { return null; }
             var suggestion = DocumentNearestNames.Suggestion(
                 candidates: scope.Templates.Keys,
                 name: call.Name
@@ -2432,7 +2516,7 @@ public static partial class DocumentLowering {
                 message: $"{DiagnosticText.Compose(problem: $"'{call.Name}' is not a template or module in scope")}{suggestion} {DiagnosticText.Compose(problem: "Declare it with 'template', or add the 'import' that provides it")}",
                 span: call.Span
             );
-            yield break;
+            return null;
         }
         if (template.IsRuleBody != inRuleBody) {
             scope.Diagnostics.ReportError(
@@ -2446,13 +2530,44 @@ public static partial class DocumentLowering {
                         problem: $"'{templateName}' is a document template, and a rule body can only call a rule template")),
                 span: call.Span
             );
-            yield break;
+            return null;
         }
-        using var definitionOrigin = scope.SourceMap?.PushOrigin(sourcePath: template.DefinitionPath);
+        var definitionOrigin = scope.SourceMap?.PushOrigin(sourcePath: template.DefinitionPath);
+        IDisposable? templateSourceGuard = null;
+        TemplateInvocation? invocation = null;
 
+        try {
+            invocation = BindTemplateBody(call: call, scope: scope, annotations: annotations, bindArgument: bindArgument, initializeInvocation: initializeInvocation, template: template, templateName: templateName, expansion: expansion, templateSourceGuard: out templateSourceGuard);
+        } finally {
+            if (invocation is null) {
+                templateSourceGuard?.Dispose();
+                definitionOrigin?.Dispose();
+            } else {
+                invocation.Hold(definitionOrigin: definitionOrigin);
+                invocation.HoldSource(templateSource: templateSourceGuard);
+            }
+        }
+        return invocation;
+    }
+    // BindTemplate once the template is found, under its defining source's origin: null after a refusal. The source the
+    // diagnostics read the body against (`templateSourceGuard`) is pushed once the arguments are bound.
+    private static TemplateInvocation? BindTemplateBody(
+        CallExpressionNode call,
+        DocumentScope scope,
+        Dictionary<string, object?>? annotations,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
+        TemplateNode template,
+        string templateName,
+        DocumentEvaluationBudget.DepthScope expansion,
+        out IDisposable? templateSourceGuard
+    ) {
+        templateSourceGuard = null;
         var definitionScope = scope.TemplateDefinitionScope(name: templateName);
 
         if (template.DefinitionPath is not null) { definitionScope = definitionScope.WithBasePath(basePath: Path.GetDirectoryName(path: template.DefinitionPath)); }
+        // Every binding the invocation makes (its parameters, its body's declarations) is at or after this serial.
+        var boundAt = DocumentBindingSerials.Next();
         var invocationScope = definitionScope.WithConstants(
             annotations: (annotations ?? scope.Annotations),
             invocationConstants: definitionScope.Constants.Derive(),
@@ -2528,7 +2643,7 @@ public static partial class DocumentLowering {
 
                 try {
                     if (!ValidateModuleArgument(lowered: out var typed, parameter: param, scope: argScope, value: boundValue)) {
-                        yield break;
+                        return null;
                     }
                     // A Point or an Angle is converted where it is passed (metres, degrees), so the module reads a plain
                     // number wherever it uses the parameter, as a field of that kind would have read the argument.
@@ -2622,7 +2737,7 @@ public static partial class DocumentLowering {
         }
 
         if (argumentError) {
-            yield break;
+            return null;
         }
 
         var useSite = ((template.DefinitionPath is not null)
@@ -2631,11 +2746,13 @@ public static partial class DocumentLowering {
 
         invocationScope = invocationScope.WithOriginRelated(related: useSite);
 
-        using var templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
+        templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 
         // The body renamed before the vocabulary indexes it, so a row a parameter names registers under the name it takes.
-        var body = new List<StatementNode>(capacity: template.Body.Statements.Count);
+        var invocation = new TemplateInvocation(boundAt: boundAt, expansion: expansion, name: templateName, template: template) { Scope = invocationScope };
+        var body = invocation.Body;
 
+        body.Capacity = template.Body.Statements.Count;
         try {
             invocationScope.IndexDeclarations(statements: template.Body.Statements);
             var names = RenamingNames(template: template);
@@ -2647,15 +2764,7 @@ public static partial class DocumentLowering {
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
             throw scope.Diagnostics.Attribute(error: error);
         }
-
-        foreach (var stmt in body) {
-            scope.Budget.Spend(
-                count: 1,
-                span: stmt.Span
-            );
-
-            yield return (stmt, invocationScope);
-        }
+        return invocation;
     }
     private static bool ValidateModuleArgument(TemplateParameterNode parameter, ExpressionNode value, DocumentScope scope, out JsonNode? lowered) {
         lowered = null;
