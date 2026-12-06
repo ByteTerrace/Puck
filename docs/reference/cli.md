@@ -2375,7 +2375,8 @@ error or a file that is not a readable report.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 
-`puck motion` is the one command for judging how the Moth moves. It boots the
+`puck motion` is the one command for judging how the Moth moves, and how a
+camera moves ([camera shots](#camera-shots)). It boots the
 real `Puck.World` on the world `--world` names (required: the world whose layout
 the scenarios or the route are written for; windowed, always with `--devices none`, with a
 state directory of its own that the run removes), turns `world.lockstep` on
@@ -2587,8 +2588,10 @@ old debug world's prior-art manifest sits in `experimental/debug-world/motion.sc
 | `pose` / `spawn` | `[x, y, z, yawDegrees]` or a `spawnPoints` id (`spawn` replaces `pose`). World coordinates; the shipped file defaults to the grid lane's start, `[32, 0, -26.5, 0]`. |
 | `settle` | Ticks body 0 stands still after the reset and before tick 0, at least 8. Default 45. |
 | `steps` | `{ "at": <tick>, "run": "<console line>" }`, pinned `at` ticks after tick 0: `body.fly`, `body.press`, `player.signal`, `body.pose`, any verb `world.at` admits. `world.at`, `world.wait`, `quit` and `world.screenshot` are refused; the verb owns them. A step at a tick runs before the still of that tick, and a `body.*` step applies in the tick after it, so a still at the step's own tick shows the state before it. |
-| `capture` | The ticks to capture, counted from tick 0: whole numbers and `{ "from", "to", "step" }` ranges. |
+| `capture` | The ticks to capture, counted from tick 0: whole numbers and `{ "from", "to", "step" }` ranges. Any tick, here or in `steps`, is at most 9000 (five minutes at 30 ticks a second). |
 | `tail` | Ticks the scenario runs past its last step or capture before the next scenario resets. Default 0. |
+| `track` | `true` makes the scenario a camera shot ([below](#camera-shots)): the first seat's camera is recorded on every tick from 0 to the last and judged. Default `false`. |
+| `subjects` | For a shot, the points it frames, as `{ "<name>": [x, y, z] }` in world metres: each one's place in the frame is plotted and measured, and it is marked on the plan. |
 
 Each scenario starts with `body.stop 0`, a `body.pose`, `view.reseed 0` and the
 suit press if needed, so it does not depend on the one before it, with three
@@ -2599,6 +2602,71 @@ ends), the form it ends in (a suit press in its steps is counted), and a
 reset cancels. The run reads `body.rig 0` at tick 0 and reports a body that
 wears the wrong creation as a problem, and every pinned line the World refuses
 is a problem.
+
+### Camera shots
+
+A scenario with `"track": true` judges a camera instead of the feet: a fly-through,
+a hand-over between cameras, a framing a seat eases onto. Write it for a layout
+that shows the seat's own view (the standard player's `play`, whose one slot
+the stills name `seat0`), start the shot with a step, and capture it through.
+The gallery's introduction is the worked example
+(`worlds/gallery/introduction.scenarios.json`):
+
+```text
+puck motion --world worlds/gallery/gallery.puck --scenarios worlds/gallery/introduction.scenarios.json
+```
+
+The run pins `world.view.trace begin` before tick 0 and writes the track to
+`<name>/track.json` a few ticks after the last, and every still also reads
+`world.view.camera`. Under lockstep each tick presents its own completed tick,
+so the track is the authored motion itself, free of the machine's frame pacing.
+A run with a shot starts its World with `--budgeted-lighting`: a camera that
+crosses a whole world relights it on nearly every tick, and converging that
+before each frame costs seconds a tick, so lockstep pins the ticks and stills
+while the lighting is the budgeted lighting a player sees. Its stills are
+therefore not bound to repeat pixel for pixel, and `--reproduce` refuses a shot.
+Beside the sheets the run writes `<name>/track.png` and `<name>/track.txt`:
+
+- curves of the eye's speed, acceleration and jerk, the look's turn rate, the
+  look lead (the angle between where the eye looks and where it travels), the
+  eye's height, the field of view, the eye's clearance from the world's
+  geometry, and each subject's place across and up the frame;
+- a plan seen from above: the path coloured by speed, the look drawn every
+  second, `t+` tick offsets every ten seconds (the offsets the sheet's cells
+  carry), the subjects, and the world's geometry cut at the height the eye
+  passed each place;
+- a section unrolled along the path: the geometry straight above and below the
+  eye at every moment, so a skimmed ceiling or a crossed net shows where it
+  happened;
+- figures: quartiles and the worst frame of each rate, cuts, pops, the least
+  clearance and every near miss (the eye within 0.3 m of geometry) named by the
+  nearest placement, and each subject's time in the frame, its longest unbroken
+  stretch there and where in the frame it sat.
+
+A cut is a jump to the next shot rather than motion: a step that pops as the
+camera's source changes (a framing handing the view back to the seat's own
+camera), or one beyond 100 m/s or 1800 degrees a second. Each is listed with
+how far the eye and the look jumped, and no rate is taken across one, so a cut
+back neither sets the maximum speed nor counts as a pop.
+
+The geometry is the one the clearance check reads (`MotionClearance`: the
+world's static placements through the CPU field evaluator, holding no body). A
+body the camera's carrier strikes (a companion meeting a standing body, say)
+shows only in the motion: a pop, a stall or a look lead near 180 degrees.
+A shot's cells are labelled with what the camera did (what placed it, its
+heading and pitch, the eye's height) instead of the feet. A slot with no camera
+program, a seat's view, is checked at the eye its still's `world.view.camera`
+read names and fails only an eye inside geometry, since a seat view frames
+whatever its world points it at.
+
+`puck motion --trace <track.json> [--world <world>] [--subject <name>=<x>,<y>,<z> ...]`
+judges a track taken any other way, a live `world.view.trace` of real play for
+one, booting nothing: `--world` adds the clearance, the plan's floor and the
+section, read on the CPU, and each `--subject` its place in the frame. It
+writes `trace.png` and `trace.txt` to `--output`, or beside the track. Its
+seconds are the presentation clock's (each frame's tick and interpolation
+fraction), so a live track's rates are free of when the CPU composed each frame,
+and its frame pacing is reported beside them.
 
 ### Reproducing
 

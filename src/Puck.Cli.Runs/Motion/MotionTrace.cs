@@ -356,9 +356,9 @@ public static class MotionTrace {
     }
     // Plots each series over the samples, one sample to each step across, under a title, with its range labelled. A
     // `ceiling` caps the scale, so one spike does not flatten the rest of the plot: a value above it is drawn at the
-    // ceiling and the title says the plot is clipped.
+    // ceiling and the title says the plot is clipped. A NaN is a sample the series has no value at, left as a gap.
     internal static void Curves<T>(MotionImage image, int top, int height, IReadOnlyList<T> samples, string title, IReadOnlyList<(byte[] Color, int Width, Func<T, float> Value)> series, float ceiling = float.PositiveInfinity) {
-        var values = series.SelectMany(selector: line => samples.Select(selector: line.Value)).ToArray();
+        var values = series.SelectMany(selector: line => samples.Select(selector: line.Value)).Where(predicate: static value => !float.IsNaN(f: value)).DefaultIfEmpty(defaultValue: 0f).ToArray();
         var clipped = (values.Max() > ceiling);
 
         image.DrawText(color: Text,left: 8, top: top, text: (clipped ? $"{title} (clipped above {ceiling.ToString(format: "0.00", provider: CultureInfo.InvariantCulture)})" : title), scale: 1);
@@ -378,7 +378,11 @@ public static class MotionTrace {
 
         foreach (var (color, width, value) in series) {
             for (var index = 1; (index < samples.Count); index++) {
-                Line(image: image, color: color, x0: X(index: (index - 1)), y0: Y(value: value(arg: samples[index - 1])), x1: X(index: index), y1: Y(value: value(arg: samples[index])), width: width);
+                var (from, to) = (value(arg: samples[index - 1]), value(arg: samples[index]));
+
+                if (float.IsNaN(f: from) || float.IsNaN(f: to)) { continue; }
+
+                Line(image: image, color: color, x0: X(index: (index - 1)), y0: Y(value: from), x1: X(index: index), y1: Y(value: to), width: width);
             }
         }
     }

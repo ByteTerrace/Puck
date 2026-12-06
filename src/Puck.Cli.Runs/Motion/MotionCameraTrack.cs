@@ -38,10 +38,24 @@ public static class MotionCameraTrack {
     private const double PopTurnFloor = 20.0;
     private const int PopWindow = 4;
     private const int ListedPops = 12;
+    // A step is a cut, a jump from one shot to the next rather than motion, when it pops as the camera's source changes
+    // (a framing handing the view back to the seat's own camera), or when it is beyond what any camera moves through:
+    // these many metres or degrees a second. Rates are taken within a shot, never across a cut.
+    private const double CutSpeed = 100.0;
+    private const double CutTurn = 1800.0;
+    // Below this eye speed, in metres a second, the eye hovers and its travel has no heading to lead.
+    private const double LeadSpeedFloor = 0.3;
+    // An eye nearer the world's geometry than this, in metres, is a near miss: close enough that a wall fills the frame
+    // or a lattice's bar passes the lens.
+    private const float NearMiss = 0.3f;
+    // The clearance plot's scale: room farther off than this reads the same to the eye.
+    private const float ClearanceCeiling = 4f;
+    private const int ListedSpans = 8;
     private static readonly byte[] Eye = [86, 150, 255, 255];
     private static readonly byte[] Look = [255, 196, 84, 255];
     private static readonly byte[] Pop = [255, 96, 84, 255];
     private static readonly byte[] Marked = [150, 220, 140, 255];
+    private static readonly byte[] Cut = [235, 235, 235, 255];
 
     /// <summary>Returns whether a file is a camera track: one JSON document naming <see cref="Schema"/>.</summary>
     /// <param name="path">The file's path.</param>
@@ -117,17 +131,43 @@ public static class MotionCameraTrack {
     /// <param name="samples">The track, at least three samples in tick order.</param>
     /// <param name="imagePath">The PNG to write.</param>
     /// <param name="title">The first line drawn over the image.</param>
+    /// <param name="setting">The world's geometry and the shot's subjects, which add the eye's clearance, each subject's
+    /// place in the frame, the plan's floor and the section; <see langword="null"/> judges the track alone.</param>
     /// <returns>The figures, one per line.</returns>
     /// <exception cref="InvalidDataException">The track holds fewer than three samples, or its seconds never advance.</exception>
-    public static string Write(IReadOnlyList<MotionCameraSample> samples, string imagePath, string title) {
+    public static string Write(IReadOnlyList<MotionCameraSample> samples, string imagePath, string title, MotionShotSetting? setting = null) {
         if (samples.Count < 3) { throw new InvalidDataException(message: "a camera track needs at least three samples"); }
         if (!(samples[^1].Seconds > samples[0].Seconds)) { throw new InvalidDataException(message: "a camera track's seconds never advance"); }
 
-        var rates = Rates(samples: samples);
-        var figures = Measure(rates: rates, samples: samples);
+        var shot = (setting ?? MotionShotSetting.Bare);
+        var rates = Rates(samples: samples, setting: shot);
+        var figures = Measure(rates: rates, samples: samples, setting: shot);
+        var curves = new List<(string Name, IReadOnlyList<(byte[] Color, int Width, Func<Rate, float> Value)> Series, float Ceiling)> {
+            ("eye speed, metres a second", [(Eye, 2, static rate => (float)rate.Speed)], float.NaN),
+            ("eye acceleration, metres a second squared", [(Eye, 2, static rate => (float)rate.Acceleration)], float.NaN),
+            ("eye jerk, metres a second cubed (how abruptly the acceleration changes)", [(Eye, 2, static rate => (float)rate.Jerk)], float.NaN),
+            ("look turn rate, degrees a second", [(Look, 2, static rate => (float)rate.Turn)], float.NaN),
+            ("look lead, degrees between where the eye looks and where it travels (blank while it hovers)", [(Look, 2, static rate => (float)rate.Lead)], 180f),
+            ("eye height, metres", [(Eye, 2, static rate => rate.Height)], float.PositiveInfinity),
+            ("field of view, degrees", [(Look, 2, static rate => (float)rate.FieldOfView)], float.NaN),
+        };
+
+        if (shot.Distance is not null) {
+            curves.Add(item: ("eye clearance from the world's geometry, metres (below zero is inside it)", [(Eye, 2, static rate => rate.Clearance)], ClearanceCeiling));
+        }
+        for (var index = 0; (index < shot.Subjects.Count); index++) {
+            var subject = index;
+
+            curves.Add(item: ($"subject '{shot.Subjects[index].Name}' in the frame: across (yellow) and up (blue), -1 to 1 at the edges, blank behind the eye", [
+                (Look, 2, rate => rate.Subjects[subject].X),
+                (Eye, 2, rate => rate.Subjects[subject].Y),
+            ], 1.5f));
+        }
+
         var curveHeight = 130;
-        var plots = 5;
-        var height = (30 + ((curveHeight + 24) * plots) + 20 + (14 * (figures.Count + 1)));
+        var planHeight = 620;
+        var sectionHeight = ((shot.Distance is null) ? 0 : 240);
+        var height = (30 + ((curveHeight + 24) * curves.Count) + (planHeight + 24) + ((sectionHeight == 0) ? 0 : (sectionHeight + 24)) + 20 + (14 * (figures.Count + 1)));
         var image = new MotionImage(Width: MotionTrace.Width, Height: height, Rgba: new byte[(MotionTrace.Width * height * 4)]);
 
         image.Fill(color: MotionTrace.Background, left: 0, top: 0, width: MotionTrace.Width, height: height);
@@ -135,16 +175,19 @@ public static class MotionCameraTrack {
 
         var top = 30;
 
-        foreach (var (name, color, value) in new (string, byte[], Func<Rate, float>)[] {
-            ("eye speed, metres a second", Eye, static rate => (float)rate.Speed),
-            ("eye acceleration, metres a second squared", Eye, static rate => (float)rate.Acceleration),
-            ("eye jerk, metres a second cubed (how abruptly the acceleration changes)", Eye, static rate => (float)rate.Jerk),
-            ("look turn rate, degrees a second", Look, static rate => (float)rate.Turn),
-            ("field of view, degrees", Look, static rate => (float)rate.FieldOfView),
-        }) {
-            MotionTrace.Curves(ceiling: Ceiling(rates: rates, value: value), image: image, top: top, height: curveHeight, samples: rates, title: name, series: [(color, 2, value)]);
+        foreach (var (name, series, ceiling) in curves) {
+            var cap = (float.IsNaN(f: ceiling) ? Ceiling(rates: rates, value: series[0].Value) : ceiling);
+
+            MotionTrace.Curves(ceiling: cap, image: image, top: top, height: curveHeight, samples: rates, title: name, series: series);
             Ticks(image: image, rates: rates, top: (top + curveHeight + 2));
             top += (curveHeight + 24);
+        }
+
+        MotionShot.Plan(height: planHeight, image: image, samples: samples, setting: shot, speeds: [.. rates.Select(selector: static rate => rate.Speed)], top: top);
+        top += (planHeight + 24);
+        if (sectionHeight > 0) {
+            MotionShot.Section(height: sectionHeight, image: image, samples: samples, setting: shot, top: top);
+            top += (sectionHeight + 24);
         }
 
         top += 20;
@@ -159,10 +202,13 @@ public static class MotionCameraTrack {
         return string.Join(separator: "\n", values: figures);
     }
 
-    // One sample's rates, taken between its neighbours; Pop marks a step far larger than the steps about it.
-    private readonly record struct Rate(ulong Tick, double Seconds, double Speed, double Acceleration, double Jerk, double Turn, double FieldOfView, double Step, double TurnStep, bool Pop, string? Mark);
+    // One sample's rates, taken between its neighbours within its shot; Pop marks a step far larger than the steps about
+    // it, Cut a step that jumps to the next shot (its rates are taken from the new shot alone). Lead is NaN while the eye
+    // moves too slowly to have a heading; Clearance is NaN where no world was read; each subject's place in the frame is
+    // NaN behind the eye.
+    private readonly record struct Rate(ulong Tick, double Seconds, double Speed, double Acceleration, double Jerk, double Turn, double FieldOfView, double Step, double TurnStep, bool Pop, bool Cut, string? Mark, double Lead, float Height, float Clearance, Vector2[] Subjects);
 
-    private static Rate[] Rates(IReadOnlyList<MotionCameraSample> samples) {
+    private static Rate[] Rates(IReadOnlyList<MotionCameraSample> samples, MotionShotSetting setting) {
         var count = samples.Count;
         var velocity = new Vector3[count];
         var acceleration = new Vector3[count];
@@ -170,27 +216,33 @@ public static class MotionCameraTrack {
         var turn = new double[count];
         var step = new double[count];
         var turnStep = new double[count];
+        var cuts = new bool[count];
 
+        for (var index = 1; (index < count); index++) {
+            var dt = Math.Max(val1: 1e-6, val2: (samples[index].Seconds - samples[index - 1].Seconds));
+
+            step[index] = (Vector3.Distance(value1: samples[index].Eye, value2: samples[index - 1].Eye) / dt);
+            turnStep[index] = (Degrees(a: samples[index - 1].Forward, b: samples[index].Forward) / dt);
+        }
+        for (var index = 1; (index < count); index++) {
+            var popped = (Exceeds(floor: PopSpeedFloor, index: index, steps: step) || Exceeds(floor: PopTurnFloor, index: index, steps: turnStep));
+
+            cuts[index] = ((step[index] > CutSpeed) || (turnStep[index] > CutTurn) || (popped && (samples[index].Source != samples[index - 1].Source)));
+        }
         for (var index = 0; (index < count); index++) {
-            var (before, after) = Neighbours(count: count, index: index);
+            var (before, after) = Neighbours(count: count, cuts: cuts, index: index);
             var span = Span(samples: samples, before: before, after: after);
 
             velocity[index] = ((samples[after].Eye - samples[before].Eye) / (float)span);
             turn[index] = (Degrees(a: samples[before].Forward, b: samples[after].Forward) / span);
-            if (index > 0) {
-                var dt = Math.Max(val1: 1e-6, val2: (samples[index].Seconds - samples[index - 1].Seconds));
-
-                step[index] = (Vector3.Distance(value1: samples[index].Eye, value2: samples[index - 1].Eye) / dt);
-                turnStep[index] = (Degrees(a: samples[index - 1].Forward, b: samples[index].Forward) / dt);
-            }
         }
         for (var index = 0; (index < count); index++) {
-            var (before, after) = Neighbours(count: count, index: index);
+            var (before, after) = Neighbours(count: count, cuts: cuts, index: index);
 
             acceleration[index] = ((velocity[after] - velocity[before]) / (float)Span(samples: samples, before: before, after: after));
         }
         for (var index = 0; (index < count); index++) {
-            var (before, after) = Neighbours(count: count, index: index);
+            var (before, after) = Neighbours(count: count, cuts: cuts, index: index);
 
             jerk[index] = ((acceleration[after] - acceleration[before]).Length() / Span(samples: samples, before: before, after: after));
         }
@@ -198,20 +250,34 @@ public static class MotionCameraTrack {
         var rates = new Rate[count];
 
         for (var index = 0; (index < count); index++) {
-            var pop = ((index > 0) && (
+            var pop = ((index > 0) && !cuts[index] && (
                 Exceeds(floor: PopSpeedFloor, index: index, steps: step) ||
                 Exceeds(floor: PopTurnFloor, index: index, steps: turnStep)
             ));
 
+            var speed = velocity[index].Length();
+            var subjects = new Vector2[setting.Subjects.Count];
+
+            for (var subject = 0; (subject < subjects.Length); subject++) {
+                subjects[subject] = ((MotionShot.ScreenOf(aspect: setting.Aspect, point: setting.Subjects[subject].At, sample: samples[index]) is { } place)
+                    ? Vector2.Clamp(max: new Vector2(value: 1.5f), min: new Vector2(value: -1.5f), value1: place)
+                    : new Vector2(value: float.NaN));
+            }
+
             rates[index] = new Rate(
                 Acceleration: acceleration[index].Length(),
+                Clearance: ((setting.Distance?.Invoke(arg: samples[index].Eye)) ?? float.NaN),
+                Cut: cuts[index],
                 FieldOfView: double.RadiansToDegrees(radians: samples[index].FieldOfView),
+                Height: samples[index].Eye.Y,
                 Jerk: jerk[index],
+                Lead: ((speed > LeadSpeedFloor) ? Degrees(a: (velocity[index] / speed), b: samples[index].Forward) : double.NaN),
                 Mark: samples[index].Mark,
                 Pop: pop,
                 Seconds: samples[index].Seconds,
-                Speed: velocity[index].Length(),
+                Speed: speed,
                 Step: step[index],
+                Subjects: subjects,
                 Tick: samples[index].Tick,
                 Turn: turn[index],
                 TurnStep: turnStep[index]
@@ -221,7 +287,7 @@ public static class MotionCameraTrack {
         return rates;
     }
 
-    private static List<string> Measure(IReadOnlyList<MotionCameraSample> samples, Rate[] rates) {
+    private static List<string> Measure(IReadOnlyList<MotionCameraSample> samples, Rate[] rates, MotionShotSetting setting) {
         var length = 0.0;
 
         for (var index = 1; (index < samples.Count); index++) {
@@ -235,16 +301,25 @@ public static class MotionCameraTrack {
         }
 
         var pops = rates.Where(predicate: static rate => rate.Pop).ToArray();
+        var cuts = Enumerable.Range(start: 1, count: (rates.Length - 1)).Where(predicate: index => rates[index].Cut).ToArray();
         var figures = new List<string> {
             Text($"camera track: {samples.Count} frames over {(samples[^1].Seconds - samples[0].Seconds):0.00} s (ticks {samples[0].Tick}..{samples[^1].Tick}, {gaps} ticks unsampled), eye path {length:0.00} m"),
             Spread(name: "eye speed", unit: "m/s", rates: rates, value: static rate => rate.Speed),
             Spread(name: "eye acceleration", unit: "m/s2", rates: rates, value: static rate => rate.Acceleration),
             Spread(name: "eye jerk", unit: "m/s3", rates: rates, value: static rate => rate.Jerk),
             Spread(name: "look turn rate", unit: "deg/s", rates: rates, value: static rate => rate.Turn),
+            Spread(name: "look lead", unit: "deg", rates: rates, value: static rate => rate.Lead),
+            Text($"eye height: {rates.Min(selector: static rate => rate.Height):0.00}..{rates.Max(selector: static rate => rate.Height):0.00} m"),
             Text($"field of view: {rates.Min(selector: static rate => rate.FieldOfView):0.0}..{rates.Max(selector: static rate => rate.FieldOfView):0.0} deg"),
             Pacing(samples: samples),
-            Text($"pops (a step over {PopRatio:0.0}x the median of the {PopWindow * 2} about it, and over {PopSpeedFloor:0.0} m/s or {PopTurnFloor:0} deg/s): {pops.Length}"),
+            Text($"cuts (a jump to the next shot, as the camera's source changes or beyond {CutSpeed:0} m/s or {CutTurn:0} deg/s; no rate is taken across one): {cuts.Length}"),
         };
+
+        foreach (var index in cuts) {
+            figures.Add(item: Text($"  tick {rates[index].Tick} at {rates[index].Seconds:0.000} s: {samples[index - 1].Source ?? "camera"} to {samples[index].Source ?? "camera"}, the eye {Vector3.Distance(value1: samples[index].Eye, value2: samples[index - 1].Eye):0.00} m and the look {Degrees(a: samples[index - 1].Forward, b: samples[index].Forward):0.0} deg away{Near(rates: rates, tick: rates[index].Tick)}"));
+        }
+
+        figures.Add(item: Text($"pops (a step over {PopRatio:0.0}x the median of the {PopWindow * 2} about it, and over {PopSpeedFloor:0.0} m/s or {PopTurnFloor:0} deg/s): {pops.Length}"));
 
         foreach (var pop in pops.Take(count: ListedPops)) {
             figures.Add(item: Text($"  tick {pop.Tick} at {pop.Seconds:0.000} s: eye step {pop.Step:0.00} m/s, look step {pop.TurnStep:0.0} deg/s{Near(rates: rates, tick: pop.Tick)}"));
@@ -255,17 +330,91 @@ public static class MotionCameraTrack {
         foreach (var rate in rates.Where(predicate: static rate => rate.Mark is not null)) {
             figures.Add(item: Text($"mark{((rate.Mark is { Length: > 0 } label) ? $" '{label}'" : string.Empty)} at tick {rate.Tick} ({rate.Seconds:0.000} s): eye {rate.Speed:0.00} m/s, look {rate.Turn:0.0} deg/s"));
         }
+        if (setting.Distance is not null) {
+            figures.AddRange(collection: Clearances(rates: rates, samples: samples, setting: setting));
+        }
+        for (var index = 0; (index < setting.Subjects.Count); index++) {
+            figures.Add(item: Framing(index: index, name: setting.Subjects[index].Name, rates: rates));
+        }
 
         return figures;
     }
 
-    // The quartiles a reviewer reads a rate by, and its worst frame.
+    // The quartiles a reviewer reads a rate by, and its worst frame; frames the rate has no value at are left out.
     private static string Spread(string name, string unit, Rate[] rates, Func<Rate, double> value) {
         var values = rates.Select(selector: value).ToArray();
-        var sorted = values.Order().ToArray();
+        var sorted = values.Where(predicate: static number => !double.IsNaN(d: number)).Order().ToArray();
+
+        if (sorted.Length == 0) {
+            return Text($"{name}: no frame has one");
+        }
+
         var worst = Array.IndexOf(array: values, value: sorted[^1]);
 
         return Text($"{name}: median {OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00}, p95 {OrderStatistics.Quantile(ascending: sorted, fraction: 0.95):0.00}, max {sorted[^1]:0.00} {unit} at tick {rates[worst].Tick} ({rates[worst].Seconds:0.000} s)");
+    }
+
+    // The eye's least clearance, and each stretch it spent nearer the geometry than a near miss, named by the placement
+    // it passed.
+    private static IEnumerable<string> Clearances(IReadOnlyList<MotionCameraSample> samples, Rate[] rates, MotionShotSetting setting) {
+        var read = rates.Where(predicate: static rate => !float.IsNaN(f: rate.Clearance)).ToArray();
+
+        if (read.Length == 0) {
+            yield return Text($"eye clearance: the world's field read nothing along the path");
+            yield break;
+        }
+
+        var least = Array.IndexOf(array: rates, value: read.MinBy(keySelector: static rate => rate.Clearance));
+
+        yield return Text($"eye clearance: least {rates[least].Clearance:0.00} m at tick {rates[least].Tick} ({rates[least].Seconds:0.000} s), {setting.Nearest?.Invoke(arg: samples[least].Eye) ?? "no placement named"}");
+
+        var spans = new List<(int First, int Last, int Least)>();
+
+        for (var index = 0; (index < rates.Length); index++) {
+            if (!(rates[index].Clearance < NearMiss)) { continue; }
+            if ((spans.Count > 0) && (spans[^1].Last == (index - 1))) {
+                var span = spans[^1];
+
+                spans[^1] = (span.First, index, ((rates[index].Clearance < rates[span.Least].Clearance) ? index : span.Least));
+            } else {
+                spans.Add(item: (index, index, index));
+            }
+        }
+
+        yield return Text($"near misses (the eye within {NearMiss:0.00} m of geometry): {spans.Count}");
+
+        foreach (var (first, last, nearest) in spans.Take(count: ListedSpans)) {
+            yield return Text($"  {rates[first].Seconds:0.00}..{rates[last].Seconds:0.00} s (ticks {rates[first].Tick}..{rates[last].Tick}): least {rates[nearest].Clearance:0.00} m, {setting.Nearest?.Invoke(arg: samples[nearest].Eye) ?? "no placement named"}");
+        }
+        if (spans.Count > ListedSpans) {
+            yield return Text($"  and {spans.Count - ListedSpans} more");
+        }
+    }
+
+    // How long a subject stood in the frame, its longest unbroken stretch there, and where in the frame it sat meanwhile.
+    private static string Framing(int index, string name, Rate[] rates) {
+        var inside = rates.Select(selector: rate => ((MathF.Abs(x: rate.Subjects[index].X) <= 1f) && (MathF.Abs(x: rate.Subjects[index].Y) <= 1f))).ToArray();
+        var framed = rates.Where(predicate: (rate, at) => inside[at]).ToArray();
+
+        if (framed.Length == 0) {
+            return Text($"subject '{name}': never in the frame");
+        }
+
+        var (longest, run, longestEnd) = (0, 0, 0);
+
+        for (var at = 0; (at < inside.Length); at++) {
+            run = (inside[at] ? (run + 1) : 0);
+            if (run > longest) {
+                (longest, longestEnd) = (run, at);
+            }
+        }
+
+        var seconds = framed.Length * ((rates[^1].Seconds - rates[0].Seconds) / Math.Max(val1: 1, val2: (rates.Length - 1)));
+        var across = framed.Select(selector: rate => (double)rate.Subjects[index].X).Order().ToArray();
+        var up = framed.Select(selector: rate => (double)rate.Subjects[index].Y).Order().ToArray();
+        var first = rates[(longestEnd - longest) + 1];
+
+        return Text($"subject '{name}': in the frame {seconds:0.0} s, longest {(rates[longestEnd].Seconds - first.Seconds):0.0} s from {first.Seconds:0.0} s; while framed, across median {OrderStatistics.Quantile(ascending: across, fraction: 0.5):0.00} (spread {OrderStatistics.Quantile(ascending: across, fraction: 0.1):0.00}..{OrderStatistics.Quantile(ascending: across, fraction: 0.9):0.00}), up median {OrderStatistics.Quantile(ascending: up, fraction: 0.5):0.00} (spread {OrderStatistics.Quantile(ascending: up, fraction: 0.1):0.00}..{OrderStatistics.Quantile(ascending: up, fraction: 0.9):0.00})");
     }
 
     // The frames' own durations: the median, and every frame that ran half again as long (a display refresh missed).
@@ -311,18 +460,22 @@ public static class MotionCameraTrack {
         return ((steps[index] > floor) && (steps[index] > (PopRatio * OrderStatistics.Quantile(ascending: about.ToArray(), fraction: 0.5))));
     }
 
-    // Under each plot: a red tick at every pop, a green one at every mark.
+    // Under each plot: a red tick at every pop, a white one at every cut, a green one at every mark.
     private static void Ticks(MotionImage image, Rate[] rates, int top) {
         for (var index = 0; (index < rates.Length); index++) {
-            if (!rates[index].Pop && (rates[index].Mark is null)) { continue; }
+            if (!rates[index].Pop && !rates[index].Cut && (rates[index].Mark is null)) { continue; }
 
             var x = (60 + ((index * (MotionTrace.Width - 80)) / (rates.Length - 1)));
 
-            image.Fill(color: (rates[index].Pop ? Pop : Marked), left: x, top: top, width: 2, height: 8);
+            image.Fill(color: (rates[index].Pop ? Pop : (rates[index].Cut ? Cut : Marked)), left: x, top: top, width: 2, height: 8);
         }
     }
 
-    private static (int Before, int After) Neighbours(int count, int index) => (Math.Max(val1: 0, val2: (index - 1)), Math.Min(val1: (count - 1), val2: (index + 1)));
+    // A sample's neighbours within its shot: a cut at the sample or after it stops the reach there.
+    private static (int Before, int After) Neighbours(int count, bool[] cuts, int index) => (
+        (((index == 0) || cuts[index]) ? index : (index - 1)),
+        ((((index + 1) >= count) || cuts[index + 1]) ? index : (index + 1))
+    );
     private static double Span(IReadOnlyList<MotionCameraSample> samples, int before, int after) => Math.Max(val1: 1e-6, val2: (samples[after].Seconds - samples[before].Seconds));
     private static double Degrees(Vector3 a, Vector3 b) => double.RadiansToDegrees(radians: Math.Acos(d: Math.Clamp(value: Vector3.Dot(vector1: a, vector2: b), min: -1f, max: 1f)));
     private static Vector3 Vector(JsonElement element) => new(x: element[0].GetSingle(), y: element[1].GetSingle(), z: element[2].GetSingle());
