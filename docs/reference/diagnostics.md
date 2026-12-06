@@ -322,9 +322,8 @@ that cannot be evaluated when the document compiles, or has the wrong number or 
 Example: `range(0)`, or `min(a, b)` where the spelling is `minimum`. A name bound to a value (a `let`, a parameter or a
 loop variable) hides a `function` of the same name, so calling it is refused with both names.
 
-Fix: pass compile-time values (literals, `let` constants and results of other functions), match the form the message
-quotes, and spell a function exactly as the vocabulary names it. Nothing at run time, such as state, can be an
-argument.
+Fix: use the message to identify the argument, count or domain to correct. Pass compile-time values such as
+literals, `let` constants and function results. Spell the function as the vocabulary names it.
 
 ### PUCK042
 
@@ -350,9 +349,9 @@ Fix: index with a whole number from 0 to the length minus one. Arrays count from
 
 ### PUCK044
 
-A `for` walks something that is not an array known at compile time.
+A `for` needs an array or a string known at compile time.
 
-Fix: walk an array literal, a `let` that holds one, or the result of `range` or `map`.
+Fix: use a literal, a `let` that holds a sequence, or the result of a collection function such as `range`.
 
 ### PUCK047
 

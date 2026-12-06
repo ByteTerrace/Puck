@@ -2,16 +2,18 @@ using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
+using static Puck.Transpiler.Lowering.DocumentBuiltins;
 
 namespace Puck.Transpiler.Lowering;
 
 /// <summary>The rotation and vector builtins of the document language, folded while lowering: a quaternion is an
 /// array <c>[x, y, z, w]</c> (the spelling a shape's <c>rotation</c> holds), a point or axis an array of three numbers,
-/// and an angle is read in degrees, so <c>45</c>, <c>45deg</c> and <c>0.785rad</c> are one angle.</summary>
+/// and an angle is read in degrees unless it carries an explicit unit.</summary>
 /// <remarks>These are authoring arithmetic over the numbers a document carries, folded in double as
 /// <see cref="DocumentScalars"/> folds <c>sine</c>; nothing here reaches simulation state.</remarks>
 public static class DocumentVectors {
     private const double DegreesToRadians = (Math.PI / 180.0);
+    private const double UnitNormTolerance = 0.001;
 
     /// <summary>Folds <c>rotate(axis, degrees)</c>: the unit quaternion turning <c>degrees</c> about <c>axis</c>,
     /// right-handed. The axis need not be unit length; a zero axis is refused.</summary>
@@ -52,12 +54,12 @@ public static class DocumentVectors {
         if (call.Arguments.Count < 2) {
             return Refuse(call: call, message: "compose(outer, inner, ...) takes two or more rotations", scope: scope);
         }
-        if (!TryVector(call: call, index: 0, length: 4, scope: scope, vector: out var product)) {
+        if (!TryQuaternion(call: call, index: 0, scope: scope, rotation: out var product)) {
             return null;
         }
 
         for (var index = 1; (index < call.Arguments.Count); index++) {
-            if (!TryVector(call: call, index: index, length: 4, scope: scope, vector: out var next)) {
+            if (!TryQuaternion(call: call, index: index, scope: scope, rotation: out var next)) {
                 return null;
             }
 
@@ -77,7 +79,7 @@ public static class DocumentVectors {
         if (call.Arguments.Count != 2) {
             return Refuse(call: call, message: "rotatePoint(rotation, point) takes two arguments", scope: scope);
         }
-        if (!TryVector(call: call, index: 0, length: 4, scope: scope, vector: out var q) || !TryVector(call: call, index: 1, length: 3, scope: scope, vector: out var p)) {
+        if (!TryQuaternion(call: call, index: 0, scope: scope, rotation: out var q) || !TryVector(call: call, index: 1, length: 3, scope: scope, vector: out var p)) {
             return null;
         }
 
@@ -130,7 +132,7 @@ public static class DocumentVectors {
         ArgumentNullException.ThrowIfNull(scope);
 
         if (call.Arguments.Count != 2) {
-            return Refuse(call: call, message: "overlaps(a, b) takes two spans", scope: scope);
+            return Refuse(call: call, message: "overlaps(a, b) takes two arguments", scope: scope);
         }
         if (!TryVector(call: call, index: 0, length: 2, scope: scope, vector: out var a) || !TryVector(call: call, index: 1, length: 2, scope: scope, vector: out var b)) {
             return null;
@@ -147,7 +149,7 @@ public static class DocumentVectors {
         ArgumentNullException.ThrowIfNull(scope);
 
         if (call.Arguments.Count != 2) {
-            return Refuse(call: call, message: "within(x, span) takes a number and a span", scope: scope);
+            return Refuse(call: call, message: "within(x, span) takes two arguments", scope: scope);
         }
         if (!TryScalar(call: call, index: 0, scope: scope, value: out var x) || !TryVector(call: call, index: 1, length: 2, scope: scope, vector: out var span)) {
             return null;
@@ -192,7 +194,21 @@ public static class DocumentVectors {
         ((((left[3] * right[2]) + (left[0] * right[1])) - (left[1] * right[0])) + (left[2] * right[3])),
         ((((left[3] * right[3]) - (left[0] * right[0])) - (left[1] * right[1])) - (left[2] * right[2])),
     ];
-    private static JsonNode? Refuse(DocumentScope scope, CallExpressionNode call, string message) => DocumentBuiltins.Refuse(call: call, message: message, scope: scope);
+    private static bool TryQuaternion(CallExpressionNode call, int index, DocumentScope scope, out double[] rotation) {
+        if (!TryVector(call: call, index: index, length: 4, scope: scope, vector: out rotation)) {
+            return false;
+        }
+
+        var norm = double.Hypot(x: double.Hypot(x: rotation[0], y: rotation[1]), y: double.Hypot(x: rotation[2], y: rotation[3]));
+
+        if (Math.Abs(value: norm - 1) <= UnitNormTolerance) {
+            return true;
+        }
+
+        Refuse(call: call, message: FormattableString.Invariant($"{call.Name}'s argument {index + 1} must be a unit quaternion (norm {norm:G}, expected 1 within {UnitNormTolerance:G})"), scope: scope);
+        return false;
+    }
+
     private static bool TryDegrees(CallExpressionNode call, int index, DocumentScope scope, out double radians) {
         radians = 0;
 
@@ -211,7 +227,7 @@ public static class DocumentVectors {
             return true;
         }
 
-        Refuse(call: call, message: $"{call.Name} reads numbers known at compile time", scope: scope);
+        Refuse(call: call, message: $"{call.Name}'s argument {index + 1} must be a number known at compile time", scope: scope);
 
         return false;
     }
@@ -229,6 +245,10 @@ public static class DocumentVectors {
             }
 
             if (read) {
+                if (length == 2 && DocumentNumbers.Compare(left: array[0], right: array[1]) > 0) {
+                    Refuse(call: call, message: $"{call.Name}'s argument {index + 1} is a reversed span; low must be at most high", scope: scope);
+                    return false;
+                }
                 return true;
             }
         }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Puck.Maths;
 using Puck.State;
@@ -7,10 +8,10 @@ namespace Puck.Transpiler.Lowering;
 /// <summary>Exact arithmetic and the one spelling of a lowered number; reading and comparing a number is
 /// <see cref="Puck.Assets.Documents.DocumentNumbers"/>.</summary>
 public static class DocumentNumberSpelling {
-    /// <summary>Computes a sum, a difference, a product or a quotient of two exact numbers, when a decimal holds the
+    /// <summary>Computes an arithmetic operation on two exact numbers when a decimal holds the
     /// result exactly.</summary>
     /// <param name="operation">One of <see cref="ExpressionOp.Add"/>, <see cref="ExpressionOp.Subtract"/>,
-    /// <see cref="ExpressionOp.Multiply"/> and <see cref="ExpressionOp.Divide"/>.</param>
+    /// <see cref="ExpressionOp.Multiply"/>, <see cref="ExpressionOp.Divide"/> and <see cref="ExpressionOp.Remainder"/>.</param>
     /// <param name="left">The left operand.</param>
     /// <param name="right">The right operand.</param>
     /// <param name="result">The result.</param>
@@ -19,12 +20,19 @@ public static class DocumentNumberSpelling {
     /// a decimal carries. Decimal arithmetic rounds without saying so, and a rounded result is not an exact one. A
     /// zero divisor has no quotient and returns <see langword="false"/> too.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="operation"/> is not a sum, a difference, a
-    /// product or a quotient.</exception>
+    /// product, quotient or remainder.</exception>
     public static bool TryExactArithmetic(ExpressionOp operation, decimal left, decimal right, out decimal result) {
-        if ((operation == ExpressionOp.Divide) && (right == 0m)) {
+        if ((operation is ExpressionOp.Divide or ExpressionOp.Remainder) && (right == 0m)) {
             result = 0m;
 
             return false;
+        }
+
+        // At the operands' greater scale, the remainder's coefficient fits: its magnitude is bounded by both
+        // operands, including the one already stored at that scale.
+        if (operation == ExpressionOp.Remainder) {
+            result = left % right;
+            return true;
         }
 
         try {
@@ -35,7 +43,7 @@ public static class DocumentNumberSpelling {
                 ExpressionOp.Divide => (left / right),
                 _ => throw new ArgumentOutOfRangeException(
                     actualValue: operation,
-                    message: "Exact arithmetic is a sum, a difference, a product or a quotient.",
+                    message: "Expected an arithmetic operator.",
                     paramName: nameof(operation)
                 ),
             });
@@ -77,9 +85,8 @@ public static class DocumentNumberSpelling {
     /// except at the small and large magnitudes where it would take an exponent; there it is written as the decimal
     /// those digits spell (<c>1 / 3 / 100000</c> writes a plain decimal, as a literal of its digits does).</summary>
     /// <param name="node">The lowered node.</param>
-    /// <returns>A decimal node holding the same digits, or <paramref name="node"/> itself when it holds no computed
-    /// double, its double already writes without an exponent, or a <see cref="decimal"/> cannot hold every digit of
-    /// it.</returns>
+    /// <returns>A number node holding the same digits without an exponent, or <paramref name="node"/> itself when it
+    /// holds no computed double or already writes without an exponent.</returns>
     /// <remarks>Only the written spelling changes; the value read back from it is the same double. A value parsed from
     /// JSON is authored data and keeps its text.</remarks>
     public static JsonNode? Canonical(JsonNode? node) {
@@ -89,12 +96,27 @@ public static class DocumentNumberSpelling {
         }
         var shortest = real.ToString(
             format: "R",
-            provider: System.Globalization.CultureInfo.InvariantCulture
+            provider: CultureInfo.InvariantCulture
         );
 
-        return ((shortest.Contains(value: 'E', comparisonType: StringComparison.Ordinal) && DecimalValues.TryParseEvery(number: out var spelled, text: shortest))
-            ? JsonValue.Create(value: spelled)
-            : node
-        );
+        var exponentAt = shortest.IndexOf(value: 'E');
+
+        if (exponentAt < 0) {
+            return node;
+        }
+        if (DecimalValues.TryParseEvery(number: out var spelled, text: shortest)) {
+            return JsonValue.Create(value: spelled);
+        }
+
+        var negative = shortest[0] == '-';
+        var mantissa = shortest[(negative ? 1 : 0)..exponentAt];
+        var point = mantissa.IndexOf(value: '.');
+        var digits = mantissa.Replace(oldValue: ".", newValue: "", comparisonType: StringComparison.Ordinal);
+        var position = (point < 0 ? mantissa.Length : point) + int.Parse(shortest.AsSpan(exponentAt + 1), CultureInfo.InvariantCulture);
+        var plain = position <= 0
+            ? "0." + new string(c: '0', count: -position) + digits
+            : position >= digits.Length ? digits.PadRight(totalWidth: position, paddingChar: '0') : digits.Insert(startIndex: position, value: ".");
+
+        return JsonNode.Parse(json: negative ? "-" + plain : plain);
     }
 }
