@@ -130,7 +130,10 @@ let highlandTrack = [
   [42, 0.06, 16]
   [57, 0.06, -4]
   [60, 1.4, -22]
-  [52, 6.26, -39]
+  [53, 6.3, -38]
+  // On up over the pad's rolled-off shoulder to end on its level top beside the cabin, so the gravel's last disc lies on
+  // the pad and never hangs over its edge; a hand's width proud of the pad, clear of the fillet its blend swells by.
+  [47, 6.3, -44]
 ]
 let highlandTrackWidth = 4
 // The curve can dip a hair under its points where the climb begins, so the course is held at the floor's level.
@@ -140,7 +143,8 @@ let b = highlandTrackCourse[(i + 1)] in
 let run = hypotenuse((b[0] - a[0]), (b[2] - a[2])) in
 let pitch = (arcTangent2((b[1] - a[1]), run) * 1rad) in
 let turn = compose(rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)), rotate([1, 0, 0], (0 - pitch))) in
-// The embankment reaches from 8 cm under the gravel's top to a metre under the floor at the leg's higher end.
+// The embankment reaches from 22 cm under the gravel's top to a metre under the floor at the leg's higher end: deep
+// enough that its smooth blend (which swells a union by up to a quarter of its radius) stays under the gravel.
 let deep = ((maximum(a[1], b[1]) / 2) + 0.6) in
 let shoulder = ((highlandTrackWidth / 2) + 1.2) in
 {
@@ -158,7 +162,7 @@ let shoulder = ((highlandTrackWidth / 2) + 1.2) in
   // The embankment under it, in the ground's own paint: a trapezoid in section, its shoulders 1.2 m out from the
   // gravel at the top and its flanks running out a metre and a half for each metre down, so a raised stretch stands on
   // graded earth and not on a wall.
-  bankPosition: (((a + b) / 2) - rotatePoint(turn, [0, (deep + 0.08), 0]))
+  bankPosition: (((a + b) / 2) - rotatePoint(turn, [0, (deep + 0.22), 0]))
   bankHalf [(shoulder + (3 * deep)), deep, ((run / 2) + 0.6)]
   bankTaper: (shoulder / (shoulder + (3 * deep)))
 }
@@ -339,13 +343,16 @@ prototypes {
       shape Superellipsoid "terrace-mound" {
         material: 0
         exponent: 2.5
-        position: (highlandTerrace.position + [0, -17.1, 0])
+        // Its crown 10 cm under the pad's top, so the pad is what the outpost stands on.
+        position: (highlandTerrace.position + [0, -17.5, 0])
         scale [32, 18, 22]
       }
       // The pad: level where the outpost stands and rolling off at its shoulders into the mound, as graded fill does (a
       // high-exponent superellipsoid is flat across its middle and round at its edge), never a table with corners.
       shape Superellipsoid "terrace" {
         material: 0
+        blend: SmoothUnion
+        smooth: 0.5
         exponent: 6
         position: (highlandTerrace.position + [0, -1.4, 0])
         scale: (highlandTerrace.half + [2, 1.4, 2])
@@ -390,8 +397,12 @@ prototypes {
       // The track's embankment; its gravel is a creation of its own (highland-track), so the gravel's edge is where two
       // surfaces cross and stays a clean line, which one mesh carrying both materials cannot hold.
       for segment in highlandTrackSegments {
+        // Blended into the ground and into its neighbours, so the flanks meet the mound and each other in a fillet, not
+        // in a crease the bake steps along.
         shape Prism $"{segment.label}-bank" {
           material: 0
+          blend: SmoothUnion
+          smooth: 0.4
           position: segment.bankPosition
           scale: segment.bankHalf
           rotation: segment.rotation
