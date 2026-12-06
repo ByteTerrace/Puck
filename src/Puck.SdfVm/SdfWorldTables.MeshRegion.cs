@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
@@ -504,7 +505,7 @@ public sealed partial class SdfWorldTables {
             LayPosedVertices(frame: frame);
             marks[8] = Stopwatch.GetTimestamp();
         }
-        SdfLongSteps.Note(marks: marks, steps: MeshStagingSteps, tag: "[sdf.pack] long meshes", countName: "records-changed", count: changed);
+        LongSteps.Note(marks: marks, steps: MeshStagingSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long meshes", countName: "records-changed", count: changed);
     }
     // The parts of a mesh staging its diagnostic line names, in the order StageMeshRegion runs them: before the store's
     // gate, waiting for it, naming the changed rows, the store's plan, the changed records, ranking the landing, finishing

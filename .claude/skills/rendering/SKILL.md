@@ -48,10 +48,15 @@ The upstream defects behind the NVIDIA Vulkan rules are in [NVIDIA Vulkan SPIR-V
 
 ## Performance and cost
 
-Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. For a rare long frame:
+Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use `world.counters` to compare the amount of work submitted at matching endpoints.
+
+For a rare long frame:
+
 - `world.gpu-timing`'s `held-spike` keeps the longest host interval since the readout turned on, with its GPU frames around it. A large `start-gap` with frames of ordinary length means the CPU held the queue.
 - `host.frames` names the worst iterations' parts, and a fence wait of 20 ms or more names its `fence-site`.
-- Any frame-thread step of the pack (the residencies' packs, the mesh staging, the store's plan and apply, an upload's open, record, close and serve) that runs 10 ms or more writes an `[sdf.pack] long` line to stderr naming its sub-steps (`SdfLongSteps`). Use `world.counters` to compare the amount of work submitted at matching endpoints. Read registers and spills from the driver's own statistics:
+- Any frame-thread step of the pack that runs 10 ms or more writes an `[sdf.pack] long` line to stderr naming its sub-steps (`SdfLongSteps`). The steps covered are the residencies' packs, the mesh staging, the store's plan and apply, and an upload's open, record, close and serve.
+
+Read registers and spills from the driver's own statistics:
 
 - `world.shaders.status` prints `registers`, `waves`, `spilled`, `private` and `shared` per specialized kernel on Vulkan (`statistics=none` on D3D12).
 - `puck kernel-statistics [--directory <passes>] [--kernel <stem>]` prints the same headless.

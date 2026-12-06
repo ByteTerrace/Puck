@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
@@ -1106,7 +1107,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         ServeSubmitted(tables: tables);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
-        SdfLongSteps.Note(marks: marks, steps: SubmitSteps, tag: "[sdf.pack] long submit");
+        LongSteps.Note(marks: marks, steps: SubmitSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long submit");
     }
     // The parts of a residency's frame submission its diagnostic line names: opening the upload, recording it, closing
     // (submitting) it and pumping the background work against it.

@@ -835,7 +835,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageOwedCopies(context: in context);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
-        SdfLongSteps.Note(marks: marks, steps: ReadsPreparedSteps, tag: "[sdf.pack] long frame", countName: "packs", count: packs);
+        LongSteps.Note(marks: marks, steps: ReadsPreparedSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long frame", countName: "residencies", count: packs);
     }
     // The parts of the frame's pack its diagnostic line names: the residencies' packs, staging the minimum's residencies,
     // their owed retirements and the region's owed copies.

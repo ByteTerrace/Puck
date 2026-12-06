@@ -417,7 +417,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_grant.RegionNamed(bytes: NamedBytes);
             marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         }
-        SdfLongSteps.Note(marks: marks, steps: PlanSteps, tag: "[sdf.pack] long plan", countName: "rows-measured", count: measured);
+        LongSteps.Note(marks: marks, steps: PlanSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long plan", countName: "rows-measured", count: measured);
     }
     // The parts of a plan its diagnostic line names: the limit and the staging's new measures, the arena's placing (each
     // placed mesh's priority measured), and applying the placements to the region and the residencies.
@@ -540,7 +540,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_owed.Sync();
         }
         marks[7] = System.Diagnostics.Stopwatch.GetTimestamp();
-        SdfLongSteps.Note(marks: marks, steps: ApplySteps, tag: "[sdf.pack] long apply", countName: "placed", count: m_arena.Placed.Count);
+        LongSteps.Note(marks: marks, steps: ApplySteps, source: "Puck.SdfVm", tag: "[sdf.pack] long apply", countName: "placed", count: m_arena.Placed.Count);
     }
     // The parts of applying a plan its diagnostic line names: forgetting what left, fitting the region, growing it,
     // covering the placements with backing, owing and moving the placed meshes, refreshing the pages and syncing the

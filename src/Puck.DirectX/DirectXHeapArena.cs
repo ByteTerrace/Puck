@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interop;
 using Windows.Win32.Graphics.Direct3D12;
@@ -221,6 +222,9 @@ public sealed unsafe class DirectXHeapArena {
     // Asks the ledger for the heap at its size, creates it and counts it in the segment its type's memory pool lies in.
     // A heap the account or the device refuses is never created, and its grant is handed back.
     private nint Allocate(GpuMemoryBlockRequest<HeapKey> request) {
+        Span<long> marks = stackalloc long[AllocateSteps.Length + 1];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         var key = request.Key;
         var description = new D3D12_HEAP_DESC {
             Flags = key.Category,
@@ -238,13 +242,20 @@ public sealed unsafe class DirectXHeapArena {
         );
         ID3D12Heap* heap = null;
 
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         DirectXDeviceMemory.Settle(calls: m_calls, grant: grant, operation: "ID3D12Device::CreateHeap", result: m_calls.CreateHeap(description: &description, heap: &heap));
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (grant is not null) { m_memory!.CountAllocated(allocation: ((nint)heap), grant: grant); }
         // A refused priority leaves the heap at the default, which is a working heap.
         if ((key.Priority != GpuResidencyPriority.Normal) && m_calls.SetResidencyPriority(pageable: heap, priority: key.Priority)) { m_memory?.CountPrioritized(bytes: checked((long)request.Bytes)); }
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: AllocateSteps, source: "Puck.DirectX", tag: "[d3d12.heap] long create", countName: "bytes", count: checked((long)request.Bytes));
 
         return ((nint)heap);
     }
+    // The parts of creating a heap the long-steps line names: the ledger's admission, the device's creation, and
+    // counting and prioritizing it.
+    private static readonly string[] AllocateSteps = ["admit", "create", "count"];
     // Releases a heap and counts its release; the device's teardown and an emptied heap release alike.
     private void Free(nint heap) {
         _ = m_memory?.CountReleased(allocation: heap, device: m_device);

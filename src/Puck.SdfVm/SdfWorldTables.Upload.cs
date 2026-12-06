@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 
 namespace Puck.SdfVm;
@@ -80,7 +81,7 @@ public sealed partial class SdfWorldTables {
         // The flush below rewrites the slot's buffers, which a background job that leased the slot may still read.
         m_gpuWork.EndLeases(ringSlot: slot);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
-        SdfLongSteps.Note(marks: marks, steps: OpenUploadSteps, tag: "[sdf.pack] long open");
+        LongSteps.Note(marks: marks, steps: OpenUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long open");
         m_uploadPreviousSlot = m_currentSlot;
         m_currentSlot = slot;
 

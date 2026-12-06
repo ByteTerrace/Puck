@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interop;
 using Puck.Maths;
@@ -178,7 +180,11 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
     public void Map(ulong offset, ulong bytes) {
         ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
         GpuMappedChunks.RequireRange(bytes: bytes, offset: offset, sizeBytes: SizeBytes);
+        Span<long> marks = stackalloc long[MapSteps.Length + 1];
+
+        marks[0] = Stopwatch.GetTimestamp();
         ReturnCompleted();
+        marks[1] = Stopwatch.GetTimestamp();
         if (bytes == 0UL) { return; }
 
         var (first, last) = GpuMappedChunks.Touched(bytes: bytes, chunkBytes: ChunkBytes, offset: offset);
@@ -196,24 +202,53 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
             throw;
         }
         if (taken.Count == 0) { return; }
+        marks[2] = Stopwatch.GetTimestamp();
 
         var calls = DirectXDeviceCommandCalls.Of(deviceContext: m_context);
         var queue = ((ID3D12CommandQueue*)m_context.CommandQueueHandle);
+        var firstTiles = new uint[taken.Count];
+        var tileCounts = new uint[taken.Count];
+        var heapFirstTiles = new uint[taken.Count];
+        var mapped = new bool[taken.Count];
 
-        foreach (var (chunk, tiles) in taken) {
+        // One update per heap the runs were placed in, mapping every run placed there: each update is a paging operation
+        // the system takes in its own call, so a growth of many chunks costs a call per heap rather than one per chunk.
+        for (var at = 0; (at < taken.Count); at++) {
+            if (mapped[at]) { continue; }
+
+            var heap = taken[at].Tiles.Placement.Native;
+            var runs = 0;
+
+            for (var other = at; (other < taken.Count); other++) {
+                var (chunk, tiles) = taken[other];
+
+                if (mapped[other] || (tiles.Placement.Native != heap)) { continue; }
+                firstTiles[runs] = (((uint)chunk) * ChunkTiles);
+                tileCounts[runs] = TilesOf(chunk: chunk);
+                heapFirstTiles[runs] = ((uint)(tiles.Placement.Offset / TileBytes));
+                mapped[other] = true;
+                runs++;
+            }
             calls.UpdateTileMappings(
-                firstTile: (((uint)chunk) * ChunkTiles),
-                heap: ((ID3D12Heap*)tiles.Placement.Native),
-                heapFirstTile: ((uint)(tiles.Placement.Offset / TileBytes)),
+                firstTiles: firstTiles.AsSpan(start: 0, length: runs),
+                heap: ((ID3D12Heap*)heap),
+                heapFirstTiles: heapFirstTiles.AsSpan(start: 0, length: runs),
                 queue: queue,
                 resource: ((ID3D12Resource*)m_resource),
-                tileCount: TilesOf(chunk: chunk)
+                tileCounts: tileCounts.AsSpan(start: 0, length: runs)
             );
+        }
+        foreach (var (chunk, tiles) in taken) {
             m_chunks[chunk] = tiles;
             m_mapped += tiles.Placement.Size;
             Pages.SetWritable(count: 1, firstPage: chunk, writable: true);
         }
+        marks[3] = Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: MapSteps, source: "Puck.DirectX", tag: "[d3d12.mapped] long map", countName: "chunks", count: taken.Count);
     }
+    // The parts of a growth the long-steps line names: giving back runs whose unmapping completed, placing the new runs'
+    // tiles in heaps and mapping them.
+    private static readonly string[] MapSteps = ["returns", "place", "map"];
     /// <inheritdoc/>
     public GpuMappedRelease Unmap(ulong offset, ulong bytes) {
         ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
@@ -311,10 +346,17 @@ public sealed unsafe class DirectXGpuMappedBuffer : IGpuMappedBuffer {
         var calls = DirectXDeviceCommandCalls.Of(deviceContext: m_context);
         var queue = ((ID3D12CommandQueue*)m_context.CommandQueueHandle);
 
+        var firstTiles = new uint[revoked.Count];
+        var tileCounts = new uint[revoked.Count];
+        var runs = 0;
+
         foreach (var (chunk, _) in revoked) {
             if (m_chunks[chunk] is not null) { continue; }
-            calls.UpdateTileMappings(firstTile: (((uint)chunk) * ChunkTiles), heap: null, heapFirstTile: 0U, queue: queue, resource: ((ID3D12Resource*)m_resource), tileCount: TilesOf(chunk: chunk));
+            firstTiles[runs] = (((uint)chunk) * ChunkTiles);
+            tileCounts[runs] = TilesOf(chunk: chunk);
+            runs++;
         }
+        calls.UpdateTileMappings(firstTiles: firstTiles.AsSpan(start: 0, length: runs), heap: null, heapFirstTiles: new uint[runs], queue: queue, resource: ((ID3D12Resource*)m_resource), tileCounts: tileCounts.AsSpan(start: 0, length: runs));
         // A refused signal hands out no value, so no fence value will prove the unmapping done: the queue is drained behind
         // it instead and the runs go back then. A removal is not drained; the device's teardown frees every heap.
         var value = DirectXCommandCalls.SignalNextOrDrain(
