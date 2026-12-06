@@ -771,7 +771,7 @@ public sealed partial class WorldBody {
 
             if (FixedStepUp.TryFollowSupport(step: ref contactStep, start: in m_position, velocity: in m_planarVelocity,
                 up: in scratch.Up, distance: GroundSnap, result: out var support)) {
-                scratch.Velocity = support.Velocity;
+                scratch.Velocity = AlongGround(along: support.Velocity, scratch: ref scratch);
             }
         }
         var step = m_positionAccumulator.Integrate(
@@ -781,6 +781,29 @@ public sealed partial class WorldBody {
 
         scratch.NextPosition = (m_position + step);
         IntegrateOverlay(scratch: ref scratch);
+    }
+    // The walk along the ground the support search aimed the planar velocity onto: at the speed the drive asks (the
+    // planar velocity's own), not the longer path that aim lifts it onto, times the kit's slope share at the travel's
+    // grade (WorldSlope). The share is kept on the scratch, so the contact write-back divides it back out of what it
+    // stores: the planar velocity stays the drive's, and the share never compounds through it.
+    private FixedVector3 AlongGround(FixedVector3 along, ref BodyMotionScratch scratch) {
+        var length = along.Length;
+
+        if (length <= FixedQ4816.Zero) { return along; }
+
+        var share = (m_planarVelocity.Length / length);
+
+        if (m_tuning.Slope is { } slope) {
+            var grade = (FixedVector3.Dot(left: along, right: scratch.Up) / length);
+
+            share *= ((grade >= FixedQ4816.Zero)
+                ? (FixedQ4816.One + ((slope.Climb - FixedQ4816.One) * grade))
+                : (FixedQ4816.One - ((slope.Descend - FixedQ4816.One) * grade)));
+        }
+        if ((share <= FixedQ4816.Zero) || (share == FixedQ4816.One)) { return along; }
+
+        scratch.GroundShare = share;
+        return (along * share);
     }
     private void IntegrateScratchVelocity(ref BodyMotionScratch scratch) {
         scratch.NextPosition = (m_position + m_positionAccumulator.Integrate(
@@ -2137,6 +2160,9 @@ public sealed partial class WorldBody {
         // The body's planar speed as the step began, before the shaping stage moved it toward the target: how fast it
         // was going when this tick's push arrived (SnapYawToPlanarIntent's at-once turn reads it).
         public FixedQ4816 PlanarSpeedBefore;
+        // The share of its planar velocity a grounded walk moves at this step (WorldBody.AlongGround), which the contact
+        // write-back divides back out; zero when the step scaled none.
+        public FixedQ4816 GroundShare;
         public FixedQ4816 DirectVerticalVelocity;
         public FixedVector3 Velocity;
         public FixedVector3 NextPosition;

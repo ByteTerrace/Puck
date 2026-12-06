@@ -466,13 +466,27 @@ public static partial class CreationCanonicalizer {
                     errors.Add(item: new(Message: "leadSeconds must be finite and positive.", Path: $"drivers[{i}].leadSeconds"));
                 }
             }
+            var cycles = (CreationDriverDocument.Integrates(signal: driver.Signal) || CreationDriverDocument.TryDriverSignal(name: out _, signal: driver.Signal));
+
             if (driver.Limit is { } limit) {
                 if (!float.IsFinite(f: limit) || (limit <= 0f)) {
                     errors.Add(item: new(Message: "limit must be finite and positive.", Path: $"drivers[{i}].limit"));
-                } else if (CreationDriverDocument.Integrates(signal: driver.Signal) || CreationDriverDocument.TryDriverSignal(name: out _, signal: driver.Signal)) {
+                } else if (cycles) {
                     errors.Add(item: new(
                         Message: $"limit cannot bound the signal '{driver.Signal}': its phase is a running cycle, not a level.",
                         Path: $"drivers[{i}].limit"
+                    ));
+                }
+            }
+            if (driver.Range is { } range) {
+                if (range.Reference is not null) {
+                    errors.Add(item: new(Message: "range must be two literal numbers [from, to].", Path: $"drivers[{i}].range"));
+                } else if (!float.IsFinite(f: range.Value.X) || !float.IsFinite(f: range.Value.Y) || (range.Value.X == range.Value.Y)) {
+                    errors.Add(item: new(Message: "range must be two finite, different numbers [from, to].", Path: $"drivers[{i}].range"));
+                } else if (cycles) {
+                    errors.Add(item: new(
+                        Message: $"range cannot map the signal '{driver.Signal}': its phase is a running cycle, not a level.",
+                        Path: $"drivers[{i}].range"
                     ));
                 }
             }

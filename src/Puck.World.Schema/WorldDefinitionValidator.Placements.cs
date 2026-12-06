@@ -563,6 +563,14 @@ public static partial class WorldDefinitionValidator {
     // A state reference a presentation consumer reads as a number: the row must exist and be numeric; the key is not
     // checked against the row's cells, since '$body' resolves per reading body and an absent cell reads zero.
     private static void RequireNumericStateReference(WorldDefinition definition, string reference, List<string> errors, string path, string subject) {
+        // A body-state read names a declared slot, a counter or a timer: both read numbers.
+        if (StateBinding.Parse(token: reference) is { } bodyState && bodyState.Row.StartsWith(value: WorldBodyStateReads.RowPrefix, comparisonType: StringComparison.Ordinal)) {
+            if (!WorldBodyStateReads.TryResolveSlot(definition: definition, kind: out _, name: bodyState.Row[WorldBodyStateReads.RowPrefix.Length..], slot: out _)) {
+                errors.Add(item: $"{path} '{reference}' names no slot state.body or state.identity declares.");
+            }
+
+            return;
+        }
         if (
             (StateBinding.Parse(token: reference) is not (var rowName, _, _)) ||
             (WorldDefinitionRows.FindStateRow(

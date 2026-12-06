@@ -102,8 +102,10 @@ public sealed partial class WorldBody {
                 ((contactResolution.GroundNormal == FixedVector3.Zero) || FieldHoldsOn(normal: contactResolution.GroundNormal))
             );
             DiagnosticSupport = contactResolution.Support;
+            // Ground holds a standing body along its up, as the contact's own push does, so the planar motion it drives
+            // stays as it drives it, down a slope as up one; only its rise or fall follows the ground.
             if (m_grounded && m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel) {
-                resolvedVelocity = resolvedVelocity.RejectFrom(unitAxis: contactResolution.GroundNormal);
+                resolvedVelocity = resolvedVelocity.ProjectOntoPlaneAlong(unitAxis: scratch.Up, unitNormal: contactResolution.GroundNormal);
             }
 
             // Under SurfaceFollowing, a standing body's up is the SURFACE it stands on, not the direction its field
@@ -203,6 +205,13 @@ public sealed partial class WorldBody {
             }
 
             m_planarVelocity = ((resolvedVelocity - (scratch.Up * resolvedNormal)) - m_ballisticTangent);
+
+            // A walk the ground slowed or sped (WorldBody.AlongGround) stores its drive's planar velocity, not the share
+            // it moved at: every contact response is linear in the velocity, so dividing the share back out leaves what
+            // the contact did to the drive itself.
+            if (scratch.GroundShare > FixedQ4816.Zero) {
+                m_planarVelocity /= scratch.GroundShare;
+            }
 
             // The direct term is one tick of authored input, not persistent motion state. Never fold contact's
             // clipped drive into the ballistic channel: holding down against a floor would otherwise store an equal

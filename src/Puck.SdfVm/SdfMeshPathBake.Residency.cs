@@ -803,13 +803,28 @@ public sealed partial class SdfMeshPathBake {
                 var name = NameOf(group: group, picks: picks);
 
                 if (!all && !Matches(group: group, name: name, filter: filter!.Trim())) { continue; }
-                group.Describe(instructions: !all, name: name, output: output, program: program);
+                group.Describe(instructions: !all, name: name, output: output, program: program, standing: Standing(group: group));
                 listed++;
             }
 
             return string.Create(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} listed={listed} groups={m_groups.Count}{(all ? string.Empty : $" filter={filter!.Trim()}")}\n{output}");
         }
 
+        // Where the group's demand stands: the tier it asked at the latest decision, the pixel it was measured at, its
+        // floor and planned box, the frames in a row it has owed a finer tier, and what holds a finer one back.
+        static string Standing(Group group) {
+            var box = (group.High - group.Low);
+            var middle = (0.5f * (group.High + group.Low));
+            var held = string.Concat(values: new[] {
+                (group.RetierRefused ? " retier-refused" : null),
+                (group.Evicted ? " evicted" : null),
+                (group.Failed ? " failed" : null),
+                ((group.Replaces is not null) ? " replacing" : null),
+                (group.InView ? null : " out-of-view"),
+            }.Where(predicate: static fact => (fact is not null)));
+
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" demanded={group.DemandedTier} pixel={(1000f * group.DemandPixel):0.###}mm floor={group.FloorTier} owed-frames={group.OwedFrames} box={new VectorText(decimals: 2, parenthesised: false, separator: "x", value: box)} at={VectorText.Compact(decimals: 2, value: middle)}{held}");
+        }
         static bool Matches(SdfMeshBakeGroup group, string? name, string filter) =>
             (filter.Equals(value: group.Selector.ToString(provider: CultureInfo.InvariantCulture), comparisonType: StringComparison.Ordinal) ||
             group.Shape.ToString(format: "x32", provider: CultureInfo.InvariantCulture).StartsWith(value: filter, comparisonType: StringComparison.OrdinalIgnoreCase) ||

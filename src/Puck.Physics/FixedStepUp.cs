@@ -108,18 +108,19 @@ public static class FixedStepUp {
         var moved = velocity;
         var resting = step.SweepSupport(position: ref stood, previousPosition: in start, responseOrigin: start, velocity: ref moved);
 
-        return ((stood == start) && TryAccept(landed: start, landing: in resting, moved: moved, uncertain: default, result: out result)) ||
+        return ((stood == start) && TryAccept(landed: start, landing: in resting, moved: moved, uncertain: default, up: in up, result: out result)) ||
             TrySnap(distance: distance, result: out result, start: in start, step: ref step, up: in up, velocity: in velocity);
     }
     // A support sweep proves walkable support when it was not refused, grounded, and left uncertain only the pairs the
-    // pose it started from did; the accepted velocity follows the support.
+    // pose it started from did; the accepted velocity follows the support along up, as walkable ground holds a body
+    // (FixedContactPushMath.ComputeOrdinary), so its planar motion stays as it drives it.
     private static bool TryAccept(in FixedVector3 landed, in ContactResolution landing, in FixedVector3 moved, ContactUncertainty uncertain,
-        out FixedStepUpResult result) {
+        in FixedVector3 up, out FixedStepUpResult result) {
         if ((landing.Refusal != ContactRefusal.None) || !landing.Uncertainty.IsWithin(earlier: uncertain) || !landing.Grounded) {
             result = default;
             return false;
         }
-        result = new FixedStepUpResult(Position: landed, Velocity: moved.RejectFrom(unitAxis: landing.GroundNormal), Resolution: landing);
+        result = new FixedStepUpResult(Position: landed, Velocity: moved.ProjectOntoPlaneAlong(unitAxis: up, unitNormal: landing.GroundNormal), Resolution: landing);
         return true;
     }
 
@@ -153,7 +154,7 @@ public static class FixedStepUp {
         var landing = step.SweepSupport(position: ref landed, previousPosition: in start,
             responseOrigin: responseOrigin ?? start, velocity: ref moved);
 
-        return TryAccept(landed: landed, landing: in landing, moved: moved, uncertain: uncertain, result: out result);
+        return TryAccept(landed: landed, landing: in landing, moved: moved, uncertain: uncertain, up: in up, result: out result);
     }
 
     /// <summary>Gets the radius, in metres, of the probe <see cref="Stands"/> lowers along a body's axis: small enough

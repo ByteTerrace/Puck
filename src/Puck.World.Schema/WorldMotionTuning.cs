@@ -58,6 +58,9 @@ namespace Puck.World;
 /// X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past
 /// a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it
 /// stands. Must be finite and non-negative.</param>
+/// <param name="Slope">How a grade changes a grounded walk's speed — see <see cref="WorldSlope"/>. Omitted
+/// (<see langword="null"/>), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or
+/// across it.</param>
 public sealed record WorldMotion(
     WorldSpeed Speed,
     WorldTurn Turn,
@@ -70,7 +73,8 @@ public sealed record WorldMotion(
     float GroundSnap = 0f,
     float StepHeight = 0f,
     WorldMotionFactors? Factors = null,
-    float EmbedEscape = 0f
+    float EmbedEscape = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSlope? Slope = null
 ) {
     /// <summary>Gets the obstruction witness latch tuning, defaulted when the kit authors none.</summary>
     [JsonIgnore]
@@ -175,6 +179,15 @@ public sealed record WorldSpeed(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MotionScalarEnvelope? Envelope = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSpeedHeld? Held = null
 );
+/// <summary>How a grade changes a grounded body's walk. A body on walkable ground moves along it at the speed its drive
+/// asks; on a grade it keeps a share of that speed, which runs from all of it on level ground to <see cref="Climb"/> or
+/// <see cref="Descend"/> straight up or down, in proportion to how steeply its travel along the ground rises or falls
+/// (the sine of the travel's pitch). Travel across a slope keeps all of it.</summary>
+/// <param name="Climb">The share of its walk a body keeps travelling straight up; one (the default) keeps all of it,
+/// less slows a climb and more speeds it.</param>
+/// <param name="Descend">The share of its walk a body keeps travelling straight down; one (the default) keeps all of
+/// it.</param>
+public sealed record WorldSlope(float Climb = 1f, float Descend = 1f);
 /// <summary>How a walker's heading follows the way it is pushed: while it is pushed across the ground and nothing else
 /// faces it (no faced point, no Face role from its seat's aim or steer), its heading turns toward the commanded planar
 /// travel, the attitude with it, so a third-person body faces where it goes and swings round onto a new direction instead
@@ -516,6 +529,12 @@ public static class WorldMotionTuningFactory {
                 IdleThreshold: FixedQ4816.FromDouble(value: tuning.Obstruction.IdleThreshold),
                 GraceTicks: obstructionGraceTicks
             ),
+            Slope: ((tuning.Slope is { } slope)
+                ? new FixedSlope(
+                    Climb: FixedQ4816.FromDouble(value: slope.Climb),
+                    Descend: FixedQ4816.FromDouble(value: slope.Descend)
+                )
+                : null),
             GroundSnap: FixedQ4816.FromDouble(value: tuning.GroundSnap),
             StepHeight: FixedQ4816.FromDouble(value: tuning.StepHeight),
             EmbedEscape: FixedQ4816.FromDouble(value: tuning.EmbedEscape)

@@ -544,7 +544,14 @@ public sealed class WorldSeatViewState {
             return VectorFunctions.WrapAngle(radians: (m_yaw + bodyYaw));
         }
     }
-    public void Nudge(Vector2 input, float yawScale, float pitchScale, WorldSeatCameraFeel preference, WorldViewDefaults views) {
+    /// <summary>Turns the look by a player's own input: a pointer drag, a look stick or a gyro.</summary>
+    /// <param name="input">The look direction, +X right and +Y up.</param>
+    /// <param name="yawScale">Radians of yaw per unit of <paramref name="input"/>'s X.</param>
+    /// <param name="pitchScale">Radians of pitch per unit of <paramref name="input"/>'s Y.</param>
+    /// <param name="preference">The seat's camera feel, whose inversions apply.</param>
+    /// <param name="views">The document's view defaults.</param>
+    /// <returns>The yaw the look turned by, in radians.</returns>
+    public float Nudge(Vector2 input, float yawScale, float pitchScale, WorldSeatCameraFeel preference, WorldViewDefaults views) {
         views = Framing(views: views);
 
         ArgumentNullException.ThrowIfNull(argument: preference);
@@ -555,10 +562,12 @@ public sealed class WorldSeatViewState {
 
         // Input is semantic look direction (+X right, +Y up). OrbitRig stores the eye's offset around the target,
         // so the corresponding orbit angles move in the opposite direction.
+        var turn = -((input.X * yawScale) * (preference.InvertYaw
+            ? -1f
+            : 1f));
+
         lock (m_gate) {
-            m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw - ((input.X * yawScale) * (preference.InvertYaw
-                ? -1f
-                : 1f))));
+            m_yaw = VectorFunctions.WrapAngle(radians: (m_yaw + turn));
             m_pitch = ClampLivePitch(
                 authoredPitch: authoredPitch,
                 control: control,
@@ -567,6 +576,8 @@ public sealed class WorldSeatViewState {
                 : 1f)))
             );
         }
+
+        return turn;
     }
     /// <summary>Returns the rotation of the world a mapped arrival turns its traveler by: the boundary pair's yaw delta
     /// (<see cref="WorldFrameIsometry.YawDelta"/>, the arrival yaw less the departure yaw) as a turn about world up.</summary>

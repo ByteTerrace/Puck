@@ -738,9 +738,11 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// <see langword="null"/> for none.</param>
     /// <param name="instructions">Whether to list the instructions.</param>
     /// <param name="output">The text to append to; each line ends with a newline.</param>
+    /// <param name="standing">Text the bake that holds the group appends to its line (where its demand stands), starting
+    /// with a space, or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> or <paramref name="output"/> is
     /// <see langword="null"/>.</exception>
-    public void Describe(SdfProgram program, string? name, bool instructions, System.Text.StringBuilder output) {
+    public void Describe(SdfProgram program, string? name, bool instructions, System.Text.StringBuilder output, string? standing = null) {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: output);
 
@@ -756,7 +758,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             (Fitted ? " fitted" : null),
         }.Where(predicate: static fact => (fact is not null)));
 
-        output.Append(provider: CultureInfo.InvariantCulture, handler: $"group={Selector} {kind} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {Keys} tier={Tier} rungs={FinestTier}-{CoarsestTier} materials={MaterialOrder.Length} instructions={indices.Count} reads={Reads}{facts}\n");
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"group={Selector} {kind} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {Keys} tier={Tier} rungs={FinestTier}-{CoarsestTier} materials={MaterialOrder.Length} instructions={indices.Count} reads={Reads}{facts}{standing}\n");
         if (!instructions) { return; }
 
         var rows = program.Instructions;

@@ -264,11 +264,13 @@ Travel direction turns the gait, and the damped landing driver adds joint bend
 and pelvis displacement as the body settles after impact.
 
 The mantle is keyed over the move's progress. The move rises straight up beside
-the face before it carries her in over the top, and `mantlePose` holds its share
-gone (0 to 1, from the `mantling` timer). Her rig's `mantle` driver (the
-standard rig's `progressLayer`) plays that as one turn of the mantle curves in
-[moth.puck](moth.puck), and takes her hips, chest, head, arms and legs from every
-other layer while it runs. Her arms snap up for the catch as her chest arches and
+the face before it carries her in over the top. Her rig's `mantle` driver (the
+standard rig's `moveLayer`) reads the share of her `mantling` timer gone and
+plays it as one turn of the mantle curves in [moth.puck](moth.puck), taking her
+hips, chest, head, arms and legs from every other layer while it runs. The
+client runs the timer down between simulation ticks, so the move plays smoothly
+at any tick and frame rate. Her turn-around plays the same way, an additive
+`turn` layer over her `turning` timer. Her arms snap up for the catch as her chest arches and
 her head looks up at the lip. Her palms then plant on the top: a `mantle-hand`
 effector per arm (the standard rig's `ledgeHand`) probes forward and down for it,
 latches the spot and holds the hand there, weighted by the `mantle-plant` curve.
