@@ -15,6 +15,7 @@ import "highland-sky"
 import "../../standard/camera"
 import "../../standard/skies"
 import "../../standard/terrain"
+import "../../standard/paths"
 import "../../standard/scatter"
 import "../../standard/foliage"
 import "../../standard/architecture"
@@ -53,8 +54,9 @@ let highlandBands = [
 let highlandBreakup = { scale: 0.035, jitter [4, 0.6, 0.015], variation: 0.2, seed: 5501 }
 // Over those bands the level ground is painted in masses, each a patch of the lattice a cover's program reads, so the
 // paint lies under its cover and carries the meadow's pattern on past where the cover streams: a dry green-gold in
-// patches some fifteen metres across, a deeper green where the sward clumps thick, and a coral blush under the flower
-// drifts. A steep bank is bare
+// patches some fifteen metres across, a deeper green where the sward clumps thick, and under the flower drifts the
+// green of the flowers' own rosettes, so a plant's foot is lost in the ground and only its heads stand out. A steep
+// bank is bare
 // earth, not rock: the ground's own cuts (the stream's banks, the terrace's mound, the excavation) are dug soil.
 let highlandGroundBase = terrainMaterial({ color: highlandTurf, roughness: 0.95, specular: 0.02 }, highlandBands, breakup: highlandBreakup, world: 1)
 let highlandGroundRow = celPaint(
@@ -63,7 +65,7 @@ let highlandGroundRow = celPaint(
       highlandGroundBase.shade
       terrainPatch("#B9B870", 0.07, 77, 0.1, 0.3, amount: 0.5)
       terrainPatch("#5F7848", 0.09, 31, 0.1, 0.45, amount: 0.75)
-      terrainPatch("#D2A68E", 0.045, 57, 0.3, 0.55, amount: 0.3)
+      terrainPatch("#A9A86A", 0.045, 57, 0.3, 0.55, amount: 0.45)
     ]
   },
   highlandStyle
@@ -95,13 +97,21 @@ let highlandGravelRow = celPaint({ color: "#A89C7E", roughness: 0.97, specular: 
 // and the hollow's floor are kept out of the relief, so they stand where their shapes put them.
 // A dish cut only its lowest metre into the floor, so its rim slopes gently into the meadow with no edge to paint.
 let highlandHollow = { label: "hollow", centre [-46, 2.6, -12], radii [19, 3.6, 16] }
-let highlandStream = [
-  { label: "stream-1", position [-50, 0.3, 3], half [3.4, 1.4, 7.5], rotation: rotate([0, 1, 0], 8) }
-  { label: "stream-2", position [-53, 0.25, 13], half [3.5, 1.4, 7.5], rotation: rotate([0, 1, 0], 34) }
-  { label: "stream-3", position [-55, 0.2, 24], half [3.6, 1.4, 8.5], rotation: rotate([0, 1, 0], 2) }
-  { label: "stream-4", position [-60, 0.15, 36], half [3.7, 1.4, 8.5], rotation: rotate([0, 1, 0], 38) }
-  { label: "stream-5", position [-63, 0.1, 50], half [3.8, 1.4, 10.5], rotation: rotate([0, 1, 0], 12) }
-]
+// The stream's course from the hollow's lip to the south-west: a smooth curve through these points (paths.puck's
+// `course`), sampled about every four metres. A trough is cut across the course at each sample, turned along it and long
+// enough to overlap its neighbours, so the bed is one channel that swells and narrows a little as it runs, never a row
+// of basins.
+let highlandStreamPoints = [[-50, 0.3, 3], [-53, 0.25, 13], [-55, 0.2, 24], [-60, 0.15, 36], [-63, 0.1, 50], [-64, 0.05, 62]]
+let highlandStreamCourse = course(highlandStreamPoints, 3)
+function highlandStreamCut(i) = let last = (length(highlandStreamCourse) - 1) in
+let ahead = (highlandStreamCourse[minimum((i + 1), last)] - highlandStreamCourse[maximum((i - 1), 0)]) in
+{
+  label: $"stream-{i}"
+  position: highlandStreamCourse[i]
+  half [(3.3 + (0.5 * sine(((i * 1.7) * 1rad)))), 1.4, 6]
+  rotation: rotate([0, 1, 0], (arcTangent2(ahead[0], ahead[2]) * 1rad))
+}
+let highlandStream = map(range(0, length(highlandStreamCourse)), i => highlandStreamCut(i))
 let highlandTerrace = { position [38, 5.6, -50], half [16, 0.6, 9] }
 // Where the outpost's pieces stand on the terrace's top (y 6.2): the relay mast at its west end, the drill rig over its
 // excavation at the east end and the cabin between them by the track's head.
@@ -111,9 +121,9 @@ let highlandRigAt = [46, highlandTerraceTop, -51]
 let highlandCabinAt = [35, highlandTerraceTop, -46]
 
 // The service track: a graded gravel way from the meadow's south side east and north to the terrace, climbing onto it
-// over its last stretch. Each point is where the track's top runs; a segment is a slab between two points, 4 m wide,
-// whose body reaches under the floor so the ramp stands on its own embankment. The floor's relief is kept out of the
-// track's slabs, so the ground runs flat to its edges as a graded way does.
+// over its last stretch. Its course is a smooth curve through these points (where its top runs), four legs a span, so
+// it bends and never turns at a corner; a leg is a short slab between two samples, 4 m wide. The floor's relief is kept
+// out of the track's footprint, so the ground runs flat to its edges as a graded way does.
 let highlandTrack = [
   [6, 0.06, 46]
   [22, 0.06, 32]
@@ -123,27 +133,45 @@ let highlandTrack = [
   [52, 6.26, -39]
 ]
 let highlandTrackWidth = 4
-function highlandTrackSegment(i) = let a = highlandTrack[i] in
-let b = highlandTrack[(i + 1)] in
+// The curve can dip a hair under its points where the climb begins, so the course is held at the floor's level.
+let highlandTrackCourse = map(course(highlandTrack, 4), p => [p[0], maximum(p[1], 0.06), p[2]])
+function highlandTrackLeg(i) = let a = highlandTrackCourse[i] in
+let b = highlandTrackCourse[(i + 1)] in
 let run = hypotenuse((b[0] - a[0]), (b[2] - a[2])) in
 let pitch = (arcTangent2((b[1] - a[1]), run) * 1rad) in
-let deep = ((b[1] > 0.5) ? 4 : 0.5) in
 let turn = compose(rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)), rotate([1, 0, 0], (0 - pitch))) in
+// The embankment reaches from 8 cm under the gravel's top to a metre under the floor at the leg's higher end.
+let deep = ((maximum(a[1], b[1]) / 2) + 0.6) in
+let shoulder = ((highlandTrackWidth / 2) + 1.2) in
 {
   label: $"track-{i}"
   a: a
   b: b
   run: run
-  // The gravel: a slab 0.3 m deep whose top runs through the points.
+  // The gravel: a slab 0.3 m deep whose top runs through the samples, and a disc of the track's width at its start (the
+  // last leg's end has its own), so two legs meet in a round joint: square ends alone leave a notch outside every bend.
   position: (((a + b) / 2) - rotatePoint(turn, [0, 0.15, 0]))
-  half [(highlandTrackWidth / 2), 0.15, ((run / 2) + 1)]
+  half [(highlandTrackWidth / 2), 0.15, ((run / 2) + 0.05)]
   rotation: turn
-  // The embankment under it, in the ground's own paint, 1.2 m wider each side and its top 8 cm under the gravel's,
-  // reaching `deep` down so a raised stretch stands on it.
+  joint: (a - rotatePoint(turn, [0, 0.15, 0]))
+  jointEnd: (b - rotatePoint(turn, [0, 0.15, 0]))
+  // The embankment under it, in the ground's own paint: a trapezoid in section, its shoulders 1.2 m out from the
+  // gravel at the top and its flanks running out a metre and a half for each metre down, so a raised stretch stands on
+  // graded earth and not on a wall.
   bankPosition: (((a + b) / 2) - rotatePoint(turn, [0, (deep + 0.08), 0]))
-  bankHalf [((highlandTrackWidth / 2) + 1.2), deep, ((run / 2) + 1)]
+  bankHalf [(shoulder + (3 * deep)), deep, ((run / 2) + 0.6)]
+  bankTaper: (shoulder / (shoulder + (3 * deep)))
 }
-let highlandTrackSegments = map(range(0, (length(highlandTrack) - 1)), i => highlandTrackSegment(i))
+let highlandTrackSegments = map(range(0, (length(highlandTrackCourse) - 1)), i => highlandTrackLeg(i))
+// A relief mask over the span from `a` to `b`: a box `halfWidth` to each side of the straight line between them and
+// three metres past each end, tall enough to hold the ground there.
+function highlandSpanMask(label, a, b, halfWidth) = {
+  type: "Box"
+  name: label
+  position: ((a + b) / 2)
+  scale [halfWidth, 8, ((hypotenuse((b[0] - a[0]), (b[2] - a[2])) / 2) + 3)]
+  rotation: rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad))
+}
 
 // ---- The cliff ----
 
@@ -268,7 +296,7 @@ prototypes {
     document {
       name: "highland-ground"
       schema: "puck.creation.v2"
-      palette [highlandGroundRow, highlandGravelRow]
+      palette [highlandGroundRow]
       noise {
         frequency: 0.03
         amplitude: 3
@@ -290,21 +318,13 @@ prototypes {
                 }
                 { type: "Box", name: "terrace", position: highlandTerrace.position, scale: highlandTerrace.half }
               ],
-              map(highlandStream, cut => {
-                type: "Superellipsoid"
-                name: cut.label
-                exponent: 2
-                position: cut.position
-                scale: cut.half
-                rotation: cut.rotation
-              }),
-              map(highlandTrackSegments, segment => {
-                type: "Box"
-                name: segment.label
-                position: segment.bankPosition
-                scale: (segment.bankHalf + [1.5, 0, 0])
-                rotation: segment.rotation
-              })
+              // One box a span of the stream's and the track's points, wide enough to hold the smooth course and its
+              // banks: a relief's masks hold 32 shapes, fewer than the courses' samples.
+              map(range(0, (length(highlandStreamPoints) - 1)), i =>
+                highlandSpanMask($"stream-span-{i}", highlandStreamPoints[i], highlandStreamPoints[(i + 1)], 6)),
+              map(range(0, (length(highlandTrack) - 1)), i =>
+                highlandSpanMask($"track-span-{i}", highlandTrack[i], highlandTrack[(i + 1)],
+                  (7.5 + (1.6 * maximum(highlandTrack[i][1], highlandTrack[(i + 1)][1])))))
             )
           }
         ]
@@ -322,11 +342,13 @@ prototypes {
         position: (highlandTerrace.position + [0, -17.1, 0])
         scale [32, 18, 22]
       }
-      shape Box "terrace" {
+      // The pad: level where the outpost stands and rolling off at its shoulders into the mound, as graded fill does (a
+      // high-exponent superellipsoid is flat across its middle and round at its edge), never a table with corners.
+      shape Superellipsoid "terrace" {
         material: 0
-        rounding: 0.4
-        position: (highlandTerrace.position + [0, -1, 0])
-        scale: (highlandTerrace.half + [0, 1, 0])
+        exponent: 6
+        position: (highlandTerrace.position + [0, -1.4, 0])
+        scale: (highlandTerrace.half + [2, 1.4, 2])
       }
       // The drill rig's excavation: a shallow dished pit cut into the terrace under the rig, its sloped walls catching
       // the light, and the spoil heaped beside it.
@@ -365,20 +387,15 @@ prototypes {
           rotation: cut.rotation
         }
       }
+      // The track's embankment; its gravel is a creation of its own (highland-track), so the gravel's edge is where two
+      // surfaces cross and stays a clean line, which one mesh carrying both materials cannot hold.
       for segment in highlandTrackSegments {
-        shape Box $"{segment.label}-bank" {
+        shape Prism $"{segment.label}-bank" {
           material: 0
-          rounding: 0.4
           position: segment.bankPosition
           scale: segment.bankHalf
           rotation: segment.rotation
-        }
-        shape Box $"{segment.label}" {
-          material: 1
-          rounding: 0.04
-          position: segment.position
-          scale: segment.half
-          rotation: segment.rotation
+          taper: segment.bankTaper
         }
       }
     }
@@ -421,6 +438,43 @@ prototypes {
   }
 }
 
+// ---- The track's gravel ----
+
+// The service track's gravel: one short slab a leg of its course, apart from the ground so its edge against the earth
+// is a clean line. A body walks it.
+prototypes {
+  prototype "highland-track" {
+    document {
+      name: "highland-track"
+      schema: "puck.creation.v2"
+      palette [highlandGravelRow]
+      for segment in highlandTrackSegments {
+        shape Box $"{segment.label}" {
+          material: 0
+          rounding: 0.04
+          position: segment.position
+          scale: segment.half
+          rotation: segment.rotation
+        }
+        shape Cylinder $"{segment.label}-joint" {
+          material: 0
+          rounding: 0.04
+          position: segment.joint
+          scale [(highlandTrackWidth / 2), 0.15, (highlandTrackWidth / 2)]
+          rotation: segment.rotation
+        }
+      }
+      shape Cylinder "track-end" {
+        material: 0
+        rounding: 0.04
+        position: highlandTrackSegments[(length(highlandTrackSegments) - 1)].jointEnd
+        scale [(highlandTrackWidth / 2), 0.15, (highlandTrackWidth / 2)]
+        rotation: highlandTrackSegments[(length(highlandTrackSegments) - 1)].rotation
+      }
+    }
+  }
+}
+
 // ---- The water ----
 
 // Water stands in the hollow as a pool and runs down the stream bed to the south-west: one thin sheet half a metre
@@ -429,15 +483,15 @@ prototypes {
 // wades the bed the ground gives it.
 let highlandWaterLevel = -0.5
 let highlandWaterRow = flowed(
-  { color: "#4E8D90", roughness: 0.12, specular: 0.5, coat: 0.3 },
+  { color: "#3F7D84", roughness: 0.4, specular: 0.15 },
   {
     frame: World
     velocity [-0.35, 0, 1.1]
     scale: 0.9
     stretch: 3
     cycle: 1
-    tilt: 0.25
-    coverage: 0.3
+    tilt: 0.15
+    coverage: 0.14
     softness: 0.1
     surface { color: "#CFE6DF", roughness: 0.4, metal: 0 }
     seed: 23
@@ -503,7 +557,8 @@ state {
         min: 0
         max: 1
         simulationOnly: true
-        paint [{ $type: "stroke", points: highlandTrack, width: (highlandTrackWidth + 0.6), falloff: 1.5, value: 1 }]
+        // Wider than the gravel by more than a lattice cell, so no cell at the gravel's edge is left growing.
+        paint [{ $type: "stroke", points: highlandTrackCourse, width: (highlandTrackWidth + 3.6), falloff: 1.5, value: 1 }]
       }
     }
     // The survey's marks on single boulders: a cell keyed by a boulder's scatter id overrides it (-1 takes it away, a
@@ -572,7 +627,8 @@ function highlandReedProgram() = {
   scale: 0.75 + 0.5 * scatterRandom(1)
 }
 function highlandFlowerProgram() = {
-  density: highlandFlat() * highlandOffTrack() * smoothstep(0.3, 0.55, lattice(surface.position * 0.045, 57))
+  // On the meadow only: the terrace is a worked pad, and its dry fill would show each plant's rosette as a pad.
+  density: highlandFlat() * highlandOffTrack() * smoothstep(0.3, 0.55, lattice(surface.position * 0.045, 57)) * (1 - smoothstep(3.5, 5, surface.position.y))
   scale: 0.85 + 0.35 * scatterRandom(1)
 }
 // The boulders gather on the scree under the cliff and in the boulder field to the east round the ruins, and a few lie
@@ -656,7 +712,7 @@ let highlandReeds = {
   variants [scatterVariant("highland-reeds", weight: 1, scaleRange: [0.8, 1.2])]
 }
 let highlandBoulders = {
-  label: "highland-boulders", spacing: 3.2, cell: 24, radius: 120, thinFrom: 0, align: 0.5, tilt: 16, facing: 0.25, solid: true, table: "highlandSurvey"
+  label: "highland-boulders", spacing: 3.2, cell: 24, radius: 120, thinFrom: 0, align: 0.5, tilt: 16, facing: 0.8, solid: true, table: "highlandSurvey"
   variants [
     scatterVariant("highland-boulder", weight: 5, scaleRange: [0.6, 1.5]),
     scatterVariant("highland-boulder", weight: 2, scaleRange: [1.6, 2.6]),
@@ -749,11 +805,12 @@ let outpostLegs = map(range(0, 3), i => outpostRod($"leg-{i}", outpostLegFeet[i]
 function outpostStakes(i) = let segment = highlandTrackSegments[i] in
 let d = (segment.b - segment.a) in
 let across = ([d[2], 0, (0 - d[0])] / hypotenuse(d[0], d[2])) in
-flatMap([0.25, 0.75], t => map([-1, 1], side => {
-  label: $"stake-{i}-{floor((t * 4))}-{((side + 1) / 2)}"
-  at: ((segment.a + (d * t)) + (across * (2.7 * side)) - [0, 0.06, 0])
-}))
-let outpostStakePlaces = flatMap(range(0, 4), i => outpostStakes(i))
+map([-1, 1], side => {
+  label: $"stake-{i}-{((side + 1) / 2)}"
+  at: ((segment.a + (d * 0.5)) + (across * (2.7 * side)) - [0, 0.06, 0])
+})
+// A pair at the middle of every other leg of the meadow reach (the course's first four spans, sixteen legs).
+let outpostStakePlaces = flatMap(range(0, 8), k => outpostStakes(((2 * k) + 1)))
 dynamics [
   { name: "highland-relay", f: 0.4, r: 0, zeta: 1 }
 ]
@@ -853,16 +910,17 @@ prototypes {
         rotation: structureAcross
         scale [0.32, 0.05, 0.32]
       }
+      // The string runs down through the pit's floor (the excavation is 1.2 m deep under the rig), its clamp at the bore.
       shape Cylinder "string" {
         material: kitOchre
-        position [0, 1.6, 0]
-        scale [0.34, 2.4, 0.34]
+        position [0, 0.7, 0]
+        scale [0.34, 2.9, 0.34]
       }
       shape Cylinder "clamp" {
         material: kitTerracotta
         rounding: 0.06
-        position [0, 0.55, 0]
-        scale [0.7, 0.22, 0.7]
+        position [0, -0.95, 0]
+        scale [0.7, 0.2, 0.7]
       }
       shape Box "skid" {
         material: kitTeal
@@ -1179,6 +1237,11 @@ placements {
     prototype: "highland-water"
     position [0, 0, 0]
   }
+  placement "highland-track" {
+    prototype: "highland-track"
+    position [0, 0, 0]
+    solid
+  }
   for rim in highlandRim {
     placement $"highland-{rim.label}" {
       prototype: $"highland-{rim.label}"
@@ -1272,6 +1335,12 @@ let highlandCameras = [
   { name: "highland-rim", eye [-20, 4, 40], target [120, 20, 120], fov: 0.9 }
   { name: "highland-ruins", eye [54, 7, 6], target [74, 2.5, -16], fov: 0.9 }
   { name: "highland-survey-screen", eye [35.4, 8, -41.6], target [34.9, 7.7, -44.7], fov: 0.8 }
+  // The details, close: the track through a bend, its ramp up to the terrace, the pool, the stream and the drill's pit.
+  { name: "highland-track", eye [36, 2.4, 27], target [56, 0.2, -2], fov: 0.9 }
+  { name: "highland-ramp", eye [72, 5, -8], target [56, 3, -30], fov: 0.9 }
+  { name: "highland-pool", eye [-33, 3.5, -1], target [-47, -0.6, -13], fov: 0.9 }
+  { name: "highland-stream", eye [-47, 2.6, 13], target [-60, -0.4, 40], fov: 0.9 }
+  { name: "highland-rig", eye [56, 9.5, -41], target [46.5, 6.4, -50.5], fov: 0.8 }
 ]
 
 cameras: map(highlandCameras, camera => lookCamera(camera.name, camera.eye, camera.target, camera.fov))

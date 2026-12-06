@@ -873,7 +873,8 @@ ancient machine lies half sunk in a boulder field to the east.
 
 Places: `hero`, `cliff-foot`, `hollow`, `terrace` and `ruins` (`debug.go <place>`); cameras: `highland-overview`,
 `highland-cliff`, `highland-hollow`, `highland-terrace`, `highland-rim`, `highland-ruins` and
-`highland-survey-screen`.
+`highland-survey-screen`, and close ones on the details (`highland-track`, `highland-ramp`, `highland-pool`,
+`highland-stream`, `highland-rig`).
 
 [highland-tests.puck](highland-tests.puck) is the determinism proof (`puck test worlds/debug/labs/highland-tests.puck
 --reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the boulders' collision

@@ -81,14 +81,16 @@ retired.
    - The meadow's paint read as a few huge blobs and its dominant hue as mustard; since then the gold is greener, at
      half the strength, in patches some fifteen metres across, unjudged. Past the cover's reach the ground is paint
      alone, flower drifts show only as dots, and the ledges' scrub stands in rows.
-   - The water reads as water in the hollow but as opaque milk with no depth colour, shallows or foam, and from the
-     south as two sunken trays. Black pits show at the hollow's and the pool's lowest points in three views.
+   - The water has no depth colour, shallows or foam. The third round saw black pits at the hollow's and the pool's
+     lowest points in three views; the pool's close view shows none now, and no pick has named what they were.
    - The ruins have a seam, a band, a liner and fallen plates but still read as smooth sculpture: panel lines, deep
-     teal frames, ribs and rounded openings. The terrace is a flat table with straight edges, and the drill's string
-     stands on its clamp with no bore under it. The boulders are one chamfered brick in three proportions, with moss
+     teal frames, ribs and rounded openings. The boulders are one chamfered brick in three proportions, with moss
      still on side faces.
-   - The track runs as straight slabs with sharp elbows and raised sides (authoring: a swept, graded path would
-     curve it), and its gravel's edge against the bank is ragged where the bake gives each triangle one material.
+   - Since the third round, unjudged: the track and the stream each follow a smooth course (`course`), the track's
+     gravel a creation of its own with round joints on a graded embankment, the stream one channel under calmer
+     water; the terrace's pad rolls off at its shoulders; the drill's string runs into its pit; the flowers keep off
+     the terrace and stand on ground of their rosettes' green. The lab's close cameras (`highland-track`,
+     `highland-ramp`, `highland-pool`, `highland-stream`, `highland-rig`) hold these details for `puck look`.
 2. The player's minimap as a HUD panel, which waits on HUD frames showing uploaded producers (the open items).
 3. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
    of the lab's own.
