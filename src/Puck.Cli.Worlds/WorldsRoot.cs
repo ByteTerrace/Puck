@@ -17,7 +17,7 @@ namespace Puck.Cli;
 /// </summary>
 public static class WorldsRoot {
     /// <summary>Creates this assembly's verbs.</summary>
-    /// <returns>compile, creation, decompile, disclosure, embed, eval, kernel-statistics, lint, lsp, mesh, migrate, reach, registry, test, verbs and vocabulary.</returns>
+    /// <returns>compile, creation, decompile, disclosure, embed, eval, kernel-statistics, library, lint, lsp, mesh, migrate, reach, registry, test, verbs and vocabulary.</returns>
     public static IEnumerable<Command> Verbs() => [
         CompileCommand.Create(),
         CreationCommand.Create(),
@@ -25,6 +25,7 @@ public static class WorldsRoot {
         TestCommand.CreateDisclosure(),
         EmbedCommand.Create(),
         KernelStatisticsCommand.Create(),
+        Puck.Cli.Library.LibraryCommand.Create(),
         LintCommand.Create(),
         LspCommand.Create(),
         MeshCommand.Create(),
