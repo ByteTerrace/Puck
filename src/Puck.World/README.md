@@ -224,13 +224,13 @@ directory and the world it booted. A composition with no entry and no
 `--entry`, an `--entry` the source does not declare, and an `--entry` beside a
 world that is not a composition each refuse the boot by name.
 
-A document reference inside a world (`basis`, `imports`, `references`) names a
+A document reference inside a world (`imports`, `references`) names a
 document, such as `games/poker`, never a file. It resolves to the `.puck`
 source beside the referrer when one exists and to the `.world.json` document
 otherwise, so a package's source tree and its compiled copy
 (`puck compile --tree`, which carries compiled documents) boot the same worlds.
 
-A `.puck` source compiles once: the boot, every basis and import it reads, and
+A `.puck` source compiles once: the boot, every import it reads, and
 `world.reload` compile through one cache, kept per user in `compilations` under
 the [per-user Puck directory](../../docs/development/contributing.md#per-user-directory)
 and shared with the CLI, so a second boot of
@@ -1295,7 +1295,7 @@ Facts a script needs:
 - `Assets/`—the engine's own content: the default recording. The World ships no
   world. While the current campaign runs, the one live world is the asset
   package `worlds/debug/` at the repository root (`--world worlds/debug`): its
-  entry `debug.puck`, with its basis `avatars/moth/suits.puck`, the `quality.puck`
+  entry `debug.puck`, with its defaults import `avatars/moth/suits.puck`, the `quality.puck`
   presets that avatar imports, the `skies.puck` and `shapes.puck` modules it
   imports, the standard package's skin, controls, camera feel and shared
   binding-bar layouts (`worlds/standard/`). The prior-art debug world
@@ -1311,7 +1311,7 @@ Facts a script needs:
   state, the safety net under everything at y = -64, and its debug texture);
   its districts under `worlds/modules/` (`modules/README.md`) and the tabletop
   games under `worlds/games/`, each an imported fragment; the corner shards
-  under `worlds/shards/`, each a `basis` delta over the island. The island
+  under `worlds/shards/`, each a delta importing the island as its defaults. The island
   owns the reciprocal half of the seam: `references`/`destinations` name each
   shard (`nw`/`ne`/`se`/`sw`), and four `adjacencies` rows (`north`/`east`/
   `south`/`west`) site the invisible ownership boundary at the island's own
@@ -1353,11 +1353,11 @@ default, magazine selector) folds only into a section the world authors. The
 host's named machine declarations are written into `machines`, and every
 advancing `state` row/cell settles to its live value with its projected epoch
 reset to 0, so a reload resumes exactly where the save observed it instead of
-reading frozen. The live document itself is never touched. A world with a
-`basis` or `imports` saves as a delta over them. `world.status` reports the
+reading frozen. The live document itself is never touched. A world with
+`imports` saves as a delta over them. `world.status` reports the
 caller's disclosed counts and parameters; source, process accounting, sleeping
 count, machine faults, drift and journal length are operator-only. `world.imports` reads back the whole
-basis-and-imports composition graph in merge order, each import with the alias
+import composition graph in merge order, each import with the alias
 it composed under (see
 [`Puck.World.Schema`](../Puck.World.Schema/README.md)'s document-composition
 section).
@@ -1366,7 +1366,7 @@ For a `.puck` origin, `world.save` prints changed authored nodes into the source
 and retains the surrounding text, including constants, comments and templates.
 It recompiles and composes the result before replacing the file. A template,
 compile-time `for` or module-generated row refuses by name; edit its generator
-or save a JSON target whose `basis` names the source. A live duplicate must
+or save a JSON target that imports the source as its defaults. A live duplicate must
 receive an authored id before it can be saved as source.
 An explicit new `.puck` target is printed from the snapshot. A refused save
 leaves the file and undo journal intact.
@@ -2374,8 +2374,8 @@ The `render.skyFieldScale` boot value and a preset's `skyFieldScale` default
 to one; preset application and `world.save` retain the selected fraction. The names are
 the engine's one quality vocabulary (`QualityTiers`), and a preset the world
 does not author is refused by name. The shipped worlds share one table,
-`worlds/standard/quality.puck`: the standard and the Moth basis import it, and a world on
-another basis imports it by name, so every presenting world answers each tier
+`worlds/standard/quality.puck`: the standard and the Moth's suits import it, and a world on
+other defaults imports it by name, so every presenting world answers each tier
 without moving its own boot levers. Render scale applies
 to both seat views and named cameras as each view's ceiling. A layout
 transition's `renderScale` multiplies only the grid rendered inside

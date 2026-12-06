@@ -24,10 +24,10 @@ internal static class WorldSaveSnapshot {
             var changes = sources.Count == 0 ? "unchanged" : $"{bytes} bytes in {string.Join(", ", sources.Select(WorldDocumentLabel.Of))}";
             result = $"{target} ({changes}, source preserved)";
         } else {
-            var bytes = WorldDefinitionSerialization.SavePreservingBasis(definition: snapshot, path: target, catalog: catalog,
-                catalogFingerprint: catalogFingerprint, basisPath: out var basisPath, imports: out var imports, note: out var note);
-            var derivation = basisPath is not null || imports.Count > 0
-                ? $", basis: {basisPath ?? "none"}, imports: {imports.Count.ToString(CultureInfo.InvariantCulture)}" : note.Length > 0 ? $", {note}" : string.Empty;
+            var bytes = WorldDefinitionSerialization.SavePreservingImports(definition: snapshot, path: target, catalog: catalog,
+                catalogFingerprint: catalogFingerprint, imports: out var imports, note: out var note);
+            var derivation = imports.Count > 0
+                ? $", imports: {imports.Count.ToString(CultureInfo.InvariantCulture)}" : note.Length > 0 ? $", {note}" : string.Empty;
             result = $"{target} ({bytes} bytes{derivation})";
         }
         if (source.CompositionOrigin is { } composition && Puck.Abstractions.PuckPaths.Comparer.Equals(Path.GetFullPath(target), composition.StagedPath)) {

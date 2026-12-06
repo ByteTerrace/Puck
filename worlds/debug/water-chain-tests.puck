@@ -2,8 +2,8 @@
 // numbers (`water-chain.puck`) with nothing around them, so the 3 h run takes seconds. `water-arc-tests.puck` runs the same
 // scenario on the debug world.
 schema: "puck.world.definition.v1"
-basis: "water-chain"
 documentId: "water-chain-tests"
+import "water-chain" defaults
 import "water-arc"
 import "water-arc-claims"
 waterArcClaims()

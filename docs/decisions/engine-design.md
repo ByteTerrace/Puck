@@ -33,7 +33,7 @@ new opcode, document shape or addon interface is introduced.
 ## A document owns the paths it names
 
 A world document is self-contained and movable. Every relative path it authors
-resolves beside the document that authored it: a basis, an import, a
+resolves beside the document that authored it: an import, a
 neighbour reference, an asset row's source, an addon module, a pipeline or
 graph source, a probe track, a machine's content, and the window icon. A
 document and the files it names therefore move together, whether they are

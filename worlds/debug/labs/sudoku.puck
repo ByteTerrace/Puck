@@ -14,9 +14,9 @@
 //     at a size inside the solver's ceilings (64 variables, 256 relations); the 9x9 grid needs 81 and 810.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
 documentId: "lab-sudoku"
 
+import "../stage" defaults
 import "../still-noon"
 import "lab-standard"
 

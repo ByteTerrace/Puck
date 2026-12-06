@@ -47,7 +47,7 @@ public sealed class WorldModuleSurface {
 }
 /// <summary>Enforces a module's export surface at compose time. <see cref="TryTake"/> consumes an imported module's
 /// <c>exports</c> member and strips it so the composed document never carries it; <see cref="TryCheckLayers"/> walks
-/// every layer of a composition once — each import, the host's own body, its basis — over the same registry
+/// every layer of a composition once — each import and the host's own body — over the same registry
 /// <see cref="WorldModuleNamespace"/> prefixes through, validates each module's exports against what it declares,
 /// and refuses by name the first reference from outside a module to a name the module declares and does not export
 /// under the referencing field's facet. A name spelled in any registered position — a bare name, a reserved
@@ -283,12 +283,12 @@ public static class WorldModuleExports {
 
     /// <summary>Checks every layer of one file's composition: walks each import once to learn what it declares and
     /// what it references, validates each import's exports against its declarations, then refuses the first
-    /// reference — from a sibling import, the file's own body, or its composed basis — to a name a module declares
-    /// and does not export under the referencing field's facet. A name a layer itself declares is the layer's own
-    /// and is never checked against a module.</summary>
+    /// reference — from a sibling import or the file's own body — to a name a module declares and does not export
+    /// under the referencing field's facet. A name a layer itself declares is the layer's own and is never checked
+    /// against a module. Every import given here is a module; a file's <c>defaults</c> imports are not, and the
+    /// composer checks them as layers beside its body.</summary>
     /// <param name="hostPath">The composing file, for the refusal.</param>
-    /// <param name="ownBody">The file's own body, basis and imports members stripped.</param>
-    /// <param name="basis">The file's composed basis chain; empty when it names none.</param>
+    /// <param name="ownBody">The file's own body, imports member stripped.</param>
     /// <param name="imports">Each import's description, composed tree (exports stripped, alias applied), and
     /// exports record, in list order; two entries describing the same module share one surface.</param>
     /// <param name="surfaces">Each distinct module's surface on success.</param>
@@ -296,19 +296,18 @@ public static class WorldModuleExports {
     /// <param name="catalog">The selected machine catalog used to walk provider metadata fields.</param>
     /// <returns><see langword="true"/> when every export names a declaration and every layer binds only what its
     /// modules export.</returns>
-    public static bool TryCheckLayers(string hostPath, JsonObject ownBody, JsonObject basis, IReadOnlyList<(string Name, JsonObject Tree, WorldExports Exports)> imports, out IReadOnlyList<WorldModuleSurface> surfaces, out string reason, IMachineValidationCatalog? catalog = null) {
+    public static bool TryCheckLayers(string hostPath, JsonObject ownBody, IReadOnlyList<(string Name, JsonObject Tree, WorldExports Exports)> imports, out IReadOnlyList<WorldModuleSurface> surfaces, out string reason, IMachineValidationCatalog? catalog = null) {
         ArgumentNullException.ThrowIfNull(argument: ownBody);
-        ArgumentNullException.ThrowIfNull(argument: basis);
         ArgumentNullException.ThrowIfNull(argument: imports);
 
         var probe = new NameProbe();
 
         return TryCheckWalks(
-            basis: ((basis.Count > 0) ? Walk(catalog: catalog, name: $"the basis of {hostPath}", probe: probe, tree: basis) : null),
             hostPath: hostPath,
             imports: [.. imports.Select(selector: import => (import.Name, Walk(catalog: catalog, name: import.Name, probe: probe, tree: import.Tree), import.Exports))],
             own: Walk(catalog: catalog, name: hostPath, probe: probe, tree: ownBody),
             reason: out reason,
+            refined: [],
             surfaces: out surfaces
         );
     }
@@ -318,15 +317,16 @@ public static class WorldModuleExports {
     /// <param name="hostPath">The composing file, for the refusal.</param>
     /// <param name="imports">Each import's description, walk and exports record, in list order.</param>
     /// <param name="own">The walk of the file's own body.</param>
-    /// <param name="basis">The walk of the file's composed basis; <see langword="null"/> when it names none or the
-    /// basis composes empty.</param>
+    /// <param name="refined">The walks of the file's <c>defaults</c> imports: the documents it refines, which lend it
+    /// every name they declare, so they are checked against the modules like the body but are no modules
+    /// themselves.</param>
     /// <param name="surfaces">Each distinct module's surface on success.</param>
     /// <param name="reason">The one-line refusal, or empty on success.</param>
     /// <returns><see langword="true"/> when every export names a declaration and every layer binds only what its
     /// modules export.</returns>
-    internal static bool TryCheckWalks(string hostPath, IReadOnlyList<(string Name, Layer Walk, WorldExports Exports)> imports, Layer own, Layer? basis, out IReadOnlyList<WorldModuleSurface> surfaces, out string reason) {
+    internal static bool TryCheckWalks(string hostPath, IReadOnlyList<(string Name, Layer Walk, WorldExports Exports)> imports, Layer own, IReadOnlyList<Layer> refined, out IReadOnlyList<WorldModuleSurface> surfaces, out string reason) {
         var byName = new Dictionary<string, WorldModuleSurface>(comparer: StringComparer.Ordinal);
-        var layers = new List<(Layer Layer, WorldModuleSurface? Own)>(capacity: (imports.Count + 2));
+        var layers = new List<(Layer Layer, WorldModuleSurface? Own)>(capacity: (imports.Count + refined.Count + 1));
 
         foreach (var (name, layer, exports) in imports) {
             if (!exports.TryValidate(
@@ -355,10 +355,7 @@ public static class WorldModuleExports {
         }
 
         layers.Add(item: (own, null));
-
-        if (basis is not null) {
-            layers.Add(item: (basis, null));
-        }
+        layers.AddRange(collection: refined.Select(selector: static layer => (layer, (WorldModuleSurface?)null)));
 
         var modules = byName.Values.ToArray();
 

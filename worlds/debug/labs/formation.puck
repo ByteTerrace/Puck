@@ -13,9 +13,9 @@
 // verbs.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-formation"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"

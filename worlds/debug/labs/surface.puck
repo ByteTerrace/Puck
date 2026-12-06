@@ -15,9 +15,9 @@
 // way every time. Boot it with `--world worlds/debug/labs/surface.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-surface"
 
+import "stage" defaults
 import "lab-standard"
 import "../../standard/shading"
 import "lab-kit"

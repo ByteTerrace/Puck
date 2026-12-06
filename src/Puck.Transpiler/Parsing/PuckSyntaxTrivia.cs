@@ -393,20 +393,6 @@ public static class PuckSyntaxTrivia {
                 );
                 header = true;
             }
-            if (
-                (document.Basis is not null) &&
-                (document.BasisSpan.Length > 0)
-            ) {
-                headerStart = Math.Min(
-                    val1: headerStart,
-                    val2: document.BasisSpan.Offset
-                );
-                headerEnd = Math.Max(
-                    val1: headerEnd,
-                    val2: (document.BasisSpan.Offset + document.BasisSpan.Length)
-                );
-                header = true;
-            }
             if (document.Statements.Count > 0) {
                 headerStart = Math.Min(
                     val1: headerStart,

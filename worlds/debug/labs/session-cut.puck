@@ -7,9 +7,9 @@
 // Boot it with `--world worlds/debug/labs/session-cut.puck`; the seat boots inside, facing the screen.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-session-cut"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"

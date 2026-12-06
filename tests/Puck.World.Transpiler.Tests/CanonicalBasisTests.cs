@@ -9,7 +9,7 @@ namespace Puck.World.Transpiler.Tests;
 /// wherever one exists: a <c>.world.json</c> file beside that source is never read in its place, and one standing
 /// alone is read.</summary>
 public class CanonicalBasisTests {
-    private const string Root = """{ "schema": "puck.world.definition.v1", "basis": "avatars/moth", "documentId": "courtyard" }""";
+    private const string Root = """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "avatars/moth", "defaults": true }], "documentId": "courtyard" }""";
 
     private static JsonObject Compose(string rootPath) {
         Assert.True(
@@ -87,7 +87,7 @@ public class CanonicalBasisTests {
         Assert.False(condition: WorldCompileSession.Shared.TryCompose(
             composed: out _,
             reason: out var reason,
-            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "basis": "avatars/moth.world.json" }"""),
+            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "avatars/moth.world.json", "defaults": true }] }"""),
             rootResolvedPath: directory.PathOf(name: "courtyard.world.json")
         ));
         Assert.Contains(

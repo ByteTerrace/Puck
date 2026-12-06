@@ -3,9 +3,9 @@
 // `sessionAdmissionRow`, ../../standard/visitors.puck). The lab starts it as its destination `shown`.
 
 schema: "puck.world.definition.v1"
-basis: "../../gallery/set"
 documentId: "lab-session-cut-shown"
 
+import "../../gallery/set" defaults
 import "shown-columns"
 import "../../standard/visitors"
 

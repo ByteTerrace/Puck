@@ -403,7 +403,7 @@ public sealed partial class WorldCompileSession {
                     (ParseObject(bytes: content!) is not { } found)) {
                     continue;
                 }
-                var composed = (((found["basis"] is not null) || (found["imports"] is not null)) &&
+                var composed = ((found["imports"] is not null) &&
                     TryCompose(composed: out var layered, reason: out _, rootBytes: content!, rootResolvedPath: resolved) && (layered is not null))
                     ? layered
                     : found;

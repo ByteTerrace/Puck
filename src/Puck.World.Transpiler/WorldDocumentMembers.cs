@@ -28,10 +28,10 @@ internal static class WorldDocumentMembers {
     // takes a clone of each one the document keeps, and the walk never reads one.
     internal static void Canonicalize(JsonObject? document, SourceMap sourceMap, DiagnosticBag? diagnostics, string? basePath, IReadOnlyDictionary<string, WorldShadeLowering.ProgramJson> programs) {
         if ((document is null) || ((document["schema"]?.ToString() is { } schema) && (schema != Puck.World.WorldDefinition.SchemaVersion))) { return; }
-        // A document that names a basis or imports is a delta over documents not yet composed: a shape row of it that
-        // omits a member refines the row of that name, so such a row keeps exactly what the author wrote. Only a
-        // document that composes nothing is whole, and takes the one canonical form.
-        var whole = ((document["basis"] is null) && (document["imports"] is null));
+        // A document that names imports is a delta over documents not yet composed: a shape row of it that omits a
+        // member refines the row of that name, so such a row keeps exactly what the author wrote. Only a document that
+        // composes nothing is whole, and takes the one canonical form.
+        var whole = (document["imports"] is null);
         // The keys the document's shade program uses name, and the programs uses that held one inline were hoisted to.
         var named = new SortedSet<string>(comparer: StringComparer.Ordinal);
         var hoisted = new Dictionary<string, JsonNode>(comparer: StringComparer.Ordinal);

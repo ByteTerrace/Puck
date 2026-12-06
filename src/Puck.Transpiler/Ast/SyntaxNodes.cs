@@ -37,7 +37,6 @@ public abstract record SyntaxNode(int Offset = 0, int Length = 0, int Line = 1, 
 }
 /// <summary>Represents a top-level authoring document.</summary>
 /// <param name="Schema">The schema identifier (e.g., 'puck.world.definition.v1').</param>
-/// <param name="Basis">The optional base document path inherited by this document.</param>
 /// <param name="Statements">The top-level statements composing the document.</param>
 /// <param name="Offset">The character offset within the source text.</param>
 /// <param name="Length">The character length of the node span.</param>
@@ -45,7 +44,6 @@ public abstract record SyntaxNode(int Offset = 0, int Length = 0, int Line = 1, 
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record DocumentNode(
     string? Schema,
-    string? Basis,
     IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
@@ -57,9 +55,6 @@ public sealed partial record DocumentNode(
     Line,
     Column
 ) {
-    /// <summary>Gets the span of the <c>basis:</c> header itself, so a composition failure points at the line that
-    /// named the basis rather than at the document. Defaults to the whole document when none was authored.</summary>
-    public SourceSpan BasisSpan { get; init; }
     /// <summary>Gets the span of the <c>schema:</c> header itself, so the trivia above it is the document's own
     /// rather than the first statement's. Empty when no schema was authored.</summary>
     public SourceSpan SchemaSpan { get; init; }

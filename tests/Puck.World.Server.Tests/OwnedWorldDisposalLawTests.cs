@@ -761,7 +761,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var captured = new StringWriter();
 
         File.WriteAllText(
-            contents: /*lang=json*/ """{ "basis": "basis/shared" }""",
+            contents: /*lang=json*/ """{ "imports": [{ "document": "basis/shared", "defaults": true }] }""",
             path: files[0]
         );
 
@@ -800,7 +800,7 @@ public sealed class OwnedWorldDisposalLawTests {
         using var captured = new StringWriter();
 
         File.WriteAllText(
-            contents: /*lang=json*/ """{ "basis": "//files/private/shared" }""",
+            contents: /*lang=json*/ """{ "imports": [{ "document": "//files/private/shared", "defaults": true }] }""",
             path: files[0]
         );
 

@@ -438,8 +438,9 @@ A record field and a row name their enum the same way, after the name: a record
 field as `team: Team`, and a `table`, `slot` or `grid` as `slot serving: Team`.
 A row that names an enum is `Int`, whatever its values spell. An explicit
 `row { }` names one with `enum: Team`. The compiler writes every enum a world
-document declares into its `state.enums`, and a document with a `basis` reads
-its basis's enums, so its members read in the child as they read in the basis.
+document declares into its `state.enums`, and a document reads the enums its
+imports declare, so their members read in the importer as they read where they
+are declared.
 A name no `enum` of the composed world declares is refused once, where it is
 written (PUCK119), by the validation of the composed world, for a row and a
 record field alike. A cell kind written in its place (`slot heading: Fixed = 0`)

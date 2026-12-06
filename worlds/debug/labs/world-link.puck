@@ -16,9 +16,9 @@
 // writes it on the pin), and this world admits them as visitors.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-world-link"
 
+import "stage" defaults
 import "../../moon/link-sky"
 import "lab-standard"
 import "../../standard/portal"

@@ -246,9 +246,6 @@
     "shades": {
       "$ref": "./schema/shades.schema.json"
     },
-    "basis": {
-      "$ref": "./schema/basis.schema.json"
-    },
     "documentId": {
       "$ref": "./schema/documentId.schema.json"
     },

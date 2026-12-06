@@ -298,7 +298,7 @@ public sealed class LspAttributionAndAuthoringTests {
 
         _ = directory.WriteText(name: "basis.world.json", text: "{}");
         var document = new JsonObject {
-            ["basis"] = "basis",
+            ["imports"] = new JsonArray(new JsonObject { ["document"] = "basis", ["defaults"] = true }),
             ["prototypes"] = new JsonArray(new JsonObject { ["id"] = "chair" }),
             ["placements"] = new JsonObject {
                 ["rows"] = new JsonArray(new JsonObject { ["id"] = "seat1", ["prototypeId"] = "chiar", ["parent"] = "seat2" }),
@@ -495,7 +495,7 @@ public sealed class LspAttributionAndAuthoringTests {
         // F9: PUCK035 on an imports-only world locates the import statement rather than line 1, with authored wording.
         using var directory = new TemporaryDirectory(prefix: "puck-f9-");
 
-        _ = directory.WriteText(name: "a.puck", text: "basis: \"does-not-exist\"\nstate { world { slot shared = 1 } }\n");
+        _ = directory.WriteText(name: "a.puck", text: "import \"does-not-exist\" defaults\nstate { world { slot shared = 1 } }\n");
         var rootPath = directory.WriteText(
             name: "root.puck",
             text: """

@@ -4279,10 +4279,10 @@ plan owns the design; this packet holds what a stage does not.
 - [medium] A replica dealt to a recipient who may not read a cell still carries
   the rules that read it (`WorldStateDisclosure.Disclose`): whether it should
   is [disclosure](disclosure.md)'s.
-- [medium] A delta resolves its basis's references beside the delta, not the
-  basis, so a delta written elsewhere is refused for neighbours it cannot find:
-  resolve beside the basis (`WorldDefinitionFileSource`), as its file fields
-  are.
+- [medium] A delta resolves the references its defaults import authors beside
+  the delta, not the imported document, so a delta written elsewhere is refused
+  for neighbours it cannot find: resolve beside the document that authored them
+  (`WorldDefinitionFileSource`), as its file fields are.
 - [high] `world.wait bakes` and `world.wait residency` never settle while the
   device budget presses with the detail bias short of its most: the bake's
   hold counts a bias below `SdfMeshTier.MaxBias` as coarsenable while
@@ -5289,7 +5289,7 @@ when qualification is called.
 - World baselines, `puck test` verdict worlds and laws that booted a
   quarantined world.
 - The dashboard portal's real-engine tests, when the live tree authors a
-  fragment and a basis.
+  fragment and a defaults import.
 
 ## Awaiting the owner's review
 

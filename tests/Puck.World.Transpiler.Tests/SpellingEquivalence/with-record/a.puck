@@ -4,7 +4,6 @@ schema: "puck.world.definition.v1"
 documentId: "pair"
 
 let baseMotion = {
-  facingSnap: false
   groundSnap: 0.3
   moveFrame: World
   speed {

@@ -308,7 +308,7 @@ Fix: use the name of another shape in the same array. The message suggests the n
 
 ### PUCK035
 
-A basis or import graph cannot be composed. The diagnostic names the missing
+An import graph cannot be composed. The diagnostic names the missing
 document, cycle, conflicting path or invalid link. A composition has one
 `entry world`. For a conflict between imports, the importing document can
 write the disputed member or mark an import as a source of defaults.
@@ -855,7 +855,7 @@ Fix: write the primitive exactly as it is named, with its capitals. The message 
 
 A state row or a record field names an enum the composed world does not declare.
 
-Fix: declare it with `enum Name { ... }` here or in the basis, or write a cell kind (`: Fixed`) if the cells are plain
+Fix: declare it with `enum Name { ... }` here or in an imported document, or write a cell kind (`: Fixed`) if the cells are plain
 values.
 
 ### PUCK106
@@ -994,7 +994,7 @@ error PUCK030: 'render.farDistance' is 0.5, which is outside [1, 8192]. Write a 
 ```
 
 Fix: apply the correction the message gives. The report is placed on the line of the source that wrote the member, even
-when a basis or import wrote it.
+when an import wrote it.
 
 Capacity messages name what used the capacity. For example, `render.lights` holds at most 128 lights; the message lists
 how many are written, which index is the first that does not fit, and how many of each kind the section holds.
@@ -1046,7 +1046,7 @@ Fix: declare it once with `let name = #rrggbb` and use the name, so a colour cha
 
 A state-row name resolves to no declared row. The message suggests the nearest rows.
 
-Fix: declare the row in `state.world`, or fix the spelling. A document that composes a basis cannot be checked
+Fix: declare the row in `state.world`, or fix the spelling. A document that composes imports cannot be checked
 standalone, so the linter reports this as a note.
 
 ### PUCK_LINT_006

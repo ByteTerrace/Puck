@@ -10,9 +10,9 @@
 // plays it without the benchmark panel; `lab.dolly` and `lab.dolly.stop` play and end the shot alone.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "cinematic-lab"
 
+import "stage" defaults
 import "lab-standard"
 import "../still-noon"
 import "../../standard/benchmark"

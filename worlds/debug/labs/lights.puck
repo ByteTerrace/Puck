@@ -6,9 +6,9 @@
 // or sights down the whole 512-lamp avenue to separate near, middle and far depth clusters.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-lights"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"

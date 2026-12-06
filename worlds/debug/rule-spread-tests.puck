@@ -6,8 +6,9 @@
 // `puck test worlds/debug/rule-spread-tests.puck --jobs 1 --reproduce` replays every tick with the schedules off,
 // which must carry exactly the same work on exactly the same ticks.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "rule-spread-tests"
+
+import "stage" defaults
 
 let spreadGroups = 16
 let spreadKeys = 128

@@ -11,9 +11,9 @@
 //   5. a sparse state table (`scatterState`) whose keyed cells override single rocks while the world runs.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "scatter"
 
+import "stage" defaults
 import "lab-standard"
 import "../still-noon"
 import "../../standard/camera"

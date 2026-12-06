@@ -140,14 +140,6 @@ public static partial class WorldDocumentEmitter {
             );
         }
 
-        if (document.Basis is not null) {
-            root["basis"] = document.Basis;
-            sourceMap.Register(
-                jsonPointer: "/basis",
-                span: document.BasisSpan
-            );
-        }
-
         var scope = new DocumentScope(
             (vocabulary ?? WorldDocumentVocabulary.Instance),
             basePath,
@@ -1260,8 +1252,8 @@ public static partial class WorldDocumentEmitter {
 
         MergeExpandedModule(expanded: expanded, origin: statement, pointer: "", scope: scope, spans: expandedSpans, target: target);
     }
-    // Publishes the rows, gates and pools a lowered state object declares into the scope's catalogs: an inherited
-    // basis's state before the document lowers, and a used module's once it has expanded.
+    // Publishes the rows, gates and pools a lowered state object declares into the scope's catalogs: the state the
+    // document's imports declare before it lowers, and a used module's once it has expanded.
     private static void PublishStateNames(JsonObject state, DocumentScope scope) {
         if (state["world"] is JsonArray rows) {
             foreach (var row in rows.OfType<JsonObject>()) {

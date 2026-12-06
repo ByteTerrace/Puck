@@ -2,8 +2,9 @@
 // driven offscreen by avatar.script.txt.
 
 schema: "puck.world.definition.v1"
-basis: "../../worlds/debug/debug"
 documentId: "counters-avatar"
+
+import "../../worlds/debug/debug" defaults
 
 host {
   backend: auto

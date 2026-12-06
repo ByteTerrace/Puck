@@ -12,8 +12,8 @@ public sealed class WorldCompileBootWorkLawTests {
         using var files = new TemporaryDirectory();
 
         files.WriteBytes(name: "base.world.json", bytes: WorldDefinitionSerialization.Serialize(definition: Fixtures.BuildDocument()));
-        files.WriteText(name: "middle.world.json", text: """{"basis":"base"}""");
-        var path = files.WriteText(name: "subject.puck", text: "basis: \"middle\"\ndocumentId: \"compile-counts\"");
+        files.WriteText(name: "middle.world.json", text: """{"imports":[{"document":"base","defaults":true}]}""");
+        var path = files.WriteText(name: "subject.puck", text: "documentId: \"compile-counts\"\nimport \"middle\" defaults");
         var cache = new WorldCompileSession(directory: files.PathOf(name: "s71-counters-compile-cache"));
         var catalog = TestMachines.Catalog();
 

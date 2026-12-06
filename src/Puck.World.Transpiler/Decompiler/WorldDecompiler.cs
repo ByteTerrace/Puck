@@ -89,7 +89,7 @@ public static partial class WorldDecompiler {
         return into.ToString();
     }
 
-    // Whether the document being printed names a basis or imports. Its rows refine rows of the documents it
+    // Whether the document being printed names imports. Its rows refine rows of the documents it
     // composes, so a member written at its default is an override that printing must keep.
     private static readonly AsyncLocal<bool> ComposesDocuments = new();
 
@@ -107,7 +107,7 @@ public static partial class WorldDecompiler {
         // idea the JSON no longer carries, so re-running it over an edited source discards that work.
         var previous = ComposesDocuments.Value;
 
-        ComposesDocuments.Value = ((root["basis"] is not null) || (root["imports"] is not null));
+        ComposesDocuments.Value = (root["imports"] is not null);
         try {
             return (Header + DecompileDocument(
                 embeddings: embeddings,
@@ -151,7 +151,7 @@ public static partial class WorldDecompiler {
         var names = NamesToSweep(root: root);
         var sb = new StringBuilder();
 
-        // 1. Headers: schema, basis, documentId
+        // 1. Headers: schema, documentId
         if (
             root.TryGetPropertyValue(
             jsonNode: out var schemaNode,
@@ -164,21 +164,6 @@ public static partial class WorldDecompiler {
                 $"schema: {FormatValue(
                     indentLevel: 0,
                     node: schemaNode
-                )}"
-            );
-        }
-        if (
-            root.TryGetPropertyValue(
-            jsonNode: out var basisNode,
-            propertyName: "basis"
-        ) &&
-            (basisNode is not null)
-        ) {
-            sb.AppendLine(
-                CultureInfo.InvariantCulture,
-                $"basis: {FormatValue(
-                    indentLevel: 0,
-                    node: basisNode
                 )}"
             );
         }
@@ -305,7 +290,7 @@ public static partial class WorldDecompiler {
 
         // 4. Sections & Blocks
         var knownRootKeys = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase) {
-            "schema", "basis", "documentId", "imports", "exports",
+            "schema", "documentId", "imports", "exports",
         };
 
         // A group and the rules it claims are one construct in source, so the claim is resolved once, before either

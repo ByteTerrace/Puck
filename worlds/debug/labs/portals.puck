@@ -8,10 +8,10 @@
 // links to no other world and shows the mirror and the fallback alone.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-portals"
 
 // A clear, neutral midday that hardly moves.
+import "stage" defaults
 import "../still-noon"
 import "../../standard/contexts/modes"
 import "lab-standard"

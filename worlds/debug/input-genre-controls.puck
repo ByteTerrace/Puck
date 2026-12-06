@@ -1,7 +1,8 @@
 // Runnable input-model demonstrations; the sweep drives these ordinary rules and reads their results.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "input-genre-controls"
+
+import "stage" defaults
 channels: concat(
   [
     { name: "moveX", shape: Bipolar, composition: true },

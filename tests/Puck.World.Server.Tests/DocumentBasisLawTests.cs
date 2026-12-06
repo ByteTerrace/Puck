@@ -5,12 +5,12 @@ using Xunit;
 
 namespace Puck.World.Server.Tests;
 
-/// <summary>Proves the document-composition contract behind <see cref="WorldDefinition.Basis"/>: a file naming a
-/// <c>basis</c> is a delta whose load composes the chain (<see cref="WorldDocumentBasis"/>) inside
+/// <summary>Proves the document-composition contract behind <see cref="WorldDefinition.Imports"/>: a file importing
+/// <c>defaults</c> is a delta whose load composes its imports (<see cref="WorldDocumentBasis"/>) inside
 /// <see cref="WorldDefinitionFileSource"/> and crosses the same strict parse → migrate → validate gate a flat file
-/// crosses; the content pin folds every file on the chain; keyed lists merge by row identity with tombstones refused
-/// when stale; a basis surviving to validation refuses; and
-/// <see cref="WorldDefinitionSerialization.SavePreservingBasis"/> writes a proved delta that round-trips.</summary>
+/// crosses; the content pin folds every file composed; keyed lists merge by row identity with tombstones refused
+/// when stale; imports surviving to validation refuse; and
+/// <see cref="WorldDefinitionSerialization.SavePreservingImports"/> writes a proved delta that round-trips.</summary>
 public sealed class DocumentBasisLawTests {
     [Theory]
     [InlineData("""{"b":2,"a":1}""")]
@@ -55,7 +55,7 @@ public sealed class DocumentBasisLawTests {
             })
         }.ToJsonString());
         // A document whose layers declare a spawn point names where its seats boot (WorldSeatSpawnComposition).
-        var path = files.WriteText("child.world.json", """{"basis":"basis","imports":[{"document":"fragment"}],"bodies":{"seatSpawns":["seat-1","seat-2","seat-3","seat-4"]}}""");
+        var path = files.WriteText("child.world.json", """{"imports":[{"document":"basis","defaults":true},{"document":"fragment"}],"bodies":{"seatSpawns":["seat-1","seat-2","seat-3","seat-4"]}}""");
         Assert.True(Fixtures.TryLoadDrawn(path, out var loaded, out _, out var reason), reason);
         Assert.Equal("extra", loaded!.SpawnPoints[0].Id);
     }
@@ -72,7 +72,7 @@ public sealed class DocumentBasisLawTests {
     }
 
     // Two documents naming each other refuse by name, whether the edge is a basis or an import.
-    [InlineData(/*lang=json*/ """{ "basis": "second" }""", /*lang=json*/ """{ "basis": "first" }""")]
+    [InlineData(/*lang=json*/ """{ "imports": [{ "document": "second", "defaults": true }] }""", /*lang=json*/ """{ "imports": [{ "document": "first", "defaults": true }] }""")]
     [InlineData(/*lang=json*/ """{ "imports": [{ "document": "second" }] }""", /*lang=json*/ """{ "imports": [{ "document": "first" }] }""")]
     [Theory]
     public void ACompositionCycle_RefusesByName(string first, string second) {
@@ -94,8 +94,8 @@ public sealed class DocumentBasisLawTests {
         );
     }
     [Fact]
-    public void BasisSurvivingToValidation_Refuses() {
-        var stray = (Fixtures.BuildDocument() with { Basis = "basis" });
+    public void ImportsSurvivingToValidation_Refuse() {
+        var stray = (Fixtures.BuildDocument() with { Imports = [new WorldImport(Document: "basis", Defaults: true)] });
 
         Assert.False(condition: WorldDefinitionValidator.TryValidate(
             definition: stray,
@@ -105,10 +105,10 @@ public sealed class DocumentBasisLawTests {
         Assert.Contains(
             actualString: reason,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "basis"
+            expectedSubstring: "imports"
         );
 
-        // The wire path (a replay embed, a replica) has no directory to resolve a basis against; the same refusal
+        // The wire path (a replay embed, a replica) has no directory to resolve an import against; the same refusal
         // arrives through Deserialize.
         var bytes = WorldDefinitionSerialization.Serialize(definition: stray);
 
@@ -122,7 +122,7 @@ public sealed class DocumentBasisLawTests {
         var deltaPath = files.WriteText(
             name: "delta.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "motion": { "moveSpeed": 6.5 } }
+            { "imports": [{ "document": "basis", "defaults": true }],"motion": { "moveSpeed": 6.5 } }
             """
         );
 
@@ -168,7 +168,7 @@ public sealed class DocumentBasisLawTests {
         var deltaPath = files.WriteText(
             name: "delta.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "motion": { "moveSpede": 6.5 } }
+            { "imports": [{ "document": "basis", "defaults": true }],"motion": { "moveSpede": 6.5 } }
             """
         );
 
@@ -200,7 +200,7 @@ public sealed class DocumentBasisLawTests {
             name: "delta.world.json",
             text: /*lang=json*/ """
             {
-              "basis": "basis",
+              "imports": [{ "document": "basis", "defaults": true }],
               "motion": { "moveSpeed": 6.5 },
               "spawnPoints": [ { "id": "seat-2", "position": [9, 0, 0] } ]
             }
@@ -255,8 +255,8 @@ public sealed class DocumentBasisLawTests {
             actual: composed.DefaultSeatKit
         );
 
-        // The consumed basis member never survives into the live document, and the chain pin is not the flat pin.
-        Assert.Null(@object: composed.Basis);
+        // The consumed imports member never survives into the live document, and the composed pin is not the flat pin.
+        Assert.Null(@object: composed.Imports);
         Assert.NotEqual(
             actual: composedHash,
             expected: flatHash
@@ -429,7 +429,7 @@ public sealed class DocumentBasisLawTests {
         var rootPath = files.WriteText(
             name: "root.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "fragmentA" }, { "document": "fragmentB" }] }
+            { "imports": [{ "document": "basis", "defaults": true }, {"document": "fragmentA" }, { "document": "fragmentB" }] }
             """
         );
 
@@ -483,7 +483,7 @@ public sealed class DocumentBasisLawTests {
         var rootPath = files.WriteText(
             name: "root.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "importA" }, { "document": "importB" }], "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] } }
+            { "imports": [{ "document": "basis", "defaults": true }, {"document": "importA" }, { "document": "importB" }], "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] } }
             """
         );
 
@@ -497,8 +497,7 @@ public sealed class DocumentBasisLawTests {
             userMessage: reason
         );
 
-        Assert.Null(@object: composed!.Basis);
-        Assert.Null(@object: composed.Imports);
+        Assert.Null(@object: composed!.Imports);
         Assert.Equal(
             expected: ["seat-1", "seat-2", "seat-3", "seat-4", "from-a", "from-b"],
             actual: composed.SpawnPoints.Select(selector: static row => row.Id)
@@ -534,7 +533,7 @@ public sealed class DocumentBasisLawTests {
         var mergedPath = files.WriteText(
             name: "merged.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "importEmpty" }, { "document": "importA" }, { "document": "importEmptyToo" }, { "document": "importB" }] }
+            { "imports": [{ "document": "basis", "defaults": true }, {"document": "importEmpty" }, { "document": "importA" }, { "document": "importEmptyToo" }, { "document": "importB" }] }
             """
         );
 
@@ -561,7 +560,7 @@ public sealed class DocumentBasisLawTests {
         var collidingPath = files.WriteText(
             name: "colliding.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "importA" }, { "document": "importC" }] }
+            { "imports": [{ "document": "basis", "defaults": true }, {"document": "importA" }, { "document": "importC" }] }
             """
         );
 
@@ -588,7 +587,7 @@ public sealed class DocumentBasisLawTests {
         var collidingPath = files.WriteText(
             name: "colliding.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "importA" }, { "document": "importB" }] }
+            { "imports": [{ "document": "basis", "defaults": true }, {"document": "importA" }, { "document": "importB" }] }
             """
         );
 
@@ -611,8 +610,7 @@ public sealed class DocumentBasisLawTests {
             name: "restated.world.json",
             text: /*lang=json*/ """
             {
-              "basis": "basis",
-              "imports": [{ "document": "importA" }, { "document": "importB" }],
+              "imports": [{ "document": "basis", "defaults": true }, { "document": "importA" }, { "document": "importB" }],
               "metadata": { "title": "root" }
             }
             """
@@ -633,7 +631,7 @@ public sealed class DocumentBasisLawTests {
         );
     }
     [Fact]
-    public void Imports_StackDiff_RoundTrips_ThroughSavePreservingBasis() {
+    public void Imports_StackDiff_RoundTrips_ThroughSavePreservingImports() {
         using var files = new TemporaryDirectory();
 
         var basisPath = files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
@@ -655,7 +653,7 @@ public sealed class DocumentBasisLawTests {
 
         var rootPath = files.WriteText(
             name: "root.world.json",
-            text: /*lang=json*/ """{ "basis": "basis", "imports": [{ "document": "importA" }], "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] } }"""
+            text: /*lang=json*/ """{ "imports": [{ "document": "basis", "defaults": true }, {"document": "importA" }], "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] } }"""
         );
 
         Assert.True(
@@ -670,16 +668,14 @@ public sealed class DocumentBasisLawTests {
 
         var retuned = (loaded! with { MotionRaw = (loaded.Motion with { MoveSpeed = 11.5f }) });
 
-        WorldDefinitionSerialization.SavePreservingBasis(
-            basisPath: out var preservedBasis,
+        WorldDefinitionSerialization.SavePreservingImports(
             definition: retuned,
             imports: out var preservedImports,
             note: out var note,
             path: rootPath
         );
 
-        Assert.NotNull(@object: preservedBasis);
-        Assert.Single(collection: preservedImports);
+        Assert.Equal(expected: 2, actual: preservedImports.Count);
         Assert.Equal(
             actual: note,
             expected: string.Empty
@@ -687,7 +683,6 @@ public sealed class DocumentBasisLawTests {
 
         var written = ((JsonObject)JsonNode.Parse(json: File.ReadAllText(path: rootPath))!);
 
-        Assert.True(condition: written.ContainsKey(propertyName: WorldDocumentBasis.BasisMemberName));
         Assert.True(condition: written.ContainsKey(propertyName: WorldDocumentBasis.ImportsMemberName));
         Assert.False(condition: written.ContainsKey(propertyName: "kits"));
 
@@ -728,7 +723,7 @@ public sealed class DocumentBasisLawTests {
         var refinedPath = files.WriteText(
             name: "refined.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "state": { "world": [ { "name": "keyed-refine", "kind": "Int", "cells": [ { "key": "a", "value": 9 } ] } ] } }
+            { "imports": [{ "document": "basis", "defaults": true }],"state": { "world": [ { "name": "keyed-refine", "kind": "Int", "cells": [ { "key": "a", "value": 9 } ] } ] } }
             """
         );
 
@@ -766,7 +761,7 @@ public sealed class DocumentBasisLawTests {
         var replacedPath = files.WriteText(
             name: "replaced.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "state": { "world": [ { "name": "keyed-refine", "kind": "Int", "cells": [ { "$replace": true }, { "key": "a", "value": 9 } ] } ] } }
+            { "imports": [{ "document": "basis", "defaults": true }],"state": { "world": [ { "name": "keyed-refine", "kind": "Int", "cells": [ { "$replace": true }, { "key": "a", "value": 9 } ] } ] } }
             """
         );
 
@@ -804,7 +799,7 @@ public sealed class DocumentBasisLawTests {
             name: "append.world.json",
             text: /*lang=json*/ """
             {
-              "basis": "basis",
+              "imports": [{ "document": "basis", "defaults": true }],
               "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] },
               "spawnPoints": [ { "id": "extra", "position": [5, 0, 5] } ]
             }
@@ -834,7 +829,7 @@ public sealed class DocumentBasisLawTests {
             name: "drop.world.json",
             text: /*lang=json*/ """
             {
-              "basis": "append",
+              "imports": [{ "document": "append", "defaults": true }],
               "spawnPoints": [ { "id": "extra", "$drop": true } ]
             }
             """
@@ -858,13 +853,13 @@ public sealed class DocumentBasisLawTests {
             filter: static row => (row.Id == "extra")
         );
     }
-    // Text containing the literal substring `"basis"` trips the cheap substring gate even when it never parses as a
-    // document (malformed JSON) or its root is not an object (an array): TryComposeChain must decline to compose
-    // rather than throw, leaving the strict parse to own the wording.
-    [InlineData(/*lang=json*/ """{ "basis": "x", """)]
-    [InlineData(/*lang=json*/ """[ "basis" ]""")]
+    // Text containing the literal substring `"imports"` trips the cheap substring gate even when it never parses as a
+    // document (malformed JSON) or its root is not an object (an array): composition must decline rather than throw,
+    // leaving the strict parse to own the wording.
+    [InlineData(/*lang=json*/ """{ "imports": "x", """)]
+    [InlineData(/*lang=json*/ """[ "imports" ]""")]
     [Theory]
-    public void TextNamingBasisThatIsNoDocument_RefusesFromTheStrictParse(string text) {
+    public void TextNamingImportsThatIsNoDocument_RefusesFromTheStrictParse(string text) {
         using var files = new TemporaryDirectory();
 
         var reason = RefusalOf(path: files.WriteText(
@@ -880,7 +875,7 @@ public sealed class DocumentBasisLawTests {
         Assert.DoesNotContain(
             actualString: reason,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "basis composition refused"
+            expectedSubstring: "composition refused"
         );
     }
     [Fact]
@@ -919,14 +914,14 @@ public sealed class DocumentBasisLawTests {
         );
     }
     [Fact]
-    public void SavePreservingBasis_DegradesToFlatWhenTheBasisIsGone() {
+    public void SavePreservingImports_DegradesToFlatWhenTheDefaultsAreGone() {
         using var files = new TemporaryDirectory();
 
         var basisPath = files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
         var deltaPath = files.WriteText(
             name: "delta.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "motion": { "moveSpeed": 6.5 } }
+            { "imports": [{ "document": "basis", "defaults": true }],"motion": { "moveSpeed": 6.5 } }
             """
         );
 
@@ -942,15 +937,14 @@ public sealed class DocumentBasisLawTests {
 
         File.Delete(path: basisPath);
 
-        WorldDefinitionSerialization.SavePreservingBasis(
-            basisPath: out var preserved,
+        WorldDefinitionSerialization.SavePreservingImports(
             definition: loaded!,
-            imports: out _,
+            imports: out var preserved,
             note: out var note,
             path: deltaPath
         );
 
-        Assert.Null(@object: preserved);
+        Assert.Empty(collection: preserved);
         Assert.NotEqual(
             actual: note,
             expected: string.Empty
@@ -968,7 +962,7 @@ public sealed class DocumentBasisLawTests {
         );
     }
     [Fact]
-    public void SavePreservingBasis_WritesAProvedDeltaThatRoundTrips() {
+    public void SavePreservingImports_WritesAProvedDeltaThatRoundTrips() {
         using var files = new TemporaryDirectory();
 
         files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
@@ -976,7 +970,7 @@ public sealed class DocumentBasisLawTests {
         var deltaPath = files.WriteText(
             name: "delta.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "motion": { "moveSpeed": 6.5 } }
+            { "imports": [{ "document": "basis", "defaults": true }],"motion": { "moveSpeed": 6.5 } }
             """
         );
 
@@ -992,26 +986,25 @@ public sealed class DocumentBasisLawTests {
 
         var retuned = (loaded! with { MotionRaw = (loaded.Motion with { MoveSpeed = 7.25f }) });
 
-        WorldDefinitionSerialization.SavePreservingBasis(
-            basisPath: out var basisPath,
+        WorldDefinitionSerialization.SavePreservingImports(
             definition: retuned,
-            imports: out _,
+            imports: out var preserved,
             note: out var note,
             path: deltaPath
         );
 
-        Assert.NotNull(@object: basisPath);
+        Assert.Single(collection: preserved);
         Assert.Equal(
             actual: note,
             expected: string.Empty
         );
 
-        // The written file is still a delta: it names its basis and omits what it inherits.
+        // The written file is still a delta: it imports what it refines and omits what it inherits.
         var written = ((JsonObject)JsonNode.Parse(json: File.ReadAllText(path: deltaPath))!);
 
         Assert.Equal(
             expected: "basis",
-            actual: written[propertyName: WorldDocumentBasis.BasisMemberName]!.GetValue<string>()
+            actual: written[propertyName: WorldDocumentBasis.ImportsMemberName]![0]![WorldImport.DocumentMemberName]!.GetValue<string>()
         );
         Assert.False(condition: written.ContainsKey(propertyName: "kits"));
 
@@ -1043,7 +1036,7 @@ public sealed class DocumentBasisLawTests {
             name: "delta.world.json",
             text: /*lang=json*/ """
             {
-              "basis": "basis",
+              "imports": [{ "document": "basis", "defaults": true }],
               "spawnPoints": [ { "id": "seat-9", "$drop": true } ]
             }
             """
@@ -1070,13 +1063,13 @@ public sealed class DocumentBasisLawTests {
         files.WriteText(
             name: "mid.world.json",
             text: /*lang=json*/ """
-            { "basis": "root-basis", "motion": { "moveSpeed": 5.5 } }
+            { "imports": [{ "document": "root-basis", "defaults": true }], "motion": { "moveSpeed": 5.5 } }
             """
         );
         var deltaPath = files.WriteText(
             name: "delta.world.json",
             text: /*lang=json*/ """
-            { "basis": "mid", "motion": { "turnSpeed": 3.25 } }
+            { "imports": [{ "document": "mid", "defaults": true }], "motion": { "turnSpeed": 3.25 } }
             """
         );
 

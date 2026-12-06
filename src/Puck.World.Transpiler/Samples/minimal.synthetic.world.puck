@@ -1,5 +1,6 @@
 schema: "puck.world.definition.v1"
-basis: "worlds/base"
+
+import "worlds/base" defaults
 
 host {
   width: 1280

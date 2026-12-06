@@ -9,7 +9,7 @@ using Puck.Transpiler.Lowering;
 namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
-    // An inherited enum comes from the basis or an import. That layer supplies its runtime definition.
+    // An inherited enum comes from an import. That layer supplies its runtime definition.
     internal sealed record EnumDefinition(string Name, IReadOnlyList<string> Members, bool Inherited = false, ImportNode? Import = null);
     internal sealed record RecordFieldDefinition(string Name, string TypeName, IReadOnlyList<StateModifierNode> Modifiers, ExpressionNode? Default, SourceSpan Span);
     internal sealed record RecordDefinition(string Name, IReadOnlyList<RecordFieldDefinition> Fields);
@@ -312,7 +312,7 @@ public static partial class WorldDocumentEmitter {
             // every bare read of it is refused rather than one enum's winning.
             if (scope.Constants.TryGetValue(key: member, value: out var existing)) {
                 if (!EnumMemberConstants.TryGetValue(key: existing, value: out var owner)) {
-                    var origin = !inherited ? string.Empty : (import is null ? " (declared by the basis)" : $" (imported from '{import.Path}')");
+                    var origin = !inherited ? string.Empty : (import is null ? " (inherited)" : $" (imported from '{import.Path}')");
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EnumMemberShadowsConstant,
                         message: $"enum '{enumNode.Name}'{origin} member '{member}' is spelled like a let or module parameter in the same scope, and a bare member reads as its ordinal; rename one, or read the member as '{enumNode.Name}.{member}'",
@@ -358,7 +358,7 @@ public static partial class WorldDocumentEmitter {
                 continue;
             }
 
-            var span = inherited.Import?.Span ?? document.BasisSpan;
+            var span = inherited.Import?.Span ?? document.Span;
             RegisterEnum(
                 enumNode: new EnumDeclarationNode(
                     Column: span.Column,
@@ -481,7 +481,7 @@ public static partial class WorldDocumentEmitter {
     }
 
     // A state row naming an enum carries the enum into `state.enums` through the one call a record field uses. A
-    // name this document does not declare may be one its basis carries into `state.enums`, which only the composed
+    // name this document does not declare may be one an import carries into `state.enums`, which only the composed
     // document can say, so whole-document validation refuses one the composed section does not hold (PUCK119, at the
     // row's `enum` member).
     private static void ResolveRowEnum(JsonObject row, StatementNode statement, JsonObject state, DocumentScope scope, string pointer) {
@@ -537,7 +537,7 @@ public static partial class WorldDocumentEmitter {
         }
     }
 
-    // Carries an enum this document declares into `state.enums`; an enum it does not declare, or one its basis
+    // Carries an enum this document declares into `state.enums`; an enum it does not declare, or one an import
     // declares, is the composed document's to carry.
     private static void MaterializeRuntimeEnum(string name, JsonObject state, DocumentScope scope) {
         if (!GetOrCreateEnums(scope: scope).TryGetValue(key: name, value: out var source) || source.Inherited) {

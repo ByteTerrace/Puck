@@ -1,5 +1,6 @@
 schema: "puck.world.definition.v1"
-basis: "stage"
+
+import "stage" defaults
 music [
   {
     name: "pulse"

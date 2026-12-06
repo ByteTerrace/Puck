@@ -93,7 +93,6 @@ public class ComprehensiveSyntheticTests {
     public void TestComprehensiveNookAndCrannySynthesis() {
         const string ComprehensivePuck = """
             schema: "puck.world.definition.v1"
-            basis: "worlds/standard"
             documentId: "comprehensive-synthetic-v1"
 
             // Compile-time constants
@@ -213,10 +212,6 @@ public class ComprehensiveSyntheticTests {
         Assert.Equal(
             "puck.world.definition.v1",
             json["schema"]?.ToString()
-        );
-        Assert.Equal(
-            "worlds/standard",
-            json["basis"]?.ToString()
         );
         Assert.Equal(
             "comprehensive-synthetic-v1",
@@ -372,10 +367,6 @@ public class ComprehensiveSyntheticTests {
         Assert.Contains(
             actualString: decompiledPuck,
             expectedSubstring: "schema: \"puck.world.definition.v1\""
-        );
-        Assert.Contains(
-            actualString: decompiledPuck,
-            expectedSubstring: "basis: \"worlds/standard\""
         );
         Assert.Contains(
             actualString: decompiledPuck,

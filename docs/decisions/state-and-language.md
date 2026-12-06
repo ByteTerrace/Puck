@@ -511,11 +511,17 @@ winner would make moving an import change unrelated settings. Marking individual
 values as defaults in their defining module would require authors to change that
 module before reusing it in a new context. Explicit tiers keep the neutral
 default. Peers must agree or the importing body must settle the named conflict.
-The mechanism supplies no look or setting. It uses the existing basis overlay
-rules between tiers, including keyed row refinement.
+The mechanism supplies no look or setting. It uses the ordinary overlay rules
+between tiers, including keyed row refinement.
+
+A `defaults` import is the document its importer refines, not a module: it
+lends the importer, and the ordinary imports beside it, every name it declares,
+while an ordinary import binds only what it exports. One import form with two
+tiers carries both relationships, so a document names everything it composes
+in one ordered list.
 
 Enums travel with the document that defines them. Before lowering a world, the
-compiler reads the enum definitions supplied by its basis and imports, so the
+compiler reads the enum definitions supplied by its imports, so the
 ordinal used by a rule comes from the vocabulary the world composes. Keeping
 each enum declaration in its owning fragment lets chess and its callers share
 one member order. See [document imports](../reference/dsl.md#composing-document-imports).

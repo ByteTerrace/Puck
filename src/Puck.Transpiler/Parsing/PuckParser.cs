@@ -123,8 +123,6 @@ public static partial class PuckParser {
         }
         tokens = Tokens(context);
         var schema = defaultSchema;
-        string? basis = null;
-        var basisSpan = SourceSpan.None;
         var schemaSpan = SourceSpan.None;
         var statements = new List<StatementNode>();
         var recovering = false;
@@ -132,7 +130,7 @@ public static partial class PuckParser {
         SkipWhiteSpace(context: context);
 
         while (!context.Scanner.Cursor.Eof) {
-            // Peek next token to check for header schema / basis directives
+            // Peek next token to check for the header schema directive
             if (TryMatchKeyword(context: context, keyword: "schema")) {
                 var schemaStart = (context.Scanner.Cursor.Offset - "schema".Length);
 
@@ -150,26 +148,6 @@ public static partial class PuckParser {
                 }
                 var (sLine, sCol) = GetLineAndColumn(buffer: source, offset: context.Scanner.Cursor.Offset);
                 diagnostics.ReportError(code: PuckDiagnosticCodes.Syntax, message: "Expected schema identifier or string after 'schema'", span: new SourceSpan(context.Scanner.Cursor.Offset, 1, sLine, sCol));
-                SynchronizeToStatementBoundary(context: context);
-                continue;
-            }
-
-            if (TryMatchKeyword(context: context, keyword: "basis")) {
-                var basisStart = (context.Scanner.Cursor.Offset - "basis".Length);
-
-                var (basisLine, basisCol) = GetLineAndColumn(buffer: source, offset: basisStart);
-                SkipWhiteSpace(context: context);
-                TryConsume(c: ':', context: context);
-                TryConsume(c: '=', context: context);
-                SkipWhiteSpace(context: context);
-                if (TryReadName(admitted: NameForms.String, context: context, spelling: out _, text: out var basisVal)) {
-                    basis = basisVal;
-                    basisSpan = new SourceSpan(basisStart, (context.Scanner.Cursor.Offset - basisStart), basisLine, basisCol);
-                    ConsumeSeparator(context: context);
-                    continue;
-                }
-                var (bLine, bCol) = GetLineAndColumn(buffer: source, offset: context.Scanner.Cursor.Offset);
-                diagnostics.ReportError(code: PuckDiagnosticCodes.Syntax, message: "Expected string path after 'basis'", span: new SourceSpan(context.Scanner.Cursor.Offset, 1, bLine, bCol));
                 SynchronizeToStatementBoundary(context: context);
                 continue;
             }
@@ -207,14 +185,12 @@ public static partial class PuckParser {
         var (line, col) = GetLineAndColumn(buffer: source, offset: 0);
         var doc = new DocumentNode(
             Schema: schema,
-            Basis: basis,
             Statements: statements,
             Offset: 0,
             Length: source.Length,
             Line: line,
             Column: col
         ) {
-            BasisSpan = ((basisSpan.Line > 0) ? basisSpan : new SourceSpan(0, source.Length, line, col)),
             SchemaSpan = schemaSpan,
         };
 

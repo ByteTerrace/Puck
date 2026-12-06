@@ -107,7 +107,7 @@ public sealed record WorldTestForeign(string Document, int Line, string Gate, IR
     /// <param name="reason">The refusal when the document already carries the verdict's name, otherwise
     /// <see langword="null"/>.</param>
     /// <param name="inheritedState">The composed state section the sibling document inherits through its
-    /// <c>basis</c> and <c>imports</c>, when it has any.</param>
+    /// <c>imports</c>, when it has any.</param>
     /// <returns><see langword="true"/> when the expectation was added.</returns>
     public bool TryApply(JsonObject world, out string? reason, JsonObject? inheritedState = null) {
         ArgumentNullException.ThrowIfNull(argument: world);
@@ -193,8 +193,8 @@ public static partial class WorldDocumentEmitter {
     /// <param name="Document">The generated document's own name.</param>
     /// <param name="Json">The document being built.</param>
     /// <param name="Scope">The scope this document's own rows and constants resolve in.</param>
-    /// <param name="InheritedState">The composed state section the document inherits through its <c>basis</c> and
-    /// <c>imports</c>, when it has any.</param>
+    /// <param name="InheritedState">The composed state section the document inherits through its <c>imports</c>,
+    /// when it has any.</param>
     private sealed record TestTarget(string? World, string Document, JsonObject Json, DocumentScope Scope, JsonObject? InheritedState = null);
 
     private const string InheritedStateAnnotation = "WorldInheritedState";

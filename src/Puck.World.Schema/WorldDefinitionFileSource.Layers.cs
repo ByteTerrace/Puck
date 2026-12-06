@@ -53,15 +53,13 @@ public static partial class WorldDefinitionFileSource {
         public JsonObject Tree() => ((JsonObject)JsonNode.Parse(utf8Json: Json)!);
     }
 
-    // A composite document's held composition: the root bytes it was composed from, the basis name, whether they author
-    // an imports member and the entries it holds, each layer, and the composed document's root members (ranges in the
-    // image's ComposedJson).
+    // A composite document's held composition: the root bytes it was composed from, whether they author an imports
+    // member and the entries it holds, each layer, and the composed document's root members (ranges in the image's
+    // ComposedJson).
     internal sealed record ComposedLayers(
         byte[] OwnBytes,
-        string? BasisName,
         bool HasImports,
         IReadOnlyList<WorldImport> Imports,
-        ComposedLayer? Basis,
         ComposedLayer[] ImportLayers,
         ComposedLayer Own,
         Member[] Composed
@@ -165,23 +163,25 @@ public static partial class WorldDefinitionFileSource {
     private static bool SpellsVocabulary(ComposedLayer layer) => layer.Members.Any(predicate: static member => member.Name.StartsWith(value: '$'));
 
     // The composed document `previous` held (`composedJson`), with each member a layer shaped afresh writes differently
-    // merged again from every layer that writes it. `basis`, `imports` and `own` are this composition's layers; `held`
-    // holds, by slot (the basis, each import, then the own body), the layer `previous` held there, and a slot whose layer
-    // is that same instance was not shaped afresh. Null when a member refuses to merge, which the whole merge then
-    // refuses by name. `merged` counts the members merged.
-    private static byte[]? RecomposeMembers(byte[] composedJson, ComposedLayers previous, ComposedLayer? basis, IReadOnlyList<ComposedLayer> imports, ComposedLayer own, IReadOnlyList<ComposedLayer?> held, out int merged, out Member[] members) {
+    // merged again from every layer that writes it. `imports` and `own` are this composition's layers; `held` holds, by
+    // slot (each import, then the own body), the layer `previous` held there, and a slot whose layer is that same
+    // instance was not shaped afresh. Null when a member refuses to merge, which the whole merge then refuses by name.
+    // `merged` counts the members merged.
+    private static byte[]? RecomposeMembers(byte[] composedJson, ComposedLayers previous, IReadOnlyList<ComposedLayer> imports, ComposedLayer own, IReadOnlyList<ComposedLayer> held, out int merged, out Member[] members) {
         merged = 0;
         members = [];
 
         var moved = new SortedSet<string>(comparer: StringComparer.Ordinal);
-        var slots = new List<ComposedLayer?>(capacity: (imports.Count + 2)) { basis };
+        var slots = new List<ComposedLayer>(capacity: (imports.Count + 1));
 
         slots.AddRange(collection: imports);
         slots.Add(item: own);
         for (var slot = 0; (slot < slots.Count); slot++) {
-            if ((slots[slot] is not { } layer) || ReferenceEquals(objA: layer, objB: held[slot])) { continue; }
+            var layer = slots[slot];
+
+            if (ReferenceEquals(objA: layer, objB: held[slot])) { continue; }
             for (var member = 0; (member < layer.Members.Length); member++) {
-                if (!layer.Value(member: member).SequenceEqual(other: held[slot]!.Value(member: member))) { _ = moved.Add(item: layer.Members[member].Name); }
+                if (!layer.Value(member: member).SequenceEqual(other: held[slot].Value(member: member))) { _ = moved.Add(item: layer.Members[member].Name); }
             }
         }
 
@@ -199,7 +199,7 @@ public static partial class WorldDefinitionFileSource {
                 return part;
             }
 
-            var target = ((basis is null) ? new JsonObject() : Part(layer: basis));
+            var target = new JsonObject();
             var restated = Part(layer: own);
 
             if (!WorldDocumentBasis.TryMergeImportLayers(
@@ -276,20 +276,7 @@ public static partial class WorldDefinitionFileSource {
         return ((held is not null) && (image is not null) && ReferenceEquals(objA: held.Image, objB: image) && string.Equals(a: held.Path, b: path, comparisonType: StringComparison.Ordinal)) ? held : null;
     }
 
-    private static void ShapeOwn(JsonObject root) {
-        root.Remove(propertyName: WorldDocumentBasis.BasisMemberName);
-        root.Remove(propertyName: WorldDocumentBasis.ImportsMemberName);
-    }
-
-    private static bool ShapeBasis(JsonObject tree, string path, string target, IMachineValidationCatalog? catalog, WorldDocumentOrigins? origins, out string reason) {
-        WorldDocumentPaths.RelocateDocumentFields(module: tree, origins: origins, sourceDocumentPath: path, targetDocumentPath: target);
-        reason = string.Empty;
-        if ((catalog is null) || WorldModuleNamespace.TryRelocateConfigurationAssets(catalog: catalog, module: tree, reason: out reason, sourceDocumentPath: path, targetDocumentPath: target)) {
-            return true;
-        }
-        reason = $"{WorldDocumentLabel.Of(path: target)} basis {WorldDocumentLabel.Of(path: path)}: {reason}";
-        return false;
-    }
+    private static void ShapeOwn(JsonObject root) => root.Remove(propertyName: WorldDocumentBasis.ImportsMemberName);
 
     private static bool ShapeImport(JsonObject tree, string path, string target, string description, string? alias, IMachineValidationCatalog? catalog, WorldDocumentOrigins? origins, out WorldExports? exports, out string reason) {
         WorldDocumentPaths.RelocateDocumentFields(module: tree, origins: origins, sourceDocumentPath: path, targetDocumentPath: target);
@@ -336,12 +323,10 @@ public static partial class WorldDefinitionFileSource {
         var sameRoot = ((held is not null) && held.OwnBytes.AsSpan().SequenceEqual(other: bytes));
         JsonObject? ownBody = null;
         JsonNode? importsNode = null;
-        string? basisName;
         bool hasImports;
 
         if (sameRoot) {
-            basisName = held!.BasisName;
-            hasImports = held.HasImports;
+            hasImports = held!.HasImports;
         } else {
             JsonObject? root;
 
@@ -359,16 +344,13 @@ public static partial class WorldDefinitionFileSource {
 
             origins?.Capture(node: root, documentPath: resolvedPath);
 
-            // A flat file (neither member authored) returns its own tree completely unmerged: an ordinary TryMerge pass
-            // over an empty basis would silently drop any of the file's OWN top-level members whose value happens to be
-            // a literal JSON null (an unset nullable field with no per-property WhenWritingNull condition), since a
+            // A flat file (no imports authored) returns its own tree completely unmerged: an ordinary TryMerge pass
+            // over an empty target would silently drop any of the file's OWN top-level members whose value happens to
+            // be a literal JSON null (an unset nullable field with no per-property WhenWritingNull condition), since a
             // null-valued overlay member means "remove the inherited member" — there is nothing to remove here, but
             // nothing to ADD either, so the member would vanish. A flat file has nothing to compose, so it must never
             // cross that merge at all.
-            if (
-                !root.ContainsKey(propertyName: WorldDocumentBasis.BasisMemberName) &&
-                !root.ContainsKey(propertyName: WorldDocumentBasis.ImportsMemberName)
-            ) {
+            if (!root.ContainsKey(propertyName: WorldDocumentBasis.ImportsMemberName)) {
                 stack = new JsonObject();
                 composed = root;
                 reason = string.Empty;
@@ -391,15 +373,6 @@ public static partial class WorldDefinitionFileSource {
                 return true;
             }
 
-            basisName = null;
-            if (root.TryGetPropertyValue(jsonNode: out var basisNode, propertyName: WorldDocumentBasis.BasisMemberName)) {
-                if ((basisNode is not JsonValue basisValue) || !basisValue.TryGetValue<string>(value: out basisName) || (basisName.Length == 0)) {
-                    reason = $"'{WorldDocumentBasis.BasisMemberName}' in {WorldDocumentLabel.Of(path: resolvedPath)} must be a non-empty document name.";
-
-                    return false;
-                }
-            }
-
             hasImports = root.TryGetPropertyValue(jsonNode: out importsNode, propertyName: WorldDocumentBasis.ImportsMemberName);
             ownBody = root;
             ShapeOwn(root: ownBody);
@@ -411,57 +384,6 @@ public static partial class WorldDefinitionFileSource {
                 path: path, target: resolvedPath, catalog: catalogFingerprint, hasCatalog: (catalog is not null), alias: alias, description: description, walk: hasImports);
 
         var nextAncestors = ((IReadOnlyList<string>)[.. ancestors, resolvedPath]);
-        Slot? basis = null;
-
-        if (basisName is not null) {
-            if (!TryReadDocument(
-                content: out var basisContent,
-                name: basisName,
-                reason: out reason,
-                referrerName: resolvedPath,
-                resolvedName: out var basisResolvedName,
-                source: source
-            ) || !TryComposeLayersHeld(
-                ancestors: nextAncestors,
-                bytes: basisContent!,
-                catalog: catalog,
-                catalogFingerprint: catalogFingerprint,
-                composed: out var basisResult,
-                image: out var basisImage,
-                origins: origins,
-                parseHeld: !byLayer,
-                reach: out var basisReach,
-                reason: out reason,
-                resolvedPath: basisResolvedName,
-                serveHeldImage: true,
-                source: source,
-                stack: out _,
-                touched: out var basisTouched
-            )) {
-                return false;
-            }
-
-            var description = $"the basis of {resolvedPath}";
-            var key = KeyOf(kind: "basis", path: basisResolvedName, alias: null, description: description, input: basisImage);
-
-            basis = new Slot(description: description, image: basisImage, key: key, path: basisResolvedName) {
-                Reused = ReuseLayer(held: held?.Basis, image: basisImage, path: basisResolvedName, key: key, store: store),
-            };
-            if (basis.Reused is null) {
-                var basisTree = (basisResult ?? ((JsonObject)JsonNode.Parse(utf8Json: basisImage!.ComposedJson)!));
-
-                if (!ShapeBasis(tree: basisTree, path: basisResolvedName, target: resolvedPath, catalog: catalog, origins: origins, reason: out reason)) {
-                    return false;
-                }
-                basis.Tree = basisTree;
-            }
-            reach = Math.Max(
-                val1: reach,
-                val2: (basisReach + 1)
-            );
-            touched.AddRange(links: basisTouched.Links);
-        }
-
         var imports = new List<Slot>();
         var entries = new List<WorldImport>();
 
@@ -575,11 +497,13 @@ public static partial class WorldDefinitionFileSource {
         };
 
         if (hasImports) {
+            // An ordinary import is a module, binding only what it exports. A defaults import is a document this one
+            // refines, which lends it every name it declares, as it does the ordinary imports beside it.
             bool Check(bool live, out string refusal) => WorldModuleExports.TryCheckWalks(
-                basis: ((basis is null) ? null : (((basis.Tree?.Count ?? basis.Reused!.Members.Length) > 0) ? basis.WalkOf(catalog: catalog, live: live) : null)),
                 hostPath: resolvedPath,
-                imports: [.. imports.Select(selector: slot => (slot.Description, slot.WalkOf(catalog: catalog, live: live), slot.Exports!))],
+                imports: [.. imports.Where((slot, index) => !entries[index].Defaults).Select(selector: slot => (slot.Description, slot.WalkOf(catalog: catalog, live: live), slot.Exports!))],
                 own: own.WalkOf(catalog: catalog, live: live),
+                refined: [.. imports.Where((slot, index) => entries[index].Defaults).Select(selector: slot => slot.WalkOf(catalog: catalog, live: live))],
                 reason: out refusal,
                 surfaces: out _
             );
@@ -592,19 +516,39 @@ public static partial class WorldDefinitionFileSource {
             }
         }
 
-        if ((basis is not null) && !WorldSeatSpawnComposition.TryCheck(
-            basisBodies: basis.Member(name: "bodies"),
-            basisSpawnPoints: basis.Member(name: "spawnPoints"),
-            layers: [("this document", own.Member(name: "bodies"), own.Member(name: "spawnPoints")),
-                .. imports.Select(selector: static slot => (slot.Description, slot.Member(name: "bodies"), slot.Member(name: "spawnPoints")))],
-            reason: out var seatReason
-        )) {
-            reason = $"{WorldDocumentLabel.Of(path: resolvedPath)}: {seatReason}";
+        // The defaults tier is the layer this document refines, so its seats' spawn is what the seat check guards. A tier
+        // whose two members do not fold leaves the check to the merge below, which refuses it by name.
+        if (entries.Any(predicate: static entry => entry.Defaults)) {
+            JsonObject Spawn(Slot slot) {
+                var part = new JsonObject();
 
-            return false;
+                foreach (var name in (ReadOnlySpan<string>)["bodies", "spawnPoints"]) {
+                    if (slot.Member(name: name) is { } value) { part[name] = value.DeepClone(); }
+                }
+                return part;
+            }
+
+            var refined = new JsonObject();
+
+            if (WorldDocumentBasis.TryMergeImportLayers(
+                    imports: [.. imports.Where((slot, index) => entries[index].Defaults).Select(slot => (slot.Description, Spawn(slot: slot), true))],
+                    reason: out _,
+                    restated: Spawn(slot: own),
+                    target: refined
+                ) && !WorldSeatSpawnComposition.TryCheck(
+                    basisBodies: refined["bodies"],
+                    basisSpawnPoints: refined["spawnPoints"],
+                    layers: [("this document", own.Member(name: "bodies"), own.Member(name: "spawnPoints")),
+                        .. imports.Where((slot, index) => !entries[index].Defaults).Select(selector: static slot => (slot.Description, slot.Member(name: "bodies"), slot.Member(name: "spawnPoints")))],
+                    reason: out var seatReason
+                )) {
+                reason = $"{WorldDocumentLabel.Of(path: resolvedPath)}: {seatReason}";
+
+                return false;
+            }
         }
 
-        // Each layer shaped afresh is held before the merge, which merges into the basis's tree.
+        // Each layer shaped afresh is held before the merge.
         void Hold(Slot slot) {
             if (slot.Reused is { } reused) {
                 slot.Held = reused;
@@ -619,7 +563,6 @@ public static partial class WorldDefinitionFileSource {
         }
 
         if (byLayer) {
-            if (basis is not null) { Hold(slot: basis); }
             foreach (var slot in imports) { Hold(slot: slot); }
             Hold(slot: own);
         }
@@ -631,18 +574,15 @@ public static partial class WorldDefinitionFileSource {
         // Only the members a layer shaped afresh writes differently merge again, while every such layer writes the same
         // root members it wrote, each null where it was, and nothing in the composition is spelled as root vocabulary.
         if (
-            byLayer && (held is not null) && (held.HasImports == hasImports) && ((basis is null) == (held.Basis is null)) &&
+            byLayer && (held is not null) && (held.HasImports == hasImports) &&
             entries.SequenceEqual(held.Imports) &&
-            ((basis is null) || basis.Held!.WritesSameMembers(other: held.Basis!)) &&
             imports.Select(selector: static (slot, index) => (slot, index)).All(predicate: pair => pair.slot.Held!.WritesSameMembers(other: held.ImportLayers[pair.index])) &&
             own.Held!.WritesSameMembers(other: held.Own) &&
-            !imports.Any(predicate: static slot => SpellsVocabulary(layer: slot.Held!)) && !SpellsVocabulary(layer: own.Held!) &&
-            ((basis is null) || !SpellsVocabulary(layer: basis.Held!))
+            !imports.Any(predicate: static slot => SpellsVocabulary(layer: slot.Held!)) && !SpellsVocabulary(layer: own.Held!)
         ) {
             composedJson = RecomposeMembers(
-                basis: basis?.Held,
                 composedJson: previous!.ComposedJson,
-                held: [held.Basis, .. held.ImportLayers, held.Own],
+                held: [.. held.ImportLayers, held.Own],
                 imports: [.. imports.Select(selector: static slot => slot.Held!)],
                 members: out composedMembers,
                 merged: out merged,
@@ -654,10 +594,10 @@ public static partial class WorldDefinitionFileSource {
         }
 
         if (composedJson is null) {
-            var basisComposed = (basis?.ShapedTree() ?? new JsonObject());
+            var target = new JsonObject();
             var body = own.ShapedTree();
             if (hasImports && !WorldDocumentBasis.TryMergeImportLayers(
-                    target: basisComposed,
+                    target: target,
                     imports: [.. imports.Select((slot, index) => (slot.Description, slot.ShapedTree(), entries[index].Defaults))],
                     origins: origins,
                     reason: out var mergeReason,
@@ -670,11 +610,11 @@ public static partial class WorldDefinitionFileSource {
 
             // Only the derivation-preserving save requests the pre-own-body stack (serveHeldImage=false).
             // Every other reader consumes the same owned accumulator, keeping inherited subtrees in place.
-            stack = serveHeldImage ? null : (JsonObject)WorldDocumentOrigins.Clone(basisComposed, origins)!;
+            stack = serveHeldImage ? null : (JsonObject)WorldDocumentOrigins.Clone(target, origins)!;
 
             if (!WorldDocumentBasis.TryMergeInto(
                 consume: true,
-                target: basisComposed,
+                target: target,
                 origins: origins,
                 overlay: body,
                 reason: out var finalReason
@@ -684,7 +624,7 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
 
-            composed = basisComposed;
+            composed = target;
             merged = composed.Count;
         }
 
@@ -702,8 +642,6 @@ public static partial class WorldDefinitionFileSource {
                 inputs: (recordsInputs ? reads.Inputs : null),
                 layers: (byLayer
                     ? new ComposedLayers(
-                        Basis: basis?.Held,
-                        BasisName: basisName,
                         Composed: composedMembers!,
                         HasImports: hasImports,
                         ImportLayers: [.. imports.Select(selector: static slot => slot.Held!)],

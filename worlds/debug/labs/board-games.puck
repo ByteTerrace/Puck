@@ -25,9 +25,9 @@
 // `board-games-stress.puck` beside this file is twelve stations, each playing chess against itself.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "board-games"
 
+import "stage" defaults
 import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"

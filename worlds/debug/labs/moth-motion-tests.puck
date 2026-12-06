@@ -18,9 +18,9 @@
 //
 // `puck test worlds/debug/labs/moth-motion-tests.puck`.
 schema: "puck.world.definition.v1"
-basis: "moth"
 documentId: "moth-motion-tests"
 
+import "moth" defaults
 import "../../standard/motion-watch"
 import "../../gallery/avatars/moth/contract"
 

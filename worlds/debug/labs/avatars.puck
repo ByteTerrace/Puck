@@ -16,9 +16,9 @@
 // `--world worlds/debug/labs/avatars.puck`. The lab links to the visit alone, which links back here.
 
 schema: "puck.world.definition.v1"
-basis: "../../gallery/set"
 documentId: "lab-avatars"
 
+import "../../gallery/set" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/walker"

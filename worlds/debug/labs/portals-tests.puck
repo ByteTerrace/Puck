@@ -8,8 +8,9 @@
 // glass) into it. The library holds one entry, NOWHERE (row 0), and the panel's last row, MIRROR, is row 1.
 
 schema: "puck.world.definition.v1"
-basis: "portals"
 documentId: "lab-portals"
+
+import "portals" defaults
 
 // The mirror: the panel's last row, MIRROR, leaves the portal unconnected, so walking into its glass steps her back out
 // of the same portal, turned about, into the lab, never behind the frame and never into another world.

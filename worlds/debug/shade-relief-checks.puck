@@ -2,8 +2,8 @@
 // pattern (fractal noise, cell cracks, brick mortar, the same bricks in a creation's own frame), a panel of the smooth
 // functions a height may hold, and a sphere for the fractal relief's look on a curved face.
 schema: "puck.world.definition.v1"
-basis: "shade-checks"
 documentId: "shade-relief-checks"
+import "shade-checks" defaults
 import "../standard/shading"
 
 let reliefStone = { color: "#A89C8C", roughness: 0.75, specular: 0.04 }

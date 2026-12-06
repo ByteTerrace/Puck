@@ -651,7 +651,7 @@ commands [
   each a letter then letters, digits, `-` or `_`. A name is matched ignoring
   case, is unique within the document, and never takes a registered verb's or
   alias's name. `commands` is a keyed list (by `name`), so each imported
-  document authors its own rows and a basis's rows are refined by name.
+  document authors its own rows and a defaults import's rows are refined by name.
 - **Parameters** are positional, in declared order, at most 16. A parameter
   with a `default` (written as it would be typed, as a string) is optional; a
   required one never follows an optional one, and every parameter appears in

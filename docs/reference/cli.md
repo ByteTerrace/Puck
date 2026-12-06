@@ -412,7 +412,7 @@ self-contained, one file each, into `launcher/`; and ships only the packages the
 reads. The argument is a package folder (its manifest names the entry) or a `.puck`
 source or `.world.json` document inside one. The verb composes the entry's worlds
 and records every file the composition reads through the compile door
-(`CompileInputs`: each import, basis, neighbour, library and asset); the package
+(`CompileInputs`: each import, neighbour, library and asset); the package
 owning a file is the nearest `manifest.json` at or above it
 (`WorldPackageManifest.TryFindRoot`). It compiles the world sources among those
 files into `worlds/` and copies every other file of those packages beside them
@@ -782,7 +782,7 @@ AppBundle), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
 `--worlds` package's entry reads, named relative to the worlds tree that holds
 the packages), the world documents it authors, the one fully-composed root
 world (the package manifest's entry, resolved through its whole
-basis-and-imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
+imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
 `<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
 dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
@@ -832,7 +832,7 @@ case-insensitively: two files whose document names differ only in case
 
 The `documents` list holds every document that workspace authors, anywhere
 under the worlds directory. A document is named by its document name, the
-spelling a `basis` or an `imports[].document` uses: `games/klondike`, `puck`,
+spelling an `imports[].document` uses: `games/klondike`, `puck`,
 `standard`, `shards/quilt-ne`. `sources` is the only list whose names are
 files. Each document carries its JSON (a source's compiled output, or a
 sourceless document's own bytes), and its `source` names the `sources` file
@@ -850,7 +850,7 @@ declaring `north` beside `beacons/North.world.json` or `beacons/North.puck` is
 refused, and so is the exact name beside `beacons/north.world.json` or
 `beacons/north.puck`, because a reference to `beacons/north` resolves to that
 file and never to the declared world. Each role is derived from the document: `shard` under
-`shards/`, `basis` for `standard`, `world` for a document with a `documentId`,
+`shards/`, `standard` for `standard`, `world` for a document with a `documentId`,
 and `fragment` otherwise. The root is the world production hosts, `debug`
 (`worlds/debug/debug.puck`, the same world `world prepare`
 packages for the silo). It resolves by name like every other document, so it can
@@ -2048,7 +2048,7 @@ overrides their root. Cache entries publish atomically; concurrent misses may
 derive the same entry, and eviction simply makes the next reader derive it again.
 
 A source compiles through the compile cache the game shares (`compilations` in
-the [per-user Puck directory](../development/contributing.md#per-user-directory)), as does every basis and import its test
+the [per-user Puck directory](../development/contributing.md#per-user-directory)), as does every import its test
 worlds are staged with, so a run over an unchanged source compiles nothing a
 previous run or boot already compiled. A held compile stands only while every
 file it read, and every path it probed, is unchanged.
@@ -4642,7 +4642,7 @@ not write. Run over the game's Release catalog, it proves the tree compile is
 deterministic across processes; [`puck affected`](#puck-affectedthe-checks-a-change-needs)
 chooses it when a shipped world or the code the compile's output depends on
 changes.
-A world source that names no schema or basis, declares no world, and holds only
+A world source that names no schema, declares no world, and holds only
 `let`, `template` or `module`, `import` and `test` statements at its top
 level, such as a module library like `skies.puck` that only declares sky
 templates, emits no document: `compile` writes nothing for it, prints nothing,
@@ -4659,8 +4659,8 @@ composed where the source sits and drawn for the `boot` instance under the CLI's
 machine catalog, and prints one `Compiled world '<path>'` line. A document that
 does not parse and draw as a world on its own, such as a module fragment, has no
 compiled world: `compile` prints one `Module fragment '<path>' declares no world`
-line and still succeeds, since a module fragment (a document with no `schema` and
-no `basis`) imports what it lacks from its importer. A document that declares a
+line and still succeeds, since a module fragment (a document with no `schema`)
+imports what it lacks from its importer. A document that declares a
 world and does not draw is refused, with one `No compiled world for '<path>'`
 line naming why. A `.world.json` path compiles to its compiled
 world alone, beside the document or at `--output` (a `.puckb` path, or a document
@@ -4714,25 +4714,24 @@ file from where it lands.
 See [file assets and world composition](../authoring/README.md#pinning-file-assets)
 for examples and the distinction between compilation pins and runtime assets.
 
-`--validate` composes the document's `basis` and `imports` graph **before**
-validating, rooted at the source file's own directory—the same order
-`PuckWorldLoader` uses at boot. Validating the uncomposed root would report every
-field the basis supplies as missing, so a document naming a basis only validates
-correctly this way.
+`--validate` composes the document's `imports` graph **before** validating,
+rooted at the source file's own directory—the same order `PuckWorldLoader` uses
+at boot. Validating the uncomposed root would report every field its imports
+supply as missing, so a document naming imports only validates correctly this
+way.
 
 Cartridge sources select `puck.cartridge.v1` and use `CartridgeDocuments.Validate` through the same adapter in
 `compile --validate`, `lint`, and LSP diagnostics. The language server supplies cartridge completions, including
 for unsaved buffers. Forge paths map back to authored properties and rows.
 
 World engine-schema validation runs only on a ROOT—a document declaring
-`schema: "puck.world.definition.v1"`, a `basis`, or both
-(`WorldSemanticValidator.IsRootDocument`). A World fragment is a MODULE some
+`schema: "puck.world.definition.v1"` (`WorldSemanticValidator.IsRootDocument`). A World fragment is a MODULE some
 other, unknown root supplies fields for, and validating it as a world would
 report those fields as missing; `--validate` on a module is therefore a no-op,
 and `puck lint` applies the identical test, so the two verbs never contradict
 each other on the same file. `puck lint`'s separate symbol-resolution pass
 (`Puck.World.Transpiler.Validation.PuckLinter.LintReferences`) composes any
-document naming a `basis` or `imports` to resolve names those supply, but
+document naming `imports` to resolve names those supply, but
 reports an unresolved name only for a root—see
 [the transpiler README](../../src/Puck.World.Transpiler/README.md#reference-resolution-lint).
 
@@ -4746,7 +4745,7 @@ Every verb that validates or composes a world document—`compile --validate`,
 does at boot, so a document naming a shipped `screens[]` engine validates
 identically here and there.
 
-`decompile` writes beside its source when `--output` is omitted. A basis or import path
+`decompile` writes beside its source when `--output` is omitted. An import path
 inside the document resolves relative to the `.puck` file, so a round trip must
 write the `.puck` next to the JSON it came from. Pass `--embeddings <file.embeddings.json>`
 to decompile vector cell arrays back into their original authored text literals when present

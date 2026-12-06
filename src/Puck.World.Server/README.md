@@ -2715,7 +2715,7 @@ lane the way it does at a durable identity slot.
 ## Owned worlds and storage
 
 `WorldOwnedWorlds` loads one `puck.world.definition.v1` file per identity from
-`owned-worlds` beneath the state root, plus any hand-placed basis chain link
+`owned-worlds` beneath the state root, plus any hand-placed imported document
 under its `owned-worlds/basis/` subdirectory (outside the catalog's own
 directory glob, so a link never enumerates as a second owned world). A document
 whose BYTES are not a `puck.world.definition.v1` document is DISCARDED, not tolerated:
@@ -2723,7 +2723,7 @@ the file moves once into `owned-worlds/unloadable/` (also outside the glob, so
 it never enumerates again). Nothing distinguishes a retired document shape from
 a corrupt file here, so neither is silently eaten and neither is migrated. A
 refusal that can answer differently on the next boot—unreadable file, absent
-file, unresolved `basis` link, or a validation claim resting on an adjacency
+file, unresolved import, or a validation claim resting on an adjacency
 neighbour—is NOT discarded: those files stay where they are and are only
 named, because the neighbour resolver reads the same directory a sweep would
 empty. Each half reports as one stderr line grouping file names by their shared
@@ -2743,12 +2743,13 @@ recognition is stored through named text state rows in the owned world.
 worlds live. `WorldOwnedWorldSync` pushes and pulls those documents against the
 per-user cloud container—one blob per world tip under `puck/worlds/`, ETag-guarded,
 refuse-and-surface—when the composition root wires a store and a resolved
-identity. A world naming a basis pushes and pulls its WHOLE chain, not just its
-flattened tip: each chain link lives under its own `puck/worlds/basis/{name}`
-key, and a pull composing a chain-derived document writes each link to the
-local `basis/` subdirectory (never a flattened file) so the next save keeps
-writing a delta. Cloud version tokens persist in `owned-worlds/sync-state.json`
-(tips and basis links tracked separately), and the `storage.push`/
+identity. A world with imports pushes and pulls every document it composes, not
+just its flattened tip: each imported document lives under its own
+`puck/worlds/basis/{name}` key, and a pull of a composed document writes each
+one to the local `basis/` subdirectory (never a flattened file), rewriting the
+tip's import names to match, so the next save keeps writing a delta. Cloud
+version tokens persist in `owned-worlds/sync-state.json` (tips and imported
+documents tracked separately), and the `storage.push`/
 `storage.pull`/`storage.status`/`storage.credential` verbs in `Puck.World`
 drive and echo it.
 `IObjectBlobStore` also exposes `ListAsync(target, objectId, keyPrefix)` (the
@@ -2837,7 +2838,7 @@ awaits hosted definition and neighbour reads through `LoadAsync` and
 `WorldDefinitionLoader.LoadAsync`. The synchronous `TryLoad` entry delegates to
 that same path. A
 hosted definition is always stored already composed, so this load never
-resolves a basis chain—and resolves its own `references[]` through
+resolves imports—and resolves its own `references[]` through
 `WorldStorageNeighbourResolver`'s hosted-namespace arm
 (`WorldStorageNamespace.Hosted`), the same resolver the owned-worlds catalog
 uses with its default namespace.

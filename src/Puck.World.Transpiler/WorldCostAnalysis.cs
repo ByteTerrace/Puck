@@ -23,8 +23,8 @@ public static class WorldCostAnalysis {
             error: out var reason)) {
             throw new InvalidOperationException(message: reason);
         }
-        if ((definition.Basis is not null) || (definition.Imports is { Count: > 0 })) {
-            throw new InvalidOperationException(message: "Cost analysis requires the complete composed document, not a source with unresolved basis or imports.");
+        if (definition.Imports is { Count: > 0 }) {
+            throw new InvalidOperationException(message: "Cost analysis requires the complete composed document, not a source with unresolved imports.");
         }
         if (!WorldDrawBootResolver.TryResolve(definition: definition, instanceIdentity: WorldDefinitionLoader.BootInstanceName, reason: out reason, resolved: out var drawn, keys: WorldDrawSampler.Preview)
             || !WorldStateDocumentValues.TryResolve(definition: drawn, reason: out reason, resolved: out var resolved)) {

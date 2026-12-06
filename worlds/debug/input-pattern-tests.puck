@@ -1,6 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "input-pattern-tests"
+
+import "stage" defaults
 channels [
   { name: "directionX", shape: Bipolar, composition: true }
   { name: "directionY", shape: Bipolar, composition: true }

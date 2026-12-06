@@ -48,7 +48,7 @@ public sealed class StorageCompositionLawTests {
             bytes: flatBytes
         );
         File.WriteAllText(
-            contents: /*lang=json*/ """{ "basis": "basis/shared" }""",
+            contents: /*lang=json*/ """{ "imports": [{ "document": "basis/shared", "defaults": true }] }""",
             path: tipPath
         );
 
@@ -166,7 +166,7 @@ public sealed class StorageCompositionLawTests {
 
         var deltaPath = dir.WriteText(
             name: "delta.world.json",
-            text: /*lang=json*/ """{ "basis": "sibling", "motion": { "moveSpeed": 6.5 } }"""
+            text: /*lang=json*/ """{ "imports": [{ "document": "sibling", "defaults": true }], "motion": { "moveSpeed": 6.5 } }"""
         );
 
         Assert.False(condition: WorldDefinitionFileSource.TryResolveChainFiles(
@@ -218,7 +218,7 @@ public sealed class StorageCompositionLawTests {
             objectId: ContainerId
         );
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "shared", "motion": { "moveSpeed": 9.75 } }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "shared", "defaults": true }], "motion": { "moveSpeed": 9.75 } }"""),
             key: TipKey(id: "amber"),
             objectId: ContainerId
         );
@@ -264,7 +264,7 @@ public sealed class StorageCompositionLawTests {
 
         Assert.Equal(
             expected: "basis/shared",
-            actual: tipDocument[propertyName: "basis"]!.GetValue<string>()
+            actual: tipDocument[propertyName: "imports"]![0]!["document"]!.GetValue<string>()
         );
     }
     [Fact]
@@ -287,7 +287,7 @@ public sealed class StorageCompositionLawTests {
             objectId: ContainerId
         );
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "shared", "motion": { "moveSpeed": 9.75 } }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "shared", "defaults": true }], "motion": { "moveSpeed": 9.75 } }"""),
             key: TipKey(id: "amber"),
             objectId: ContainerId
         );
@@ -354,7 +354,7 @@ public sealed class StorageCompositionLawTests {
             objectId: ContainerId
         );
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "shared" }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "shared", "defaults": true }] }"""),
             key: TipKey(id: "amber"),
             objectId: ContainerId
         );
@@ -450,7 +450,7 @@ public sealed class StorageCompositionLawTests {
         Assert.NotNull(@object: tipBytes);
         Assert.NotNull(@object: basisBytes);
         Assert.Contains(
-            expectedSubstring: "\"basis\"",
+            expectedSubstring: "\"document\":\"shared\"",
             actualString: Encoding.UTF8.GetString(bytes: tipBytes!),
             comparisonType: StringComparison.Ordinal
         );
@@ -485,7 +485,7 @@ public sealed class StorageCompositionLawTests {
         File.WriteAllText(
             contents: /*lang=json*/ """
             {
-              "basis": "basis/shared",
+              "imports": [{ "document": "basis/shared", "defaults": true }],
               "identity": { "id": "topaz", "name": "topaz", "color": "#3388CC", "moveSpeedState": "identity-move-speed", "turnSpeedState": "identity-turn-speed" }
             }
             """,
@@ -556,7 +556,7 @@ public sealed class StorageCompositionLawTests {
             objectId: ContainerId
         );
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "shared", "motion": { "moveSpeed": 9.75 } }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "shared", "defaults": true }], "motion": { "moveSpeed": 9.75 } }"""),
             key: TipKey(id: "amber"),
             objectId: ContainerId
         );
@@ -596,7 +596,7 @@ public sealed class StorageCompositionLawTests {
 
         Assert.Equal(
             expected: "shared",
-            actual: cloudTip[propertyName: "basis"]!.GetValue<string>()
+            actual: cloudTip[propertyName: "imports"]![0]!["document"]!.GetValue<string>()
         );
         Assert.NotNull(@object: store.TryGetBytes(
             key: BasisKey(name: "shared"),
@@ -850,20 +850,20 @@ public sealed class StorageCompositionLawTests {
         var store = new FakeObjectBlobStore();
 
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "second" }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "second", "defaults": true }] }"""),
             key: BasisKey(name: "first"),
             objectId: ContainerId
         );
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "first" }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "first", "defaults": true }] }"""),
             key: BasisKey(name: "second"),
             objectId: ContainerId
         );
 
-        var rootBytes = Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "first" }""");
+        var rootBytes = Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "first", "defaults": true }] }""");
 
         Assert.False(condition: WorldDefinitionFileSource.TryComposeChain(
-            chainBytes: out _,
+            chain: out _,
             composed: out _,
             reason: out var reason,
             rootBytes: rootBytes,
@@ -968,7 +968,7 @@ public sealed class StorageCompositionLawTests {
             objectId: ContainerId
         );
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "amber", "motion": { "moveSpeed": 9.75 } }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "amber", "defaults": true }], "motion": { "moveSpeed": 9.75 } }"""),
             key: TipKey(id: "amber"),
             objectId: ContainerId
         );
@@ -1011,7 +1011,7 @@ public sealed class StorageCompositionLawTests {
             name: "shared.world.json"
         );
 
-        var deltaBytes = """{ "basis": "shared", "motion": { "moveSpeed": 6.5 } }"""u8.ToArray();
+        var deltaBytes = """{ "imports": [{ "document": "shared", "defaults": true }], "motion": { "moveSpeed": 6.5 } }"""u8.ToArray();
         var deltaPath = files.WriteBytes(
             name: "delta.world.json",
             bytes: deltaBytes
@@ -1039,7 +1039,7 @@ public sealed class StorageCompositionLawTests {
         // A pull also needs each authored link for local adoption. Its flattened probe must carry the same bytes.
         Assert.True(
             condition: WorldDefinitionFileSource.TryComposeChain(
-                chainBytes: out var chainBytes,
+                chain: out var chain,
                 composed: out var composed,
                 reason: out var composeReason,
                 rootBytes: deltaBytes,
@@ -1052,15 +1052,15 @@ public sealed class StorageCompositionLawTests {
         Assert.NotNull(@object: composed);
         Assert.Equal(
             expected: 2,
-            actual: chainBytes.Count
+            actual: chain.Count
         );
         Assert.Equal(
             expected: deltaBytes,
-            actual: chainBytes[0]
+            actual: chain[0].Bytes
         );
         Assert.Equal(
             expected: basisBytes,
-            actual: chainBytes[1]
+            actual: chain[1].Bytes
         );
 
         Assert.Equal(expected: file.Json, actual: Encoding.UTF8.GetBytes(s: composed.ToJsonString()));
@@ -1136,7 +1136,7 @@ public sealed class StorageCompositionLawTests {
 
         if (stall == SyncStall.PullChain) {
             inner.Seed(
-                bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "deep" }"""),
+                bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "deep", "defaults": true }] }"""),
                 key: TipKey(id: "amber"),
                 objectId: ContainerId
             );
@@ -1202,7 +1202,7 @@ public sealed class StorageCompositionLawTests {
         var store = new FakeObjectBlobStore();
 
         store.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "deep" }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "deep", "defaults": true }] }"""),
             key: BasisKey(name: "mid"),
             objectId: ContainerId
         );
@@ -1223,10 +1223,10 @@ public sealed class StorageCompositionLawTests {
             objectId: ContainerId
         );
 
-        var rootBytes = Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "mid" }""");
+        var rootBytes = Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "mid", "defaults": true }] }""");
 
         Assert.False(condition: WorldDefinitionFileSource.TryComposeChain(
-            chainBytes: out _,
+            chain: out _,
             composed: out _,
             reason: out var reason,
             rootBytes: rootBytes,
@@ -1248,10 +1248,10 @@ public sealed class StorageCompositionLawTests {
     [Fact]
     public void StorageMissingBasisBlob_RefusesNamingTheAddress() {
         var store = new FakeObjectBlobStore();
-        var rootBytes = Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "ghost" }""");
+        var rootBytes = Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "ghost", "defaults": true }] }""");
 
         Assert.False(condition: WorldDefinitionFileSource.TryComposeChain(
-            chainBytes: out _,
+            chain: out _,
             composed: out _,
             reason: out var reason,
             rootBytes: rootBytes,
@@ -1391,7 +1391,7 @@ public sealed class StorageCompositionLawTests {
             sourceFileName: tip
         );
         File.WriteAllText(
-            contents: /*lang=json*/ """{ "basis": "templates/shared" }""",
+            contents: /*lang=json*/ """{ "imports": [{ "document": "templates/shared", "defaults": true }] }""",
             path: tip
         );
 

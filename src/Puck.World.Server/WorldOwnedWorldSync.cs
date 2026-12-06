@@ -44,14 +44,14 @@ public readonly record struct WorldSyncOutcome(string Id, bool Ok, string Detail
 /// each under its own 15-second budget, and <see cref="WorldStorageNeighbourResolver.Resolve"/> reads a root (15s)
 /// then composes its chain (a second, independent 15s budget) — up to 30 seconds for one neighbour. Transport
 /// errors surface as refusals, never silently.</para>
-/// <para>An owned world naming a <c>basis</c> (a hand-placed delta over a sibling in its catalog directory's
-/// <c>basis/</c> subdirectory — outside the catalog's own directory glob, so it never enumerates as a second owned
-/// world) pushes and pulls its WHOLE chain, not just its flattened tip: <see cref="Push"/> pushes each chain link
+/// <para>An owned world that imports documents (a hand-placed delta over documents in its catalog directory's
+/// <c>basis/</c> subdirectory — outside the catalog's own directory glob, so none enumerates as a second owned world)
+/// pushes and pulls every document its imports reach, not just its flattened tip: <see cref="Push"/> pushes each
 /// under its own <c>puck/worlds/basis/{name}</c> key (<see cref="BasisAddressFor"/>), deduplicated within one
-/// <see cref="Push"/> call when two owned worlds share a link, with a per-link outcome named <c>"{name} (basis)"</c>
-/// alongside the owned world's own; <see cref="Pull"/> composes the chain before the boot gate ever sees it, over
-/// <see cref="WorldStorageDocumentSource"/> — the storage twin of the directory walk
-/// <see cref="WorldDefinitionFileSource"/> runs for a local load.</para>
+/// <see cref="Push"/> call when two owned worlds share one, with a per-document outcome named <c>"{name} (basis)"</c>
+/// alongside the owned world's own; <see cref="Pull"/> composes the imports before the boot gate ever sees them, over
+/// <see cref="WorldStorageDocumentSource"/> — the storage twin of the directory source
+/// <see cref="WorldDefinitionFileSource"/> reads for a local load.</para>
 /// </summary>
 public sealed class WorldOwnedWorldSync {
     // The one spelling of the basis-chain namespace segment — BasisAddressFor and DiscoverCloudIds' skip check both
@@ -414,7 +414,7 @@ public sealed class WorldOwnedWorldSync {
         var probePath = $"{path}.pull-probe";
 
         JsonObject? composed;
-        IReadOnlyList<byte[]> chainBytes;
+        IReadOnlyList<(string Name, byte[] Bytes)> chain;
 
         try {
             using var timeout = new CancellationTokenSource(
@@ -432,11 +432,11 @@ public sealed class WorldOwnedWorldSync {
                 rootResolvedName: WorldDocumentName.For(id: safe),
                 rootBytes: content.Content.ToArray(),
                 composed: out composed,
-                chainBytes: out chainBytes,
+                chain: out chain,
                 reason: out var composeReason
             )) {
                 return new WorldSyncOutcome(
-                    Detail: $"cloud copy's basis chain refused: {composeReason}",
+                    Detail: $"cloud copy's imports refused: {composeReason}",
                     Id: id,
                     Ok: false
                 );
@@ -445,13 +445,12 @@ public sealed class WorldOwnedWorldSync {
             return new WorldSyncOutcome(
                 Id: id,
                 Ok: false,
-                Detail: $"basis chain compose timed out after {OperationTimeout.TotalSeconds:0}s"
+                Detail: $"imports compose timed out after {OperationTimeout.TotalSeconds:0}s"
             );
         }
 
-        // A flat cloud copy (composed is null) writes its own bytes unchanged; a chain-bearing copy writes the
-        // FLATTENED composition, so the probe — and the boot gate it crosses — sees a self-contained document either
-        // way.
+        // A flat cloud copy (composed is null) writes its own bytes unchanged; an importing copy writes the FLATTENED
+        // composition, so the probe — and the boot gate it crosses — sees a self-contained document either way.
         var probeBytes = ((composed is not null)
             ? Encoding.UTF8.GetBytes(s: composed.ToJsonString())
             : content.Content.ToArray()
@@ -499,17 +498,17 @@ public sealed class WorldOwnedWorldSync {
                     Detail: $"the cloud object '{WorldsNamespace}/{WorldDocumentName.For(id: safe)}' holds a document declaring id '{incoming.Id}', not '{id}' — adopting it would file it under one id and track it under another; push it to its own key, or rename its identity to '{id}'"
                 );
             }
-            // A chain-derived cloud copy adopts as a DELTA, never a flattened document: each ancestor lands in this
-            // catalog's own basis/ directory and the tip is written with its basis member rewritten to the local
-            // spelling, so ReplaceFromSync's own Save (SavePreservingBasis) recomposes and diffs against a basis
-            // chain that already exists on disk — the same derivation-preserving path a local save runs. Written
-            // BEFORE adoption so a fresh machine's very first pull of a delta never lands a flat file that the next
-            // push would overwrite the cloud's own authored delta with.
+            // An importing cloud copy adopts as a DELTA, never a flattened document: each imported document lands in
+            // this catalog's own basis/ directory and the tip is written with its imports rewritten to the local
+            // spelling, so ReplaceFromSync's own Save (SavePreservingImports) recomposes and diffs against imports
+            // that already exist on disk — the same derivation-preserving path a local save runs. Written BEFORE
+            // adoption so a fresh machine's very first pull of a delta never lands a flat file that the next push would
+            // overwrite the cloud's own authored delta with.
             if (
                 (composed is not null) &&
-                (chainBytes.Count > 1) &&
+                (chain.Count > 1) &&
                 !TryWriteChainLinksLocally(
-                chainBytes: chainBytes,
+                chain: chain,
                 path: path,
                 reason: out var linkReason
             )
@@ -898,10 +897,9 @@ public sealed class WorldOwnedWorldSync {
         }
         return ids;
     }
-    // Chain link names are read straight off each predecessor's OWN 'basis' member — the same bare canonical
-    // spelling WorldStorageDocumentSource.TryRead resolved it under — never re-derived by any other means.
-    // chainBytes[0] is the tip, chainBytes[1..] are ancestors in resolution order (see TryComposeChain).
-    private static bool TryWriteChainLinksLocally(IReadOnlyList<byte[]> chainBytes, string path, out string reason) {
+    // Each imported document's name is the bare id WorldStorageDocumentSource.TryRead resolved it under, never re-derived
+    // by any other means. chain[0] is the tip, chain[1..] each document its imports reached (see TryComposeChain).
+    private static bool TryWriteChainLinksLocally(IReadOnlyList<(string Name, byte[] Bytes)> chain, string path, out string reason) {
         reason = string.Empty;
 
         var basisDirectory = Path.Combine(
@@ -912,27 +910,19 @@ public sealed class WorldOwnedWorldSync {
         try {
             Directory.CreateDirectory(path: basisDirectory);
 
-            var names = new string[(chainBytes.Count - 1)];
-
-            for (var index = 0; (index < names.Length); index++) {
-                var link = ((JsonObject)JsonNode.Parse(json: Encoding.UTF8.GetString(bytes: chainBytes[index]))!);
-
-                names[index] = link[propertyName: WorldDocumentBasis.BasisMemberName]!.GetValue<string>();
-            }
-
-            for (var index = 1; (index < chainBytes.Count); index++) {
+            for (var index = 1; (index < chain.Count); index++) {
                 AtomicFile.WriteAllBytes(
-                    bytes: chainBytes[index],
+                    bytes: chain[index].Bytes,
                     path: Path.Combine(
                         path1: basisDirectory,
-                        path2: WorldDocumentName.DocumentFile(name: names[(index - 1)])
+                        path2: WorldDocumentName.DocumentFile(name: chain[index].Name)
                     )
                 );
             }
 
-            var tip = ((JsonObject)JsonNode.Parse(json: Encoding.UTF8.GetString(bytes: chainBytes[0]))!);
+            var tip = ((JsonObject)JsonNode.Parse(json: Encoding.UTF8.GetString(bytes: chain[0].Bytes))!);
 
-            tip[propertyName: WorldDocumentBasis.BasisMemberName] = $"basis/{names[0]}";
+            WorldImport.MapDocuments(root: tip, map: static document => $"basis/{document}");
             AtomicFile.WriteAllBytes(
                 bytes: Encoding.UTF8.GetBytes(s: tip.ToJsonString()),
                 path: path

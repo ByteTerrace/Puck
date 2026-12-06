@@ -28,6 +28,24 @@ public sealed record WorldImport(
     /// <summary>The JSON member marking the import as a lower layer.</summary>
     public const string DefaultsMemberName = "defaults";
 
+    /// <summary>Rewrites the document each of <paramref name="root"/>'s import entries names, in place: how a document
+    /// moved between namespaces (a local directory and a flat cloud one) keeps naming what it imports.</summary>
+    /// <param name="root">The document whose root <c>imports</c> list is rewritten; one with none is left as it is.</param>
+    /// <param name="map">The new spelling of each entry's document, from its authored spelling.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="root"/> or <paramref name="map"/> is
+    /// <see langword="null"/>.</exception>
+    public static void MapDocuments(System.Text.Json.Nodes.JsonObject root, Func<string, string> map) {
+        ArgumentNullException.ThrowIfNull(argument: root);
+        ArgumentNullException.ThrowIfNull(argument: map);
+
+        if (root[WorldDocumentBasis.ImportsMemberName] is not System.Text.Json.Nodes.JsonArray entries) { return; }
+        foreach (var entry in entries.OfType<System.Text.Json.Nodes.JsonObject>()) {
+            if ((entry[DocumentMemberName] is System.Text.Json.Nodes.JsonValue value) && value.TryGetValue<string>(value: out var document)) {
+                entry[DocumentMemberName] = map(arg: document);
+            }
+        }
+    }
+
     /// <summary>Validates an alias: non-empty, a letter or underscore first, then letters, digits, and underscores
     /// only — the intersection of what a <see cref="CellName"/> admits, what <see cref="ExpressionSpelling"/> lexes
     /// as one bare name, and what cannot be mistaken for the reserved <c>$</c> vocabulary.</summary>

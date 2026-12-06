@@ -17,9 +17,9 @@
 // the plan however it is laid out.
 
 schema: "puck.world.definition.v1"
-basis: "gallery"
 documentId: "gallery"
 
+import "gallery" defaults
 import "building/layout"
 import "building/rentals"
 

@@ -3,7 +3,7 @@
 // hero spawn 68 m clear of everything and the inspection cameras round it. A lab builds on the labs' stage, which
 // carries none of the debug world's layout.
 schema: "puck.world.definition.v1"
-basis: "labs/stage"
+import "labs/stage" defaults
 import "../standard/camera"
 
 documentId: "debug-stage"

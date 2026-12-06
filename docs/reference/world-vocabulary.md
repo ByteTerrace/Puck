@@ -1024,7 +1024,6 @@ One body entry carries `advance`, `behavior`, `key`, `value` and nothing else.
 |---|---|
 | `+=` | An assignment, so there is no keyword for a reader, a diagnostic or this table to key on; lowers to `addState`. |
 | `=` | An assignment, so there is no keyword for a reader, a diagnostic or this table to key on; lowers to `setState`. |
-| `basis` | Core grammar: a document header this vocabulary does not interpret. |
 | `export` | Core grammar: the module surface, described by `Puck.Transpiler`. |
 | `for` | Core grammar: the compile-time layer, evaluated away before this vocabulary sees a statement. |
 | `import` | Core grammar: the module surface, described by `Puck.Transpiler`. |

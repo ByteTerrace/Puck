@@ -24,9 +24,9 @@
 // foot), so a failing line names the segment. Play the same route live with `world.benchmark run tree-walk`.
 
 schema: "puck.world.definition.v1"
-basis: "labs/tree"
 // The lab's own id (docs/authoring/testing-a-world.md#crossing-into-another-document).
 documentId: "lab-tree"
+import "labs/tree" defaults
 import "../gallery/building/layout"
 import "tree-walk"
 

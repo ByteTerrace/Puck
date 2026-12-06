@@ -17,7 +17,7 @@ public sealed class WorldNeighbourComposeReuseLawTests {
         using var files = new TemporaryDirectory();
 
         files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
-        var target = files.WriteText(name: "target.world.json", text: """{"basis":"basis"}""");
+        var target = files.WriteText(name: "target.world.json", text: """{"imports":[{"document":"basis","defaults":true}]}""");
         var source = Fixtures.BuildDocument() with {
             References = [new WorldReference(SafeName.Parse(candidate: "target"), WorldDocumentName.OfDocumentFile(path: target))],
             Destinations = [new WorldDestination(SafeName.Parse(candidate: "neighbour"), "target",
@@ -84,7 +84,7 @@ public sealed class WorldNeighbourComposeReuseLawTests {
         using var files = new TemporaryDirectory();
 
         files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
-        var target = files.WriteText(name: "target.world.json", text: """{"basis":"basis"}""");
+        var target = files.WriteText(name: "target.world.json", text: """{"imports":[{"document":"basis","defaults":true}]}""");
         var source = Fixtures.BuildDocument() with {
             References = [new WorldReference(SafeName.Parse(candidate: "target"), WorldDocumentName.OfDocumentFile(path: target))],
             Destinations = [
@@ -137,7 +137,7 @@ public sealed class WorldNeighbourComposeReuseLawTests {
 
         var root = files.WriteText(
             name: "root.world.json",
-            text: /*lang=json*/ """{ "basis": "basis" }"""
+            text: /*lang=json*/ """{ "imports": [{ "document": "basis", "defaults": true }] }"""
         );
 
         _ = files.WriteText(
@@ -186,7 +186,7 @@ public sealed class WorldNeighbourComposeReuseLawTests {
         for (var index = 0; (index < (WorldDocumentBasis.MaxChainDepth - 1)); index++) {
             _ = files.WriteText(
                 name: $"link{index}.world.json",
-                text: $$"""{ "basis": "link{{(index + 1)}}" }"""
+                text: $$"""{ "imports": [{ "document": "link{{(index + 1)}}", "defaults": true }] }"""
             );
         }
 
@@ -214,7 +214,7 @@ public sealed class WorldNeighbourComposeReuseLawTests {
         // that ignored its own reach would compose a chain the rule forbids.
         var above = files.WriteText(
             name: "above.world.json",
-            text: /*lang=json*/ """{ "basis": "link0" }"""
+            text: /*lang=json*/ """{ "imports": [{ "document": "link0", "defaults": true }] }"""
         );
 
         Assert.False(condition: WorldDefinitionFileSource.TryComposeDocumentTree(

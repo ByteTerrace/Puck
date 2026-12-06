@@ -12,9 +12,9 @@
 // Boot it with `--world worlds/debug/labs/far-disclosure.puck`; the seat boots facing the two.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-far-disclosure"
 
+import "stage" defaults
 import "far-disclosure-sky"
 import "lab-standard"
 import "lab-kit"

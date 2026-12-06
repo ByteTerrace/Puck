@@ -196,14 +196,13 @@ Without an annotation or conversion, the row kind comes from its values and bind
 bounds or advances. A Fixed cell written inside a loop keeps the kind when the loop produces no cells.
 The word after `:` can also name an enum. `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document reads the enums carried by its
-composed basis and document imports before it lowers its own declarations and rules. Put shared enums in a
+composed document imports before it lowers its own declarations and rules. Put shared enums in a
 document fragment and import it wherever its types and members are used. For example, an importer of a fragment that
 declares `Element` can write `slot left: Element = Element.Air`. The fragment supplies the runtime definition in
 `state.enums`. A row or a record field naming an enum the composed world's `state.enums` does not hold is PUCK119, drawn
 once by the validation of the composed world at the line that names it, and `table cards: Card` naming a record is
 PUCK107, since a table of records is a `pool`. Every refusal the validation of a composed world draws lands on the
-source's own line: the validator's path indexes the composed document, where a basis's or an import's rows come
-first, and it is traced back into the source's own document before it is read against the source map.
+source's own line: the validator's path indexes the composed document, where an import's rows come first, and it is traced back into the source's own document before it is read against the source map.
 
 A few invariants hold across every declaration form the world vocabulary lowers:
 
@@ -996,20 +995,26 @@ An un-faceted `export` declares a library surface. For example, a library
 containing `import "day-system"` and `export sunTurn` re-exports `sunTurn`.
 Each import alias must be unique in its source. Member access can continue
 through an aliased or re-exported object, as in `kit.settings.speed`.
-Both `import "daylight"` and `basis: "daylight"` can name a world declared
-inside a source that emits several worlds.
+An `import` can name a world declared inside a source that emits several
+worlds.
 
 A failed import reports its own cause while healthy imports still bind.
 The compiler defers missing-name reports that could have come from the
 failed import until that import is fixed.
 
-A document composes its basis first, then its defaults imports, then its
-ordinary imports, then its own body. Each tier refines the layer below it
-using the same rules as a document refining its basis. The importing document
-can settle a disagreement within either tier by writing the disputed value.
+A document composes its `defaults` imports first (`import "stage" defaults`,
+the documents it refines), then its ordinary imports, then its own body. Each
+layer refines the one below it: a member it writes replaces or refines the
+inherited one, a keyed row refines the row of the same key, and `null` removes
+what it inherits. The imports within one tier are siblings, so two of them
+writing different values at one place is a refusal unless the importing
+document settles it by writing the disputed value. An ordinary import is a
+module: the importing document and its other imports bind only what it
+`exports`. A `defaults` import is a document this one refines, so it lends the
+importing document, and the imports beside it, every name it declares.
 
 Module parameters typed `Row`, `Pool` or `Gate` can name declarations
-brought in by the basis or document imports. A `Module exporting score`
+brought in by document imports. A `Module exporting score`
 parameter checks the module's expanded exports, including an
 `exports { reads [ score ] }` block and declarations expanded by `if`,
 `for` or a nested `use`. A module that requires arguments is checked when

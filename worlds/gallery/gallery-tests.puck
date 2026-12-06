@@ -6,9 +6,9 @@
 // however it is laid out. The test reads no machine, so the toybox's and the rentals' machines stay mounted but unstepped.
 
 schema: "puck.world.definition.v1"
-basis: "gallery"
 documentId: "gallery"
 
+import "gallery" defaults
 import "building/layout"
 import "building/rentals"
 import "gallery-world"

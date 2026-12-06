@@ -117,7 +117,7 @@ public class LspTests {
         }
 
         var published = await LanguageServerClient.PublishedAsync(
-            text: "schema: \"puck.world.definition.v1\"\nbasis: \"stage\"\n",
+            text: "schema: \"puck.world.definition.v1\"\nimport \"stage\" defaults\n",
             uri: uri
         );
 

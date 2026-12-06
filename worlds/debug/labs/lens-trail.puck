@@ -6,8 +6,9 @@
 // Its document id is `lab-lens-trail`.
 
 schema: "puck.world.definition.v1"
-basis: "lens"
 documentId: "lab-lens-trail"
+
+import "lens" defaults
 
 metadata {
   title: "See-through lens lab, trailing"

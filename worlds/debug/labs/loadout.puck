@@ -11,9 +11,9 @@
 // lists the verbs.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-loadout"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"

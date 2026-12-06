@@ -70,7 +70,12 @@ public static class WorldFederateCommand {
             entries.AddRange(collection: peers.Select(selector: peer => peer.Identity.Pin(endpoint: peer.Endpoint, subject: peer.Subject)));
 
             var delta = (JsonObject)WorldDecompiler.WithoutNulls(node: new JsonObject {
-                ["basis"] = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: member.Entry)),
+                [WorldDocumentBasis.ImportsMemberName] = new JsonArray {
+                    new JsonObject {
+                        [WorldImport.DocumentMemberName] = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: member.Entry)),
+                        [WorldImport.DefaultsMemberName] = true,
+                    },
+                },
                 ["host"] = new JsonObject {
                     ["authority"] = member.Endpoint,
                     ["authorityNamespace"] = member.Subject,

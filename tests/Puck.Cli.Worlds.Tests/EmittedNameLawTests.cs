@@ -24,7 +24,7 @@ public sealed class EmittedNameLawTests {
         var composed = WorldCompileSession.Shared.TryCompose(
             composed: out var document,
             reason: out var reason,
-            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "basis": "foo" }"""),
+            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "foo", "defaults": true }] }"""),
             rootResolvedPath: Path.Combine(
                 path1: tree,
                 path2: "host.world.json"
@@ -152,7 +152,7 @@ public sealed class EmittedNameLawTests {
         var composed = WorldCompileSession.Shared.TryCompose(
             composed: out var document,
             reason: out var reason,
-            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "basis": "north" }"""),
+            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "north", "defaults": true }] }"""),
             rootResolvedPath: directory.PathOf(name: "worlds/host.world.json")
         );
 

@@ -189,11 +189,11 @@ public static partial class PuckPrinter {
             tokens.Source[token.Start..token.End].TrimEnd().ReplaceLineEndings("\n");
     }
 
-    /// <summary>Gets the document's own headers, <c>schema</c> and <c>basis</c>, which a property at the top level
-    /// spelling one prints quoted. Inside any block they are ordinary properties.</summary>
+    /// <summary>Gets the document's own header, <c>schema</c>, which a property at the top level spelling it prints
+    /// quoted. Inside any block it is an ordinary property.</summary>
     public static IReadOnlySet<string> DocumentHeaders { get; } = System.Collections.Frozen.FrozenSet.ToFrozenSet(
         comparer: StringComparer.Ordinal,
-        source: ["basis", "schema"]
+        source: ["schema"]
     );
 
     // The reader's own grammar, so what the printer writes is what the reader reads back.
@@ -521,10 +521,6 @@ public static partial class PuckPrinter {
             );
             if (document.Schema is not null) {
                 m_builder.Append(value: "schema: ").Append(value: Quote(text: document.Schema));
-                EndLine();
-            }
-            if (document.Basis is not null) {
-                m_builder.Append(value: "basis: ").Append(value: Quote(text: document.Basis));
                 EndLine();
             }
             Statements(

@@ -7,8 +7,8 @@
 // does, or the ladder itself changes; the cards named here follow it.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "shedding-tests"
+import "stage" defaults
 import "shedding"
 import "../standard/cards"
 

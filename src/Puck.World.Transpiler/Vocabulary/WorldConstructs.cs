@@ -14,7 +14,6 @@ public static partial class WorldConstructs {
         new(Keyword: "+=", Reason: "An assignment, so there is no keyword for a reader, a diagnostic or this table to key on; lowers to `addState`."),
         new(Keyword: "op=", Reason: "Compound assignment: `-=` adds a negated operand; the other operators set an expression, resolving a computed destination key once at the effect."),
         new(Keyword: "=", Reason: "An assignment, so there is no keyword for a reader, a diagnostic or this table to key on; lowers to `setState`."),
-        new(Keyword: "basis", Reason: "Core grammar: a document header this vocabulary does not interpret."),
         new(Keyword: "export", Reason: "Core grammar: the module surface, described by `Puck.Transpiler`."),
         new(Keyword: "for", Reason: "Core grammar: the compile-time layer, evaluated away before this vocabulary sees a statement."),
         new(Keyword: "import", Reason: "Core grammar: the module surface, described by `Puck.Transpiler`."),

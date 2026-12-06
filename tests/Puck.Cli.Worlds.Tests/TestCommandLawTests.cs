@@ -351,8 +351,8 @@ public sealed class TestCommandLawTests {
             """);
         directory.WriteText(name: "worlds/away.puck", text: """
             schema: "puck.world.definition.v1"
-            basis: "away-base"
             documentId: "away"
+            import "away-base" defaults
             """);
 
         var (notCrossed, notCrossedOutput) = RunTest(directory.PathOf(name: "worlds/home.puck"));

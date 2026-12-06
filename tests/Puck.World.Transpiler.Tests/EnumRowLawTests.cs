@@ -218,7 +218,7 @@ public sealed class EnumRowLawTests {
         );
 
         var path = directory.PathOf(name: "child.puck");
-        var source = "basis: \"base\"\n\nstate {\n    world {\n        slot left: Element = 1\n    }\n}\n";
+        var source = "import \"base\" defaults\n\nstate {\n    world {\n        slot left: Element = 1\n    }\n}\n";
         var sourceMap = new SourceMap();
 
         File.WriteAllText(contents: source, path: path);

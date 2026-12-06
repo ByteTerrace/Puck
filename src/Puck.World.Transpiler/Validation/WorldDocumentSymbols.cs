@@ -16,7 +16,7 @@ public static class WorldDocumentSymbols {
 
         var origins = new WorldDocumentOrigins();
         if (!session.TryCompose(composed: out var world, origins: origins, reason: out var reason, retainRoot: false, rootBytes: Encoding.UTF8.GetBytes(s: root.ToJsonString()), rootResolvedPath: path)) {
-            diagnostics?.ReportError(code: PuckDiagnosticCodes.CompositionRefused, message: reason, span: compilation.Document?.BasisSpan ?? SourceSpan.None);
+            diagnostics?.ReportError(code: PuckDiagnosticCodes.CompositionRefused, message: reason, span: compilation.Document?.Statements.OfType<Puck.Transpiler.Ast.ImportNode>().FirstOrDefault()?.Span ?? SourceSpan.None);
             return;
         }
         if (world is null) { return; }

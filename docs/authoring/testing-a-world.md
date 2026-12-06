@@ -15,8 +15,8 @@ tick's cost.
 
 ```puck
 schema: "puck.world.definition.v1"
-basis: "gallery"
 documentId: "gallery"
+import "gallery" defaults
 import "building/layout"
 
 machines: map(toyboxMachines, name => { name: name, running: false })
@@ -34,8 +34,8 @@ test "the watchdog records the tick a body is first under the floor" {
 }
 ```
 
-This is `worlds/debug/addons-tests.puck`: a file that imports the debug world's
-basis, then one `test` block. The `when` block poses body 0 under the floor and
+This file imports the gallery as its defaults, the world it tests, then holds one
+`test` block. The `when` block poses body 0 under the floor and
 runs ten ticks; each `expect` line must hold at the end. A `when` block may
 repeat its steps: `for item in <array> { … }` substitutes each element for
 `{item}` in the lines it holds, and `repeat <count> { … }` runs them a whole number of times,
@@ -269,7 +269,7 @@ The value is a literal of the row's own kind: a whole number for an `Int` row,
 a decimal for a `Fixed` one, `true` or `false` for a `Bool` one, a quoted string
 for a `Text` one. The row must be one the world declares, and the value must be
 one the row's kind and envelope admit — the same refusals an authored cell gets.
-The world is the composed one: a source on a `basis`, or with document imports,
+The world is the composed one: a source with document imports
 writes `given` lines against the rows it inherits and names an inherited enum's
 members (`aiSide = White`).
 
@@ -385,7 +385,7 @@ reads (`fact(...)`, `bodyPosition(...)`) are not recorded. The generated world i
 `<source stem>~<test slug>`.
 
 A row's kind is read from the composed state, so a row the source takes from its
-`basis` or an `import` (the debug world's guide and watchdog rows) is recorded
+imports (the debug world's guide and watchdog rows) is recorded
 and printed the same way as one it declares.
 
 ## Authored schedules and verdict rows

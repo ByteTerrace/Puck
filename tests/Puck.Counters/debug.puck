@@ -2,8 +2,9 @@
 // debug world's ground, reference cubes and Moth, driven offscreen by shadow.script.txt.
 
 schema: "puck.world.definition.v1"
-basis: "../../worlds/debug/debug"
 documentId: "counters-debug"
+
+import "../../worlds/debug/debug" defaults
 
 host {
   backend: auto

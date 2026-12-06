@@ -5,8 +5,8 @@
 // draws beside these moves no seat; deduction-disclosure.puck draws the same moles.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "deduction-tests"
+import "stage" defaults
 import "deduction"
 
 bodies {

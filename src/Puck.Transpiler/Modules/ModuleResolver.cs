@@ -101,7 +101,7 @@ public static class ModuleResolver {
             return statements;
         }
 
-        return [.. new ImportedSymbolRewriter(symbols: symbols).Rewrite(document: new DocumentNode(null, null, statements)).Statements.Select(selector: statement => (statement switch {
+        return [.. new ImportedSymbolRewriter(symbols: symbols).Rewrite(document: new DocumentNode(null, statements)).Statements.Select(selector: statement => (statement switch {
             LetNode let when symbols.TryGetValue(key: let.Name, value: out var renamed) => let with { Name = renamed },
             TemplateNode template when symbols.TryGetValue(key: template.Name, value: out var renamed) => template with { Name = renamed },
             _ => statement,

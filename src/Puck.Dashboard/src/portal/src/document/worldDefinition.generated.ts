@@ -322,10 +322,6 @@ export type WorldDefinition = {
     [k: string]: SdfShadeDefinitionVariant2 | null;
   } | null;
   /**
-   * Gets the basis document this file layers over, as a file path resolved against this document's own directory — the document-composition member (see WorldDocumentBasis). A file naming a basis is a delta: it authors only what differs, inheriting every omitted member from the (recursively composed) basis chain. Unrelated to the coordinate basis the validator's geometry speaks of.
-   */
-  basis?: string | null;
-  /**
    * Gets the stable document id used when this world submits to another document, or null when the document authors none.
    */
   documentId?: string | null;
@@ -334,7 +330,7 @@ export type WorldDefinition = {
    */
   exports?: WorldExports | null;
   /**
-   * Gets the ordered fragment documents this file imports — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under — the fan-in half of composition beside Basis's single-parent chain (see WorldDocumentBasis). Composition applies the basis, defaults imports, ordinary imports, and this file's own body in that order.
+   * Gets the ordered documents this file composes — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under (see WorldDocumentBasis). Composition applies the defaults imports, the ordinary imports, and this file's own body in that order, each tier refining the one below.
    */
   imports?: (WorldImport | null)[] | null;
   /**

@@ -3753,7 +3753,6 @@ public static partial class WorldModelShape {
                 M("authoring", typeof(global::Puck.World.WorldPlacementPolicyDefaults), typeof(global::Puck.World.WorldDefinition), "Authoring", None),
                 M("derivedFaceScreens", typeof(global::System.Int32), typeof(global::Puck.World.WorldDefinition), "DerivedFaceScreens", None),
                 M("authoringRaw", typeof(global::Puck.World.WorldPlacementPolicyDefaults), typeof(global::Puck.World.WorldDefinition), "AuthoringRaw", None),
-                M("basis", typeof(global::System.String), typeof(global::Puck.World.WorldDefinition), "Basis", Read | Write, static value => ((global::Puck.World.WorldDefinition)value).Basis, text: "a path or document locator"),
                 M("documentDirectory", typeof(global::System.String), typeof(global::Puck.World.WorldDefinition), "DocumentDirectory", None),
                 M("bodyState", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.ActionStateSlot>), typeof(global::Puck.World.WorldDefinition), "BodyState", None),
                 M("compiledInputHold", typeof(global::System.Object), typeof(global::Puck.World.WorldDefinition), "CompiledInputHold", None),

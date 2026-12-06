@@ -27,9 +27,9 @@
 // `--world worlds/debug/labs/moth.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-moth"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/camera"

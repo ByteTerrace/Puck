@@ -4,9 +4,9 @@
 // its far product.
 
 schema: "puck.world.definition.v1"
-basis: "../../gallery/set"
 documentId: "lab-far-disclosure-shown"
 
+import "../../gallery/set" defaults
 import "shown-columns"
 import "../../standard/visitors"
 

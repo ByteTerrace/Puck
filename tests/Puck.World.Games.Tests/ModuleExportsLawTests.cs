@@ -59,7 +59,7 @@ public sealed class ModuleExportsLawTests {
         var refused = files.WriteText(
             name: "refused.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "private" }, { "document": "reader" }] }
+            { "imports": [{ "document": "basis", "defaults": true }, { "document": "private" }, { "document": "reader" }] }
             """
         );
 
@@ -80,7 +80,7 @@ public sealed class ModuleExportsLawTests {
         var admitted = files.WriteText(
             name: "admitted.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "public" }, { "document": "reader" }] }
+            { "imports": [{ "document": "basis", "defaults": true }, { "document": "public" }, { "document": "reader" }] }
             """
         );
 

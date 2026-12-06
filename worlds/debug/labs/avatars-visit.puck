@@ -4,9 +4,9 @@
 // nothing wears this world's own avatar, the Moth.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-avatars-visit"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/portal"

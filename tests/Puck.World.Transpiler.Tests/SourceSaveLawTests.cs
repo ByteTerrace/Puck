@@ -120,7 +120,7 @@ public sealed class SourceSaveLawTests {
         using var files = new TemporaryDirectory();
 
         _ = files.WriteText(name: "base.puck", text: (WorldSources.Header + "state { world { slot inherited = 1 } }\n"));
-        var source = (basis ? Source.Replace(comparisonType: StringComparison.Ordinal, newValue: (WorldSources.Header + "basis: \"base\"\n"), oldValue: WorldSources.Header) : Source);
+        var source = (basis ? Source.Replace(comparisonType: StringComparison.Ordinal, newValue: (WorldSources.Header + "import \"base\" defaults\n"), oldValue: WorldSources.Header) : Source);
         var sourceBytes = Encoding.UTF8.GetBytes(s: source);
         var path = files.WriteBytes(name: "world.puck", bytes: (bom ? [.. Encoding.UTF8.Preamble, .. sourceBytes] : sourceBytes));
         var compiled = WorldCompileSession.Shared.Compile(source: source, sourcePath: path, cancellationToken: TestContext.Current.CancellationToken);

@@ -8,8 +8,8 @@
 // replica and a presentation session read the same way in each.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "shedding-disclosure"
+import "stage" defaults
 import "shedding"
 import "../standard/cards"
 

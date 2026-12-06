@@ -1,6 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "input-allocation-tests"
+
+import "stage" defaults
 
 // The authored vocabulary exceeds both banks. Each selected page uses 16 axes
 // and 32 buttons; binding pages cannot grant eligibility to a dormant action.

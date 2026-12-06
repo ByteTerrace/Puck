@@ -1,7 +1,8 @@
 // Semantic events travel through the same source capture and authority queue as physical input.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "input-history-tests"
+
+import "stage" defaults
 
 channels [
   { name: "tapA", shape: Binary, composition: true }

@@ -7,8 +7,8 @@
 // The run ends long before the day's close, so nothing the game reveals on purpose differs between the worlds.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "deduction-disclosure"
+import "stage" defaults
 import "deduction"
 
 bodies {

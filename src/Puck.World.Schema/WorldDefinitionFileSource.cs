@@ -46,11 +46,11 @@ public static partial class WorldDefinitionFileSource {
 
         return true;
     }
-    // The one recursive whole-file composer: resolves `resolvedPath`'s basis (recursively, through this same core)
-    // and its own `imports` (each recursively resolved through this same core, then folded left to right by
-    // WorldDocumentBasis.TryMergeImports), then layers basis -> imports -> this file's own body into its owned
-    // tree, per WorldDocumentBasis's remarks. `stack` is the pre-own-body layer (basis merged under the folded
-    // import layer) — what a derivation-preserving save diffs a target against; `composed` is the final tree.
+    // The one recursive whole-file composer: resolves `resolvedPath`'s own `imports` (each recursively resolved
+    // through this same core, then folded tier by tier by WorldDocumentBasis.TryMergeImports), then layers the
+    // imports -> this file's own body into its owned tree, per WorldDocumentBasis's remarks. `stack` is the
+    // pre-own-body layer (the folded imports) — what a derivation-preserving save diffs a target against;
+    // `composed` is the final tree.
     // `ancestors` is the resolution path from the top down to (not including) `resolvedPath`: a stack, not a global
     // visited set, so two imports independently reaching the same shared ancestor (a diamond) is never a cycle.
     private static bool TryComposeLayers(IWorldDocumentSource source, string resolvedPath, byte[] bytes, IReadOnlyList<string> ancestors, bool serveHeldImage, out JsonObject? stack, out JsonObject? composed, out ComposedChain touched, out int reach, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainImage = true) => TryComposeLayersHeld(
@@ -206,9 +206,9 @@ public static partial class WorldDefinitionFileSource {
             touched: touched
         );
     }
-    // Shares TryComposeLayers' cycle/depth walk and basis-then-imports-then-own-body recursion order, but collects
+    // Shares TryComposeLayers' cycle/depth walk and imports-then-own-body recursion order, but collects
     // a (path, own top-level keys) entry per file instead of merging JSON — the read-back `world.imports` prints.
-    // Each entry's keys are exactly what that file's own JSON declares at the root (basis/imports/exports members
+    // Each entry's keys are exactly what that file's own JSON declares at the root (imports/exports members
     // excluded; exports ride beside the keys as authored), in MERGE order: a later entry's same key overrides an
     // earlier one's.
     private static bool TryDescribeLayers(IWorldDocumentSource source, string resolvedPath, string? alias, byte[] bytes, IReadOnlyList<string> ancestors, List<(string Path, string? Alias, IReadOnlyList<string> Keys, WorldExports? Exports)> layers, out string reason) {
@@ -237,44 +237,6 @@ public static partial class WorldDefinitionFileSource {
         }
 
         var nextAncestors = ((IReadOnlyList<string>)[.. ancestors, resolvedPath]);
-
-        if (root.TryGetPropertyValue(
-            jsonNode: out var basisNode,
-            propertyName: WorldDocumentBasis.BasisMemberName
-        )) {
-            if (
-                (basisNode is not JsonValue basisValue) ||
-                !basisValue.TryGetValue<string>(value: out var basisName) ||
-                (basisName.Length == 0)
-            ) {
-                reason = $"'{WorldDocumentBasis.BasisMemberName}' in {WorldDocumentLabel.Of(path: resolvedPath)} must be a non-empty document name.";
-
-                return false;
-            }
-
-            if (!TryReadDocument(
-                content: out var basisContent,
-                name: basisName,
-                reason: out reason,
-                referrerName: resolvedPath,
-                resolvedName: out var basisResolvedName,
-                source: source
-            )) {
-                return false;
-            }
-
-            if (!TryDescribeLayers(
-                alias: null,
-                ancestors: nextAncestors,
-                bytes: basisContent!,
-                layers: layers,
-                reason: out reason,
-                resolvedPath: basisResolvedName,
-                source: source
-            )) {
-                return false;
-            }
-        }
 
         if (root.TryGetPropertyValue(
             jsonNode: out var importsNode,
@@ -329,11 +291,6 @@ public static partial class WorldDefinitionFileSource {
             .Where(predicate: static name => (
                 !string.Equals(
             a: name,
-            b: WorldDocumentBasis.BasisMemberName,
-            comparisonType: StringComparison.Ordinal
-        ) &&
-                !string.Equals(
-            a: name,
             b: WorldDocumentBasis.ImportsMemberName,
             comparisonType: StringComparison.Ordinal
         ) &&
@@ -381,7 +338,7 @@ public static partial class WorldDefinitionFileSource {
     /// failure.</param>
     /// <param name="reason">The one-line refusal (an absent, unreadable or undecodable file, a refused composition,
     /// or a document that does not parse), or empty on success.</param>
-    /// <param name="documents">The source the root and every basis/import reference read through, or
+    /// <param name="documents">The source the root and every import reference read through, or
     /// <see langword="null"/> for <see cref="LocalDocuments"/>. A source that lowers <c>.puck</c> makes the pin cover
     /// the lowered document.</param>
     /// <param name="catalogFingerprint">The stable metadata fingerprint partitioning composed images for this host
@@ -447,18 +404,15 @@ public static partial class WorldDefinitionFileSource {
             return false;
         }
 
-        // The basis/imports composition composes on the raw JSON trees, before the strict parse: a delta, a partial
-        // template, or an import fragment can never parse as a WorldDefinition on its own (required members), so the
-        // model only ever sees the finished composition — with the consumed `basis`/`imports` members stripped,
-        // which is why a live document's Basis/Imports are always null. The substring gate keeps flat documents on
-        // the untouched single-parse path.
+        // Import composition composes on the raw JSON trees, before the strict parse: a delta, a partial template, or
+        // an import fragment can never parse as a WorldDefinition on its own (required members), so the model only
+        // ever sees the finished composition — with the consumed `imports` member stripped, which is why a live
+        // document's Imports are always null. The substring gate keeps flat documents on the untouched single-parse
+        // path.
         // The pin of a flat document is over its own bytes; a composition hands back its own.
         var hash = string.Empty;
 
-        if (
-            (json.Span.IndexOf(value: "\"basis\""u8) >= 0) ||
-            (json.Span.IndexOf(value: "\"imports\""u8) >= 0)
-        ) {
+        if (json.Span.IndexOf(value: "\"imports\""u8) >= 0) {
             if (!TryComposeChainBytes(
                 source: (documents ?? LocalDocuments),
                 rootResolvedName: PuckPaths.Normalize(path: path),
@@ -474,7 +428,7 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
 
-            // composed is null when the root names neither basis nor imports, or its bytes are not a JSON object at
+            // composed is null when the root names no imports, or its bytes are not a JSON object at
             // all — the root's own `json` and pin stand, and the strict parse below owns the wording.
             if (composed is not null) {
                 json = composed;
@@ -590,33 +544,6 @@ public static partial class WorldDefinitionFileSource {
 
         return true;
     }
-    private static bool TryResolveBasisPath(JsonNode? basisNode, string referrerPath, out string? basisPath, out string reason) {
-        basisPath = null;
-
-        if (
-            (basisNode is not JsonValue value) ||
-            !value.TryGetValue<string>(value: out var name) ||
-            (name.Length == 0)
-        ) {
-            reason = $"'{WorldDocumentBasis.BasisMemberName}' in {WorldDocumentLabel.Of(path: referrerPath)} must be a non-empty document name.";
-
-            return false;
-        }
-
-        if (!TryResolveDocumentBeside(
-            documentPath: out var documentPath,
-            name: name,
-            reason: out reason,
-            referrerName: referrerPath,
-            sourcePath: out _
-        )) {
-            return false;
-        }
-
-        basisPath = documentPath;
-
-        return true;
-    }
     // The one reader of s_composedDocuments on the composition path. A held image answers only when it still stands
     // for this reader (ImageStillStands) and its subtree still fits under the depth rule from where this reader
     // stands. The tree is parsed out of the image's own UTF-8 JSON, never handed out by reference: whoever receives
@@ -696,109 +623,11 @@ public static partial class WorldDefinitionFileSource {
 
         return true;
     }
-    // The one cycle/depth/read walk both TryComposeChain (which then merges) and TryResolveChainFiles (which only
-    // collects) run — so the two can never refuse a cycle, a depth overrun, or a malformed ancestor differently.
-    // `chain[0]` is always the root itself; a root with no `basis` member (or one that does not parse as a JSON
-    // object at all) returns a one-element chain rather than refusing — a non-composing root is not this walk's
-    // concern, it is the caller's strict-parse concern. Each link's own already-parsed `JsonObject` rides along in
-    // `Parsed` (null only for the one-element/no-basis root case, where nothing downstream reads it) so a caller
-    // composing the chain never re-parses bytes this walk already decoded.
-    private static bool TryWalkChain(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out List<(string ResolvedName, byte[] Bytes, JsonObject? Parsed)> chain, out string reason) {
-        chain = [(rootResolvedName, rootBytes, null)];
-        reason = string.Empty;
-
-        JsonObject? currentObject;
-
-        try {
-            currentObject = (ParseJson(bytes: rootBytes) as JsonObject);
-        } catch (JsonException) {
-            currentObject = null;
-        }
-
-        if (currentObject is null) {
-            return true;
-        }
-
-        chain[0] = (chain[0].ResolvedName, chain[0].Bytes, currentObject);
-
-        var visited = new List<string> { rootResolvedName };
-        var currentResolvedName = rootResolvedName;
-
-        while (true) {
-            if (!currentObject.TryGetPropertyValue(
-                jsonNode: out var basisNode,
-                propertyName: WorldDocumentBasis.BasisMemberName
-            )) {
-                return true;
-            }
-
-            if (
-                (basisNode is not JsonValue basisValue) ||
-                !basisValue.TryGetValue<string>(value: out var name) ||
-                (name.Length == 0)
-            ) {
-                reason = $"'{WorldDocumentBasis.BasisMemberName}' in {WorldDocumentLabel.Of(path: currentResolvedName)} must be a non-empty document name.";
-
-                return false;
-            }
-
-            if (!TryReadDocument(
-                content: out var content,
-                name: name,
-                reason: out var readReason,
-                referrerName: currentResolvedName,
-                resolvedName: out var resolvedName,
-                source: source
-            )) {
-                reason = readReason;
-
-                return false;
-            }
-
-            if (visited.Contains(
-                value: resolvedName,
-                comparer: StringComparer.OrdinalIgnoreCase
-            )) {
-                reason = $"basis chain cycles back to {WorldDocumentLabel.Of(path: resolvedName)} (chain: {string.Join(
-                    separator: " -> ",
-                    values: visited.Select(selector: static link => WorldDocumentLabel.Of(path: link))
-                )}).";
-
-                return false;
-            }
-
-            if (visited.Count >= WorldDocumentBasis.MaxChainDepth) {
-                reason = $"basis chain exceeds {WorldDocumentBasis.MaxChainDepth} documents at {WorldDocumentLabel.Of(path: resolvedName)}.";
-
-                return false;
-            }
-
-            JsonObject? nextObject;
-
-            try {
-                nextObject = (ParseJson(bytes: content!) as JsonObject);
-            } catch (JsonException) {
-                nextObject = null;
-            }
-
-            if (nextObject is null) {
-                reason = $"basis document {WorldDocumentLabel.Of(path: resolvedName)} does not hold a JSON object.";
-
-                return false;
-            }
-
-            chain.Add(item: (resolvedName, content!, nextObject));
-            visited.Add(item: resolvedName);
-            currentObject = nextObject;
-            currentResolvedName = resolvedName;
-        }
-    }
-
     private static readonly Lock LocalDocumentsInstall = new();
 
     private static IWorldDocumentSource? InstalledLocalDocuments;
 
-    /// <summary>Gets the source every local file load resolves a <c>basis</c> or an <c>imports[].document</c> through
+    /// <summary>Gets the source every local file load resolves an <c>imports[].document</c> through
     /// when its caller names none: the one a host installed (<see cref="UseLocalDocuments"/>), or
     /// <see cref="DirectoryDocuments"/> in a host that installed none. The game, the CLI and the test hosts install the
     /// transpiler's document composer, so a document with a <c>.puck</c> source resolves to that source in every local
@@ -912,8 +741,8 @@ public static partial class WorldDefinitionFileSource {
     /// through <see cref="Path.Combine(string,string)"/>/<see cref="Path.GetFullPath(string)"/>, replayed over
     /// forward-slash-separated keys with no filesystem underneath, so a caller resolving a reference by name alone
     /// (a browser runtime discovering which alias a document composed under) resolves it exactly as a directory load
-    /// would (a <c>games/</c> fragment importing a sibling by bare name, a <c>shards/</c> shard naming its basis as
-    /// <c>"../puck"</c>). The result is the combined document name; <see cref="WorldDocumentName.DocumentFile"/> names
+    /// would (a <c>games/</c> fragment importing a sibling by bare name, a <c>shards/</c> shard importing its defaults
+    /// as <c>"../puck"</c>). The result is the combined document name; <see cref="WorldDocumentName.DocumentFile"/> names
     /// its file.</summary>
     /// <param name="referrerName">The referring document's own resolved name.</param>
     /// <param name="name">The authored reference, exactly as the document spells it.</param>
@@ -1060,17 +889,16 @@ public static partial class WorldDefinitionFileSource {
             values: segments
         );
     }
-    /// <summary>Loads the document at <paramref name="path"/> as its composed raw JSON tree — its basis chain and
-    /// its own imports resolved and merged, both consumed members stripped — without parsing or
-    /// validating it. A flat document returns its own tree. The seam the derivation-preserving save uses to obtain
-    /// the basis/imports side of its diff, where a referenced document may be a partial fragment no model parse
-    /// could admit on its own.</summary>
+    /// <summary>Loads the document at <paramref name="path"/> as its composed raw JSON tree — its imports resolved and
+    /// merged, the consumed member stripped — without parsing or validating it. A flat document returns its own tree.
+    /// The seam the derivation-preserving save uses to obtain the imports side of its diff, where a referenced document
+    /// may be a partial fragment no model parse could admit on its own.</summary>
     /// <param name="path">The document file to compose.</param>
     /// <param name="tree">The composed tree on success; <see langword="null"/> on failure.</param>
     /// <param name="reason">The one-line failure reason, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
     /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/> for structural composition without provider metadata rewriting.</param>
-    /// <param name="documents">The source every basis and import resolves through, or <see langword="null"/> for
+    /// <param name="documents">The source every import resolves through, or <see langword="null"/> for
     /// <see cref="LocalDocuments"/>.</param>
     /// <param name="content">The document's bytes as the caller read them, or <see langword="null"/> to read the file at
     /// <paramref name="path"/>.</param>
@@ -1112,12 +940,12 @@ public static partial class WorldDefinitionFileSource {
     /// <c>&lt;alias&gt;_&lt;name&gt;</c>, <see cref="WorldModuleExports.TryTake"/> and
     /// <see cref="WorldModuleExports.TryCheckLayers"/> enforce its declared <c>exports</c>), so a fragment fetched as
     /// bytes over the network composes identically to one loaded from a <c>games/*.world.json</c> file. Neither
-    /// input may itself declare a further <c>basis</c> or <c>imports</c> — this is a single composition step, not a
-    /// recursive resolve, since the caller (a browser runtime) has no file system to resolve one against; either
-    /// carrying one refuses by name through the same <see cref="TryComposeLayers"/> path a directory load runs.
+    /// input may itself declare further <c>imports</c> — this is a single composition step, not a recursive resolve,
+    /// since the caller (a browser runtime) has no file system to resolve one against; either carrying one refuses by
+    /// name through the same <see cref="TryComposeLayers"/> path a directory load runs.
     /// </summary>
-    /// <param name="hostBytes">The host document's raw bytes (the basis the fragment composes under — e.g. an
-    /// official <c>standard.puck</c> fetched by the caller).</param>
+    /// <param name="hostBytes">The host document's raw bytes, imported as the defaults the fragment composes over —
+    /// e.g. an official <c>standard.puck</c> fetched by the caller.</param>
     /// <param name="fragmentBytes">The fragment's raw bytes (a district or game document carrying <c>exports</c>).</param>
     /// <param name="alias">The alias the fragment composes under — every row it declares appears in the result as
     /// <c>&lt;alias&gt;_&lt;name&gt;</c>.</param>
@@ -1132,8 +960,11 @@ public static partial class WorldDefinitionFileSource {
         ArgumentException.ThrowIfNullOrEmpty(argument: alias);
 
         var root = new JsonObject {
-            [WorldDocumentBasis.BasisMemberName] = "host",
             [WorldDocumentBasis.ImportsMemberName] = new JsonArray {
+                new JsonObject {
+                    [WorldImport.DocumentMemberName] = "host",
+                    [WorldImport.DefaultsMemberName] = true,
+                },
                 new JsonObject {
                     [WorldImport.DocumentMemberName] = "fragment",
                     [WorldImport.AsMemberName] = alias,
@@ -1159,16 +990,16 @@ public static partial class WorldDefinitionFileSource {
             touched: out _
         );
     }
-    /// <summary>Composes <paramref name="path"/>'s basis-and-imports graph, stopping BEFORE its own body — the
-    /// layer a derivation-preserving save diffs a target definition against (see
-    /// <see cref="WorldDefinitionSerialization.SavePreservingBasis"/>). An absent basis and absent imports both
-    /// compose to an empty object, matching a flat file's empty inheritance.</summary>
+    /// <summary>Composes <paramref name="path"/>'s imports graph, stopping BEFORE its own body — the layer a
+    /// derivation-preserving save diffs a target definition against (see
+    /// <see cref="WorldDefinitionSerialization.SavePreservingImports"/>). Absent imports compose to an empty object,
+    /// matching a flat file's empty inheritance.</summary>
     /// <param name="path">The document file to compose.</param>
-    /// <param name="stack">The composed basis-plus-imports layer on success; <see langword="null"/> on failure.</param>
+    /// <param name="stack">The composed imports layer on success; <see langword="null"/> on failure.</param>
     /// <param name="reason">The one-line failure reason, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
     /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/> for structural composition without provider metadata rewriting.</param>
-    /// <returns><see langword="true"/> when the file was readable and its basis/imports graph composed.</returns>
+    /// <returns><see langword="true"/> when the file was readable and its imports graph composed.</returns>
     public static bool TryComposeStackTree(string path, out JsonObject? stack, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) {
         stack = null;
 
@@ -1202,18 +1033,18 @@ public static partial class WorldDefinitionFileSource {
             return false;
         }
     }
-    /// <summary>Describes <paramref name="path"/>'s whole basis-and-imports graph in merge order — the read-back
+    /// <summary>Describes <paramref name="path"/>'s whole imports graph in merge order — the read-back
     /// <c>world.imports</c> prints: each resolved file path paired with the top-level keys ITS OWN JSON declares
-    /// (basis/imports members excluded), from the deepest basis ancestor through each import tier to the file's own
+    /// (imports and exports members excluded), from the defaults tier through the ordinary imports to the file's own
     /// body last. See <see cref="WorldDocumentBasis"/> for how each layer refines the one below it.</summary>
     /// <param name="path">The document or <c>.puck</c> source file to describe.</param>
     /// <param name="layers">Each layer in merge order on success — its resolved path, the alias it composed under
-    /// (<see langword="null"/> for a basis link or an unaliased import), its own top-level keys, and the
+    /// (<see langword="null"/> for an unaliased import or the file itself), its own top-level keys, and the
     /// <c>exports</c> it authors as written (<see langword="null"/> when it authors none); empty on failure.</param>
     /// <param name="reason">The one-line failure reason, or empty on success.</param>
     /// <param name="content">The JSON document's bytes supplied by the caller, or <see langword="null"/> to read
     /// <paramref name="path"/> through <see cref="TryReadDocumentFile"/>, lowering a source file to its document.</param>
-    /// <param name="documents">The source a <c>.puck</c> root and every basis and import resolve through, or
+    /// <param name="documents">The source a <c>.puck</c> root and every import resolve through, or
     /// <see langword="null"/> for <see cref="LocalDocuments"/>.</param>
     /// <returns><see langword="true"/> when the file was readable and its graph resolved.</returns>
     public static bool TryDescribeComposition(string path, out IReadOnlyList<(string Path, string? Alias, IReadOnlyList<string> Keys, WorldExports? Exports)> layers, out string reason, byte[]? content = null, IWorldDocumentSource? documents = null) {
@@ -1394,31 +1225,15 @@ public static partial class WorldDefinitionFileSource {
         reason = string.Empty;
         return true;
     }
-    /// <summary>Reads the document at <paramref name="path"/> just far enough to resolve its <c>basis</c> member —
-    /// the save-side peek <c>world.save</c> uses to decide between a derivation-preserving delta write and a flat
-    /// write. The file is the one source of truth for its own derivation; nothing caches this between load and
-    /// save.</summary>
+    /// <summary>Reads a document's imports just far enough to resolve them — the save-side peek <c>world.save</c> uses
+    /// to decide between a derivation-preserving delta write and a flat write. The file is the one source of truth for
+    /// its own derivation; nothing caches this between load and save.</summary>
     /// <param name="path">The document file to peek.</param>
-    /// <param name="basisPath">The resolved absolute basis path, or <see langword="null"/> when the document
-    /// declares none.</param>
-    /// <param name="reason">The one-line failure reason, or empty on success.</param>
-    /// <returns><see langword="true"/> when the file was readable and its root answered; a missing <c>basis</c>
-    /// member is a success with a <see langword="null"/> <paramref name="basisPath"/>.</returns>
-    public static bool TryPeekBasis(string path, out string? basisPath, out string reason) =>
-        TryPeekComposition(path, out basisPath, out _, out reason, includeImports: false);
-
-    /// <summary>Reads a document's basis and imports for a save that preserves its derivation.</summary>
-    /// <param name="path">The document file to peek.</param>
-    /// <param name="basisPath">The resolved absolute basis path, or <see langword="null"/> when it has no basis.</param>
     /// <param name="imports">Each import with its document name resolved to an absolute path, or an empty list
     /// when the document declares none.</param>
     /// <param name="reason">The one-line failure reason, or empty on success.</param>
-    /// <returns><see langword="true"/> when the file was readable and its composition declarations resolved.</returns>
-    public static bool TryPeekComposition(string path, out string? basisPath, out IReadOnlyList<WorldImport> imports, out string reason) =>
-        TryPeekComposition(path, out basisPath, out imports, out reason, includeImports: true);
-
-    private static bool TryPeekComposition(string path, out string? basisPath, out IReadOnlyList<WorldImport> imports, out string reason, bool includeImports) {
-        basisPath = null;
+    /// <returns><see langword="true"/> when the file was readable and its imports resolved.</returns>
+    public static bool TryPeekComposition(string path, out IReadOnlyList<WorldImport> imports, out string reason) {
         imports = [];
 
         try {
@@ -1430,12 +1245,7 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
 
-            if (root.TryGetPropertyValue(WorldDocumentBasis.BasisMemberName, out var basisNode) &&
-                !TryResolveBasisPath(basisNode: basisNode, basisPath: out basisPath, reason: out reason, referrerPath: path)) {
-                return false;
-            }
-
-            if (!includeImports || !root.TryGetPropertyValue(
+            if (!root.TryGetPropertyValue(
                 jsonNode: out var importsNode,
                 propertyName: WorldDocumentBasis.ImportsMemberName
             )) {
@@ -1462,16 +1272,17 @@ public static partial class WorldDefinitionFileSource {
                     return false;
                 }
 
-                if (!TryResolveBasisPath(
-                    basisNode: JsonValue.Create(value: import!.Document),
-                    basisPath: out var resolvedEntry,
+                if (!TryResolveDocumentBeside(
+                    documentPath: out var resolvedEntry,
+                    name: import!.Document,
                     reason: out reason,
-                    referrerPath: path
+                    referrerName: path,
+                    sourcePath: out _
                 )) {
                     return false;
                 }
 
-                resolved.Add(item: import with { Document = resolvedEntry! });
+                resolved.Add(item: import with { Document = resolvedEntry });
             }
 
             imports = resolved;
@@ -1484,24 +1295,22 @@ public static partial class WorldDefinitionFileSource {
             return false;
         }
     }
-    /// <summary>Walks <paramref name="path"/>'s basis chain over the local filesystem WITHOUT merging — returns each
-    /// file's own base name and raw bytes, derived document first, in resolution order. The push-side twin of
-    /// <see cref="TryComposeChain"/>: a push wants each chain link's OWN authored bytes (to round-trip the authored
-    /// delta shape into the cloud), never the merged composite a load produces. Every non-root link must resolve to
-    /// a direct child of <paramref name="path"/>'s own directory's <c>basis</c> subdirectory — refused by name
-    /// otherwise — so two differently-rooted chains can never flatten onto the same pushed blob name by
-    /// coincidence. When a chain has more than one link, the ROOT's own returned bytes carry its <c>basis</c> member
-    /// rewritten from the local, directory-crossing spelling (<c>"basis/&lt;name&gt;"</c>) to the bare canonical
-    /// name a flat cloud namespace addresses it by — every deeper link's own authored <c>basis</c> member (if any)
-    /// is already a bare sibling spelling and needs no rewrite. The rewrite re-serializes the root through
-    /// <c>ToJsonString()</c>, so a pushed root's bytes are not its authored file's own bytes, and its
-    /// content-address pin differs from the local chain's.</summary>
-    /// <param name="path">The file to walk.</param>
-    /// <param name="chain">Each chain link's own document name (<see cref="WorldDocumentName"/>, its file name without
-    /// the directory or the document suffix) paired with its raw bytes, derived document first.</param>
-    /// <param name="reason">The one-line refusal reason (unreadable, cycle, depth, an ancestor outside the basis
-    /// subdirectory), or empty on success.</param>
-    /// <returns><see langword="true"/> when the chain resolved.</returns>
+    /// <summary>Reads every document <paramref name="path"/>'s imports reach over the local filesystem, each with its
+    /// own authored bytes: the push-side twin of <see cref="TryComposeChain"/>, since a push round-trips each
+    /// document's authored delta into the cloud rather than the composite a load produces. Every imported document
+    /// must be a direct child of <paramref name="path"/>'s own directory's <c>basis</c> subdirectory — refused by name
+    /// otherwise — so two differently-rooted owned worlds can never flatten onto the same pushed blob name by
+    /// coincidence. When the root imports anything, its returned bytes carry each import entry rewritten from the
+    /// local, directory-crossing spelling (<c>"basis/&lt;name&gt;"</c>) to the bare name a flat cloud namespace
+    /// addresses it by; every imported document names its own imports as bare siblings already. The rewrite
+    /// re-serializes the root through <c>ToJsonString()</c>, so a pushed root's bytes are not its authored file's own
+    /// bytes, and its content-address pin differs from the local one.</summary>
+    /// <param name="path">The file to read.</param>
+    /// <param name="chain">Each document's own name (<see cref="WorldDocumentName"/>, its file name without the
+    /// directory or the document suffix) paired with its raw bytes, the root first.</param>
+    /// <param name="reason">The one-line refusal reason (unreadable, a composition refusal, a document outside the
+    /// <c>basis</c> subdirectory), or empty on success.</param>
+    /// <returns><see langword="true"/> when every document resolved.</returns>
     public static bool TryResolveChainFiles(string path, out IReadOnlyList<(string Name, byte[] Bytes)> chain, out string reason) {
         chain = [];
 
@@ -1523,48 +1332,60 @@ public static partial class WorldDefinitionFileSource {
 
         var rootResolvedName = PuckPaths.Normalize(path: path);
 
-        if (!TryWalkChain(
-            source: DirectoryDocuments,
-            rootResolvedName: rootResolvedName,
-            rootBytes: bytes,
+        if (!TryComposeChain(
             chain: out var links,
-            reason: out reason
+            composed: out _,
+            reason: out reason,
+            rootBytes: bytes,
+            rootResolvedName: rootResolvedName,
+            source: DirectoryDocuments
         )) {
             return false;
         }
 
-        if (links.Count > 1) {
+        var pushed = links.ToList();
+
+        if (pushed.Count > 1) {
             var basisDirectory = Path.Combine(
                 path1: (Path.GetDirectoryName(path: rootResolvedName) ?? "."),
                 path2: "basis"
             );
 
-            for (var index = 1; (index < links.Count); index++) {
-                var linkDirectory = Path.GetDirectoryName(path: links[index].ResolvedName);
-
+            for (var index = 1; (index < pushed.Count); index++) {
                 if (!string.Equals(
-                    a: linkDirectory,
+                    a: Path.GetDirectoryName(path: pushed[index].Name),
                     b: basisDirectory,
                     comparisonType: StringComparison.OrdinalIgnoreCase
                 )) {
-                    reason = $"'{WorldDocumentLabel.Of(path: links[index].ResolvedName)}' does not live directly under the owned world's basis directory — a pushed chain link must sit there so its cloud key can never collide with another chain's link";
+                    reason = $"'{WorldDocumentLabel.Of(path: pushed[index].Name)}' does not live directly under the owned world's basis directory — a pushed document must sit there so its cloud key can never collide with another owned world's";
 
                     return false;
                 }
             }
 
-            // The root's own authored `basis` spelling crosses from the owned-worlds directory into its `basis/`
-            // subdirectory (a LOCAL-only spelling, meaningless in the cloud's flat namespace) — rewritten to the
-            // deeper link's own bare document name before push. Every deeper link already names its own basis, if any,
-            // as a bare sibling (every link lives in the SAME `basis/` directory per the check above), so only the
-            // root needs rewriting.
-            var rootObject = links[0].Parsed!;
+            // The root's own import spellings cross from the owned-worlds directory into its `basis/` subdirectory (a
+            // local-only spelling, meaningless in the cloud's flat namespace), so each is rewritten to the bare name
+            // of the document it resolves to. Every imported document lives in that same directory and names its own
+            // imports as bare siblings, so only the root needs rewriting.
+            var rootObject = (JsonObject)ParseJson(bytes: bytes)!;
+            var unresolved = string.Empty;
 
-            rootObject[propertyName: WorldDocumentBasis.BasisMemberName] = WorldDocumentName.OfDocumentFile(path: Path.GetFileName(path: links[1].ResolvedName));
-            links[0] = (links[0].ResolvedName, Encoding.UTF8.GetBytes(s: rootObject.ToJsonString()), rootObject);
+            WorldImport.MapDocuments(root: rootObject, map: document => {
+                if (TryResolveDocumentBeside(documentPath: out var resolved, name: document, reason: out var why, referrerName: rootResolvedName, sourcePath: out _)) {
+                    return WorldDocumentName.OfDocumentFile(path: Path.GetFileName(path: resolved));
+                }
+                unresolved = why;
+                return document;
+            });
+            if (unresolved.Length > 0) {
+                reason = unresolved;
+
+                return false;
+            }
+            pushed[0] = (rootResolvedName, Encoding.UTF8.GetBytes(s: rootObject.ToJsonString()));
         }
 
-        chain = [.. links.Select(selector: static link => (WorldDocumentName.OfDocumentFile(path: Path.GetFileName(path: link.ResolvedName)), link.Bytes))];
+        chain = [.. pushed.Select(selector: static link => (WorldDocumentName.OfDocumentFile(path: Path.GetFileName(path: link.Name)), link.Bytes))];
 
         return true;
     }
@@ -1590,7 +1411,7 @@ public static partial class WorldDefinitionFileSource {
 
     // A fully in-memory IWorldDocumentSource for TryComposeFragmentBytes: the two names the synthetic root below
     // ever names ("host", "fragment") resolve to caller-supplied bytes, never a file. Any other name is a fragment
-    // or host that itself declares basis/imports of its own — refused by name, since neither this entry point nor
+    // or host that itself declares imports of its own — refused by name, since neither this entry point nor
     // its caller (a browser runtime with no filesystem) can resolve a further file reference.
     private sealed class InMemoryDocumentSource(byte[] host, byte[] fragment) : IWorldDocumentSource {
         public bool TryRead(string name, string referrerName, out string resolvedName, out byte[]? content, out string reason) {
@@ -1609,7 +1430,7 @@ public static partial class WorldDefinitionFileSource {
                     return true;
                 default:
                     content = null;
-                    reason = $"'{name}' (named by {WorldDocumentLabel.Of(path: referrerName)}) resolves to nothing — this composition is in-memory only and carries no further basis or imports beyond the fragment itself.";
+                    reason = $"'{name}' (named by {WorldDocumentLabel.Of(path: referrerName)}) resolves to nothing — this composition is in-memory only and carries no further imports beyond the host and the fragment.";
 
                     return false;
             }

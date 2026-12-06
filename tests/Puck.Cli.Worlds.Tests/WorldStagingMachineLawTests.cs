@@ -11,7 +11,7 @@ namespace Puck.Cli.Worlds.Tests;
 public sealed class WorldStagingMachineLawTests {
     // THE LAW: composition relocates each inherited cabinet from the document that authored it before staging the
     // merged world. A same-named root file is the red control: relocating an inherited path as a root path loads it.
-    [InlineData("basis")]
+    [InlineData("defaults")]
     [InlineData("import")]
     [InlineData("alias")]
     [Theory]
@@ -40,12 +40,12 @@ public sealed class WorldStagingMachineLawTests {
             """);
         var world = new JsonObject { ["schema"] = WorldDefinition.SchemaVersion };
 
-        if (mode == "basis") {
-            world["basis"] = "library/cabinet";
-        } else {
+        {
             var import = new JsonObject { ["document"] = "library/cabinet" };
 
-            if (mode == "alias") {
+            if (mode == "defaults") {
+                import["defaults"] = true;
+            } else if (mode == "alias") {
                 import["as"] = "exhibit";
             }
 

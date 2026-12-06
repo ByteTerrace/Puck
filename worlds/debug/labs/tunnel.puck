@@ -14,9 +14,9 @@
 // Its document id is `lab-tunnel`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-tunnel"
 
+import "stage" defaults
 import "../../gallery/day-alone"
 import "lab-standard"
 import "../../standard/size"

@@ -19,9 +19,9 @@
 // The `test` block at the end is its determinism proof: `puck test worlds/debug/labs/odds.puck --reproduce`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "odds"
 
+import "stage" defaults
 import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"

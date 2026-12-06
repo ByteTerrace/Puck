@@ -63,9 +63,9 @@ public static class WorldSourceSave {
         var basisName = Path.GetFileName(save)[..^".world.json".Length];
         if (!File.Exists(path: path)) {
             if (privateDraws) {
-                // A new entry refers to the complete snapshot without asking the decompiler to invent generated names.
-                var basis = JsonValue.Create(basisName)!.ToJsonString();
-                var entry = Encoding.UTF8.GetBytes($"schema: \"{WorldDefinition.SchemaVersion}\"\nbasis: {basis}\n");
+                // A new entry imports the complete snapshot without asking the decompiler to invent generated names.
+                var snapshotName = JsonValue.Create(basisName)!.ToJsonString();
+                var entry = Encoding.UTF8.GetBytes($"schema: \"{WorldDefinition.SchemaVersion}\"\n\nimport {snapshotName} defaults\n");
                 Puck.Confinement.AtomicFile.WriteAllBytesDurably(save, snapshot);
                 Puck.Confinement.AtomicFile.WriteAllBytesDurably(path, entry);
                 bytesWritten = snapshot.Length + entry.Length;
@@ -83,8 +83,9 @@ public static class WorldSourceSave {
         }
         // A saved entry may itself be backed by its live snapshot. The entry has no authored rows to rewrite.
         if (privateDraws && root!.Document.Count == 2 &&
-            root.Document[WorldDocumentBasis.BasisMemberName] is JsonValue basisValue &&
-            basisValue.TryGetValue<string>(out var savedBasis) && StringComparer.Ordinal.Equals(savedBasis, basisName)) {
+            root.Document[WorldDocumentBasis.ImportsMemberName] is JsonArray { Count: 1 } savedImports &&
+            savedImports[0]?[WorldImport.DocumentMemberName] is JsonValue snapshotValue &&
+            snapshotValue.TryGetValue<string>(out var savedSnapshot) && StringComparer.Ordinal.Equals(savedSnapshot, basisName)) {
             Puck.Confinement.AtomicFile.WriteAllBytesDurably(save, snapshot);
             bytesWritten = snapshot.Length;
             written = [PuckPaths.Normalize(save)];

@@ -16,15 +16,14 @@ namespace Puck.Cli.Official;
 // packages), documents[] (every document that workspace authors, named by its document name
 // (WorldDocumentName) and described by its own JSON — never a full WorldDefinition parse, which most fragments refuse
 // standalone by design — each naming the sources[] file that authors it), and composed[] (the root document, the
-// package manifest's entry, resolved through its whole basis-and-imports graph, parsed,
+// package manifest's entry, resolved through its whole imports graph, parsed,
 // migrated, validated, and re-serialized — the one document this tree proves boots). A .puck source authors exactly the names it emits (WorldCompilation.DocumentNames):
 // its stem, or one per world a composition source declares, or none for a module library, so a .world.json file named
 // like a library, or like a composition that declares no world of its stem, is that name's carrier; a .world.json file
 // beside the source of its name emitting that name is never read. Every authored document name is unique ignoring
 // case (DocumentName.Comparer), a composition's declared worlds included, under the carriers' own rule.
 public static class OfficialWorldDocumentScanner {
-    private const string BasisDocumentName = "standard/standard";
-    private const string BasisMemberName = "basis";
+    private const string StandardDocumentName = "standard/standard";
     private const string ImportsMemberName = "imports";
 
     // One document the workspace authors: its document name, the sources[] file that authors it, and its JSON.
@@ -196,7 +195,6 @@ public static class OfficialWorldDocumentScanner {
         }
 
         var documentId = (root["documentId"] as JsonValue)?.GetValue<string>();
-        var hasBasis = root.ContainsKey(propertyName: BasisMemberName);
         var hasImports = root.ContainsKey(propertyName: ImportsMemberName);
         var role = (document.Name.Contains(
             comparisonType: StringComparison.Ordinal,
@@ -205,10 +203,10 @@ public static class OfficialWorldDocumentScanner {
             ? OfficialDocumentRoles.Shard
             : (string.Equals(
                 a: document.Name,
-                b: BasisDocumentName,
+                b: StandardDocumentName,
                 comparisonType: StringComparison.Ordinal
             )
-                ? OfficialDocumentRoles.Basis
+                ? OfficialDocumentRoles.Standard
                 : ((documentId is { Length: > 0 })
                     ? OfficialDocumentRoles.World
                     : OfficialDocumentRoles.Fragment
@@ -243,7 +241,7 @@ public static class OfficialWorldDocumentScanner {
             }
         }
 
-        var pin = ((hasBasis || hasImports)
+        var pin = (hasImports
             ? null
             : WorldDefinitionFileSource.ComputeContentHash(content: document.Bytes)
         );

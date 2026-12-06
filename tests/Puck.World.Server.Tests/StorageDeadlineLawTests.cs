@@ -79,12 +79,12 @@ public sealed class StorageDeadlineLawTests {
             expectedStartString: "could not read "
         );
     }
-    /// <summary>Each of the resolver's three bounds — a catalog read, a hosted read, and the whole basis chain behind a
+    /// <summary>Each of the resolver's three bounds — a catalog read, a hosted read, and the whole import graph behind a
     /// catalog read that answered — refuses the neighbour as unavailable when it expires, naming what timed out.</summary>
     [Theory]
     [InlineData(WorldStorageNamespace.Worlds, false, "timed out after 15s reading ")]
     [InlineData(WorldStorageNamespace.Hosted, false, "could not read ")]
-    [InlineData(WorldStorageNamespace.Worlds, true, "basis chain refused: timed out reading ")]
+    [InlineData(WorldStorageNamespace.Worlds, true, "imports refused: timed out reading ")]
     public async Task NeighbourRead_IsUnavailableWhenItsOperationTimeoutExpiresOnTheHostClock(WorldStorageNamespace @namespace, bool stallTheBasis, string expected) {
         var clock = new VirtualClock();
         var inner = new FakeObjectBlobStore();
@@ -98,7 +98,7 @@ public sealed class StorageDeadlineLawTests {
         ).Key;
 
         inner.Seed(
-            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "basis": "deep" }"""),
+            bytes: Encoding.UTF8.GetBytes(s: /*lang=json*/ """{ "imports": [{ "document": "deep", "defaults": true }] }"""),
             key: tipKey,
             objectId: Owner
         );

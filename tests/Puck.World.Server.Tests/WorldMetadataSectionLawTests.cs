@@ -390,7 +390,7 @@ public sealed class WorldMetadataSectionLawTests {
         var deltaPath = files.WriteText(
             name: "delta.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "motion": { "moveSpeed": 6.5 } }
+            { "imports": [{ "document": "basis", "defaults": true }], "motion": { "moveSpeed": 6.5 } }
             """
         );
 

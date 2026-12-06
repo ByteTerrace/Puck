@@ -25,7 +25,7 @@ public sealed record WorldSourceDeclaration(bool EmitsDocument, IReadOnlyList<st
     public static WorldSourceDeclaration Of(DocumentNode document) {
         ArgumentNullException.ThrowIfNull(argument: document);
 
-        var emits = ((document.Schema is not null) || (document.Basis is not null));
+        var emits = (document.Schema is not null);
         var worlds = new List<string>();
         var imports = false;
         var hands = false;

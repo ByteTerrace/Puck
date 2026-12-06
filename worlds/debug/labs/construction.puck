@@ -18,9 +18,9 @@
 // leaves the world as it found it. Boot it with `--world worlds/debug/labs/construction.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-construction"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/benchmark"

@@ -56,9 +56,9 @@ internal static class PuckSymbolResolver {
         }))];
     }
 
-    /// <summary>Resolves an <c>import</c> or <c>basis</c> name beside <paramref name="directory"/> to a source file
+    /// <summary>Resolves an <c>import</c> name beside <paramref name="directory"/> to a source file
     /// path when one exists on disk.</summary>
-    public static string? ResolveImportOrBasisFile(string directory, string name, IDocumentVocabulary vocabulary) {
+    public static string? ResolveImportFile(string directory, string name, IDocumentVocabulary vocabulary) {
         if (string.IsNullOrWhiteSpace(value: directory) || string.IsNullOrWhiteSpace(value: name)) {
             return null;
         }
@@ -171,20 +171,7 @@ internal static class PuckSymbolResolver {
         var offset = LspJson.Offset(character: character, line: line, source: source);
         var sourceDir = (string.IsNullOrWhiteSpace(value: sourcePath) ? null : Path.GetDirectoryName(path: Path.GetFullPath(path: sourcePath)));
 
-        // 1. Cursor inside a `basis: "..."` header or `import "..."` statement path.
-        if (
-            (document.Basis is { Length: > 0 } basisName) &&
-            (sourceDir is not null) &&
-            ContainsSpan(span: document.BasisSpan, offset: offset) &&
-            (ResolveImportOrBasisFile(directory: sourceDir, name: basisName, vocabulary: vocabulary) is { } basisFile)
-        ) {
-            return new DefinitionTarget(
-                SourceText: readSource(arg: basisFile),
-                Span: new SourceSpan(Column: 1, Length: 1, Line: 1, Offset: 0),
-                Uri: pathToUri(arg: basisFile)
-            );
-        }
-
+        // 1. Cursor inside an `import "..."` statement path.
         var path = SyntaxWalk.PathAt(offset: offset, root: document);
 
         for (var index = (path.Count - 1); (index >= 0); --index) {
@@ -192,7 +179,7 @@ internal static class PuckSymbolResolver {
                 (path[index] is ImportNode importNode) &&
                 (sourceDir is not null) &&
                 !importNode.NamesFile &&
-                (ResolveImportOrBasisFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } importedFile)
+                (ResolveImportFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } importedFile)
             ) {
                 return new DefinitionTarget(
                     SourceText: readSource(arg: importedFile),
@@ -247,7 +234,7 @@ internal static class PuckSymbolResolver {
                         if (
                             (sourceDir is not null) &&
                             !importNode.NamesFile &&
-                            (ResolveImportOrBasisFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } aliasTarget)
+                            (ResolveImportFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } aliasTarget)
                         ) {
                             return new DefinitionTarget(
                                 SourceText: readSource(arg: aliasTarget),

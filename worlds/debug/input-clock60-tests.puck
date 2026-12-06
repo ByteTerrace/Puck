@@ -1,6 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "input-clock-fixture"
 documentId: "input-clock60-tests"
+
+import "input-clock-fixture" defaults
 simulation {
   rateHz: 60
 }

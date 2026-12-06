@@ -71,7 +71,7 @@ public sealed class OfficialManifestTests {
                 Name: "standard",
                 Path: "objects/sha256/01/bbb",
                 Pin: ShortPin,
-                Role: OfficialDocumentRoles.Basis,
+                Role: OfficialDocumentRoles.Standard,
                 Size: 20,
                 Source: "standard.puck"
             ),
