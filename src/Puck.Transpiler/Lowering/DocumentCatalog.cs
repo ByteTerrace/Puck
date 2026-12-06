@@ -18,7 +18,8 @@ namespace Puck.Transpiler.Lowering;
 /// </para>
 /// </summary>
 public abstract class DocumentCatalog {
-    private protected DocumentCatalog(string name) => Name = name;
+    private protected DocumentCatalog(string name, bool shared) => (Name, Shared) = (name, shared);
+    internal bool Shared { get; }
 
     /// <summary>Gets the name the catalog is held under in a scope's annotations.</summary>
     public string Name { get; }
@@ -26,11 +27,18 @@ public abstract class DocumentCatalog {
     // The answer to one question about the catalog, as a digest equal exactly when the answer is.
     private protected abstract UInt128 Answer(CatalogQuestion question, string? key);
 
+    // A replay step holds immutable catalog data, never the catalog or its compilation.
+    internal interface IWrite {
+        long Weight { get; }
+        bool TryApply(DocumentScope scope, out Action? undo);
+    }
+
     // What a fact asks of a catalog.
     private protected enum CatalogQuestion : byte {
         Holds,
         Value,
         Entries,
+        Count,
     }
 
     /// <summary>Returns compile-wide state no catalog can answer a question about (a list of syntax and scopes, an object
@@ -62,16 +70,20 @@ public abstract class DocumentCatalog {
     /// <returns>The state, or <see langword="null"/>.</returns>
     public static T? OpaqueOrNull<T>(DocumentScope scope, string name) where T : class {
         ArgumentNullException.ThrowIfNull(argument: scope);
-        DocumentKeptEvaluations.NoteUnheld();
-        return (scope.Annotations.GetValueOrDefault(key: name) as T);
+        if (scope.Annotations.GetValueOrDefault(key: name) is T held) {
+            DocumentKeptEvaluations.NoteUnheld();
+            return held;
+        }
+        if (DocumentKeptEvaluations.Recording) {
+            DocumentKeptEvaluations.NoteFact(fact: new HasAnnotation<T>(Name: name), scope: scope);
+        }
+        return null;
     }
 
-    // A fact about the catalog held under a name, asked of whatever catalog a scope holds under it.
-    private protected sealed record CatalogFact(string Catalog, CatalogQuestion Question, string? Key) : IDocumentFact {
-        public UInt128 Ask(DocumentScope scope) => ((scope.Annotations.GetValueOrDefault(key: Catalog) is DocumentCatalog catalog)
-            ? catalog.Answer(key: Key, question: Question)
-            : UInt128.MaxValue);
+    private sealed record HasAnnotation<T>(string Name) : IDocumentFact where T : class {
+        public UInt128 Ask(DocumentScope scope) => ((scope.Annotations.GetValueOrDefault(key: Name) is T) ? UInt128.One : UInt128.Zero);
     }
+    // A fact about the catalog held under a name, asked of whatever catalog a scope holds under it.
 }
 
 /// <summary>A catalog of keys, each bound to a value, in the order they were first bound (<see cref="DocumentCatalog"/>).
@@ -82,8 +94,47 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     // A value's digest, which a fact about a value or about every entry asks; null when no value can be asked about.
     private readonly Func<TValue, UInt128>? m_digest;
 
-    private DocumentCatalog(string name, Dictionary<string, TValue> entries, Func<TValue, UInt128>? digest) : base(name: name) =>
+    private DocumentCatalog(string name, Dictionary<string, TValue> entries, Func<TValue, UInt128>? digest, bool shared = false) : base(name: name, shared: shared) =>
         (m_entries, m_digest) = (entries, digest);
+
+    private static Dictionary<string, object?> Store(DocumentScope scope, bool shared) => (shared ? scope.Budget.Catalogs : scope.Annotations);
+
+    private sealed record CatalogFact(string Name, CatalogQuestion Question, string? Key, bool Shared) : IDocumentFact {
+        public UInt128 Ask(DocumentScope scope) {
+            return Store(scope: scope, shared: Shared).GetValueOrDefault(key: Name) switch {
+                DocumentCatalog<TValue> catalog => catalog.Answer(key: Key, question: Question),
+                null when Question is CatalogQuestion.Holds or CatalogQuestion.Count => UInt128.Zero,
+                null when Question == CatalogQuestion.Entries => XxHash128.HashToUInt128(source: []),
+                _ => UInt128.MaxValue,
+            };
+        }
+    }
+
+    private sealed record Write(string Name, string Key, TValue Value, Func<TValue, UInt128> Digest, bool? Added, bool Shared) : IWrite {
+        public long Weight => (64L + (2L * (Key.Length + (Value is string text ? text.Length : 0))));
+
+        public bool TryApply(DocumentScope scope, out Action? undo) {
+            undo = null;
+            var store = Store(scope: scope, shared: Shared);
+            var held = store.GetValueOrDefault(key: Name);
+            var catalog = (held as DocumentCatalog<TValue>);
+            if ((held is not null) && ((catalog is null) || (catalog.m_digest != Digest))) { return false; }
+            TValue previous = default!;
+            var existed = (catalog is not null) && catalog.m_entries.TryGetValue(key: Key, value: out previous!);
+
+            if (Added is { } added && (added == existed)) { return false; }
+            catalog ??= Of(scope: scope, name: Name, digest: Digest, shared: Shared).Catalog;
+            DocumentKeptEvaluations.NoteWrite(catalog: catalog, write: this);
+            if (Added is false) { return true; }
+            catalog.m_entries[Key] = Value;
+            undo = held is null
+                ? () => store.Remove(key: Name)
+                : existed
+                    ? () => catalog.m_entries[Key] = previous
+                    : () => catalog.m_entries.Remove(key: Key);
+            return true;
+        }
+    }
 
     /// <summary>Returns the catalog <paramref name="scope"/>'s annotations hold under <paramref name="name"/>, made empty
     /// the first time, as <paramref name="scope"/> reads and writes it.</summary>
@@ -93,18 +144,24 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     /// evaluation may ask about; <see langword="null"/> for one whose values it may not.</param>
     /// <returns>The catalog as <paramref name="scope"/> reads and writes it.</returns>
     /// <exception cref="InvalidOperationException">The annotations hold something else under <paramref name="name"/>.</exception>
-    public static DocumentCatalogView<TValue> Of(DocumentScope scope, string name, Func<TValue, UInt128>? digest = null) {
+    /// <param name="shared">Whether all lexical and module scopes in the compilation share this catalog.</param>
+    public static DocumentCatalogView<TValue> Of(DocumentScope scope, string name, Func<TValue, UInt128>? digest = null, bool shared = false) {
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: name);
-        if (!scope.Annotations.TryGetValue(key: name, value: out var held)) {
-            held = new DocumentCatalog<TValue>(digest: digest, entries: new(comparer: StringComparer.Ordinal), name: name);
-            scope.Annotations[name] = held;
+        var store = Store(scope: scope, shared: shared);
+        if (!store.TryGetValue(key: name, value: out var held)) {
+            held = new DocumentCatalog<TValue>(digest: digest, entries: new(comparer: StringComparer.Ordinal), name: name, shared: shared);
+            store[name] = held;
         }
         return new DocumentCatalogView<TValue>(
             catalog: ((held as DocumentCatalog<TValue>) ?? throw new InvalidOperationException(message: $"The annotation '{name}' holds a {held?.GetType().Name ?? "null"}, not a catalog of {typeof(TValue).Name}.")),
             scope: scope
         );
     }
+
+    /// <summary>Returns the entries of a compilation-wide catalog after lowering.</summary>
+    public static IReadOnlyDictionary<string, TValue> SharedEntries(DocumentEvaluationBudget budget, string name) =>
+        ((budget.Catalogs.GetValueOrDefault(key: name) as DocumentCatalog<TValue>)?.m_entries ?? (IReadOnlyDictionary<string, TValue>)System.Collections.Immutable.ImmutableDictionary<string, TValue>.Empty);
 
     /// <summary>Returns the catalog a nested lowering's <paramref name="annotations"/> hold under <paramref name="name"/>,
     /// before any scope reads them: only to write into (<see cref="TryAdd"/>), since a read is noted in a scope.</summary>
@@ -127,30 +184,38 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     }
 
     internal bool Holds(DocumentScope scope, string key) {
-        DocumentKeptEvaluations.NoteFact(fact: new CatalogFact(Catalog: Name, Key: key, Question: CatalogQuestion.Holds), scope: scope);
+        NoteFact(scope: scope, question: CatalogQuestion.Holds, key: key);
         return m_entries.ContainsKey(key: key);
     }
     internal bool TryGetValue(DocumentScope scope, string key, out TValue value) {
-        if (m_digest is null) {
+        var found = m_entries.TryGetValue(key: key, value: out value!);
+        if (found && (m_digest is null)) {
             DocumentKeptEvaluations.NoteUnheld();
         } else {
-            DocumentKeptEvaluations.NoteFact(fact: new CatalogFact(Catalog: Name, Key: key, Question: CatalogQuestion.Value), scope: scope);
+            NoteFact(scope: scope, question: CatalogQuestion.Value, key: key);
         }
-        return m_entries.TryGetValue(key: key, value: out value!);
+        return found;
     }
     internal IReadOnlyDictionary<string, TValue> Entries(DocumentScope scope) {
-        if (m_digest is null) {
+        if ((m_digest is null) && (m_entries.Count != 0)) {
             DocumentKeptEvaluations.NoteUnheld();
         } else {
-            DocumentKeptEvaluations.NoteFact(fact: new CatalogFact(Catalog: Name, Key: null, Question: CatalogQuestion.Entries), scope: scope);
+            NoteFact(scope: scope, question: (m_digest is null ? CatalogQuestion.Count : CatalogQuestion.Entries), key: null);
         }
         return m_entries;
+    }
+    internal int Count(DocumentScope scope) {
+        NoteFact(scope: scope, question: CatalogQuestion.Count, key: null);
+        return m_entries.Count;
     }
     /// <summary>Binds <paramref name="key"/> to <paramref name="value"/>, replacing a value bound before.</summary>
     /// <param name="key">The key.</param>
     /// <param name="value">The value.</param>
     public void Set(string key, TValue value) {
-        DocumentKeptEvaluations.NoteWrite();
+        Note(key: key, value: value, added: null);
+        if (DocumentKeptEvaluations.Proving) {
+            NoteReplacement(key: key);
+        }
         m_entries[key] = value;
     }
     /// <summary>Binds <paramref name="key"/> to <paramref name="value"/> unless it is bound already.</summary>
@@ -158,16 +223,45 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     /// <param name="value">The value.</param>
     /// <returns><see langword="true"/> when the key was unbound and is now bound.</returns>
     public bool TryAdd(string key, TValue value) {
-        DocumentKeptEvaluations.NoteWrite();
-        return m_entries.TryAdd(key: key, value: value);
+        if (DocumentKeptEvaluations.Proving && (m_digest is null)) { DocumentKeptEvaluations.NoteUnheld(); }
+        var added = m_entries.TryAdd(key: key, value: value);
+        if (added && DocumentKeptEvaluations.Proving) {
+            DocumentKeptEvaluations.NoteProofInsertion(table: m_entries, key: key);
+        }
+        Note(key: key, value: value, added: added);
+        return added;
+    }
+    private void NoteReplacement(string key) {
+        if (m_entries.TryGetValue(key: key, value: out var previous)) {
+            DocumentKeptEvaluations.NoteProofMutation(undo: () => m_entries[key] = previous);
+        } else {
+            DocumentKeptEvaluations.NoteProofInsertion(table: m_entries, key: key);
+        }
+    }
+
+    private void Note(string key, TValue value, bool? added) {
+        if (!DocumentKeptEvaluations.Recording) { return; }
+        if (m_digest is null) {
+            DocumentKeptEvaluations.NoteUnheld();
+        } else {
+            DocumentKeptEvaluations.NoteWrite(catalog: this, write: new Write(Name: Name, Key: key, Value: value, Digest: m_digest, Added: added, Shared: Shared));
+        }
+    }
+
+    private void NoteFact(DocumentScope scope, CatalogQuestion question, string? key) {
+        if (DocumentKeptEvaluations.Recording) {
+            DocumentKeptEvaluations.NoteFact(fact: new CatalogFact(Name: Name, Key: key, Question: question, Shared: Shared), scope: scope);
+        }
     }
 
     private protected override UInt128 Answer(CatalogQuestion question, string? key) {
         switch (question) {
+            case CatalogQuestion.Count:
+                return (UInt128)(uint)m_entries.Count;
             case CatalogQuestion.Holds:
                 return (m_entries.ContainsKey(key: key!) ? UInt128.One : UInt128.Zero);
             case CatalogQuestion.Value:
-                return (m_entries.TryGetValue(key: key!, value: out var value) ? m_digest!(arg: value) : UInt128.MaxValue);
+                return (m_entries.TryGetValue(key: key!, value: out var value) ? (m_digest?.Invoke(arg: value) ?? UInt128.Zero) : UInt128.MaxValue);
             default: {
                     var hash = new XxHash128();
 
@@ -205,7 +299,7 @@ public readonly struct DocumentCatalogView<TValue> {
     /// <summary>Gets every value, in the order its key was first bound.</summary>
     public IEnumerable<TValue> Values => Entries().Values;
     /// <summary>Gets how many keys the catalog binds.</summary>
-    public int Count => Entries().Count;
+    public int Count => Catalog.Count(scope: m_scope);
     /// <summary>Returns an enumerator over every entry, in the order its key was first bound.</summary>
     /// <returns>The enumerator.</returns>
     public IEnumerator<KeyValuePair<string, TValue>> GetEnumerator() => Entries().GetEnumerator();
@@ -235,10 +329,7 @@ public static class DocumentCatalogDigests {
     /// <returns>The digest.</returns>
     public static UInt128 Text(string? text) {
         var hash = new XxHash128();
-        var length = (text?.Length ?? -1);
-
-        hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in length)));
-        if (text is not null) { hash.Append(source: MemoryMarshal.AsBytes(span: text.AsSpan())); }
+        AppendText(hash: hash, text: text);
         return hash.GetCurrentHashAsUInt128();
     }
     /// <summary>Digests texts in order, apart from every other sequence.</summary>
@@ -249,12 +340,16 @@ public static class DocumentCatalogDigests {
         var hash = new XxHash128();
 
         foreach (var text in texts) {
-            var length = (text?.Length ?? -1);
-
-            hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in length)));
-            if (text is not null) { hash.Append(source: MemoryMarshal.AsBytes(span: text.AsSpan())); }
+            AppendText(hash: hash, text: text);
         }
         return hash.GetCurrentHashAsUInt128();
+    }
+
+    internal static void AppendText(XxHash128 hash, string? text) {
+        var length = (text?.Length ?? -1);
+
+        hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in length)));
+        if (text is not null) { hash.Append(source: MemoryMarshal.AsBytes(span: text.AsSpan())); }
     }
 }
 

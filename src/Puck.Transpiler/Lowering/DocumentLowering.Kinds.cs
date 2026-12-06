@@ -110,12 +110,11 @@ public static partial class DocumentLowering {
             // A let is its own expression closed where it was written, never its value read as a real first, so a let
             // that only an Int place reads (`let q = -7 / 2`) means there what it means in place, and one whose real
             // arithmetic has no value (`let bad = 1 / 0`) faults there as the expression written in place does. What
-            // the program means rests on the let's expression, not only on its value (`7 / 2` and `3.5` read the
-            // same), so no kept evaluation holds it. A let that is no arithmetic (`length(xs)`) is the number it
+            // the program means rests on the let's expression, which the binding lookup records. A let that is
+            // no arithmetic (`length(xs)`) is the number it
             // evaluates to.
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
-                    if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
                     // Anything but arithmetic is read through the binding, whose value the scope keeps.
                     var closed = (CarriesArithmetic(expression: bound) ? Close(expr: bound, open: open, scope: lexical) : Leaf(value: EvaluateValue(expr: ident, scope: scope)));
 
@@ -220,7 +219,6 @@ public static partial class DocumentLowering {
                 return (false, [.. ObjectMembers(record: record, scope: scope).Select(selector: property => new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope))]);
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
-                    if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
                     var elements = WrittenElements(expr: bound, open: open, scope: lexical);
 
                     open.Remove(item: bound);

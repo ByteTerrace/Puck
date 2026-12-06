@@ -64,6 +64,9 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
     public static string RelocateFileReference(string path, string? writtenBeside, DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(argument: path);
         ArgumentNullException.ThrowIfNull(argument: scope);
+        if (writtenBeside is not null) {
+            DocumentKeptEvaluations.NoteFact(fact: DocumentDirectoryFact.Instance, scope: scope);
+        }
 
         return (((writtenBeside is not null) &&
             (scope.Annotations.GetValueOrDefault(key: DocumentDirectoryAnnotation) is string document) &&
@@ -71,6 +74,11 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             ? WorldDocumentPaths.RelocateBetween(path: path, sourceDirectory: writtenBeside, targetDirectory: document)
             : path
         );
+    }
+
+    private sealed class DocumentDirectoryFact : IDocumentFact {
+        public static DocumentDirectoryFact Instance { get; } = new();
+        public UInt128 Ask(DocumentScope scope) => DocumentCatalogDigests.Text(text: scope.Annotations.GetValueOrDefault(key: DocumentDirectoryAnnotation) as string);
     }
     /// <inheritdoc />
     /// <remarks>A string written in a source outside the document's directory is recorded with that source's
@@ -163,6 +171,7 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             return true;
         }
         if (expression is AssetExpressionNode asset) {
+            DocumentKeptEvaluations.NoteUnheld();
             value = null;
             if ((scope.Annotations.GetValueOrDefault(key: "AssetContext") is not Assets.AssetCompilationContext assetContext) || (scope.BasePath is null)) {
                 scope.Diagnostics.ReportError(code: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.InvalidValue, message: "An asset reference requires a source path and its sibling asset lock.", span: asset.Span);
@@ -216,20 +225,7 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         return false;
     }
     /// <inheritdoc />
-    /// <remarks>A file path is re-expressed for the document's directory, a shade program writes into the compilation's
-    /// program table, a keyed key reads the document's timeline clocks, and an interaction's values read the pool
-    /// bindings of the rule they stand in, so none of those positions is kept.</remarks>
-    public bool KeepsAt(object? context) => !(
-        ReferenceEquals(objA: context, objB: FileReferencePosition) ||
-        ReferenceEquals(objA: context, objB: HashReferencePosition) ||
-        (context is KeyedKeysContext) ||
-        ((context is Type model) && (
-            (model == typeof(WorldInteractionsSection)) ||
-            (model == typeof(WorldInteraction)) ||
-            (model == typeof(Puck.World.Authoring.ShadeReference)) ||
-            (model == typeof(Puck.SignedDistance.SdfSpatialDefinition))
-        ))
-    );
+    public bool RecordsValues => true;
     /// <inheritdoc />
     /// <remarks>A position is the model type a value fills. A call names an arm of the polymorphic type at its
     /// position, or the first arm any type declares under that name when the position is unknown, so a call the
@@ -403,16 +399,12 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         if (string.IsNullOrEmpty(value: clockName)) {
             return null;
         }
-        {
-            foreach (var entry in WorldDocumentView.Member(name: "timeline", scope: scope).Rows(name: "clocks")) {
-                if ((entry is System.Text.Json.Nodes.JsonObject clock) && string.Equals(a: JsonNodeExtensions.StringValue(node: clock["name"]), b: clockName, comparisonType: StringComparison.Ordinal)) {
-                    if (clock["spanSeconds"] is not null) { return FieldUnit.Seconds; }
-                    if (clock["view"] is not null) { return FieldUnit.Meters; }
-                    if (clock["periodSeconds"] is not null) { return FieldUnit.Seconds; }
-                    if (clock["state"] is not null) { return FieldUnit.RefuseUnits; }
-                    return null;
-                }
-            }
+        if (WorldDocumentView.Row(array: "clocks", name: clockName, scope: scope, section: "timeline") is System.Text.Json.Nodes.JsonObject clock) {
+            if (clock["spanSeconds"] is not null) { return FieldUnit.Seconds; }
+            if (clock["view"] is not null) { return FieldUnit.Meters; }
+            if (clock["periodSeconds"] is not null) { return FieldUnit.Seconds; }
+            if (clock["state"] is not null) { return FieldUnit.RefuseUnits; }
+            return null;
         }
         if (WorldDocumentEmitter.DeclaredClockUnits(scope: scope).TryGetValue(key: clockName, value: out var unit)) {
             return unit;

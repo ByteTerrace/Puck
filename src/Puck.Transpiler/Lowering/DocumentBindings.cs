@@ -14,16 +14,19 @@ public sealed class DocumentBindings<TValue> {
     private const int FlattenDepth = 16;
 
     private Frame? m_top;
+    private readonly object m_namespace;
 
     /// <summary>Initializes a new instance of the <see cref="DocumentBindings{TValue}"/> class, binding nothing.</summary>
-    public DocumentBindings() { }
-    private DocumentBindings(Frame? top) => m_top = top;
+    public DocumentBindings() => m_namespace = this;
+    private DocumentBindings(Frame? top, object namespaceOwner) => (m_top, m_namespace) = (top, namespaceOwner);
 
     /// <summary>Gets bindings of nothing, for a scope with no locals. Writing to it is an error.</summary>
     public static DocumentBindings<TValue> Empty { get; } = new();
 
     /// <summary>Gets whether no name is bound.</summary>
     public bool IsEmpty => (m_top is null);
+    internal long FrameSerial => (m_top?.Serial ?? long.MinValue);
+    internal object NamespaceOwner => m_namespace;
     // Whether these are a document's own constants, which every document-level declaration resolves its names in;
     // bindings derived from them are not (DocumentKeptEvaluations keeps only what reads these).
     internal bool IsDocumentLevel { get; private set; }
@@ -62,16 +65,16 @@ public sealed class DocumentBindings<TValue> {
             if (frame.TryGetValue(name: key, value: out value)) {
                 serial = frame.Serial;
                 if (DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
-                    DocumentKeptEvaluations.NoteBinding(found: true, foreign: foreign, name: key, role: Role, serial: serial, value: value);
+                    DocumentKeptEvaluations.NoteBinding(found: true, foreign: foreign, name: key, role: Role, serial: serial, value: value, namespaceOwner: m_namespace);
                 }
                 return true;
             }
             oldest = frame.Serial;
         }
         serial = oldest;
-        // Bindings with no frame asked nothing that could have answered.
-        if ((m_top is not null) && DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
-            DocumentKeptEvaluations.NoteBinding(found: false, foreign: foreign, name: key, role: Role, serial: serial, value: null);
+        // An empty constants table still answers absence. A later compile can add the missing declaration.
+        if (((m_top is not null) || (Role == DocumentBindingRole.Declaration)) && DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
+            DocumentKeptEvaluations.NoteBinding(found: false, foreign: foreign, name: key, role: Role, serial: serial, value: null, namespaceOwner: m_namespace);
         }
         value = default!;
         return false;
@@ -108,10 +111,10 @@ public sealed class DocumentBindings<TValue> {
     /// <returns>The derived bindings, sharing every frame these hold.</returns>
     public DocumentBindings<TValue> Derive() {
         if (m_top is null) {
-            return new();
+            return new(top: null, namespaceOwner: m_namespace);
         }
         m_top.Frozen = true;
-        return new(top: m_top);
+        return new(top: m_top, namespaceOwner: m_namespace);
     }
     /// <summary>Returns bindings that add one name over these, which stay as they are.</summary>
     /// <param name="name">The name.</param>

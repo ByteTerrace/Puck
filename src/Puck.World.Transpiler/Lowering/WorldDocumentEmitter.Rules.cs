@@ -65,9 +65,13 @@ public static partial class WorldDocumentEmitter {
         // it, so the names are gathered before any of the rule's text is parsed. Direct locals and the rule's own
         // pool binding are registered ahead of ExpandBody so a rule-body `if` never mistakes a local or pool binding
         // for a compile-time constant of the same name.
-        var poolBindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope);
+        var poolBindings = bindings.Names;
         var addedPoolBinding = ((rule.PoolBinding is { } binding) && poolBindings.Add(item: binding));
-        var bindingPools = GetPoolBindingPools(scope: scope);
+        var bindingPools = bindings.Pools;
+        string? previousPool = null;
+        var assignedPool = false;
+        var previousRule = scope.Annotations.GetValueOrDefault(key: "CurrentRule");
 
         var obj = new JsonObject { ["name"] = ruleName };
 
@@ -75,7 +79,9 @@ public static partial class WorldDocumentEmitter {
             if ((rule.PoolForEach is { } pool) && (rule.PoolBinding is { } poolBinding)) {
                 var resolvedPool = ResolvePoolName(name: pool, scope: scope, span: rule.Span);
 
+                _ = bindingPools.TryGetValue(key: poolBinding, value: out previousPool);
                 bindingPools[poolBinding] = resolvedPool;
+                assignedPool = true;
                 RefusePoolBindingRowCollision(alias: poolBinding, scope: scope, span: rule.Span);
                 obj["poolForEach"] = new JsonObject { ["pool"] = resolvedPool, ["binding"] = poolBinding };
             }
@@ -130,8 +136,6 @@ public static partial class WorldDocumentEmitter {
                     }
                 }
             }
-
-            var prevRule = (scope.Annotations.TryGetValue(key: "CurrentRule", value: out var pr) ? pr : null);
 
             scope.Annotations["CurrentRule"] = obj;
 
@@ -309,12 +313,10 @@ public static partial class WorldDocumentEmitter {
                 obj["locals"] = locals;
             }
 
-            scope.Annotations["CurrentRule"] = prevRule;
         } finally {
-            if (addedPoolBinding) {
-                _ = poolBindings.Remove(item: rule.PoolBinding!);
-                _ = bindingPools.Remove(key: rule.PoolBinding!);
-            }
+            scope.Annotations["CurrentRule"] = previousRule;
+            if (addedPoolBinding) { _ = poolBindings.Remove(item: rule.PoolBinding!); }
+            if (assignedPool) { RestoreBoundPool(alias: rule.PoolBinding!, pools: bindingPools, previous: previousPool); }
             scope.CurrentPointer = oldPointer;
         }
         rulesArr.AppendNode(item: obj);
@@ -996,7 +998,7 @@ public static partial class WorldDocumentEmitter {
         return (
             (name.Segments.Count == 2) &&
             name.IsWellFormed &&
-            GetPoolBindings(scope: scope).Contains(item: binding) &&
+            PoolBindings(scope: scope).Names.Contains(item: binding) &&
             IdentifierSpelling.IsName(text: field)
         );
     }
@@ -1006,7 +1008,7 @@ public static partial class WorldDocumentEmitter {
         string? fieldName = null;
 
         if (TryPoolBindingField(binding: out var binding, field: out var bound, scope: scope, text: text)) {
-            _ = GetPoolBindingPools(scope: scope).TryGetValue(key: binding, value: out pool);
+            _ = PoolBindings(scope: scope).Pools.TryGetValue(key: binding, value: out pool);
             fieldName = bound;
         } else if (TryStaticPoolField(reference: out var staticField, scope: scope, text: text)) {
             pool = staticField.PoolField!.Pool;
@@ -1408,15 +1410,15 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         SourceSpan span
     ) {
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope);
 
         RefusePoolBindingRowCollision(alias: alias, scope: scope, span: span);
-        var added = bindings.Add(item: alias);
-        Dictionary<string, string>? bindingPools = null;
+        var added = bindings.Names.Add(item: alias);
+        string? previous = null;
 
         if (pool is not null) {
-            bindingPools = GetPoolBindingPools(scope: scope);
-            bindingPools[alias] = pool;
+            _ = bindings.Pools.TryGetValue(key: alias, value: out previous);
+            bindings.Pools[alias] = pool;
         }
 
         try {
@@ -1427,11 +1429,13 @@ public static partial class WorldDocumentEmitter {
                 statements: body
             );
         } finally {
-            if (added) {
-                bindings.Remove(item: alias);
-                bindingPools?.Remove(key: alias);
-            }
+            if (added) { _ = bindings.Names.Remove(item: alias); }
+            if (pool is not null) { RestoreBoundPool(alias: alias, pools: bindings.Pools, previous: previous); }
         }
+    }
+    private static void RestoreBoundPool(string alias, Dictionary<string, string> pools, string? previous) {
+        if (previous is null) { _ = pools.Remove(key: alias); }
+        else { pools[alias] = previous; }
     }
     // A `claim` or a `for each`: the pool it names, and its body lowered with the alias bound to an instance of it.
     private static JsonObject LowerPoolBlock(string discriminator, string pool, string alias, IReadOnlyList<StatementNode> body, SourceSpan span, DocumentScope scope, string pointer, JsonObject? ruleObj) {
@@ -1460,19 +1464,41 @@ public static partial class WorldDocumentEmitter {
             span: claim.Span
         ),
     };
-    // The pool bindings in scope where a rule's or a pool block's statements lower, each bound around that lowering and
-    // released after it, and the pool each names: scoped state, which no kept evaluation's record holds.
-    private static HashSet<string> GetPoolBindings(DocumentScope scope) =>
-        DocumentCatalog.Opaque(create: static () => new HashSet<string>(comparer: StringComparer.Ordinal), name: "WorldPoolBindings", scope: scope);
-    private static Dictionary<string, string> GetPoolBindingPools(DocumentScope scope) =>
-        DocumentCatalog.Opaque(create: static () => new Dictionary<string, string>(comparer: StringComparer.Ordinal), name: "WorldPoolBindingPools", scope: scope);
+    // The active aliases and their pools are restored when a rule or effect group leaves scope. A template keys
+    // the bindings it enters with. A value evaluation does not carry that context.
+    private sealed class PoolBindingScope {
+        public HashSet<string> Names { get; } = new(comparer: StringComparer.Ordinal);
+        public Dictionary<string, string> Pools { get; } = new(comparer: StringComparer.Ordinal);
+    }
+    private const string PoolBindingScopeKey = "WorldPoolBindingScope";
+    private static PoolBindingScope PoolBindings(DocumentScope scope, bool keying = false) {
+        if (!keying) { DocumentKeptEvaluations.NoteOverlayState(); }
+        if (scope.Annotations.GetValueOrDefault(key: PoolBindingScopeKey) is PoolBindingScope held) { return held; }
+        var bindings = new PoolBindingScope();
+
+        scope.Annotations[PoolBindingScopeKey] = bindings;
+        return bindings;
+    }
+    private static string TemplatePoolBindings(DocumentScope scope) {
+        var bindings = PoolBindings(scope: scope, keying: true);
+        if (bindings.Names.Count == 0) { return ""; }
+
+        return DocumentCatalogDigests.Texts(texts: bindings.Names.Order(comparer: StringComparer.Ordinal)
+            .SelectMany(selector: name => new[] { name, bindings.Pools.GetValueOrDefault(key: name) })).ToString("x32");
+    }
     private sealed record RecordedPoolBinding(string Alias, SourceSpan Span, string? SourcePath, DiagnosticRelated? OriginRelated);
 
     // Every pool binding the document wrote, judged against its rows once it has lowered.
-    private static List<RecordedPoolBinding> RecordedPoolBindings(DocumentScope scope) =>
-        DocumentCatalog.Opaque(create: static () => new List<RecordedPoolBinding>(), name: "RecordedPoolBindings", scope: scope);
-    private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) =>
-        RecordedPoolBindings(scope: scope).Add(item: new RecordedPoolBinding(Alias: alias, OriginRelated: scope.OriginRelated, SourcePath: scope.SourcePath, Span: span));
+    private static DocumentCatalogView<RecordedPoolBinding> RecordedPoolBindings(DocumentScope scope) =>
+        DocumentCatalog<RecordedPoolBinding>.Of(name: "RecordedPoolBindings", scope: scope, digest: static entry =>
+            DocumentCatalogDigests.Texts(texts: new[] { entry.Alias, entry.SourcePath, entry.Span.ToString() }
+                .Concat(second: entry.OriginRelated?.Chain().SelectMany(selector: link => new[] { link.Message, link.SourcePath, link.Span.ToString() }) ?? [])));
+    private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) {
+        var recorded = RecordedPoolBindings(scope: scope);
+
+        recorded.Set(key: recorded.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            value: new RecordedPoolBinding(Alias: alias, OriginRelated: scope.OriginRelated, SourcePath: scope.SourcePath, Span: span));
+    }
 
     internal static void ValidatePoolBindingCollisions(JsonObject root, DocumentScope scope) {
         if (RecordedPoolBindings(scope: scope) is not { Count: > 0 } recorded) {
@@ -1510,7 +1536,7 @@ public static partial class WorldDocumentEmitter {
             }
         }
 
-        foreach (var entry in recorded) {
+        foreach (var entry in recorded.Values) {
             if (!rowNames.Contains(item: entry.Alias)) {
                 continue;
             }
@@ -1608,7 +1634,7 @@ public static partial class WorldDocumentEmitter {
             obj["key"] = StateChannelRefJsonConverter.ToNode(resolved.Key);
         }
 
-        var targetRowSpace = FindRowSpace(rowName: resolved.Row, state: WorldDocumentView.Member(name: "state", scope: scope));
+        var targetRowSpace = FindRowSpace(rowName: resolved.Row, scope: scope);
         var isVectorRow = (targetRowSpace is not null);
 
         if (isVectorRow && (discriminator != "setState")) {
@@ -1636,7 +1662,7 @@ public static partial class WorldDocumentEmitter {
         // A dotted key over a pool binding reads its field, as it does in a read.
         var expression = key.StartsWith(RuleFacts.ExpressionKeyPrefix, StringComparison.Ordinal)
             ? key[RuleFacts.ExpressionKeyPrefix.Length..]
-            : QualifiedName.Parse(key) is { IsQualified: true, Head.Length: > 0 } dotted && GetPoolBindings(scope).Contains(dotted.Head)
+            : QualifiedName.Parse(key) is { IsQualified: true, Head.Length: > 0 } dotted && PoolBindings(scope).Names.Contains(dotted.Head)
                 ? key : null;
         if (expression is null) { return StateChannelRef.Parse(key); }
 
@@ -1890,7 +1916,7 @@ public static partial class WorldDocumentEmitter {
     private static EffectTarget ResolveEffectTarget(RowRefNode target, DocumentScope scope) {
         // A row named by a binding that holds a name (a template parameter, a loop variable) is that row, as the same
         // name read in an expression is.
-        if (!GetPoolBindings(scope: scope).Contains(item: target.Name) && IdentifierSpelling.IsName(text: target.Name) &&
+        if (!PoolBindings(scope: scope).Names.Contains(item: target.Name) && IdentifierSpelling.IsName(text: target.Name) &&
             scope.TryReadBinding(target.Name, out var boundRow) && (boundRow is JsonValue rowName) && rowName.TryGetValue<string>(value: out var named) &&
             !scope.TryRefuseRead(name: target.Name, span: target.Span)) {
             target = target with { Name = named };
@@ -1932,7 +1958,7 @@ public static partial class WorldDocumentEmitter {
 
         var written = ((target.Key is null) ? target.Name : $"{target.Name}[{target.Key}]");
 
-        if ((target.Key is not null) && GetPoolBindings(scope: scope).Contains(item: target.Name)) {
+        if ((target.Key is not null) && PoolBindings(scope: scope).Names.Contains(item: target.Name)) {
             return new EffectTarget(
                 Key: null,
                 Row: QualifiedName.Parse(text: target.Name).Append(member: target.Key).ToString(),
@@ -2004,7 +2030,7 @@ public static partial class WorldDocumentEmitter {
     // The pool a `claim` or a `for each` names: a binding that holds a name (a template parameter, a loop variable)
     // is that pool, as the same name is the row it holds in every other effect.
     private static string ResolvePoolName(string name, DocumentScope scope, SourceSpan span) => ((
-        !GetPoolBindings(scope: scope).Contains(item: name) &&
+        !PoolBindings(scope: scope).Names.Contains(item: name) &&
         scope.TryReadBinding(name, out var bound) && (bound is JsonValue value) && value.TryGetValue<string>(value: out var named) &&
         !scope.TryRefuseRead(name: name, span: span)
     ) ? named : name);

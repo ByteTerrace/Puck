@@ -981,7 +981,7 @@ public static partial class WorldDocumentEmitter {
     // An interaction binds the instance on each of its sides as `left` and `right`, so a pool field its effects
     // name is written `left.field` exactly as a rule writes a claimed instance's.
     private static T WithInteractionSides<T>(DocumentScope scope, Func<T> lower) {
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope).Names;
         var left = bindings.Add(item: "left");
         var right = bindings.Add(item: "right");
 
@@ -1002,7 +1002,7 @@ public static partial class WorldDocumentEmitter {
         if ((DocumentLowering.MemberContext(scope: scope) is not Type model) || ((model != typeof(WorldInteractionsSection)) && (model != typeof(WorldInteraction)))) {
             return false;
         }
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope).Names;
 
         if (bindings.Contains(item: "left") && bindings.Contains(item: "right")) {
             return false;
@@ -1107,11 +1107,20 @@ public static partial class WorldDocumentEmitter {
             var isolated = scope.SourceMap?.PushIsolatedEntries();
 
             try {
-                DocumentLowering.ExpandTemplate(
+                var context = (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is not null ||
+                    scope.Annotations.GetValueOrDefault(key: PrototypeRowKey) is true ||
+                    scope.Annotations.GetValueOrDefault(key: "CurrentRule") is not null ||
+                    scope.Annotations.GetValueOrDefault(key: RuleLocalsAnnotation) is not null ||
+                    scope.RuleBinders.Count != 0)
+                    ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{scope.Annotations.GetValueOrDefault(key: "IncludeTests") is not false}:{TemplatePoolBindings(scope: scope)}";
+
+                DocumentLowering.ExpandTemplateOverlay(
                     call: call,
+                    context: context,
+                    entries: isolated,
+                    overlay: ref overlay,
                     scope: scope,
-                    sink: ProcessStatement,
-                    target: overlay
+                    sink: ProcessStatement
                 );
             } finally {
                 isolated?.Dispose();

@@ -180,8 +180,9 @@ public static partial class DocumentLowering {
             scope: scope,
             value: out var specialized
         )) {
-            // What a vocabulary's own lowering reads is its own, so no kept evaluation's record can hold it.
-            if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
+            if (DocumentKeptEvaluations.Recording && !scope.Vocabulary.RecordsValues) {
+                DocumentKeptEvaluations.Taint();
+            }
             return specialized;
         }
 
@@ -203,7 +204,7 @@ public static partial class DocumentLowering {
                     // A value bound by need starts at depth zero wherever it is first read (DocumentEvaluationBudget.Detach),
                     // so whether it compiles never depends on where that read sits.
                     if (!argument.Value.Read) {
-                        using (scope.Budget.Detach())
+                        using (scope.Budget.Detach(span: argument.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
                             argument.Value.Node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
                                 context: argument.Context,
@@ -212,6 +213,12 @@ public static partial class DocumentLowering {
                                 state: argument
                             ), scope: argument.Scope);
                         }
+                        if (DocumentKeptEvaluations.Proving) {
+                            DocumentKeptEvaluations.NoteProofMutation(undo: () => {
+                                argument.Value.Read = false;
+                                argument.Value.Node = null;
+                            });
+                        }
                         argument.Value.Read = true;
                     }
                     owned = false;
@@ -219,7 +226,7 @@ public static partial class DocumentLowering {
                     JsonNode? read;
 
                     if (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)) {
-                        using (scope.Budget.Detach())
+                        using (scope.Budget.Detach(span: argument.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
                             read = ExpandAsBound(atBinding: argument.Expanding, expand: () => EvaluateValue(expr: argument.Source, fieldKey: fieldKey, scope: argument.Scope), scope: argument.Scope);
                         }
@@ -233,10 +240,11 @@ public static partial class DocumentLowering {
                     var announced = DocumentKeptEvaluations.TakeAnnounced(binding: let.ByNeed);
 
                     if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value)) {
-                        using (scope.Budget.Detach())
+                        using (scope.Budget.Detach(span: let.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: let.ByNeed, budget: scope.Budget)) {
                             value = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
                         }
+                        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: let.Values, key: (fieldKey ?? "")); }
                         let.Values[fieldKey ?? ""] = value;
                     }
                     owned = false;
@@ -573,12 +581,10 @@ public static partial class DocumentLowering {
                     }
                     // A call that is no compile-time function and no arm the vocabulary declares anywhere would reach the
                     // document as an arm nothing reads, and fail far from here; it is refused at the call instead, by
-                    // name, with no alias taken (`min` is not `minimum`). Whether a template bears the name is no read
-                    // a kept evaluation's record holds.
-                    if ((arm is null) && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
+                    // name, with no alias taken (`min` is not `minimum`).
                     if (
                         (arm is null) &&
-                        !scope.Templates.ContainsKey(key: call.Name) &&
+                        !scope.TryTemplate(name: call.Name, template: out _) &&
                         !scope.Vocabulary.NamesArm(callName: call.Name)
                     ) {
                         if (ValueCalledAsFunction(call: call, scope: scope) is { } hidden) {
@@ -1028,7 +1034,6 @@ public static partial class DocumentLowering {
         var outer = MemberContext(scope: scope);
 
         // A position the vocabulary reads more than its identity at makes what lowers there no kept evaluation's.
-        if (DocumentKeptEvaluations.Recording && !scope.Vocabulary.KeepsAt(context: context)) { DocumentKeptEvaluations.Taint(); }
         scope.Annotations[MemberContextKey] = context;
 
         try {
@@ -1999,10 +2004,17 @@ public static partial class DocumentLowering {
                 target[name] = member;
             }
         }
+        DocumentKeptEvaluations.NoteMergedMembers(source: incoming);
     }
-    // Where each member an object holds was assigned, by the object's identity: state no fact can ask about.
-    private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) =>
-        DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance), name: MemberOriginsKey, scope: scope);
+    // Origins belong to the objects written by lowering. The kept door copies those reachable from its overlay.
+    internal static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
+        if (scope.Annotations.GetValueOrDefault(key: MemberOriginsKey) is Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> origins) {
+            return origins;
+        }
+        origins = new(comparer: ReferenceEqualityComparer.Instance);
+        scope.Annotations[MemberOriginsKey] = origins;
+        return origins;
+    }
 
     private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span, string? sourcePath) {
         ArgumentNullException.ThrowIfNull(target);
@@ -2012,6 +2024,7 @@ public static partial class DocumentLowering {
         var origins = MemberOrigins(scope: scope);
 
         if (!target.ContainsKey(propertyName: key)) {
+            DocumentKeptEvaluations.NoteMemberOrigin(scope: scope, target: target);
             target[key] = value;
             if (!origins.TryGetValue(key: target, value: out var members)) {
                 members = new Dictionary<string, (string? SourcePath, SourceSpan Span)>(comparer: StringComparer.Ordinal);
@@ -2051,6 +2064,7 @@ public static partial class DocumentLowering {
                             value: member
                         );
                     }
+                    DocumentKeptEvaluations.NoteMergedMembers(source: incoming);
 
                     break;
                 }
@@ -2413,6 +2427,31 @@ public static partial class DocumentLowering {
         if (invocation is null) { return; }
         ExpandInvocation(invocation: invocation, scope: scope, sink: sink, target: target);
     }
+
+    /// <summary>Expands a statement-position template into an isolated overlay, serving its kept expansion when its
+    /// reads still stand.</summary>
+    /// <param name="call">The invocation as written.</param>
+    /// <param name="overlay">The fresh object to lower into, replaced by a copy when served.</param>
+    /// <param name="scope">The caller's scope.</param>
+    /// <param name="sink">The vocabulary's statement lowerer.</param>
+    /// <param name="entries">The overlay's isolated source map entries.</param>
+    /// <param name="context">The vocabulary's additional inputs at this position, or null when they cannot be replayed.</param>
+    public static void ExpandTemplateOverlay(CallExpressionNode call, ref JsonObject overlay, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink, SourceMap.IsolatedEntries? entries, string? context) {
+        using var invocation = BindTemplate(annotations: null, bindArgument: null, call: call, inRuleBody: false, initializeInvocation: null, scope: scope);
+        if (invocation is null) { return; }
+        var target = overlay;
+
+        if ((context is not null) && (scope.Budget.Kept is { } kept)) {
+            overlay = kept.Expand(call: call, calling: scope, context: context, entries: entries, evaluate: Expand, invocation: invocation, overlay: target);
+        } else {
+            _ = Expand();
+        }
+
+        JsonNode Expand() {
+            ExpandInvocation(invocation: invocation, scope: scope, sink: sink, target: target);
+            return target;
+        }
+    }
     // Feeds each statement of a bound invocation's body to the vocabulary's sink, under the invocation's scope.
     private static void ExpandInvocation(TemplateInvocation invocation, JsonObject target, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink) {
         foreach (var statement in invocation.Body) {
@@ -2528,9 +2567,9 @@ public static partial class DocumentLowering {
             templateName = boundName;
         }
 
-        if (!scope.Templates.TryGetValue(
-            key: templateName,
-            value: out var template
+        if (!scope.TryTemplate(
+            name: templateName,
+            template: out var template
         )) {
             if (scope.Diagnostics.MayComeFromFailedImport(name: templateName)) { return null; }
             var suggestion = DocumentNearestNames.Suggestion(
@@ -2695,7 +2734,8 @@ public static partial class DocumentLowering {
                         argScope,
                         requiredExports: (param.Kind == "Module" && boundValue is IdentifierExpressionNode forwarded)
                             ? [.. param.RequiredExports.Union(second: argScope.RequiredModuleExports(name: forwarded.Name), comparer: StringComparer.Ordinal)]
-                            : param.RequiredExports
+                            : param.RequiredExports,
+                        templateBoundAt: boundAt
                     );
                 } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                     throw scope.Diagnostics.Attribute(error: error);
@@ -2781,7 +2821,7 @@ public static partial class DocumentLowering {
 
         body.Capacity = template.Body.Statements.Count;
         try {
-            invocationScope.IndexDeclarations(statements: template.Body.Statements);
+            invocationScope.IndexDeclarations(statements: template.Body.Statements, bound: null, templateBoundAt: boundAt);
             var names = RenamingNames(template: template);
 
             foreach (var stmt in template.Body.Statements) {
@@ -2829,7 +2869,7 @@ public static partial class DocumentLowering {
         ((lowered is JsonValue value) && value.TryGetValue<string>(value: out var name) && catalog.ContainsKey(key: name));
     private static bool ValidateModuleSurface(TemplateParameterNode parameter, JsonNode? lowered, DocumentScope scope) =>
         lowered is JsonValue value && value.TryGetValue<string>(value: out var name) &&
-        scope.Templates.TryGetValue(key: name, value: out var module) && module.IsModule &&
+        scope.TryTemplate(name: name, template: out var module) && module.IsModule &&
         (parameter.RequiredExports.Count == 0 || module.Parameters.Any(predicate: static argument => (argument.DefaultValue is null)) ||
             scope.Vocabulary.ModuleExports(name: name, required: parameter.RequiredExports, span: parameter.Span, scope: scope));
 
@@ -3068,7 +3108,7 @@ public static partial class DocumentLowering {
                             resolvedName = boundName;
                         }
                         if (inRuleBody) {
-                            if (!active.Templates.TryGetValue(key: resolvedName, value: out var ruleTemplate) || !ruleTemplate.IsRuleBody) {
+                            if (!active.TryTemplate(name: resolvedName, template: out var ruleTemplate) || !ruleTemplate.IsRuleBody) {
                                 yield return (statement, active);
                                 continue;
                             }
