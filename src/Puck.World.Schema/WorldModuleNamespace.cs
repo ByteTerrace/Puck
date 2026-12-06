@@ -1220,6 +1220,12 @@ public static class WorldModuleNamespace {
                 val2: 1
             );
         }
+        // A curve sample: the curve's row name and an axis, then the distance expression.
+        public void CurveSample() {
+            Word(index: 0);
+            Word(index: 1);
+            ExpressionTail(from: 2);
+        }
         private void Tail(int from, Func<string, string> rewrite) {
             if (from < arguments.Count) {
                 output.Add(item: rewrite(arg: string.Join(separator: ':', values: arguments.Skip(count: from))));
@@ -1328,6 +1334,10 @@ public static class WorldModuleNamespace {
             read.Words(from: 1);
         }),
         (ChannelName(spelling: WorldRuleFacts.LinkPrefix), static read => read.Names(from: 0, kind: null)),
+        // A curve row's name and an axis, which no module renames, then the distance expression over the rule's rows.
+        (ChannelName(spelling: WorldRuleFacts.CurvePointPrefix), static read => read.CurveSample()),
+        (ChannelName(spelling: WorldRuleFacts.CurveDirectionPrefix), static read => read.CurveSample()),
+        (ChannelName(spelling: WorldRuleFacts.CurveLengthPrefix), static read => read.Words(from: 0)),
         (ChannelName(spelling: WorldRuleFacts.RegionPrefix), static read => read.Names(from: 0, kind: WorldNameKind.Placement)),
         // The placement carrying the net, then the reading: an engine word no module renames.
         (ChannelName(spelling: WorldRuleFacts.NetPrefix), static read => {

@@ -35,27 +35,61 @@ public static partial class WorldDefinitionValidator {
                 continue;
             }
 
-            var knots = row.Knots;
-            var knotCount = (knots?.Count ?? 0);
-            var minKnots = (row.Closed
+            if ((row.Knots is null) == (row.Points is null)) {
+                errors.Add(item: $"{path} declares {((row.Knots is null) ? "neither knots nor points" : "both knots and points")}; a curve is authored in exactly one of the two forms.");
+
+                continue;
+            }
+
+            var form = ((row.Knots is null) ? "points" : "knots");
+            var authored = row.AuthoredCount;
+            var minimum = (row.Closed
                 ? 3
                 : 2
             );
             var admitted = true;
 
-            if (knotCount < minKnots) {
-                errors.Add(item: $"{path}.knots declares {knotCount} knot(s); a {(row.Closed
+            if (authored < minimum) {
+                errors.Add(item: $"{path}.{form} declares {authored}; a {(row.Closed
                     ? "closed"
-                    : "open")} curve needs at least {minKnots}.");
+                    : "open")} curve needs at least {minimum}.");
 
                 admitted = false;
             }
 
-            if (knotCount > WorldCurves.MaxKnots) {
-                errors.Add(item: $"{path}.knots declares {knotCount} knot(s), more than {WorldCurves.MaxKnots}.");
+            if (authored > WorldCurves.MaxKnots) {
+                errors.Add(item: $"{path}.{form} declares {authored}, more than {WorldCurves.MaxKnots}.");
 
                 admitted = false;
             }
+
+            if (row.Points is { } points) {
+                if (row.Alpha is { } alpha) {
+                    RequireRange(
+                        value: alpha,
+                        min: 0f,
+                        max: 1f,
+                        name: new Subject(Member: ".alpha", Path: path),
+                        errors: errors
+                    );
+                    admitted &= (float.IsFinite(f: alpha) && (alpha >= 0f) && (alpha <= 1f));
+                }
+
+                for (var pointIndex = 0; (pointIndex < authored); pointIndex++) {
+                    admitted &= RequireCurveCoordinates(
+                        errors: errors,
+                        path: $"{path}.points[{pointIndex}]",
+                        position: points[pointIndex].Value
+                    );
+                }
+            } else if (row.Alpha is not null) {
+                errors.Add(item: $"{path}.alpha belongs to the points form; a knots curve's shape comes from its tangents and curvatures.");
+
+                admitted = false;
+            }
+
+            var knots = row.Knots;
+            var knotCount = (knots?.Count ?? 0);
 
             for (var knotIndex = 0; (knotIndex < knotCount); knotIndex++) {
                 var knot = knots![knotIndex];
@@ -69,29 +103,12 @@ public static partial class WorldDefinitionValidator {
                     continue;
                 }
 
-                var position = knot.Position.Value;
+                var positionAdmitted = RequireCurveCoordinates(
+                    errors: errors,
+                    path: $"{knotPath}.position",
+                    position: knot.Position.Value
+                );
 
-                RequireRange(
-                    value: position.X,
-                    min: -CurveMaxCoordinate,
-                    max: CurveMaxCoordinate,
-                    name: new Subject(Member: ".position.x", Path: knotPath),
-                    errors: errors
-                );
-                RequireRange(
-                    value: position.Y,
-                    min: -CurveMaxCoordinate,
-                    max: CurveMaxCoordinate,
-                    name: new Subject(Member: ".position.y", Path: knotPath),
-                    errors: errors
-                );
-                RequireRange(
-                    value: position.Z,
-                    min: -CurveMaxCoordinate,
-                    max: CurveMaxCoordinate,
-                    name: new Subject(Member: ".position.z", Path: knotPath),
-                    errors: errors
-                );
                 RequireRange(
                     value: knot.TangentYaw,
                     min: -CurveMaxTangentYaw,
@@ -117,10 +134,7 @@ public static partial class WorldDefinitionValidator {
                 }
 
                 var knotAdmitted = (
-                    VectorFunctions.IsFinite(vector: position) &&
-                    (MathF.Abs(x: position.X) <= CurveMaxCoordinate) &&
-                    (MathF.Abs(x: position.Y) <= CurveMaxCoordinate) &&
-                    (MathF.Abs(x: position.Z) <= CurveMaxCoordinate) &&
+                    positionAdmitted &&
                     float.IsFinite(f: knot.TangentYaw) && (MathF.Abs(x: knot.TangentYaw) <= CurveMaxTangentYaw) &&
                     float.IsFinite(f: knot.Curvature) && (MathF.Abs(x: knot.Curvature) <= CurveMaxCurvature) &&
                     ((knot.IncomingCurvature is not { } arriving) || (float.IsFinite(f: arriving) && (MathF.Abs(x: arriving) <= CurveMaxCurvature)))
@@ -145,5 +159,19 @@ public static partial class WorldDefinitionValidator {
         }
 
         return names;
+    }
+    // A knot's or point's position within CurvatureSpline's coordinate bound on every axis; reports each axis that
+    // leaves it and answers whether all three stand.
+    private static bool RequireCurveCoordinates(System.Numerics.Vector3 position, string path, List<string> errors) {
+        RequireRange(value: position.X, min: -CurveMaxCoordinate, max: CurveMaxCoordinate, name: new Subject(Member: ".x", Path: path), errors: errors);
+        RequireRange(value: position.Y, min: -CurveMaxCoordinate, max: CurveMaxCoordinate, name: new Subject(Member: ".y", Path: path), errors: errors);
+        RequireRange(value: position.Z, min: -CurveMaxCoordinate, max: CurveMaxCoordinate, name: new Subject(Member: ".z", Path: path), errors: errors);
+
+        return (
+            VectorFunctions.IsFinite(vector: position) &&
+            (MathF.Abs(x: position.X) <= CurveMaxCoordinate) &&
+            (MathF.Abs(x: position.Y) <= CurveMaxCoordinate) &&
+            (MathF.Abs(x: position.Z) <= CurveMaxCoordinate)
+        );
     }
 }

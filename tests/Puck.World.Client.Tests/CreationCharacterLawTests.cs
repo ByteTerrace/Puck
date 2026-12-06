@@ -175,7 +175,7 @@ public sealed class CreationCharacterLawTests {
             expectedSubstring: "weightBy.curve 'fade' is not drawn left to right",
             actualString: Refusal(definition: CreationFixtures.RigWorld(
                 creation: Creation(drivers: Drivers()),
-                curves: [rate, new WorldCurveRow(Name: "fade", Knots: [.. fade.Knots.Reverse()])]
+                curves: [rate, new WorldCurveRow(Name: "fade", Knots: [.. fade.Knots!.Reverse()])]
             ))
         );
         CreationFixtures.AssertRefusesNaming(

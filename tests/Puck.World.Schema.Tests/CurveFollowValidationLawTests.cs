@@ -190,7 +190,7 @@ public sealed class CurveFollowValidationLawTests {
     public void TangentYawOutsideTheCanonicalIntervalRefusesWhileAnInRangeValuePasses() {
         var outOfRangeRow = StraightPath with {
             Knots = [
-                StraightPath.Knots[0] with { TangentYaw = (MathF.PI + 1f) },
+                StraightPath.Knots![0] with { TangentYaw = (MathF.PI + 1f) },
                 StraightPath.Knots[1],
             ],
         };

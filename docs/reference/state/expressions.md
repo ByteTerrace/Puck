@@ -86,9 +86,12 @@ bare name, the four reductions take named options (`where:`, `atLeast:`,
 colon form in `.puck` is refused with diagnostic PUCK106, which names the call
 spelling to use instead.
 
-Puck.World adds host channels (body positions, line of sight, a music clock, and
-others) through the same mechanism. Those are listed in
-[State in Puck.World](worlds.md). A rule can also select its row live from a
+Puck.World adds host channels (body positions, line of sight, a music clock,
+points along a `curves` row, and others) through the same mechanism. Those are
+listed in [State in Puck.World](worlds.md). A channel's last argument may be an
+expression of its own, as `history(recent, age + 1)` takes one; the curve reads
+put their distance there, so `curvePoint(road, y, d)` lowers to
+`$curvePoint:road:y:d` and reads the height `d` metres along the curve `road`. A rule can also select its row live from a
 zone table with `$zones[index]`; see
 [Serve several piles with one rule](rules.md#serve-several-piles-with-one-rule).
 
