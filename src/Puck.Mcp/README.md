@@ -126,8 +126,11 @@ answers remain available in the front's bounded cache. Session shutdown drains
 every remaining backend and stops those Worlds. A session ends only when its
 client goes (the end of its input, or a write its end refuses); a client slow to
 read keeps the session and its Worlds. Claude Code records a server's standard
-error only while it connects, so its MCP log never shows why a connected front
-ended.
+error only while it connects, so the adapter also appends each of its own events
+(an activation, a refused build, a retired worker, a prune pass, a front that
+ended) to `adapter.log` in the install root (`AdapterLog`), shared by the front,
+its workers and each build's activation, and `puck_adapter` returns the log's
+path and newest lines.
 No process from the build output is held open. `puck_adapter` reports the
 serving backend's module id, PID, installed directory, live `ownedWorlds` and
 `pendingStarts`, so an agent can verify which build answered and what it owns.
@@ -437,7 +440,7 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `puck_adapter` | None (local stdio only). | The answering backend's `processId`, `moduleId`, installed `directory`, live `ownedWorlds` (process/attachment IDs) and `pendingStarts` (start IDs). |
+| `puck_adapter` | None (local stdio only). | The answering backend's `processId`, `moduleId`, installed `directory`, live `ownedWorlds` (process/attachment IDs) and `pendingStarts` (start IDs), and, for an installed adapter, its event `log` and that log's `recent` lines. |
 | `puck_worlds` | None (local stdio only). | Structured `worlds`: each running World's `attachmentId`, `processId`, `document`, `startedUtc`, and `current` or `started` when true. |
 | `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane` and `timeoutSeconds` (1–7200, default 900; the whole start, including build, lease and admission waits). Local stdio only. | `status: pending` and `startId`, or a validation refusal (`output`, `isError: true`). Poll the id instead of repeating the start. |
 | `puck_world_start_wait` | Required `startId`. Optional `timeoutMs` (1–120000, default 20000) and `cancel`. Local stdio only. | Structured `status` (`pending`, `started` or `refused`), `startId`, `stage` and `elapsedSeconds` while pending, `world`, `processId`, `stdoutLog` and `stderrLog` once started, and `output`, `isError: true` (plus `checkout`, `build`, `stateDirectory`, logs and exit fields if launched) when refused. Completed results repeat. |
