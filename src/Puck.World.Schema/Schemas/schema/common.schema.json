@@ -13793,6 +13793,24 @@
           "$ref": "#/$defs/PaletteFlowRegionDocument",
           "description": "A sphere in world coordinates within which the velocity varies.",
           "default": null
+        },
+        "yawLane": {
+          "description": "The world render lane that rotates a world-space flow about \u002BY, in radians.",
+          "type": [
+            "integer",
+            "null",
+            "string"
+          ],
+          "default": null
+        },
+        "scaleLane": {
+          "description": "The world render lane multiplying a world-space flow\u0027s pattern frequency.",
+          "type": [
+            "integer",
+            "null",
+            "string"
+          ],
+          "default": null
         }
       },
       "required": [

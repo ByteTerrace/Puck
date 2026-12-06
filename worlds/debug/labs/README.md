@@ -835,6 +835,11 @@ fractions are the simplest ones, and the live bag's odds follow a removal and a 
 
 ### Scatter
 
+[scatter-flow.puck](scatter-flow.puck) uses one world flow to bend and tint
+scattered grass and flowers. The `meadow-detail` camera shows planted roots
+and moving tips. The `meadow-fronts` camera shows the gusts across the patch.
+The `meadow-walk` benchmark follows the meadow from its edge.
+
 [scatter.puck](scatter.puck) isolates ground-coupled
 procedural scatter, background streaming, shared shading/density masks, and
 solid hashed `jitter` colliders.

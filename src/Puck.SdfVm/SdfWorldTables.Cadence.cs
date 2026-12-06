@@ -323,7 +323,14 @@ public sealed partial class SdfWorldTables {
         inputs.Shadow = shadow.Value;
         ClearMembers(block: scratch, members: ShadowValues);
         ClearMembers(block: scratch, members: LightingValues);
-        inputs.Geometry = ProbeHash.Compute(values: scratch);
+        var geometry = ProbeHash.Create();
+        geometry.Add(values: scratch);
+        if (frame.HasMeshBend) {
+            geometry.AddBits(value: SdfFrameBlock.FlowClockOf(frame: frame));
+            geometry.AddBits(value: SdfFrameBlock.WorldLanesOf(frame: frame));
+            geometry.Add(value: m_programRevision);
+        }
+        inputs.Geometry = geometry.Value;
         inputs.Values = values;
         inputs.Exposures = exposures;
         inputs.Shadows = shadows;

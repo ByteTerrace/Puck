@@ -277,8 +277,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The preceding consumed frame's mesh matrices, four float4 rows per draw.</summary>
     public const string PreviousMeshTransforms = "sdfPreviousMeshTransforms";
     /// <summary>The preceding rendered camera: position and validity, right and tangent, up and aspect, forward,
-    /// extent, and near distance with jittered frustum offset.</summary>
+    /// extent, and near distance with jittered frustum offset. Forward W holds the preceding flow clock.</summary>
     public const string PreviousView = "previousView";
+    /// <summary>The preceding rendered view's world render lanes for flow deformation.</summary>
+    public const string PreviousFlowLanes = "previousFlowLanes";
     /// <summary>The bake lattices' instance masks, read by the bake.</summary>
     public const string InstanceMasks = "sdfInstanceMasks";
     /// <summary>The bake lattices' instance masks, written by the mask pass.</summary>
@@ -414,6 +416,7 @@ public static partial class SdfWorldPackage {
         Value(name: TemporalMoved, type: ShaderValueType.Uint),
         Value(name: HistoryTrail, type: ShaderValueType.Float2),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: 6, name: PreviousView, type: ShaderValueType.Float4),
+        Value(name: PreviousFlowLanes, type: ShaderValueType.Float4),
         Value(name: NearDistance, type: ShaderValueType.Float),
         Value(name: ViewClip, type: ShaderValueType.Float4),
         Value(name: FarDistance, type: ShaderValueType.Float),

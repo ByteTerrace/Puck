@@ -707,8 +707,7 @@ albedo.
 
 ## Flow
 
-A palette slot's `flow` moves its shading along an authored velocity while the
-geometry stands still. The light stage runs it after the weathering
+A palette slot's `flow` moves its shading along an authored velocity. The light stage runs it after the weathering
 (`sdfApplyFlow`): two layers of the weathering's lattice noise, half a cycle
 apart, advect along the velocity's part that runs along the surface and
 cross-fade so neither restart shows, revealing an authored surface over the
@@ -719,6 +718,27 @@ from the presented tick and writes only for a program that carries a flow,
 so a settled capture holds still and a still world's views keep standing.
 Authoring and frames are in
 [`CreationCanonicalizer`](../../../../src/Puck.World.Authoring/Authoring/CreationCanonicalizer.cs).
+
+### Flow bend
+
+A creation used as a mesh template can opt in with `behavior.flowBend`.
+For example, `flowBend { slot: 0, height: 0.33, distance: 0.18 }` uses the
+world-space `flow` in palette slot 0. Heights and maximum offset are in
+creation units. Points at or below the root stay planted, and the bend rises
+smoothly to full weight at the reference height. Omit the bend or use a zero
+distance for a rigid copy.
+
+For an opted-in copy, the shader samples the selected flow at the root.
+Geometry and each world-space palette flow layer on the copy use that sample.
+The individual palette layers supply their own tint, coverage and normal tilt.
+`lane` multiplies the signed velocity, `coverageLane` scales the bend strength
+and tint coverage, `yawLane` turns the world velocity about +Y in radians,
+and `scaleLane` multiplies the pattern frequency. Bind these world render
+lanes to state to change the flow live. Picking follows the rendered
+surface and contact follows the creation's rest geometry.
+
+The [meadow lab](../../../../worlds/debug/labs/scatter-flow.puck) uses the
+standard grass and flowers with one authored flow and four live controls.
 
 ## Screen lights and the CRT material
 

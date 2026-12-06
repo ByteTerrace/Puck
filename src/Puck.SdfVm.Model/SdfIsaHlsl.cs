@@ -509,6 +509,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_OBJECT_KEY_SHIFT", value: SdfMeshRecord.ObjectKeyShift);
         declarations.Count(name: "SDF_MESH_GROUP_OBJECT_KEY_BIT", value: SdfMeshRecord.GroupObjectKeyBit);
         declarations.Count(name: "SDF_MESH_DISPLACEMENT_WORD", value: SdfMeshRecord.DisplacementWord);
+        declarations.Count(name: "SDF_MESH_BEND_WORD", value: SdfMeshRecord.BendWord);
+        declarations.Bits(name: "SDF_MESH_BEND_FLAG", value: SdfMeshRecord.BendFlag);
         declarations.Count(name: "SDF_MESH_CLUSTER_HEADER_WORDS", value: SdfMeshRecord.ClusterHeaderWords);
         declarations.Count(name: "SDF_MESH_CLUSTER_BOX_WORDS", value: SdfMeshRecord.ClusterBoxWords);
         declarations.Count(name: "SDF_MESH_CLUSTER_RUN_WORDS", value: SdfMeshRecord.ClusterRunWords);
@@ -668,6 +670,8 @@ public static class SdfIsaHlsl {
         declarations.Bits(name: "SDF_FLOW_LANE_MASK", value: SdfAppearance.FlowLaneMask);
         declarations.Bits(name: "SDF_FLOW_WORLD_FRAME", value: SdfAppearance.FlowWorldFrame);
         declarations.Count(name: "SDF_FLOW_COVERAGE_LANE_SHIFT", value: SdfAppearance.FlowCoverageLaneShift);
+        declarations.Count(name: "SDF_FLOW_YAW_LANE_SHIFT", value: SdfAppearance.FlowYawLaneShift);
+        declarations.Count(name: "SDF_FLOW_SCALE_LANE_SHIFT", value: SdfAppearance.FlowScaleLaneShift);
         declarations.Section(title: "The render lanes (SdfLanes): a frame slot's lanes, then the world's (SdfWorldPackage.WorldLanes).");
         declarations.Count(name: "SDF_FIRST_WORLD_LANE", value: SdfLanes.FirstWorld);
         declarations.Count(name: "SDF_LANE_COUNT", value: SdfLanes.Count);

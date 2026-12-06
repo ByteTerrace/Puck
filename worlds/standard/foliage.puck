@@ -728,13 +728,18 @@ template scrubClump(id, size = 1, crowns = 3, colors = ["#2D4A3B", "#3A5D47", "#
 
 // A clump of flowers as painted masses: a low leafy mound carrying grouped round heads in two colours. It has no thin
 // stems or blades, whose millimetre depth would set the bake's cell for the whole clump.
-template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35", count = 6) {
+template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35", count = 6, wind = null, bendDistance = 0.08) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
       name: "flower-cluster"
+      if wind != null {
+        behavior {
+          flowBend { slot: 0, height: 0.2, distance: bendDistance }
+        }
+      }
       palette [
-        { color: stem, roughness: 0.97, specular: 0.01, wrap: 0.3 }
+        { color: stem, roughness: 0.97, specular: 0.01, wrap: 0.3, flow: wind }
         { color: head, roughness: 0.9, specular: 0.02, wrap: 0.4 }
         { color: accent, roughness: 0.9, specular: 0.02, wrap: 0.4 }
       ]
@@ -766,21 +771,28 @@ template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35
   }
 }
 
-template grassTuft(id) {
+template grassTuft(id, wind = null, bendDistance = 0.18) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
       name: id
+      if wind != null {
+        behavior {
+          flowBend { slot: 0, height: 0.33, distance: bendDistance }
+        }
+      }
       palette [
         {
           color: "#526F35",
           roughness: 0.97,
-          specular: 0.01
+          specular: 0.01,
+          flow: wind
         }
         {
           color: "#8CA454",
           roughness: 0.96,
-          specular: 0.01
+          specular: 0.01,
+          flow: wind
         }
       ]
       for i in range(0, 7) {

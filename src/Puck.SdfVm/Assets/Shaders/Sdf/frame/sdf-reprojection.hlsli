@@ -51,7 +51,7 @@ SdfMeshPose sdfMeshPreviousPoseOf(uint record) {
 // A rigid draw uses the same geometry and carry in both reconstructions: its pose words and, for a draw riding its slot,
 // the slot's row stand. A pose overlay, skin or displacement can move it independently of them.
 bool sdfMeshDrawUnmoved(uint record) {
-    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u ||
+    if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & (SDF_MESH_SKIN_FLAG | SDF_MESH_BEND_FLAG)) != 0u ||
         sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE) return false;
     uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
     if (sdfViewPoseSlot(slot) != slot) return false;
@@ -124,12 +124,21 @@ bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint
         return true;
     }
     uint first = (3u * hit.triangleIndex);
-    float3 a = sdfMeshWorldPosition(mesh, first);
-    float3 b = sdfMeshWorldPosition(mesh, first + 1u);
-    float3 c = sdfMeshWorldPosition(mesh, first + 2u);
-    float3 da = (sdfMeshPreviousPosition(mesh, first) - a);
-    float3 db = (sdfMeshPreviousPosition(mesh, first + 1u) - b);
-    float3 dc = (sdfMeshPreviousPosition(mesh, first + 2u) - c);
+    float3 a, b, c, na, nb, nc;
+    sdfMeshWorldTriangle(mesh, first, a, b, c, na, nb, nc);
+    float3 pa, pb, pc;
+    [branch]
+    if (sdfMeshBends(mesh)) {
+        sdfMeshBentTriangle(mesh, first, sdfMeshPreviousPoseOf(mesh), passGroup.previousView[3].w, passGroup.previousFlowLanes,
+            pa, pb, pc, na, nb, nc);
+    } else {
+        pa = sdfMeshPreviousPosition(mesh, first);
+        pb = sdfMeshPreviousPosition(mesh, first + 1u);
+        pc = sdfMeshPreviousPosition(mesh, first + 2u);
+    }
+    float3 da = pa - a;
+    float3 db = pb - b;
+    float3 dc = pc - c;
 
     // Interpolate displacement, not a second world position. In particular, an unchanged triangle has exactly zero
     // motion even when its long, thin outline makes barycentric reconstruction poorly conditioned.

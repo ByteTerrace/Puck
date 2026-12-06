@@ -26,7 +26,12 @@ public readonly record struct SdfTemporalEpoch(long Binding, long Cut, uint Widt
 /// <param name="Jitter">The ray offset in render pixels.</param>
 /// <param name="Width">The render width.</param>
 /// <param name="Height">The render height.</param>
-public readonly record struct SdfReprojectionView(CameraSnapshot Camera, Vector2 Jitter, uint Width, uint Height);
+public readonly record struct SdfReprojectionView(CameraSnapshot Camera, Vector2 Jitter, uint Width, uint Height) {
+    /// <summary>Gets the flow phase of the frame that rendered this view.</summary>
+    public float FlowClock { get; init; }
+    /// <summary>Gets the render lanes of the frame that rendered this view.</summary>
+    public Vector4 FlowLanes { get; init; }
+}
 /// <summary>A view instance's accumulation epoch and eight-sample Halton ray sequence. This state is presentation only.
 /// <para>
 /// History continues from one render of the instance to the next while its epoch holds and the residency's previous
@@ -157,7 +162,10 @@ public sealed class SdfTemporalHistory {
     /// every render of the held frame shows the motion it was presented with.</param>
     /// <param name="time">The presentation time of the frame the render draws, in seconds (<see cref="SdfFrame.Time"/>),
     /// which times a trail's fade from the instance's preceding render (<see cref="TrailOf"/>).</param>
-    public void Prepare(SdfTemporalEpoch epoch, CameraSnapshot camera, long previousPoses, long currentPoses, uint renderWidth = 0, uint renderHeight = 0, int? counted = null, bool held = false, float time = 0f) {
+    /// <param name="flowClock">The rendered frame's flow phase.</param>
+    /// <param name="flowLanes">The rendered frame's world render lanes.</param>
+    public void Prepare(SdfTemporalEpoch epoch, CameraSnapshot camera, long previousPoses, long currentPoses, uint renderWidth = 0, uint renderHeight = 0,
+        int? counted = null, bool held = false, float time = 0f, float flowClock = 0f, Vector4 flowLanes = default) {
         var width = ((renderWidth == 0) ? epoch.Width : renderWidth);
         var height = ((renderHeight == 0) ? epoch.Height : renderHeight);
 
@@ -192,7 +200,7 @@ public sealed class SdfTemporalHistory {
             }
             Frames = (Sampling(epoch: epoch) ? ((uint)(samples - m_countBase)) : 0U);
         }
-        m_currentView = new SdfReprojectionView(Camera: camera, Jitter: Jitter, Width: width, Height: height);
+        m_currentView = new SdfReprojectionView(Camera: camera, Jitter: Jitter, Width: width, Height: height) { FlowClock = flowClock, FlowLanes = flowLanes };
     }
     /// <summary>Discards history while retaining its storage: the next render starts the epoch at the pixel center with
     /// no previous view.</summary>

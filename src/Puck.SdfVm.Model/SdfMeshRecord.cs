@@ -29,7 +29,9 @@ public static class SdfMeshRecord {
     /// object-space unit takes in the world before the carry.</summary>
     public const int ScaleWord = 0;
     /// <summary>The words of one draw's record.</summary>
-    public const int DrawWords = 59;
+    public const int DrawWords = 62;
+    /// <summary>The flow material index, full-weight local height, and maximum local displacement.</summary>
+    public const int BendWord = 59;
     /// <summary>The handle, in the frame's sampled table (<see cref="SdfFrameSampled"/>), of the heights a height field's
     /// draw displaces its baked reference by, or <see cref="SdfFrameSampled.None"/> for a draw drawn as it was
     /// baked.</summary>
@@ -122,6 +124,8 @@ public static class SdfMeshRecord {
     /// <summary>The flag a record carries when its draw is clipped by a plane (a nonzero <see cref="ClipPlaneWord"/>),
     /// so a reader that only asks whether a point lies beside the cut reads the plane for such a draw alone.</summary>
     public const uint ClipFlag = 16u;
+    /// <summary>The flag selecting flow deformation for the whole draw.</summary>
+    public const uint BendFlag = 32u;
     /// <summary>The word the mesh's first triangle material sits at.</summary>
     public const int TriangleMaterialWord = 17;
     /// <summary>The dynamic-transform slot the draw rides and whose frame the mesh is stored in, or -1.</summary>

@@ -670,7 +670,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         uint clusterVertices = 0u;
         if (!splitExit) {
             bool wasClustered = clusterState.w != 0u;
-            if (kept && !unboxed && !glass && (asfloat(sdfMeshOcclusionCandidates[1]).x == 1.0) && (sdfMeshDisplacementEntry(record) == SDF_FRAME_SAMPLED_NONE)) {
+            if (kept && !unboxed && !glass && (asfloat(sdfMeshOcclusionCandidates[1]).x == 1.0) &&
+                !sdfMeshBends(record) && (sdfMeshDisplacementEntry(record) == SDF_FRAME_SAMPLED_NONE)) {
                 clusterTable = sdfMeshClusterTable(record);
                 clusters = min(sdfMeshWord(clusterTable), (uint)SDF_MESH_MOST_CLUSTERS);
             }

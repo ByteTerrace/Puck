@@ -1494,6 +1494,10 @@ export type CreationBehaviorDocument = {
    * The most often a body wearing the creation re-poses while it rests, in updates a second: while its root and every input its rig reads stand as they stood at its last pose, its idle motion (a breath, a sway) updates at most this often. Null = as often as the motion its parts were measured to make needs (the update-rate lever's tiers, world.rates bodies). A stride or any other input that starts the body moving poses it on that frame whatever this says. Positive; a value of 60 or more is every frame.
    */
   restRate?: number | null;
+  /**
+   * The presentation bend of a mesh template copy, or null for a rigid copy.
+   */
+  flowBend?: CreationFlowBendDocument | null;
 };
 
 export type CreationCameraDocument = {
@@ -1853,6 +1857,21 @@ export type CreationFaceDocument = {
    * The feed this face shows when nothing else is wired, as a source token a consuming world resolves through a closed four-token map — none (unbound glass), test (the test pattern), and camera:<name> / feed:<name> (a View of the named camera, resolved against the placement's derived creation-eye feeds then the world's own camera rows). An unrecognized token (including a bare named:emotes, which named a host registry no world provides) shows unbound glass. Null = unbound glass until a world's face override wires a feed.
    */
   defaultSource?: string | null;
+};
+
+export type CreationFlowBendDocument = {
+  /**
+   * The creation palette slot supplying the shared flow.
+   */
+  slot: number;
+  /**
+   * The positive local height above the root at which the bend reaches full weight.
+   */
+  height: number;
+  /**
+   * The maximum lateral offset in creation units. Zero keeps the copy rigid.
+   */
+  distance: number;
 };
 
 export type CreationNoiseDocument = {
@@ -3037,6 +3056,14 @@ export type PaletteFlowDocument = {
    * A sphere in world coordinates within which the velocity varies.
    */
   region?: PaletteFlowRegionDocument | null;
+  /**
+   * The world render lane that rotates a world-space flow about +Y, in radians.
+   */
+  yawLane?: number | string | null;
+  /**
+   * The world render lane multiplying a world-space flow's pattern frequency.
+   */
+  scaleLane?: number | string | null;
 };
 
 /**

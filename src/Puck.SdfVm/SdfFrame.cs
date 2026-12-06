@@ -556,6 +556,15 @@ public sealed record SdfFrame(
         get => (m_composition.MeshTemplateRanges ?? []);
         init => m_composition.MeshTemplateRanges = value;
     }
+    internal bool HasMeshBend {
+        get {
+            var templates = MeshTemplateRanges;
+            for (var i = 0; i < templates.Count; i++) {
+                if (templates[i].Bend.Distance > 0f) { return true; }
+            }
+            return false;
+        }
+    }
     /// <summary>Gets the runs of the program's instances that an incidental emitter declared
     /// (<see cref="ISdfSceneEmitter.Incidental"/>): geometry drawn in the frame's world that its own document does not
     /// place, which the world's far product (<see cref="SdfFarProduct"/>) leaves out. Describes the program the frame

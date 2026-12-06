@@ -15,6 +15,7 @@
 #ifndef SDF_MESH_HLSLI
 #define SDF_MESH_HLSLI
 #include "../field/sdf-quaternion.hlsli"
+#include "../field/sdf-flow.hlsli"
 #include "../isa/sdf-render.hlsli"
 #include "sdf-mesh-records.hlsli"
 
@@ -230,6 +231,48 @@ float3 sdfMeshWorldDirection(uint record, float3 v) {
 float3 sdfMeshObjectPosition(uint record, uint k) {
     return sdfMeshVertexPosition(sdfMeshVertexSection(record), sdfMeshIndexAt(record, k));
 }
+bool sdfMeshBends(uint record) {
+    return (sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_BEND_FLAG) != 0u;
+}
+SdfMaterialFlow sdfMeshBendFlow(uint record) {
+    return sdfMaterialFlowLoad(asint(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD)));
+}
+// A smooth lateral shear about the copy's root. Its only nonidentity Jacobian column is the local Y column.
+// The two normalized basis projections, and a weight bounded by one, keep the shift within the authored distance
+// on each local horizontal axis (SdfMeshBox.TryOfObject). Sample before the carry so the image of a copy bends with it.
+struct SdfMeshBendPose {
+    float2 reach;
+    float height;
+};
+SdfMeshBendPose sdfMeshBendOf(uint record, SdfMeshPose pose, float clock, float4 worldLanes) {
+    SdfMeshBendPose bend;
+    bend.reach = 0.0;
+    bend.height = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u));
+    SdfMaterialFlow flow = sdfMeshBendFlow(record);
+    uint lane = flow.control & SDF_FLOW_LANE_MASK;
+    uint strengthLane = (flow.control >> SDF_FLOW_COVERAGE_LANE_SHIFT) & SDF_FLOW_LANE_MASK;
+    float strength = saturate(abs(sdfFlowWorldLane(worldLanes, lane))) * saturate(sdfFlowWorldLane(worldLanes, strengthLane));
+    float scale = sdfFlowScale(flow, worldLanes);
+    if (strength <= 0.0 || scale <= 0.0) return bend;
+    float3 velocity;
+    float gust = saturate(0.5 + 0.5 * sdfRootFlowPattern(flow, pose.origin, scale, clock, worldLanes, velocity).x);
+    float3 direction = velocity * rsqrt(max(dot(velocity, velocity), 1.0e-12));
+    float2 projected = clamp(float2(dot(direction, normalize(pose.basis[0])), dot(direction, normalize(pose.basis[2]))), -1.0, 1.0);
+    float distance = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 2u));
+    bend.reach = projected * (distance * (gust * strength));
+    return bend;
+}
+void sdfMeshBendVertex(SdfMeshBendPose bend, inout float3 local, inout float3 normal) {
+    float weight = saturate(local.y / bend.height);
+    local.xz += bend.reach * (weight * weight * (3.0 - 2.0 * weight));
+    normal.y -= dot(normal.xz, bend.reach) * (6.0 * weight * (1.0 - weight) / bend.height);
+}
+float3 sdfMeshTriangleRestPoint(SdfMeshHit hit, float3 weights) {
+    uint first = 3u * hit.triangleIndex;
+    return weights.x * sdfMeshObjectPosition(hit.record, first)
+        + weights.y * sdfMeshObjectPosition(hit.record, first + 1u)
+        + weights.z * sdfMeshObjectPosition(hit.record, first + 2u);
+}
 // A world direction under the draw's carry rotation (SDF_MESH_CARRY_ROTATION_WORD).
 float3 sdfMeshCarryDirection(uint record, float3 v) {
     uint word = (record + SDF_MESH_CARRY_ROTATION_WORD);
@@ -439,7 +482,14 @@ void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out flo
     }
 
     uint section = sdfMeshVertexSection(record);
-    sdfMeshPlaced(record, sdfMeshPoseOf(record), sdfMeshVertexPosition(section, vertex), sdfMeshVertexNormal(section, vertex), position, normal);
+    SdfMeshPose pose = sdfMeshPoseOf(record);
+    float3 local = sdfMeshVertexPosition(section, vertex);
+    float3 restNormal = sdfMeshVertexNormal(section, vertex);
+    [branch]
+    if (sdfMeshBends(record) && local.y > 0.0) {
+        sdfMeshBendVertex(sdfMeshBendOf(record, pose, passGroup.flowClock, passGroup.worldLanes), local, restNormal);
+    }
+    sdfMeshPlaced(record, pose, local, restNormal, position, normal);
 }
 void sdfMeshWorldVertex(uint record, uint k, out float3 position, out float3 normal) {
     sdfMeshWorldVertexOf(record, sdfMeshIndexAt(record, k), position, normal);
@@ -457,6 +507,33 @@ float3 sdfMeshWorldNormal(uint record, uint k) {
     float3 position, normal;
     sdfMeshWorldVertex(record, k, position, normal);
     return normal;
+}
+void sdfMeshBentCorner(uint record, uint index, SdfMeshPose pose, SdfMeshBendPose bend, out float3 position, out float3 normal) {
+    uint section = sdfMeshVertexSection(record);
+    uint vertex = sdfMeshIndexAt(record, index);
+    float3 local = sdfMeshVertexPosition(section, vertex);
+    float3 restNormal = sdfMeshVertexNormal(section, vertex);
+    sdfMeshBendVertex(bend, local, restNormal);
+    sdfMeshPlaced(record, pose, local, restNormal, position, normal);
+}
+void sdfMeshBentTriangle(uint record, uint first, SdfMeshPose pose, float clock, float4 lanes,
+    out float3 a, out float3 b, out float3 c, out float3 na, out float3 nb, out float3 nc) {
+    SdfMeshBendPose bend = sdfMeshBendOf(record, pose, clock, lanes);
+    sdfMeshBentCorner(record, first, pose, bend, a, na);
+    sdfMeshBentCorner(record, first + 1u, pose, bend, b, nb);
+    sdfMeshBentCorner(record, first + 2u, pose, bend, c, nc);
+}
+// Surface reconstruction and reprojection sample the shared root field once for the whole triangle.
+void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, out float3 c,
+    out float3 na, out float3 nb, out float3 nc) {
+    [branch]
+    if (sdfMeshBends(record)) {
+        sdfMeshBentTriangle(record, first, sdfMeshPoseOf(record), passGroup.flowClock, passGroup.worldLanes, a, b, c, na, nb, nc);
+    } else {
+        sdfMeshWorldVertex(record, first, a, na);
+        sdfMeshWorldVertex(record, first + 1u, b, nb);
+        sdfMeshWorldVertex(record, first + 2u, c, nc);
+    }
 }
 // The barycentric weights of a point on the triangle (a, b, c), in that order, or false for a triangle with no area.
 bool sdfMeshBarycentric(float3 a, float3 b, float3 c, float3 p, out float3 weights) {
@@ -543,9 +620,7 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     uint record = hit.record;
     uint first = (3u * hit.triangleIndex);
     float3 a, b, c, na, nb, nc;
-    sdfMeshWorldVertex(record, first, a, na);
-    sdfMeshWorldVertex(record, first + 1u, b, nb);
-    sdfMeshWorldVertex(record, first + 2u, c, nc);
+    sdfMeshWorldTriangle(record, first, a, b, c, na, nb, nc);
     float3 face = cross((b - a), (c - a));
     float3 normal = face;
     float3 weights;
