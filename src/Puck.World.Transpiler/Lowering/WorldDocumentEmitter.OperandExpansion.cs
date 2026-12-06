@@ -224,9 +224,15 @@ public static partial class WorldDocumentEmitter {
                 // Read more than once: evaluated once, as a rule local the rule declares for it, where the rule takes one
                 // and evaluating the value ahead of everything else cannot fault where the author's spelling would not.
                 // A function's parameter that cannot be is written in at each read, as the call by name it stands for.
+                var onceBound = DocumentLowering.IsOnceBound(name: name, scope: scope);
+
                 if ((m_runtimeLambdas == 0) && (RuleLocalHoists.Of(scope: scope) is { } hoists) && CannotFault(node: value)) {
-                    value = new Syntax.SourceName(Name: $"{Puck.State.RuleFacts.LocalPrefix}{hoists.Declare(name: name, expression: DocumentExpression(text: Write(node: value, operand: operand)))}");
-                } else if (!DocumentLowering.IsOnceBound(name: name, scope: scope)) {
+                    // A parameter bound once is named for the parameter, without the suffix that kept it apart inside
+                    // the inlined body, so the local's name depends only on the document.
+                    var local = (onceBound ? name[..name.LastIndexOf(value: "__", comparisonType: StringComparison.Ordinal)] : name);
+
+                    value = new Syntax.SourceName(Name: $"{Puck.State.RuleFacts.LocalPrefix}{hoists.Declare(name: local, expression: DocumentExpression(text: Write(node: value, operand: operand)))}");
+                } else if (!onceBound) {
                     return null;
                 }
             }
