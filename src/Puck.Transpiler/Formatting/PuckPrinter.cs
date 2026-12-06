@@ -1582,7 +1582,7 @@ public static partial class PuckPrinter {
                     }
             }
         }
-        private void Property(PropertyNode property, int level, bool objectMember = false) {
+        private void Property(PropertyNode property, int level) {
             var name = PrintPropertyName(
                 construct: m_construct,
                 level: level,
@@ -1591,8 +1591,7 @@ public static partial class PuckPrinter {
 
             m_builder.Append(name);
             InlineGap(property.Trivia.BeforeToken, level);
-            if (property.Value is not (ArrayExpressionNode or ObjectExpressionNode) ||
-                (!objectMember && property.Value is ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0) {
+            if (property.Value is not (ArrayExpressionNode or ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0) {
                 m_builder.Append(':');
             }
             InlineGap(property.Trivia.AfterToken, level);

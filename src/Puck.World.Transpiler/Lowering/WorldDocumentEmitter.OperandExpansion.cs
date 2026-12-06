@@ -199,7 +199,12 @@ public static partial class WorldDocumentEmitter {
             var reads = 0;
             var crossesFold = false;
             Count(body, inFold: false);
-            if ((reads <= 1 && !crossesFold) || value is Syntax.Literal || value is Syntax.BoundLetRead) {
+            // A bare name (a row, a local) answers the same at every read of one evaluation, so it is written in place
+            // however often the body reads it: `let c = count in c * c` is `count * count`, as a rule `local` lowers. Any
+            // other value keeps its slot, so `let … in` and a rule `local` reach one canonical form. A read that crosses a
+            // fold keeps the slot, since a binder inside may hide its name.
+            if ((!crossesFold && (reads <= 1 || value is Syntax.SourceName { Quoted: false })) ||
+                value is Syntax.Literal or Syntax.BoundLetRead) {
                 return Replace(body);
             }
             return new Syntax.BoundLet(read, value, body);

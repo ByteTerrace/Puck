@@ -356,7 +356,7 @@ public sealed class DocumentEvaluationBudget {
         Step(span: span);
         if (m_depth >= DepthLimit) {
             throw new DocumentEvaluationException(
-                $"Templates, loops and conditionals nest at most {DepthLimit} expansions deep; check for a template that expands itself.",
+                $"Templates, modules, loops and conditionals nest at most {DepthLimit} expansions deep; check for a template or module that expands itself.",
                 span
             ) {
                 Related = BuildExpansionChain(),

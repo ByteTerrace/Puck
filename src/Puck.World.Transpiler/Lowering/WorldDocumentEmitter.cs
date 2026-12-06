@@ -233,17 +233,15 @@ public static partial class WorldDocumentEmitter {
         }
         if (composition.Links.Count > 0) { diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: "A border or door needs declared worlds.", span: document.Span); }
         root.Remove(propertyName: "$composition");
-        var canonicalRoot = ((JsonObject)DocumentLowering.Canonicalize(node: root)!);
-
         testWorlds = LowerTests(
-            document: canonicalRoot,
+            document: root,
             scope: scope,
             stem: (testStem ?? "world")
         );
 
         return new CompilationResult<JsonObject>(
             Diagnostics: diagnostics,
-            Value: canonicalRoot
+            Value: root
         ) { EvaluationWork = scope.Budget.Work };
     }
 
@@ -1208,6 +1206,12 @@ public static partial class WorldDocumentEmitter {
         using var entries = scope.SourceMap?.PushIsolatedEntries();
         ExpandModuleUse(new ExpressionStatementNode(call, span.Offset, span.Length, span.Line, span.Column) { IsUse = true },
             call, expanded, probe, out var invocation, required);
+        // A probe that ran out of evaluation budget cannot say what the module exports: the limit is the author's
+        // refusal, never a claim that the argument breaks the contract.
+        if (probe.Diagnostics.FirstOrDefault(predicate: static diagnostic => (diagnostic.Code == PuckDiagnosticCodes.EvaluationLimit)) is { } limit) {
+            scope.Diagnostics.Report(diagnostic: limit);
+            return true;
+        }
         return invocation is not null && !probe.Diagnostics.HasErrors;
     }
 
@@ -1238,6 +1242,10 @@ public static partial class WorldDocumentEmitter {
                 }
             );
             if (expansionScope is not null) {
+                // The template's own expansion level ended when its statements were collected; the body's statements,
+                // a nested `use` among them, lower inside this one, so a chain of modules nests against the same
+                // DepthLimit a chain of templates does.
+                using var nesting = scope.Budget.Expand(label: $"Expanded module '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
                 using var moduleOrigin = expansionScope.EnterOrigin();
                 var expandedModuleStatements = ExpandRootStatements(
                     statements: [.. collected.Select(selector: static pair => pair.Statement)],
@@ -1405,7 +1413,7 @@ public static partial class WorldDocumentEmitter {
         return spans;
 
         void Visit(JsonNode current, string pointer) {
-            if (sourceMap?.TryGetOrigin(jsonPointer: pointer, origin: out var origin) == true) { spans[pointer] = origin; }
+            if (sourceMap?.TryGetOrigin(jsonPointer: pointer, origin: out var origin, includeValues: true) == true) { spans[pointer] = origin; }
             if (current is JsonObject obj) {
                 foreach (var entry in obj) { if (entry.Value is not null) { Visit(current: entry.Value, pointer: DocumentJsonPointer.Child(name: entry.Key, pointer: pointer)); } }
             } else if (current is JsonArray array) {

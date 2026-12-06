@@ -555,7 +555,7 @@ public static class WorldSemanticValidator {
             foreach (var (path, text) in warn(arg: document)) {
                 warnings.Add(item: new WorldValidationFinding(
                     Message: $"creation '{creations[index].Id}' {text}",
-                    Path: $"prototypes[{index}].doc.{path}"
+                    Path: $"{WorldDefinitionValidator.CreationDocumentPath(index)}.{path}"
                 ));
             }
         }

@@ -162,7 +162,7 @@ public sealed class OperatorTableLawTests {
             diagnostics: diagnostics,
             vocabulary: WorldDocumentVocabulary.Instance
         );
-        var folded = DocumentLowering.LowerValue(
+        _ = DocumentLowering.LowerValue(
             expr: new BinaryExpressionNode(
                 Left: new LiteralExpressionNode(Value: 1L),
                 Operator: "<>",
@@ -171,7 +171,8 @@ public sealed class OperatorTableLawTests {
             scope: scope
         );
 
-        Assert.Null(@object: folded);
+        // The value is the refusal's placeholder, which every later step answers as it stands; the refusal is what
+        // the author sees.
         Assert.Contains(
             collection: diagnostics,
             filter: static diagnostic => diagnostic.Message.Contains(

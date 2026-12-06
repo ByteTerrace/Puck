@@ -81,7 +81,7 @@ public static partial class RuleCompiler {
         }
         var outer = context.LocalReads;
         var reads = new HashSet<int>();
-        CompiledExpressionToken[] program;
+        CompiledProgram program;
 
         context.LocalReads = reads;
         try {
@@ -110,7 +110,7 @@ public static partial class RuleCompiler {
             )
             : new CompiledCellRef(
                 Key: default,
-                Program: new CompiledProgram(tokens: program),
+                Program: program,
                 RowOrdinal: -1
             )
         );
@@ -122,7 +122,7 @@ public static partial class RuleCompiler {
     // Both sides of a compareValue share one domain. A declared kind is that domain; an undeclared one is inferred
     // the way a local's carrier is: Int, unless both sides are constants alone and one holds a fraction, and the
     // other domain when the first reading refuses either side. A refusal under both readings reports the first.
-    private static (CellKind Result, CellKind LeftCarrier, CellKind RightCarrier) CompileComparisonSides(ActionPredicate.CompareValue expression, string ruleName, RuleCompileContext context, out CompiledExpressionToken[] left, out CompiledExpressionToken[] right) {
+    private static (CellKind Result, CellKind LeftCarrier, CellKind RightCarrier) CompileComparisonSides(ActionPredicate.CompareValue expression, string ruleName, RuleCompileContext context, out CompiledProgram left, out CompiledProgram right) {
         var kind = (expression.Kind ?? (((IsFixedConstantExpression(expression: expression.Left) || IsFixedConstantExpression(expression: expression.Right)) &&
             IsConstantExpression(expression: expression.Left) && IsConstantExpression(expression: expression.Right))
             ? CellKind.Fixed
@@ -143,7 +143,7 @@ public static partial class RuleCompiler {
     }
     private static (CellKind Result, CellKind LeftCarrier, CellKind RightCarrier) CompileComparisonCarrier(
         ActionPredicate.CompareValue expression, CellKind carrier, string ruleName, RuleCompileContext context,
-        out CompiledExpressionToken[] left, out CompiledExpressionToken[] right) {
+        out CompiledProgram left, out CompiledProgram right) {
         var required = expression.Kind ?? (IsConstantExpression(expression.Left) && IsConstantExpression(expression.Right)
             ? carrier : (CellKind?)null);
         // D6: a lone fractional literal facing any other side under an Int carrier is not a narrowing of the literal
@@ -989,8 +989,8 @@ public static partial class RuleCompiler {
         }
 
         var commonKind = lhs.ValueKind == CellKind.Fixed || rhs.ValueKind == CellKind.Fixed ? CellKind.Fixed : lhs.ValueKind;
-        var leftSource = ConvertOperand(lhs.Operand, commonKind, ruleName, "comparison left");
-        var rightSource = ConvertOperand(rhs.Operand, commonKind, ruleName, "comparison right");
+        var leftSource = ConvertOperand(lhs.Operand, commonKind, ruleName, "comparison left", context);
+        var rightSource = ConvertOperand(rhs.Operand, commonKind, ruleName, "comparison right", context);
         if (lhs.ValueKind == CellKind.Text) { ValidateTextComparison(comparison: comparison, length: 0, ruleName: ruleName); }
 
         return new GateToken(

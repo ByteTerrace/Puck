@@ -147,17 +147,20 @@ public sealed class SourceMap {
         return false;
     }
     /// <summary>Attempts to resolve a JSON pointer path to its originating span, source, and module instance.</summary>
-    public bool TryGetOrigin(string jsonPointer, out SourceOrigin origin) {
+    /// <param name="jsonPointer">The document location.</param>
+    /// <param name="origin">The nearest registered source origin.</param>
+    /// <param name="includeValues">Whether authored values can locate a finding without defining an editable node.</param>
+    /// <returns>True when an origin is registered at or above the pointer.</returns>
+    public bool TryGetOrigin(string jsonPointer, out SourceOrigin origin, bool includeValues = false) {
         DocumentKeptEvaluations.NoteSourceMap(entries: m_isolated);
         var pointer = NormalizePointer(pointer: jsonPointer);
 
-        if (m_pathToOrigin.TryGetValue(key: pointer, value: out origin!) && origin.DefinesNode) { return true; }
         while (true) {
+            if (m_pathToOrigin.TryGetValue(key: pointer, value: out origin!) && (includeValues || origin.DefinesNode)) { return true; }
             var lastSlash = pointer.LastIndexOf(value: '/');
 
             if (lastSlash <= 0) { break; }
             pointer = pointer[..lastSlash];
-            if (m_pathToOrigin.TryGetValue(key: pointer, value: out origin!) && origin.DefinesNode) { return true; }
         }
         origin = new SourceOrigin(ModuleInstancePath: null, SourcePath: null, Span: SourceSpan.None);
         return false;
@@ -165,8 +168,10 @@ public sealed class SourceMap {
 
     /// <summary>Returns the origin of the nearest authored node at or above a JSON pointer.</summary>
     /// <param name="jsonPointer">The pointer; a node the map does not know takes its nearest registered ancestor.</param>
+    /// <param name="includeValues">Whether a value expression alone can supply the origin.</param>
     /// <returns>The origin, or <see langword="null"/> when no node at or above the pointer is registered.</returns>
-    public SourceOrigin? OriginOf(string jsonPointer) => (TryGetOrigin(jsonPointer: jsonPointer, origin: out var origin) ? origin : null);
+    public SourceOrigin? OriginOf(string jsonPointer, bool includeValues = false) =>
+        TryGetOrigin(jsonPointer: jsonPointer, origin: out var origin, includeValues: includeValues) ? origin : null;
     /// <summary>Places a finding about the node a JSON pointer names on the line that authored it, and attributes it to
     /// the source that authored it, an import's row against the import.</summary>
     /// <param name="diagnostic">The finding.</param>

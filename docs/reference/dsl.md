@@ -712,7 +712,9 @@ A document value evaluates the value once, when the body first reads it, and nev
 in a block (a `for` body, an `if` branch, a template or a placement) is bound the same way, so an unused one costs
 nothing and one holding a lambda is a function the block calls. A rule operand evaluates a binding when its body
 first reads it in each numeric kind, and later reads in that kind share the value, absence, or fault. A binding
-inside a row fold starts fresh for every member. Function parameters in rule operands follow the same rule.
+the body reads once, and one whose value is a plain read of a row or a local, is written in place, so
+`let c = count in c * c` compiles to what `count * count` does. A binding inside a row fold starts fresh for every
+member. Function parameters in rule operands follow the same rule.
 An authored rule `local` evaluates in the rule's binding order and can be shared across its gate and effects.
 
 ### Rotations, points and element-wise arithmetic

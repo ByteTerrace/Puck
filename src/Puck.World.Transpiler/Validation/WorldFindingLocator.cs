@@ -13,7 +13,7 @@ namespace Puck.World.Transpiler.Validation;
 internal sealed record WorldFindingProvenance(JsonObject Composed, WorldDocumentOrigins Origins);
 /// <summary>Places a finding against a composed world on the source line that authored what it names, so each finding
 /// reads against one file whichever source composed it. A refusal names a document path first
-/// (<c>prototypes[3].doc.shapes[1].blend: …</c>); the locator reads it in the composed tree and finds its author: the
+/// (<c>prototypes[3].document.shapes[1].blend: …</c>). The locator reads it in the composed tree and finds its author in the
 /// compiled source's own layer through its source map (which names the library a template came from), or else the
 /// basis or import document whose authored value the composition retained (<see cref="WorldDocumentOrigins"/>), read
 /// through that document's own source map. A finding the authoring source acknowledges with an <c>allow</c> line is
@@ -70,7 +70,7 @@ internal sealed class WorldFindingLocator(JsonObject composed, JsonObject? sourc
             return false;
         }
 
-        var located = ((documentPointer.Length > 1) ? authored.Map.OriginOf(jsonPointer: documentPointer) : null);
+        var located = ((documentPointer.Length > 1) ? authored.Map.OriginOf(jsonPointer: documentPointer, includeValues: true) : null);
 
         return authored.Acknowledgements.Acknowledges(diagnostic: (diagnostic with { SourcePath = (located?.SourcePath ?? path), Span = (located?.Span ?? SourceSpan.None) }));
     }
@@ -190,7 +190,7 @@ internal sealed class WorldFindingLocator(JsonObject composed, JsonObject? sourc
             ? composedPointer
             : WorldDocumentBasis.TraceToLayer(composed: composed, layer: source, pointer: composedPointer));
 
-        if ((layerPointer is { Length: > 1 }) && (sourceMap.OriginOf(jsonPointer: layerPointer) is { } own)) {
+        if ((layerPointer is { Length: > 1 }) && (sourceMap.OriginOf(jsonPointer: layerPointer, includeValues: true) is { } own)) {
             return (diagnostic with { SourcePath = (IsRoot(path: own.SourcePath) ? null : own.SourcePath), Span = own.Span });
         }
         // A finding the source's own layer does not author and its one writer acknowledges costs no composition.
@@ -206,7 +206,7 @@ internal sealed class WorldFindingLocator(JsonObject composed, JsonObject? sourc
             return (diagnostic with { SourcePath = documentPath });
         }
 
-        var located = ((documentPointer.Length > 1) ? authored.Map.OriginOf(jsonPointer: documentPointer) : null);
+        var located = ((documentPointer.Length > 1) ? authored.Map.OriginOf(jsonPointer: documentPointer, includeValues: true) : null);
         var placed = (diagnostic with { SourcePath = (located?.SourcePath ?? documentPath), Span = (located?.Span ?? SourceSpan.None) });
 
         return (authored.Acknowledgements.Acknowledges(diagnostic: placed) ? null : placed);
