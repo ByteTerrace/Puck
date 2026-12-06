@@ -1,101 +1,144 @@
-// The moon's ground is one cratered shell. The bake divides its relief into source tiles, and contact reads the
-// whole analytic shell. Each crater is a lens of raised ground with a bowl cut from it, leaving the rim.
+// The moon's ground: one cratered shell, which the bake divides into source tiles and contact reads whole. Its craters
+// come at every size, as impacts leave them: named large craters where a traveller will find them, a field of medium and
+// small ones laid over the whole sphere on the standard's golden-angle lattice, a ring of small ones round the pad, and
+// pocks under a metre drawn in the ground's shading. Each crater is the standard's terrainCrater, a rim that follows the
+// sphere and a bowl carved through it, and none overlaps another, so no rim stands over a bowl it would float above.
 
 import "../standard/terrain"
+import "../standard/shading"
 import "../standard/styles"
 import "frame"
-
-// The unit direction out from the centre at a latitude and longitude, in degrees: latitude 90 is the north pole (+Y),
-// longitude 0 on the equator is +Z and 90 is +X.
-let moonDegree = pi / 180
-function moonDirection(latitude, longitude) = [
-  (cosine(latitude * moonDegree) * sine(longitude * moonDegree)),
-  sine(latitude * moonDegree),
-  (cosine(latitude * moonDegree) * cosine(longitude * moonDegree))
-]
-// The quaternion [x, y, z, w] that turns +Y onto the unit direction `n`: the tilt that stands a shape on the ground
-// there. No crater sits at the south pole, where it has no answer.
-function moonTilt(n) = let s = squareRoot((n[2] * n[2]) + (n[0] * n[0]) + ((1 + n[1]) * (1 + n[1]))) in
-[(n[2] / s), 0, ((0 - n[0]) / s), ((1 + n[1]) / s)]
-
-// The craters: where each lies, the radius of its bowl at the ground, and its depth and its rim's height as shares
-// of that radius. The pole keeps clear of all but the small ones round the pad; the largest lie on the side the planet
-// sees.
-let moonCraters = [
-  { name: "tycho", latitude: -48, longitude: 222, radius: 150, depth: 0.2, rim: 0.09 }
-  { name: "basin", latitude: -20, longitude: 250, radius: 190, depth: 0.14, rim: 0.06 }
-  { name: "twin-a", latitude: -62, longitude: 160, radius: 95, depth: 0.22, rim: 0.1 }
-  { name: "twin-b", latitude: -70, longitude: 205, radius: 70, depth: 0.24, rim: 0.11 }
-  { name: "south", latitude: -84, longitude: 40, radius: 110, depth: 0.2, rim: 0.09 }
-  { name: "limb", latitude: -8, longitude: 185, radius: 120, depth: 0.18, rim: 0.08 }
-  { name: "east", latitude: 12, longitude: 95, radius: 135, depth: 0.19, rim: 0.085 }
-  { name: "east-small", latitude: 34, longitude: 122, radius: 55, depth: 0.25, rim: 0.12 }
-  { name: "far", latitude: 30, longitude: 20, radius: 160, depth: 0.17, rim: 0.075 }
-  { name: "far-small", latitude: 5, longitude: 40, radius: 60, depth: 0.25, rim: 0.12 }
-  { name: "west", latitude: 22, longitude: 300, radius: 105, depth: 0.2, rim: 0.09 }
-  { name: "west-low", latitude: -30, longitude: 320, radius: 85, depth: 0.22, rim: 0.1 }
-  { name: "south-east", latitude: -40, longitude: 90, radius: 100, depth: 0.2, rim: 0.09 }
-  { name: "equator", latitude: -2, longitude: 0, radius: 75, depth: 0.23, rim: 0.105 }
-  { name: "north-west", latitude: 55, longitude: 265, radius: 90, depth: 0.21, rim: 0.095 }
-  { name: "north-east", latitude: 60, longitude: 70, radius: 65, depth: 0.24, rim: 0.11 }
-  { name: "pole-view", latitude: 76, longitude: 180, radius: 70, depth: 0.22, rim: 0.1 }
-  { name: "pole-near", latitude: 84, longitude: 320, radius: 32, depth: 0.26, rim: 0.12 }
-  { name: "pole-pock", latitude: 86.5, longitude: 95, radius: 14, depth: 0.28, rim: 0.13 }
-  { name: "pock-a", latitude: 44, longitude: 200, radius: 40, depth: 0.26, rim: 0.12 }
-  { name: "pock-b", latitude: -15, longitude: 130, radius: 45, depth: 0.26, rim: 0.12 }
-  { name: "pock-c", latitude: -55, longitude: 290, radius: 50, depth: 0.25, rim: 0.115 }
-  { name: "pock-d", latitude: 15, longitude: 235, radius: 38, depth: 0.27, rim: 0.125 }
-  { name: "pock-e", latitude: -35, longitude: 30, radius: 48, depth: 0.25, rim: 0.115 }
-]
-
-// How far past its bowl a crater's rim lens reaches, as a share of the bowl's radius.
-let moonRimReach = 1.4
 
 // The pad at the north pole: a round slab `padTop` proud of the sphere, where the arrival frame stands and the relief
 // stays out.
 let padTop = 0.6
 let padRadius = 9
 
-// How much rock lies under the ground. The deepest bowl stays inside the shell.
-let moonShell = 80
+// The direction out from the moon's centre `distance` metres along the surface from the pole, on the compass `bearing`
+// (degrees from +Z toward +X): where things round the pad stand.
+function moonNearPole(distance, bearing) = roundDirection(90 - ((distance / moonRadius) / roundDegree), bearing)
 
-// The regolith: pale warm grey in the sun over lavender shade, darker in the bowls and on steep walls, paler on the
-// rims' crests, and broken by a slow mottling so no bowl is one flat value. Painted without ink, as the valley's rock
-// is. The pad's stone is the arrival frame's pale stone.
+// The named craters, largest first: a deep peaked crater under the planet (the sub-planet point is about latitude -55,
+// longitude 220) and others spread so a walk in any direction meets one.
+let moonLandmarks = [
+  roundCrater("tycho", roundDirection(-50, 220), 165, depth: 0.22, rim: 0.05, peak: 0.5)
+  roundCrater("far", roundDirection(32, 18), 140, depth: 0.2, rim: 0.05, peak: 0.45)
+  roundCrater("east", roundDirection(14, 95), 125, depth: 0.22, rim: 0.05, peak: 0.45)
+  roundCrater("basin", roundDirection(-8, 268), 120, depth: 0.16, rim: 0.04, peak: 0.35)
+  roundCrater("west", roundDirection(28, 300), 105, depth: 0.23, rim: 0.05)
+  roundCrater("limb", roundDirection(-14, 170), 100, depth: 0.24, rim: 0.05)
+  roundCrater("twin", roundDirection(-64, 130), 95, depth: 0.24, rim: 0.05)
+  roundCrater("south", roundDirection(-80, 0), 90, depth: 0.24, rim: 0.05)
+  roundCrater("equator", roundDirection(-22, 40), 85, depth: 0.25, rim: 0.055)
+  roundCrater("north-west", roundDirection(60, 240), 70, depth: 0.25, rim: 0.055)
+  roundCrater("north-east", roundDirection(62, 130), 60, depth: 0.26, rim: 0.055)
+  roundCrater("pole-view", roundDirection(74, 185), 55, depth: 0.26, rim: 0.055)
+]
+
+// Where the rock formations stand (formations.puck), each with the ground it keeps clear of craters, written as craters
+// so the fields' clearance reads them.
+let moonFormationSites = [
+  // Its opening faces the pole, so a traveller on the pad sees through it.
+  { name: "arch", kind: "arch", size: 1, direction: moonNearPole(80, 28), clear: 14, yaw: 28 }
+  { name: "spires", kind: "spires", size: 1, direction: moonNearPole(105, -42), clear: 12, yaw: 20 }
+  { name: "columns", kind: "columns", size: 1, direction: moonNearPole(46, 108), clear: 8, yaw: 0 }
+  // Under the planet, framing it for a traveller who walks the long way round.
+  { name: "planet-arch", kind: "arch", size: 1.5, direction: roundDirection(2, 222), clear: 20, yaw: 40 }
+]
+let moonKeepClear = concat(
+  [roundCrater("pad", [0, 1, 0], (padRadius + 3))],
+  map(moonFormationSites, site => roundCrater($"site-{site.name}", site.direction, site.clear))
+)
+
+// The fields: medium craters over the whole sphere, the ground a traveller walks from the pad pocked thickly with small
+// ones, then small ones over the rest; each is kept clear of everything laid before it.
+let moonMediumCraters = roundCraterField(
+  "medium",
+  40,
+  moonRadius,
+  [20, 55],
+  1301,
+  turn: 11,
+  keep: 0.85,
+  peakFrom: 45,
+  clear: concat(moonLandmarks, moonKeepClear)
+)
+let moonNearCraters = roundCraterField(
+  "near",
+  110,
+  moonRadius,
+  [3, 11],
+  3307,
+  turn: 23,
+  keep: 0.85,
+  depth: 0.27,
+  rim: 0.06,
+  reach: 170,
+  clear: concat(moonLandmarks, moonMediumCraters, moonKeepClear)
+)
+let moonSmallCraters = roundCraterField(
+  "small",
+  150,
+  moonRadius,
+  [5, 15],
+  2417,
+  turn: 67,
+  keep: 0.85,
+  depth: 0.27,
+  rim: 0.06,
+  clear: concat(moonLandmarks, moonMediumCraters, moonNearCraters, moonKeepClear)
+)
+// About a quarter of the craters are young, their rims and flanks under a bright blanket of fresh ejecta; the largest
+// under the planet is one.
+let moonCraters = map(
+  concat(moonLandmarks, moonMediumCraters, moonSmallCraters, moonNearCraters),
+  (crater, i) => (((crater.label == "tycho") or (roundUnit(5501, i) < 0.28)) ? (crater with { ejecta: moonFresh }) : crater)
+)
+
+// The regolith: silver-lilac powder in the sun over violet shade, a deeper lilac on crater floors and walls, what stands
+// over the plain paler, broken by a slow mottling so no plain is one flat value; a young crater's ejecta is paler and
+// cooler still. Pocks under a metre, two sizes of them, tilt its light (shadePocks). Painted without ink. The pad's stone
+// is the arrival frame's pale stone.
 let moonRegolith = 0
 let moonStone = 1
+let moonFresh = 2
 let moonStyle = celStyle with {
   threshold: 0.12
   softness: 0.22
-  shadowTint [0.5, 0.46, 0.7]
+  shadowTint [0.42, 0.37, 0.76]
   specularSize: 0.015
   restore: 0.45
   form: 0.5
 }
 let moonBands = [
-  terrainBand("#8E8794", amount: 0.7, altitude: [0 - terrainOpen, -6], altitudeWidth: 10)
-  terrainBand("#77707F", amount: 0.6, slope: [24, terrainOpen], slopeWidth: 10)
-  terrainBand("#F2EBDD", amount: 0.55, altitude: [3.5, terrainOpen], altitudeWidth: 4)
+  terrainBand("#9C94B8", amount: 0.65, altitude: [0 - terrainOpen, -3], altitudeWidth: 6)
+  terrainBand("#8A82A8", amount: 0.5, slope: [22, terrainOpen], slopeWidth: 14)
+  terrainBand("#E4E0EF", amount: 0.45, altitude: [1.5, terrainOpen], altitudeWidth: 4)
 ]
-let moonBreakup = { scale: 0.012, jitter [8, 5, 0], variation: 0.16, seed: 4273 }
-let moonStoneRow = { color: "#E9E4D8", roughness: 0.7, specular: 0.08 }
+// A young crater's floor keeps a little of the plain's shade, so its bowl still reads as a hollow.
+let moonFreshBands = [
+  terrainBand("#B4AECB", amount: 0.45, altitude: [0 - terrainOpen, -3], altitudeWidth: 6)
+  terrainBand("#A39CBE", amount: 0.5, slope: [24, terrainOpen], slopeWidth: 14)
+]
+// The mottling moves band edges by little and the plain's brightness slowly, so no edge frays.
+let moonBreakup = { scale: 0.015, jitter [4, 1, 0], variation: 0.12, seed: 4273 }
+let moonStoneRow = { color: "#E9E4DE", roughness: 0.7, specular: 0.08 }
+function moonPocks(q) = (0.1 * shadePocks((q * 0.6), uint(31), pixel: (surface.footprint * 0.6))) +
+  (0.035 * shadePocks((q * 2.2), uint(57), radius: 0.2, pixel: (surface.footprint * 2.2)))
+function moonRegolithRow(color, bands) = let row = terrainMaterial(
+  { color: color, roughness: 0.97, specular: 0.02 },
+  bands,
+  moonBreakup,
+  radial: 1,
+  radius: moonRadius
+) in
+celPaint(row with { shade [row.shade, relief(q => moonPocks(q), 1)] }, moonStyle)
 let moonPalette = [
-  celPaint(
-    terrainMaterial(
-      { color: "#CFC8BC", roughness: 0.96, specular: 0.02 },
-      moonBands,
-      moonBreakup,
-      radial: 1,
-      radius: moonRadius
-    ),
-    moonStyle
-  )
+  moonRegolithRow("#C8C2D9", moonBands)
   celPaint(moonStoneRow, moonStyle)
+  moonRegolithRow("#E0DCEC", moonFreshBands)
 ]
 
-// A crater's place and tilt on the sphere, in the creation frame (`sectorPoint` and `sectorTurn`, ../standard/terrain.puck).
-function craterAt(crater) = sectorPoint(moonDirection(crater.latitude, crater.longitude) * moonRadius)
-function craterTilt(crater) = sectorTurn(moonTilt(moonDirection(crater.latitude, crater.longitude)))
 template moonGround() {
   name: "moon-ground"
   schema: "puck.creation.v2"
@@ -127,27 +170,7 @@ template moonGround() {
     scale [moonRadius, moonRadius, moonRadius]
   }
   for crater in moonCraters {
-    shape Superellipsoid $"{crater.name}-rim" {
-      exponent: 2
-      material: moonRegolith
-      position: craterAt(crater)
-      rotation: craterTilt(crater)
-      scale [(crater.radius * moonRimReach), (crater.radius * crater.rim), (crater.radius * moonRimReach)]
-    }
-    shape Superellipsoid $"{crater.name}-bowl" {
-      blend: Subtraction
-      exponent: 2
-      material: moonRegolith
-      position: craterAt(crater)
-      rotation: craterTilt(crater)
-      scale [crater.radius, (crater.radius * crater.depth), crater.radius]
-    }
-  }
-  shape Sphere "hollow" {
-    blend: Subtraction
-    material: moonRegolith
-    position [0, 0, 0]
-    scale [(moonRadius - moonShell), (moonRadius - moonShell), (moonRadius - moonShell)]
+    terrainCrater(crater, moonRadius, material: moonRegolith)
   }
 }
 

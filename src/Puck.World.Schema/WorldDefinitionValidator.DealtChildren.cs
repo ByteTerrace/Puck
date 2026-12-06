@@ -101,11 +101,13 @@ public static partial class WorldDefinitionValidator {
         return ids;
     }
     // The shape-level laws a solid row owes one creation it can show: the clauses
-    // CreationShapeLaws.SolidRefusals names, and a fold the contact compilers cannot expand. A detail shape reaches no
-    // contact compiler, so it owes none and contributes no collider. Returns the collider count the creation costs
-    // (one per expanded copy), for the placement ceiling.
+    // CreationShapeLaws.SolidRefusals names, a fold the contact compilers cannot expand, and, for a creation that collides
+    // as one field, a shape whose contact lowering the fixed-point evaluator cannot read (which would otherwise fail the
+    // collider build at install). A detail shape reaches no contact compiler, so it owes none and contributes no
+    // collider. Returns the collider count the creation costs (one per expanded copy), for the placement ceiling.
     private static long RefuseSolidVariantShapes(WorldPrototype creation, string path, string variantId, List<string>? errors) {
         var colliders = 0L;
+        var asField = ((errors is not null) && CreationStampEmitter.CollidesAsField(document: creation.EngineDocument));
 
         foreach (var solidShape in (creation.Document.Shapes ?? [])) {
             if (solidShape.Detail == true) {
@@ -114,6 +116,9 @@ public static partial class WorldDefinitionValidator {
 
             foreach (var shapeRefusal in ((errors is null) ? [] : CreationShapeLaws.SolidRefusals(shape: solidShape))) {
                 errors?.Add(item: $"{path}.solid names creation '{variantId}', whose shape {solidShape.Id} {shapeRefusal}");
+            }
+            if (asField && (CreationShapeLaws.FieldContactRefusal(shape: solidShape) is { } fieldRefusal)) {
+                errors?.Add(item: $"{path}.solid names creation '{variantId}', which collides as one field, whose shape {solidShape.Id} the fixed-point field cannot read: {fieldRefusal}");
             }
 
             if (ShapeDomainOps.HasFieldBackedJitter(domain: solidShape.Domain, subject: solidShape.Position) &&

@@ -92,6 +92,17 @@ function shadeCellBorder(q, seed, width, bevel = 0.5, pixel = surface.footprint)
   shadeStep(cellBorder(q, seed), width * 0.5, shadeBevel(width * bevel * 0.5, pixel))
 // A per-cell value in [0, 1), constant over each cell: tile, cobble and scale colours. It has no slope anywhere.
 function shadeCellId(q, seed) = cells(q, seed).z
+// Pocks: small impact craters on flat ground, as a height in [-1, `lip`] for `relief`. A `share` of the cells of
+// `cells(q, seed)` each hold one, a bowl of its own size up to `radius` cells with a lip half a radius wide round it;
+// both profiles are flat at their edges, so the field has no crease. It fades to flat where the largest pock spans under
+// about two pixels (`pixel`, the footprint in the pattern's units), so a far field converges on the plain instead of
+// shimmering.
+function shadePocks(q, seed, radius = 0.18, share = 0.7, lip = 0.3, pixel = surface.footprint) = let c = cells(q, seed) in
+let size = radius * (0.45 + (0.55 * fraction(c.z * 7.13))) in
+let t = c.x / size in
+let bowl = max(1 - (t * t), 0) in
+let rise = max(1 - ((t - 1) * (t - 1) * 4), 0) in
+shadeFade(pixel / (2 * radius)) * step(c.z, share) * ((lip * rise * rise) - (bowl * bowl))
 // A colour ramp: `stops` is a list of { at, color } in rising `at`, and `t` picks the colour between the two stops
 // around it, held at the ends.
 function shadeRamp(t, stops) = reduce(

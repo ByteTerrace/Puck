@@ -364,7 +364,7 @@ internal sealed class WorldScatterContact {
             return new Variant { AsField = false, Document = document, Emits = false, Margin = fixedMargin, Relief = null, Surface = null };
         }
         var identity = new FixedCreationStampTransform(Origin: FixedVector3.Zero, ReflectionNormal: null, Rotation: FixedQuaternion.Identity, Scale: FixedQ4816.One);
-        var asField = WorldColliderSet.CollidesAsField(document: document);
+        var asField = CreationStampEmitter.CollidesAsField(document: document);
         var hasJitter = CreationStampEmitter.HasFieldBackedJitter(document: document);
         IFieldEvaluator? field = null;
         IFieldBounds? bounds = null;

@@ -25,7 +25,7 @@ namespace Puck.World.Server;
 /// capsule scaled unlike in X and Z is the superellipsoid elongated along its segment. Spheres and plain circular cylinders
 /// use their closest-point geometry, a rounded or chamfered rim included.
 /// A creation whose shapes carve, smooth or otherwise blend each other, or that carries relief, collides as its composed
-/// field (<see cref="CollidesAsField"/>); any other finite primitive uses its oriented bounding box
+/// field (<see cref="CreationStampEmitter.CollidesAsField"/>); any other finite primitive uses its oriented bounding box
 /// (<see cref="FixedStaticCollider.Box"/>). A
 /// solid screen still uses its world-axis bounding box, exact only for an axis-aligned slab. A sweep
 /// visits only the colliders a 4 m grid over world X and Z places near its move, and rejects any whose padded world
@@ -290,7 +290,7 @@ public sealed partial class WorldColliderSet : IContactField {
         m_liveFields = new FixedStaticCollider?[attachedRows.Count];
         for (var row = 0; (row < attachedRows.Count); row++) {
             var (placement, creation, _, rotation, reflection) = attachedRows[row];
-            m_fieldContactRows[row] = (movingOnly || CollidesAsField(document: creation.EngineDocument));
+            m_fieldContactRows[row] = (movingOnly || CreationStampEmitter.CollidesAsField(document: creation.EngineDocument));
             m_attachedFields[row] = ReliefCollider(creation.EngineDocument,
                 new FixedCreationStampTransform(FixedVector3.Zero, FixedQuaternion.Identity, attachedRows[row].FrameScale, ((reflection is { } normal) ? rotation.RotateInverse(vector: normal) : null)),
                 placement.Solid!.Margin, partitioned: false);
@@ -357,7 +357,7 @@ public sealed partial class WorldColliderSet : IContactField {
     public int PlaneCount { get; private init; }
     /// <summary>Gets the total collider count.</summary>
     public int SolidCount => ((((SphereCount + BoxCount) + CylinderCount) + PlaneCount) + FieldCount);
-    /// <summary>Gets the number of field colliders in the set: one per stamped copy of a creation that collides as its composed field (<see cref="CollidesAsField"/>).</summary>
+    /// <summary>Gets the number of field colliders in the set: one per stamped copy of a creation that collides as its composed field (<see cref="CreationStampEmitter.CollidesAsField"/>).</summary>
     public int FieldCount { get; private init; }
     /// <summary>Gets the number of solid spheres in the set.</summary>
     public int SphereCount { get; private init; }
@@ -398,7 +398,7 @@ public sealed partial class WorldColliderSet : IContactField {
             var copies = WorldPlacementStamp.Resolve(definition, placement, worldSeed: worldSeed).Count;
 
             // A creation that collides as its composed field compiles one field collider per copy that keeps a contact shape.
-            if (CollidesAsField(document: creation.EngineDocument)) {
+            if (CreationStampEmitter.CollidesAsField(document: creation.EngineDocument)) {
                 if (CreationStampEmitter.EmitsContact(document: creation.EngineDocument)) {
                     placementFields = BinaryIntegerFunctions.AddSaturating(left: placementFields, right: copies);
                 }
@@ -1000,7 +1000,7 @@ public sealed partial class WorldColliderSet : IContactField {
         var cylinders = 0;
         var planes = 0;
         var fields = 0;
-        var composed = CollidesAsField(document: creation.EngineDocument);
+        var composed = CreationStampEmitter.CollidesAsField(document: creation.EngineDocument);
         var rotation = stamp.FixedRotation;
         var fieldsByFrame = (composed ? new Dictionary<FixedCreationStampTransform, Puck.SignedDistance.Queries.SdfFieldEvaluator>() : null);
 

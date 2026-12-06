@@ -33,6 +33,31 @@ public static partial class WorldPlacementStamper {
         hash.Add(value: ordinal);
         return ((hash.Value == 0UL) ? 1UL : hash.Value);
     }
+    /// <summary>Emits every static copy of the placements as its contact lowering (<see cref="WorldSolidContact"/>): the
+    /// static solid a CPU query reads, the field the authority's colliders are compiled from rather than the drawn
+    /// program, whose source tiles and render-only parts no query should walk.</summary>
+    /// <param name="builder">The target field stream.</param>
+    /// <param name="definition">The world supplying creations and placement frames.</param>
+    /// <param name="placements">The placements; a row that is no static stamp (<see cref="IsStaticStamp"/>) emits
+    /// nothing.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static void EmitContact(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPlacement> placements) {
+        ArgumentNullException.ThrowIfNull(argument: builder);
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: placements);
+
+        var seed = (definition.Generation?.WorldSeed ?? 0UL);
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+        for (var index = 0; (index < placements.Count); index++) {
+            var placement = placements[index];
+
+            if ((WorldDefinitionRows.FindCreation(creations: definition.Creations, id: placement.ShownPrototypeId) is not { } creation) || !IsStaticStamp(creation: creation, placement: placement)) {
+                continue;
+            }
+            WorldSolidContact.Emit(builder: builder, document: creation.EngineDocument, stamp: WorldPlacementStamp.Resolve(definition, placement, worldSeed: seed), margin: (placement.Solid?.Margin ?? 0f), material: material);
+        }
+    }
     /// <summary>Retains the static placements the contact evaluator can read. An unsupported placement excludes only
     /// itself, so a render-only fold cannot disable surface probes throughout the world.</summary>
     /// <param name="definition">The world supplying prototypes and placement frames.</param>
@@ -57,7 +82,7 @@ public static partial class WorldPlacementStamper {
                 try {
                     var builder = new SdfProgramBuilder();
 
-                    EmitStatic(builder: builder, creations: definition.Creations, definition: definition, placements: [placement]);
+                    EmitContact(builder: builder, definition: definition, placements: [placement]);
 
                     var program = builder.Build();
                     var queryFrame = ((double)new SdfFieldEvaluator(program: program).Frame);
