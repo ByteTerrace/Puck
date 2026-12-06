@@ -22,6 +22,13 @@ public sealed partial class WorldDocument {
         /// the admitted document, so the machine host reuses its proofs. <see langword="null"/> for the hosts to
         /// prepare against <see cref="Candidate"/>, which the machine host then validates itself.</summary>
         public WorldDefinitionAdmission? Admission { get; init; }
+        /// <summary>Gets the document the install's own local validation passed when no <see cref="Admission"/> did
+        /// against the machine catalog
+        /// (<see cref="WorldDefinitionValidator.TryValidateLocally(WorldDefinition, Puck.Abstractions.Machines.IMachineValidationCatalog, out string, out WorldRuleCompilation?)"/>):
+        /// <see cref="Candidate"/> before its arena's settlement changed its state rows alone. The hosts prepare against
+        /// it as they would against an admission's document, and the machine host validates nothing again.
+        /// <see langword="null"/> when nothing validated the candidate before the install.</summary>
+        public WorldDefinition? Validated { get; init; }
         /// <summary>Gets the arena the install adopts: the live arena when the install keeps it, a replacement prepared
         /// for <see cref="Candidate"/>, or <see langword="null"/> for an install that loads the live arena in place.</summary>
         public StateArena? Arena { get; init; }
@@ -155,8 +162,9 @@ public sealed partial class WorldDocument {
     /// <returns>Whether every step accepted the candidate.</returns>
     internal bool TryStageInstall(in InstallRequest request, [NotNullWhen(returnValue: true)] out DocumentStage? stage, out string reason) {
         var candidate = request.Candidate;
-        // The hosts prepare against the document the admission validated, so its machine proofs apply to it.
-        var hosted = (request.Admission?.Definition ?? candidate);
+        // The hosts prepare against the document the admission, or the install's own local validation, validated, so its
+        // machine proofs apply to it.
+        var hosted = (request.Admission?.Definition ?? request.Validated ?? candidate);
         var products = request.Products;
 
         stage = null;
@@ -208,7 +216,8 @@ public sealed partial class WorldDocument {
             }
             timings.Addons = Lap(started: ref started);
             if (!products.Machines.IsEmpty) {
-                if (!TryPrepareMachines(admission: request.Admission, candidate: hosted, current: request.Current, inputs: out var preparedMachines, plan: out machinePlan, reason: out var machineReason, reload: (request.Rebuild == WorldRebuildKind.Reload))) {
+                if (!TryPrepareMachines(admission: request.Admission, candidate: hosted, current: request.Current, inputs: out var preparedMachines, plan: out machinePlan, reason: out var machineReason,
+                    reload: (request.Rebuild == WorldRebuildKind.Reload), validated: ((request.Admission is null) && (request.Validated is not null)))) {
                     reason = $"screen machine {(machineReason ?? "preparation refused")}";
                     return false;
                 }
