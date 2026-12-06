@@ -1,0 +1,19 @@
+description: Install the Node.js release .node-version pins and the npm release this action pins, optionally with the npm cache keyed by a lock file.
+inputs:
+  cache-dependency-path:
+    default: ""
+    description: The package-lock.json the npm cache is keyed by; empty for no cache.
+name: Install the pinned Node.js and npm
+runs:
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        cache: ${{ inputs.cache-dependency-path != '' && 'npm' || '' }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+        node-version-file: .node-version
+    # A Node release bundles an older npm; the one every machine runs is pinned here, since npm writes the lock files
+    # `puck deps update` commits. Machines install the same release (docs/development/contributing.md).
+    - name: Install the pinned npm
+      run: npm install --global npm@12.2.3
+      shell: bash
+  using: composite

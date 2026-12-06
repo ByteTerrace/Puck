@@ -448,12 +448,10 @@ jobs:
       # No NuGet cache: this job restores no project; it runs the installed CLI and the dashboard's npm build.
       - name: Install the pinned .NET SDK
         uses: ./.github/actions/setup-dotnet
-      - name: Install Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Install the pinned Node.js and npm
+        uses: ./.github/actions/setup-node
         with:
-          cache: npm
           cache-dependency-path: src/Puck.Dashboard/src/package-lock.json
-          node-version: 26.12.1
       - name: Install Puck CLI
         uses: ./.github/actions/setup-puck
         with:
