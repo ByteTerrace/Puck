@@ -4953,6 +4953,14 @@ owns the model.
   `wl_touch` run correctly under KDE Plasma's Wayland session, driven through
   the kernel's `uinput` by a virtual keyboard, mouse and direct touchscreen;
   typed text and key repeat are unrun there.
+- [medium] A controller Puck reads raw (`SteamControllerTriton`) while the
+  Steam client runs is driven twice: Steam applies its Desktop Configuration
+  to every window it did not launch, so on the Steam Machine the 2026 Steam
+  Controller's gyro steers the OS cursor while a thumb rests on a stick, under
+  a Puck playing the same controller. A Puck launched outside Steam should see
+  that Steam holds the controller and tell the player (Steam's Steam Input
+  setting for the shortcut, or its Desktop Layout); Puck's own Steam entry
+  ships with Steam Input off, so Steam leaves its controllers to it.
 - [medium] No tool drives the OS's own input at a running World's window, so a
   window backend's input is proven only by hand or by an ad hoc `uinput`
   script. Add one that sends keys, pointer motion, buttons, the wheel and
