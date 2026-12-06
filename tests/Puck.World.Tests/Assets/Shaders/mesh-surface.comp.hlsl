@@ -20,13 +20,15 @@
 [[vk::binding(7, 3)]] StructuredBuffer<uint2> sdfMeshPosed : register(t7, space3);
 [[vk::binding(8, 3)]] StructuredBuffer<uint4> sdfWords : register(t8, space3);
 // The pass values the mesh module reads: every case's draw lies below the hit door's bound, a rejection counts nowhere,
-// the view has no pose overlay (a zero slot count), so every slot reads its own row, and no draw reads the world lanes.
+// the view has no pose overlay (a zero slot count), so every slot reads its own row, no draw reads the world lanes, and
+// the zero thinning viewer thins nothing.
 struct MeshProbePass {
     uint meshDraws;
     uint4 poseOverlay;
     float4 worldLanes;
+    float4 thinViewer;
 };
-static const MeshProbePass passGroup = { 0xFFFFFFFFu, uint4(0u, 0u, 0u, 0u), float4(0.0, 0.0, 0.0, 0.0) };
+static const MeshProbePass passGroup = { 0xFFFFFFFFu, uint4(0u, 0u, 0u, 0u), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) };
 void puckCountRejectedHit() {
 }
 

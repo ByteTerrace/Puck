@@ -28,6 +28,20 @@ let r1 = reduce(indices, towardFirst * stiffness, (total, i) => total + (residua
 let r2 = reduce(indices, towardLast * stiffness, (total, i) => total + (residuals[i] * weights[i][2])) in
 let determinant = (m11 * m22) - (m12 * m12) in
 [first, ((r1 * m22) - (r2 * m12)) / determinant, ((r2 * m11) - (r1 * m12)) / determinant, last]
+// A smooth course through `points` (vectors of any dimension): the Catmull-Rom curve through them, the end points
+// repeated, sampled `steps` times a span and closed with the last point. It passes through every point and bends
+// through each rather than turning at it, so a way, a stream or a hedge laid along it has no elbow; between two points
+// it can swing a little wide of the straight line.
+function coursePoint(points, i, t) = let p0 = points[maximum((i - 1), 0)] in
+let p1 = points[i] in
+let p2 = points[(i + 1)] in
+let p3 = points[minimum((i + 2), (length(points) - 1))] in
+((((p1 * 2) + ((p2 - p0) * t)) + (((((p0 * 2) - (p1 * 5)) + (p2 * 4)) - p3) * (t * t)) +
+  (((((p1 * 3) - p0) - (p2 * 3)) + p3) * ((t * t) * t))) * 0.5)
+function course(points, steps) = concat(
+  flatMap(range(0, (length(points) - 1)), i => map(range(0, steps), k => coursePoint(points, i, (k / steps)))),
+  [points[(length(points) - 1)]]
+)
 // The item of a list at index i read round the list as a loop, so -1 is the last and the length is the first.
 function loopItem(items, i) = items[floorModulo(i, length(items))]
 // A list's items, each with its place in the list as `index`.

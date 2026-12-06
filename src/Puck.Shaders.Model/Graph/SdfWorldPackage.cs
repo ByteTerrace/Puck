@@ -36,6 +36,10 @@ public static partial class SdfWorldPackage {
     public const string MeshDraws = "meshDraws";
     /// <summary>The pass-group value holding the view's camera position in world space (<c>float3</c>).</summary>
     public const string ViewPosition = "viewPosition";
+    /// <summary>The pass-group value holding the position a pass thins thinned draws from (<c>float4</c>, <c>sdfMeshThinScale</c>):
+    /// a camera view's position with <c>w</c> one, so every pass that draws or reconstructs what the view shows thins it
+    /// alike; zero for a pass that reads the world whole (a shadow cascade).</summary>
+    public const string ThinViewer = "thinViewer";
     /// <summary>The pass-group value holding the view's unit right axis in world space (<c>float3</c>).</summary>
     public const string ViewRight = "viewRight";
     /// <summary>The pass-group value holding the view's unit up axis in world space (<c>float3</c>).</summary>
@@ -404,6 +408,7 @@ public static partial class SdfWorldPackage {
         Value(name: ViewBase, type: ShaderValueType.Uint),
         Value(name: ViewportCount, type: ShaderValueType.Uint),
         Value(name: ViewPosition, type: ShaderValueType.Float3),
+        Value(name: ThinViewer, type: ShaderValueType.Float4),
         Value(name: ViewRight, type: ShaderValueType.Float3),
         Value(name: ViewUp, type: ShaderValueType.Float3),
         Value(name: ViewForward, type: ShaderValueType.Float3),

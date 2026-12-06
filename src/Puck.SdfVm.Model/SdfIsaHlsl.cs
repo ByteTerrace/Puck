@@ -511,6 +511,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_DISPLACEMENT_WORD", value: SdfMeshRecord.DisplacementWord);
         declarations.Count(name: "SDF_MESH_BEND_WORD", value: SdfMeshRecord.BendWord);
         declarations.Bits(name: "SDF_MESH_BEND_FLAG", value: SdfMeshRecord.BendFlag);
+        declarations.Count(name: "SDF_MESH_THIN_WORD", value: SdfMeshRecord.ThinWord);
+        declarations.Bits(name: "SDF_MESH_THIN_FLAG", value: SdfMeshRecord.ThinFlag);
         declarations.Count(name: "SDF_MESH_CLUSTER_HEADER_WORDS", value: SdfMeshRecord.ClusterHeaderWords);
         declarations.Count(name: "SDF_MESH_CLUSTER_BOX_WORDS", value: SdfMeshRecord.ClusterBoxWords);
         declarations.Count(name: "SDF_MESH_CLUSTER_RUN_WORDS", value: SdfMeshRecord.ClusterRunWords);

@@ -26,8 +26,6 @@ internal readonly record struct ScatterTemplate(SdfMeshTemplateRange Range, int 
 public sealed class WorldScatterView {
     // The most cells one fork generates; the rest wait for the next frame's fork.
     private const int MaxCellsPerFork = 64;
-    // How far, in metres, a view moves before thinning lays copies out again.
-    private const float ThinningStep = 0.5f;
 
     private sealed class Shown(WorldScatterCell cell) {
         public readonly WorldScatterCell Cell = cell;
@@ -74,7 +72,6 @@ public sealed class WorldScatterView {
     private readonly List<WorldScatterCellKey> m_evict = [];
     private readonly List<WorldScatterCell> m_retain = [];
     private readonly List<Vector3> m_viewers = [];
-    private readonly List<Vector3> m_laidOutViewers = [];
     // Each placement's cell under each view (placement-major), with the cell's whole world box, as of this update and as
     // of the last stream: the wanted cells are a function of these cells alone.
     private readonly List<(WorldScatterCellKey Cell, FixedAabb Box)> m_viewerCells = [];
@@ -97,7 +94,6 @@ public sealed class WorldScatterView {
     // Whether the next update streams whatever the views' cells: the definition or a placement's stamp moved.
     private bool m_streamStale = true;
     private ScatterTemplate?[] m_templates = [];
-    private bool m_thins;
     private JobPool? m_forkPool;
     private JobPool.ForkOperation m_fork;
     private bool m_forkOpen;
@@ -105,7 +101,7 @@ public sealed class WorldScatterView {
     private bool m_templatesMissing;
     private long m_laidOutTemplates = -1L;
 
-    /// <summary>Gets the rows drawn now, in a canonical order: placement, then cell, then each cell's instances by rank.</summary>
+    /// <summary>Gets the rows drawn now, in a canonical order: placement, then cell, then each cell's instances by thinning rank.</summary>
     public IReadOnlyList<SdfMeshInstance> Copies => m_copies;
     /// <summary>Gets whether a wanted cell is still being generated or a drawn cell's variant has no template yet.</summary>
     public bool HasPendingCells => (m_forkOpen || m_missing || m_templatesMissing);
@@ -118,7 +114,8 @@ public sealed class WorldScatterView {
     }
     /// <summary>Joins the last frame's generation, streams cells around the views <see cref="NoteViewers"/> recorded (or
     /// <paramref name="fallbackViewer"/> before any), opens the next generation, and lays copies out again when their
-    /// cells, templates, overrides or thinning moved.</summary>
+    /// cells, templates or overrides moved. A view moving inside the cells it streams changes no copy: each copy carries
+    /// its thinning (<see cref="SdfMeshThin"/>), which every view applies to what it draws.</summary>
     /// <param name="definition">The presentation definition.</param>
     /// <param name="mirror">The state mirror field rows and overrides are read from, or <see langword="null"/>.</param>
     /// <param name="jobs">The job pool cells are generated on, or <see langword="null"/> to generate them here.</param>
@@ -166,7 +163,7 @@ public sealed class WorldScatterView {
             m_overrideVersions[placement] = version;
         }
         m_mirror = mirror;
-        if (!cellsMoved && !overridesMoved && (templateVersion == m_laidOutTemplates) && !m_templatesMissing && !ThinningMoved()) { return false; }
+        if (!cellsMoved && !overridesMoved && (templateVersion == m_laidOutTemplates) && !m_templatesMissing) { return false; }
         return LayOut(generator: generator, mirror: mirror, resolveTemplate: resolveTemplate, templateVersion: templateVersion);
     }
     /// <summary>Lays the drawn cells' copies out again over newly emitted templates, streaming nothing.</summary>
@@ -186,7 +183,6 @@ public sealed class WorldScatterView {
         m_streamedCells.Clear();
         m_streamStale = true;
         m_laidOutTemplates = -1L;
-        m_laidOutViewers.Clear();
         m_missing = false;
         m_templatesMissing = false;
         m_hasTimedOverrides = false;
@@ -194,7 +190,6 @@ public sealed class WorldScatterView {
             m_store = null;
             m_fields = WorldScatterFields.None;
             m_lattices = [];
-            m_thins = false;
             return;
         }
         var store = WorldScatterStore.Of(definition: definition);
@@ -210,7 +205,6 @@ public sealed class WorldScatterView {
         m_overrideVersions = new ulong[definition.Placements.Count];
         m_streamRadii = new FixedQ4816[definition.Placements.Count];
         m_keepRadii = new FixedQ4816[definition.Placements.Count];
-        m_thins = false;
         foreach (var placement in generator.Placements) {
             var scatter = generator.Placement(placement: placement).Scatter!;
 
@@ -218,9 +212,10 @@ public sealed class WorldScatterView {
                 (WorldDefinitionRows.FindStateRow(name: rowName, rows: definition.State) is { } row)) {
                 m_hasTimedOverrides |= ArenaLayout.HasTraits(row: row);
             }
-            m_streamRadii[placement] = FixedQ4816.FromDouble(value: scatter.StreamRadius);
-            m_keepRadii[placement] = FixedQ4816.FromDouble(value: (scatter.StreamRadius + scatter.CellSize));
-            m_thins |= ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to) && (to > from));
+            var reach = scatter.StreamReach();
+
+            m_streamRadii[placement] = FixedQ4816.FromDouble(value: reach);
+            m_keepRadii[placement] = FixedQ4816.FromDouble(value: (reach + scatter.CellSize));
         }
     }
     // Restores every lattice one of whose delivered rows moved since it was last restored; true when any did. Runs only
@@ -389,14 +384,6 @@ public sealed class WorldScatterView {
         m_generation.Keys.Clear();
         m_generation.Stamps.Clear();
     }
-    private bool ThinningMoved() {
-        if (!m_thins) { return false; }
-        if (m_viewers.Count != m_laidOutViewers.Count) { return true; }
-        for (var index = 0; (index < m_viewers.Count); index++) {
-            if (Vector3.DistanceSquared(value1: m_viewers[index], value2: m_laidOutViewers[index]) > (ThinningStep * ThinningStep)) { return true; }
-        }
-        return false;
-    }
     private bool LayOut(WorldScatterGenerator generator, WorldStateMirror? mirror, Func<string, ScatterTemplate?> resolveTemplate, long templateVersion) {
         var state = (IWorldScatterState?)mirror;
         var previous = m_copies.Count;
@@ -422,8 +409,7 @@ public sealed class WorldScatterView {
         var current = -1;
         var variants = (IReadOnlyList<WorldScatterPrototypeVariant>)[];
         var placementId = string.Empty;
-        float thinFrom = 0f, thinTo = 0f;
-        var thins = false;
+        var band = default(SdfMeshThin);
 
         foreach (var key in m_order) {
             var shown = m_shown[key];
@@ -437,9 +423,9 @@ public sealed class WorldScatterView {
 
                 variants = generator.Variants(placement: current);
                 placementId = placement.Id;
-                thins = ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to) && (to > from));
-                thinFrom = (scatter.ThinFrom ?? 0f);
-                thinTo = (scatter.ThinTo ?? 0f);
+                band = ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to))
+                    ? new SdfMeshThin(Far: to, Near: from, Rank: 0f, Shrink: (scatter.ThinShrink ?? 0f))
+                    : default;
                 if (m_templates.Length < variants.Count) { m_templates = new ScatterTemplate?[variants.Count]; }
                 for (var variant = 0; (variant < variants.Count); variant++) { m_templates[variant] = resolveTemplate(arg: variants[variant].PrototypeId); }
             }
@@ -452,8 +438,7 @@ public sealed class WorldScatterView {
                     continue;
                 }
                 var position = instance.Position.ToVector3();
-
-                if (thins && !KeptByThinning(position: position, rank: instance.Rank, thinFrom: thinFrom, thinTo: thinTo)) { continue; }
+                var thin = (band.Thins ? (band with { Rank = (float)(double)instance.ThinRank }) : default);
                 var prototype = variants[variant].PrototypeId;
 
                 if ((shown.Targets[index] is not { } target) || !string.Equals(a: target.Prototype, b: prototype, comparisonType: StringComparison.Ordinal)) {
@@ -468,13 +453,14 @@ public sealed class WorldScatterView {
                 if (used < m_pool.Count) {
                     changed |= m_pool[used].Update(assetSlot: 0, audience: SdfMeshAudience.Neutral, clip: null, identity: target, isDynamic: false, material: 0,
                         materialOffset: offset, mesh: null, motionIdentity: null, otherAssetSlots: [], scale: scale, templateRange: template.Range, transform: transform,
-                        usesRootMaterialFrame: template.UsesRootMaterialFrame);
+                        usesRootMaterialFrame: template.UsesRootMaterialFrame, thin: thin);
                 } else {
                     m_pool.Add(item: new SdfMeshInstance(AssetSlot: 0, Identity: target, IsDynamic: false, Scale: scale, Transform: transform) {
                         MaterialOffset = offset,
                         Incidental = true,
                         TemplateRange = template.Range,
                         UsesRootMaterialFrame = template.UsesRootMaterialFrame,
+                        Thin = thin,
                     });
                     changed = true;
                 }
@@ -484,25 +470,9 @@ public sealed class WorldScatterView {
         m_store?.Retain(cells: CollectionsMarshal.AsSpan(list: m_retain));
         m_retain.Clear();
         m_laidOutTemplates = templateVersion;
-        m_laidOutViewers.Clear();
-        m_laidOutViewers.AddRange(collection: m_viewers);
         changed |= (used != previous);
         m_copies.Clear();
         for (var index = 0; (index < used); index++) { m_copies.Add(item: m_pool[index]); }
         return changed;
-    }
-    // Whether progressive thinning keeps an instance: kept within thinFrom of the nearest view, dropped beyond thinTo, and
-    // between them kept while its rank is below the share of the band still ahead of it.
-    private bool KeptByThinning(Vector3 position, FixedQ4816 rank, float thinFrom, float thinTo) {
-        // The root is monotonic, so the root of the least squared distance is the least distance: one root an instance.
-        var nearestSquared = float.MaxValue;
-
-        foreach (var viewer in m_viewers) { nearestSquared = Math.Min(val1: nearestSquared, val2: Vector3.DistanceSquared(value1: viewer, value2: position)); }
-
-        var nearest = MathF.Sqrt(x: nearestSquared);
-
-        if (nearest <= thinFrom) { return true; }
-        if (nearest >= thinTo) { return false; }
-        return ((float)(double)rank < (1f - ((nearest - thinFrom) / (thinTo - thinFrom))));
     }
 }

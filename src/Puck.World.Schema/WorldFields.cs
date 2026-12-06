@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Abstractions.Documents;
 using Puck.Abstractions.Collections;
 using System.Text.Json.Serialization;
@@ -182,6 +183,12 @@ public sealed record WorldFieldsSection(
             (a.Spacing == b.Spacing) &&
             (a.Radius == b.Radius) &&
             (a.Seed == b.Seed)
+        ),
+        (WorldLatticeFill.Stroke a, WorldLatticeFill.Stroke b) => (
+            (a.Value == b.Value) &&
+            (a.Width == b.Width) &&
+            (a.Falloff == b.Falloff) &&
+            a.Points.SequenceEqual(second: b.Points)
         ),
         _ => false,
     };
@@ -504,6 +511,13 @@ public sealed record WorldFieldsSection(
                     scatter.Radius,
                     scatter.Seed
                 ),
+                WorldLatticeFill.Stroke stroke => new FieldFillInput.Stroke(
+                    field,
+                    FixedQ4816.FromDouble(value: stroke.Value),
+                    [.. stroke.Points.Select(selector: static point => new FixedVector2(X: FixedQ4816.FromDouble(value: point.X), Y: FixedQ4816.FromDouble(value: point.Z)))],
+                    FixedQ4816.FromDouble(value: (stroke.Width / 2f)),
+                    FixedQ4816.FromDouble(value: stroke.Falloff)
+                ),
                 WorldLatticeFill.Draw => new FieldFillInput.DrawMarker(Field: field),
                 _ => throw new InvalidOperationException(message: "fields.paint carries an unknown fill kind."),
             });
@@ -670,6 +684,7 @@ public sealed record WorldFieldRow(
 [JsonDerivedType(typeof(WorldLatticeFill.Rect), typeDiscriminator: "rect")]
 [JsonDerivedType(typeof(WorldLatticeFill.Noise), typeDiscriminator: "noise")]
 [JsonDerivedType(typeof(WorldLatticeFill.Scatter), typeDiscriminator: "scatter")]
+[JsonDerivedType(typeof(WorldLatticeFill.Stroke), typeDiscriminator: "stroke")]
 [JsonDerivedType(typeof(WorldLatticeFill.Draw), typeDiscriminator: "draw")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldLatticeFill {
@@ -706,6 +721,20 @@ public abstract record WorldLatticeFill {
     /// envelope, refused otherwise).</param>
     /// <param name="Seed">The hash seed, folded with the world seed.</param>
     public sealed record Scatter(float Value, int Spacing, int Radius = 1, uint Seed = 0u) : WorldLatticeFill;
+    /// <summary>A stroke along a path: every cell whose XZ centre lies within half of <paramref name="Width"/> of the
+    /// polyline through <paramref name="Points"/> takes <paramref name="Value"/>, and a cell within
+    /// <paramref name="Falloff"/> beyond that edge moves toward it by the share of the falloff it lies inside, so a way,
+    /// a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is
+    /// bit-identical everywhere.</summary>
+    /// <param name="Value">The value written along the stroke's core.</param>
+    /// <param name="Points">The path's points in world units, at least two; only X and Z are read.</param>
+    /// <param name="Width">The core's whole width, in world units; positive.</param>
+    /// <param name="Falloff">The soft edge's width beyond each side of the core, in world units; zero for a hard
+    /// edge.</param>
+    public sealed record Stroke(float Value, IReadOnlyList<Vector3> Points, float Width, float Falloff = 0f) : WorldLatticeFill {
+        /// <summary>Gets the path's points in world units, only X and Z read.</summary>
+        public IReadOnlyList<Vector3> Points { get => field; init => field = (OwnedLists.Freeze(items: value) ?? []); } = (OwnedLists.Freeze(items: Points) ?? []);
+    }
     /// <summary>Every cell drawn from a numeric authored-randomness source — the per-cell lattice draw. The fill is
     /// one pass of the row's own draw stream (seeded through the same ladder as a state-row site, under the row's
     /// <c>state.&lt;row&gt;</c> descriptor): the cells, in cell-index order, each take the next sample the row's

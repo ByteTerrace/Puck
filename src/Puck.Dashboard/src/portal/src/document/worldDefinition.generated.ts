@@ -11137,7 +11137,7 @@ export type WorldKitsSection = {
   assignment?: WorldRowAssignment | null;
 };
 
-export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillDraw | null;
+export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillStroke | WorldLatticeFillDraw | null;
 
 export type WorldLatticeFillDraw = {
   $type?: "draw";
@@ -11229,6 +11229,30 @@ export type WorldLatticeFillScatter = {
    * The hash seed, folded with the world seed.
    */
   seed?: number;
+  /**
+   * Gets the filled row's name -- compile-stamped, never authored inside a trait.
+   */
+  field?: string;
+};
+
+export type WorldLatticeFillStroke = {
+  $type?: "stroke";
+  /**
+   * The value written along the stroke's core.
+   */
+  value: number;
+  /**
+   * The core's whole width, in world units; positive.
+   */
+  width: number;
+  /**
+   * The soft edge's width beyond each side of the core, in world units; zero for a hard edge.
+   */
+  falloff?: number;
+  /**
+   * Gets the path's points in world units, only X and Z read.
+   */
+  points: [number, number, number][];
   /**
    * Gets the filled row's name -- compile-stamped, never authored inside a trait.
    */
@@ -12864,17 +12888,21 @@ export type WorldPlacementScatter = {
    */
   variants?: (WorldScatterPrototypeVariant | null)[] | null;
   /**
-   * Distance, in metres, from any active view within which cells stream in on a presentation.
+   * Distance, in metres, from any active view within which cells stream in on a presentation, for a placement with no thinning band; null takes DefaultStreamRadius. A placement with a band streams to ThinTo instead and authors none (StreamReach).
    */
-  streamRadius?: number;
+  streamRadius?: number | null;
   /**
    * Optional distance in metres where progressive-rank distance thinning begins.
    */
   thinFrom?: number | null;
   /**
-   * Optional distance in metres where density reaches zero (requires ThinFrom).
+   * Optional distance in metres where density reaches zero (requires ThinFrom), which is also how far the placement streams. A solid placement has no band: what collides is drawn.
    */
   thinTo?: number | null;
+  /**
+   * The share of each copy's thinning margin, in [0, 1], over which a view shrinks it to nothing before its rank drops it (SdfMeshThin); null keeps each copy at its size until it is dropped. Requires a band.
+   */
+  thinShrink?: number | null;
   /**
    * Blend factor in [0, 1] aligning copy up axis with surface normal.
    */

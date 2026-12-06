@@ -193,7 +193,7 @@
 #define SDF_VISIBILITY_FRAME_SLOT_BITS 25u
 
 // The mesh region's draw record (SdfMeshRecord) and the level shift a mesh draw's pushed index carries (SdfKernelInterfaces.MeshLevelShift).
-#define SDF_MESH_DRAW_WORDS             62u
+#define SDF_MESH_DRAW_WORDS             64u
 #define SDF_MESH_POSE_WORDS             12u
 #define SDF_MESH_SCALE_WORD             0u
 #define SDF_MESH_MATERIAL_WORD          12u
@@ -234,6 +234,8 @@
 #define SDF_MESH_DISPLACEMENT_WORD      50u
 #define SDF_MESH_BEND_WORD              59u
 #define SDF_MESH_BEND_FLAG              0x00000020u
+#define SDF_MESH_THIN_WORD              62u
+#define SDF_MESH_THIN_FLAG              0x00000040u
 #define SDF_MESH_CLUSTER_HEADER_WORDS   2u
 #define SDF_MESH_CLUSTER_BOX_WORDS      6u
 #define SDF_MESH_CLUSTER_RUN_WORDS      2u
