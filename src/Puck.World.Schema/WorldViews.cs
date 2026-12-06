@@ -292,6 +292,10 @@ public enum WorldSeatYawReference : byte {
 /// the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a
 /// first-person view the player runs about in). <see langword="false"/>, the default, holds the program at its authored
 /// angles.</param>
+/// <param name="CutBack">Whether the seat's camera cuts straight back to its own, with its own look, when the row stops
+/// holding: for a framing that ends far from the seat (a tour that finishes across the world), whose ease back would
+/// carry the eye along the straight line between them through whatever stands in between. <see langword="false"/>, the
+/// default, eases back on the response the row eased in on, keeping the framing's last look.</param>
 [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldSeatFraming(
     [property: DocumentText("a seat framing id")] string Id,
@@ -299,7 +303,8 @@ public sealed record WorldSeatFraming(
     BindableScalar When,
     float Near = 0f,
     bool Look = false,
-    float HideRadius = 0f
+    float HideRadius = 0f,
+    bool CutBack = false
 );
 /// <summary>The <see cref="WorldSeatFraming"/> bounds <c>WorldDefinitionValidator</c> enforces.</summary>
 public static class WorldSeatFramingCapacity {

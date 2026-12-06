@@ -63,6 +63,11 @@ public sealed class WorldSeatFramings {
         var row = (enabled ? HoldingRow(definition: definition, reads: reads) : null);
 
         if (!ReferenceEquals(objA: row, objB: m_row) || !ReferenceEquals(objA: definition, objB: m_definition)) {
+            // A row that cuts back releases at once and leaves the seat its own look (WorldSeatFraming.CutBack).
+            if ((row is null) && (m_row is { CutBack: true })) {
+                m_ease.CutBack();
+            }
+
             m_row = row;
             m_definition = definition;
             m_program = ((row is null) ? null : WorldCameraPrograms.Find(definition: definition, name: row.Program));

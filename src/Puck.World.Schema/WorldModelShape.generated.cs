@@ -7418,6 +7418,7 @@ public static partial class WorldModelShape {
                 M("near", typeof(global::System.Single), typeof(global::Puck.World.WorldSeatFraming), "Near", Read | Write, static value => ((global::Puck.World.WorldSeatFraming)value).Near),
                 M("look", typeof(global::System.Boolean), typeof(global::Puck.World.WorldSeatFraming), "Look", Read | Write, static value => ((global::Puck.World.WorldSeatFraming)value).Look),
                 M("hideRadius", typeof(global::System.Single), typeof(global::Puck.World.WorldSeatFraming), "HideRadius", Read | Write, static value => ((global::Puck.World.WorldSeatFraming)value).HideRadius),
+                M("cutBack", typeof(global::System.Boolean), typeof(global::Puck.World.WorldSeatFraming), "CutBack", Read | Write, static value => ((global::Puck.World.WorldSeatFraming)value).CutBack),
             ],
             []),
         T(typeof(global::Puck.World.WorldSeatGyro), true, JsonTypeInfoKind.Object, null,

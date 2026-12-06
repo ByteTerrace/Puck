@@ -24,6 +24,13 @@ public sealed class WorldEasedFraming(bool preserveLookOnRelease = false) {
     public float Weight => m_ease.Weight;
     internal Vector3? HeldDirection { get; private set; }
 
+    /// <summary>Makes the next release a cut: the camera returns to its own at once, with its own look, rather than easing
+    /// back from the last framing held and keeping that framing's look.</summary>
+    public void CutBack() {
+        m_dynamics = SdfCameraDynamics.None;
+        HeldDirection = null;
+    }
+
     /// <summary>Advances the ease one frame and blends the camera toward the framing by it.</summary>
     /// <param name="framing">The framing to hold this frame (its eye and target in world units, its near-plane
     /// distance from the eye, and its vertical field of view in radians, or zero or less to keep the camera's own), or
