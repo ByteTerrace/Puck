@@ -27,7 +27,15 @@ template fallDepths(name = "fall-recovery", floor = -40, centre = [0, 0], reach 
 
 // A body that falls out of the world stands at the spawn point `spawn` again: the depths (`fallDepths`, under
 // the same name and extent) and the rule that poses every body standing in them.
-template fallRecovery(spawn, name = "fall-recovery", floor = -40, centre = [0, 0], reach = 4000, depth = 5000, capacity = 4) {
+template fallRecovery(
+  spawn,
+  name = "fall-recovery",
+  floor = -40,
+  centre = [0, 0],
+  reach = 4000,
+  depth = 5000,
+  capacity = 4
+) {
   fallDepths(name: name, floor: floor, centre: centre, reach: reach, depth: depth, capacity: capacity)
 
   rule name {

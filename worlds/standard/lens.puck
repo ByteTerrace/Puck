@@ -93,13 +93,29 @@ let lensSteps = [
 // the lens shows wears and `shadeMode` whether it is laid over each surface's own (`Wrap`) or replaces it (`Replace`).
 // `ease` times the framing in and out and each change of wall, `zoom` each change of field of view: `frequency` hertz and
 // `damping` ratio (1 never overshoots).
-template seeThroughLens(steps = lensSteps, eyePoint = [0, 1.66, -0.12], near = 0.12, skin = 0.08, radius = 1.1, spread = 0.02, reach = 60, hold = 0.6, look = lensLook, shadeMode = "Wrap", ease = {
-  frequency: 3
-  damping: 1
-}, zoom = { frequency: 2.4, damping: 1 }, toggleKeys = ["keyboard.v", "gamepad.leftStickPress"], inKeys = [
-  "keyboard.r",
-  "gamepad.dpadUp"
-], outKeys = ["keyboard.f", "gamepad.dpadDown"]) {
+template seeThroughLens(
+  steps = lensSteps,
+  eyePoint = [0, 1.66, -0.12],
+  near = 0.12,
+  skin = 0.08,
+  radius = 1.1,
+  spread = 0.02,
+  reach = 60,
+  hold = 0.6,
+  look = lensLook,
+  shadeMode = "Wrap",
+  ease = {
+    frequency: 3
+    damping: 1
+  },
+  zoom = { frequency: 2.4, damping: 1 },
+  toggleKeys = ["keyboard.v", "gamepad.leftStickPress"],
+  inKeys = [
+    "keyboard.r",
+    "gamepad.dpadUp"
+  ],
+  outKeys = ["keyboard.f", "gamepad.dpadDown"]
+) {
   let levels = length(steps)
 
   channels [

@@ -79,13 +79,16 @@ function surfaceRowMid(row) = ((surfacePanelX(row, 0, 0) + surfacePanelX(row, (l
 // The poses `surface.look` frames: a row square on from its viewing distance, eye a little over the panels' centres, wide
 // enough (70 degrees tall) for the whole row, and the sight line from its head along it. Each parks the body out of view.
 let surfaceLooks = concat(
-  map(surfaceRows, row => {
-    name: row.name
-    park: "surface-sight"
-    eye [surfaceRowMid(row), (row.y + 0.4), (row.z + row.view)]
-    target [surfaceRowMid(row), row.y, row.z]
-    fov: 70
-  }),
+  map(
+    surfaceRows,
+    row => {
+      name: row.name
+      park: "surface-sight"
+      eye [surfaceRowMid(row), (row.y + 0.4), (row.z + row.view)]
+      target [surfaceRowMid(row), row.y, row.z]
+      fov: 70
+    }
+  ),
   [
     {
       name: "sight"
@@ -117,15 +120,18 @@ commands: concat(
       lines ["run surface.look-{row}"]
     }
   ],
-  map(surfaceLooks, look => {
-    name: $"surface.look-{look.name}"
-    help: $"Frames the surface lab's {look.name} view with the operator camera (surface.look {look.name})."
-    parameters []
-    lines [
-      $"body.pose spawn:{look.park} 0"
-      $"view.override camera look {look.eye[0]} {look.eye[1]} {look.eye[2]} {look.target[0]} {look.target[1]} {look.target[2]} {look.fov}"
-    ]
-  })
+  map(
+    surfaceLooks,
+    look => {
+      name: $"surface.look-{look.name}"
+      help: $"Frames the surface lab's {look.name} view with the operator camera (surface.look {look.name})."
+      parameters []
+      lines [
+        $"body.pose spawn:{look.park} 0"
+        $"view.override camera look {look.eye[0]} {look.eye[1]} {look.eye[2]} {look.target[0]} {look.target[1]} {look.target[2]} {look.fov}"
+      ]
+    }
+  )
 )
 
 labFloor(halfX: 90, halfZ: 50, color: "#9E9A92")

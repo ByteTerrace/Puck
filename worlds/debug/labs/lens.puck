@@ -44,11 +44,14 @@ let lensWallThick = 0.3
 let lensDoorHalf = 0.9
 let lensDoorHeight = 2.6
 // The rooms between the walls, each centred between two of them; the third holds the sealed room.
-let lensRooms = map(range(0, (length(lensWalls) - 1)), i => {
-  id: $"room-{i + 1}"
-  z: ((lensWalls[i].z + lensWalls[i + 1].z) / 2)
-  slot: (i + 2)
-})
+let lensRooms = map(
+  range(0, (length(lensWalls) - 1)),
+  i => {
+    id: $"room-{i + 1}"
+    z: ((lensWalls[i].z + lensWalls[i + 1].z) / 2)
+    slot: (i + 2)
+  }
+)
 let lensSealedZ = lensRooms[2].z
 let lensSealedHalf = 1.4
 let lensSealedHeight = 2.8
@@ -238,17 +241,20 @@ let lensRunRoute = {
     }
     {
       name: "through the rooms, a wall deeper at each of the first three"
-      steps: flatMap(range(0, length(lensWalls)), i => concat(
-        [lensDoor(lensWalls[i], 1), lensDoor(lensWalls[i], -1)],
-        ((i < 3) ? [lensPress("lensIn")] : [])
-      ))
+      steps: flatMap(
+        range(0, length(lensWalls)),
+        i => concat([lensDoor(lensWalls[i], 1), lensDoor(lensWalls[i], -1)], ((i < 3) ? [lensPress("lensIn")] : []))
+      )
     }
     {
       name: "back through the rooms, a wall shallower at each of the last three"
-      steps: flatMap(range(0, length(lensWallsBack)), j => concat(
-        [lensDoor(lensWallsBack[j], -1), lensDoor(lensWallsBack[j], 1)],
-        ((j < 3) ? [lensPress("lensOut")] : [])
-      ))
+      steps: flatMap(
+        range(0, length(lensWallsBack)),
+        j => concat(
+          [lensDoor(lensWallsBack[j], -1), lensDoor(lensWallsBack[j], 1)],
+          ((j < 3) ? [lensPress("lensOut")] : [])
+        )
+      )
     }
     {
       name: "the lens off where the run began"

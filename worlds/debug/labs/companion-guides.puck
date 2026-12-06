@@ -30,10 +30,15 @@ rule "lab-flight-start" {
   when labFlightStart == 1 and bodyIndex(each) == 0 and recordFree(each, quests) >= 0
   mode: Edge
   if held >= 0 {
-    setIdentityRecord(key: $each, pool: "quests", slot: held, fields: [
-      { field: "step", value: 0 }
-      { field: "status", value: questActive }
-    ])
+    setIdentityRecord(
+      key: $each,
+      pool: "quests",
+      slot: held,
+      fields: [
+        { field: "step", value: 0 }
+        { field: "status", value: questActive }
+      ]
+    )
   } else {
     questStart(questId: "labFlight", chain: "labFlight")
   }

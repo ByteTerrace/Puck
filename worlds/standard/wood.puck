@@ -56,11 +56,7 @@ function barkRidges(q, seed, furrow) = min(
 // (1/m, a thin stem's high) passing `youngCurvature`, and, with `ageHeight` above 0, smoother toward that height in
 // the draw's frame.
 function barkAge(p, curvature, youngCurvature, ageHeight) = (1 - smoothstep(0.4, youngCurvature, curvature)) *
-  mix(
-    1,
-    0.55,
-    smoothstep(0, max(ageHeight, 0.001), p.y) * min(ageHeight * 1000, 1)
-  )
+  mix(1, 0.55, smoothstep(0, max(ageHeight, 0.001), p.y) * min(ageHeight * 1000, 1))
 // A furrow's width where the stem is `age` old, opened wider over the flare below `flareHeight` metres.
 function barkFurrow(furrow, age, p, flareHeight) = furrow *
   mix(0.45, 1.4, age) *
@@ -68,11 +64,7 @@ function barkFurrow(furrow, age, p, flareHeight) = furrow *
 // The bark's height in metres for its relief: ridges `depth` proud of their furrows where the bark is old.
 function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight) = depth *
   age *
-  barkRidges(
-    barkGrain(p, frame, twist, size, seed),
-    seed,
-    barkFurrow(furrow, age, p, flareHeight)
-  )
+  barkRidges(barkGrain(p, frame, twist, size, seed), seed, barkFurrow(furrow, age, p, flareHeight))
 
 // The hollows between `count` flutes round the vertical axis of the draw's frame at point `p`, as barkFace's `hollows`:
 // 1 midway between two flutes, with a painted edge about a quarter of the way to a crest. The first flute stands at
@@ -85,9 +77,7 @@ function barkHeight(p, frame, twist, size, seed, depth, furrow, age, flareHeight
 // braid's stems by it, and `fluteBase` takes it out again in two fixed-point steps, which holds while neighbouring flutes
 // bend alike (its slope along the bearing under 1). `fluteAlong` is a point's share of the span.
 function fluteBend(angle, t, wander) = wander *
-  (0.6 * sin(angle * (pi / 90) + 5.1 * t + 0.7) + 0.4 * sin(
-    angle * (pi / 60) - 3.7 * t + 2.3
-  ))
+  (0.6 * sin(angle * (pi / 90) + 5.1 * t + 0.7) + 0.4 * sin(angle * (pi / 60) - 3.7 * t + 2.3))
 function fluteBase(angle, t, wander) = angle - fluteBend(angle - fluteBend(angle, t, wander), t, wander)
 function fluteAlong(p, span) = saturate((p.y - span.x) / (span.y - span.x))
 function barkFlute(p, count, bearing, turn, span, reach, wander = 0) = smoothstep(
@@ -116,9 +106,29 @@ function barkFlute(p, count, bearing, turn, span, reach, wander = 0) = smoothste
 // faces.
 // `toon` 1 draws it flat for an inked style: two tones, hard edges, and `ink` lines along every furrow's lip. Fine detail
 // fades to its mean as it shrinks under a few pixels, so the bark never shimmers far off.
-shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, splits = 1, hollows = p => 0, ink = [
-  0.08, 0.055, 0.045
-], structural toon = 0) {
+shade template barkFace(
+  under,
+  crest,
+  lichen,
+  moss,
+  seed,
+  size,
+  frame,
+  furrow = 0.3,
+  twist = 0,
+  mossHeight = 2,
+  mossCover = 0.5,
+  lichenCover = 0.5,
+  youngCurvature = 4,
+  ageHeight = 0,
+  flareHeight = 0,
+  splits = 1,
+  hollows = p => 0,
+  ink = [
+    0.08, 0.055, 0.045
+  ],
+  structural toon = 0
+) {
   surface {
     let p = surface.objectPosition
     let age = barkAge(p, surface.curvature, youngCurvature, ageHeight)
@@ -159,9 +169,31 @@ shade template barkFace(under, crest, lichen, moss, seed, size, frame, furrow = 
 // [along, across, across] metres, `depth` deep where the bark is old, its furrows `furrow` of a ridge's width. Its
 // relief raises the ridges over their furrows in the shading normal, from the same pattern barkFace colours. The rest
 // of its parameters, `hollows` among them, are barkFace's.
-function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth = 0.05, furrow = 0.3, twist = 0, mossHeight = 2, mossCover = 0.5, lichenCover = 0.5, youngCurvature = 4, ageHeight = 0, flareHeight = 0, splits = 1, hollows = p => 0, toon = 0, ink = [
-  0.08, 0.055, 0.045
-]) = {
+function barkSurface(
+  color,
+  under,
+  crest,
+  lichen,
+  moss,
+  seed,
+  size,
+  frame,
+  depth = 0.05,
+  furrow = 0.3,
+  twist = 0,
+  mossHeight = 2,
+  mossCover = 0.5,
+  lichenCover = 0.5,
+  youngCurvature = 4,
+  ageHeight = 0,
+  flareHeight = 0,
+  splits = 1,
+  hollows = p => 0,
+  toon = 0,
+  ink = [
+    0.08, 0.055, 0.045
+  ]
+) = {
   color: color
   roughness: 0.96
   specular: 0.02
@@ -212,7 +244,18 @@ function barkSurface(color, under, crest, lichen, moss, seed, size, frame, depth
 // greyer, duller, their figure flattened), in patches and, with `path` [radius, half width] in mode 1, along a band at
 // that distance from the axis where feet go; convex edges rubbed toward `worn` and joints darkened by grime, by
 // `edges`; and with `polish` (0 to 1) the faces that look up oiled darker and glossy, as hands polish a rail.
-shade template timberFace(worn, seed, scale = 0.012, frame = [0, 0, 0, 1], seam = 0, wear = 0, path = [0, 0], edges = 0.5, polish = 0, structural mode = 0) {
+shade template timberFace(
+  worn,
+  seed,
+  scale = 0.012,
+  frame = [0, 0, 0, 1],
+  seam = 0,
+  wear = 0,
+  path = [0, 0],
+  edges = 0.5,
+  polish = 0,
+  structural mode = 0
+) {
   surface {
     let p = surface.objectPosition
     let g = grainAt(p, mode, frame, 0, seam)
@@ -240,7 +283,20 @@ shade template timberFace(worn, seed, scale = 0.012, frame = [0, 0, 0, 1], seam 
 // A palette row of timber: colour `color`, its worn face `worn`, its grain by `mode` (0 along `frame`'s +X, 1 out from
 // the creation's +Y axis, 2 round it, its seam at `seam` radians), worn by `wear` along `path`, rubbed and grimed at its
 // edges by `edges`, polished by `polish`.
-function timberSurface(color, worn, seed, mode = 0, frame = [0, 0, 0, 1], seam = 0, wear = 0, path = [0, 0], edges = 0.5, polish = 0, roughness = 0.6, scale = 0.012) = {
+function timberSurface(
+  color,
+  worn,
+  seed,
+  mode = 0,
+  frame = [0, 0, 0, 1],
+  seam = 0,
+  wear = 0,
+  path = [0, 0],
+  edges = 0.5,
+  polish = 0,
+  roughness = 0.6,
+  scale = 0.012
+) = {
   color: color
   roughness: roughness
   specular: 0.045

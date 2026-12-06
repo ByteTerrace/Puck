@@ -356,13 +356,16 @@ hud {
       rect { x: 0.02, y: 0.03, width: 0.32, height: 0.3 }
       layer: Over
       style: Panel
-      elements: map(range(0, length(chanceRows)), i => {
-        id: chanceRows[i].id
-        kind: Text
-        style: chanceRows[i].style
-        rect { x: 0.03, y: (0.04 + (i * chanceRowStep)), width: 0.94, height: chanceRowHeight }
-        template: chanceRows[i].text
-      })
+      elements: map(
+        range(0, length(chanceRows)),
+        i => {
+          id: chanceRows[i].id
+          kind: Text
+          style: chanceRows[i].style
+          rect { x: 0.03, y: (0.04 + (i * chanceRowStep)), width: 0.94, height: chanceRowHeight }
+          template: chanceRows[i].text
+        }
+      )
     }
   ]
 }

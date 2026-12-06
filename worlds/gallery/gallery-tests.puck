@@ -14,10 +14,7 @@ import "building/rentals"
 import "gallery-world"
 import "../standard/game-station"
 
-machines: map(
-  concat(toyboxMachines, rentalHandhelds),
-  name => { name: name, running: false }
-)
+machines: map(concat(toyboxMachines, rentalHandhelds), name => { name: name, running: false })
 
 // Where she stands in the north lift's car, 0.575 m behind its middle toward the rail at its back (the car's own
 // geometry, building/lifts.puck), and in the first station's near chair, a few centimetres over its floor.

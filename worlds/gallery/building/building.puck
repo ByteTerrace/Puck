@@ -154,9 +154,12 @@ template galleryBuilding(frame, floors, seats, players, home = "", portalLibrary
     frameRoot(
       id: "gallery",
       frame: (frame with { scale: "state.galleryScale.factor" }),
-      spatial: map(galleryInterior, zone => {name: zone.name, role: Influence, channel: "building", carriesBodies: true,
-        shape { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) }
-      }),
+      spatial: map(
+        galleryInterior,
+        zone => {name: zone.name, role: Influence, channel: "building", carriesBodies: true,
+          shape { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) }
+        }
+      ),
       detailEffect: formMaterialize(delay: 0, seconds: 0.4, motes: 160)
     )
     for item in galleryModuleFrames {
@@ -530,21 +533,24 @@ template galleryHall(frame, has) {
   }
 
   // One camera per bookmarked viewpoint (look.puck's lookShots), its eye and aim placed in the building's frame when the frame moves; `gallery.shot` selects one. The displays' station views are the station's own (shapeStation).
-  cameras: map(lookShots, view => {
-    name: $"gallery-shot-{view.name}"
-    rig {
+  cameras: map(
+    lookShots,
+    view => {
       name: $"gallery-shot-{view.name}"
-      version: "puck.camera.program.v1"
-      operations [
-        { $type: "anchor", subject { $type: "placement", placementId: gallery } }
-        { $type: "offset", value: view.eye }
-        { $type: "lookAt", subject { $type: "placement", placementId: gallery }, targetOffset: view.aim }
-        { $type: "fieldOfView", fieldOfViewRadians: (view.fov * 0.017453293) }
-      ]
+      rig {
+        name: $"gallery-shot-{view.name}"
+        version: "puck.camera.program.v1"
+        operations [
+          { $type: "anchor", subject { $type: "placement", placementId: gallery } }
+          { $type: "offset", value: view.eye }
+          { $type: "lookAt", subject { $type: "placement", placementId: gallery }, targetOffset: view.aim }
+          { $type: "fieldOfView", fieldOfViewRadians: (view.fov * 0.017453293) }
+        ]
+      }
+      renderWidth: 1672
+      renderHeight: 941
     }
-    renderWidth: 1672
-    renderHeight: 941
-  })
+  )
 
   commands [
     {

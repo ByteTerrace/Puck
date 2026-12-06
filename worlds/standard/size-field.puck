@@ -93,16 +93,21 @@ import "paths"
 // squared length, whose quotient with the foot's offset dotted along the span is its progress. Every value here folds
 // at expansion.
 let sizeFieldNoBox = { x0: 0, x1: 0, y0: 0, y1: 0, z0: 0, z1: 0 }
-function sizeFieldZone(frame, zone) = sizeFieldPrepared(sizeFieldPlaced(frame, ({
-  from [0, 0, 0]
-  to [0, 0, 0]
-  reach: 0
-  box: sizeFieldNoBox
-  end: zone.start
-  ease: 0
-  part [0, 1]
-  arc: null
-} with zone)))
+function sizeFieldZone(frame, zone) = sizeFieldPrepared(
+  sizeFieldPlaced(
+    frame,
+    ({
+      from [0, 0, 0]
+      to [0, 0, 0]
+      reach: 0
+      box: sizeFieldNoBox
+      end: zone.start
+      ease: 0
+      part [0, 1]
+      arc: null
+    } with zone)
+  )
+)
 
 // The exponent a progress t in [0, 1] along a path gives its size curve: t itself at `ease` 0, smoothstep's 3t^2 - 2t^3
 // at 1 (still at both ends), and the blend between. The field's rule reads it over a body's progress and an importer
@@ -150,10 +155,7 @@ let b = ((p.start + p.length) / curve.total) in
   end: curve.end
   reach: (curve.reach.base +
     (curve.reach.bySize *
-      maximum(
-        sizeFieldAt(curve.from, curve.to, a, curve.ease),
-        sizeFieldAt(curve.from, curve.to, b, curve.ease)
-      )))
+      maximum(sizeFieldAt(curve.from, curve.to, a, curve.ease), sizeFieldAt(curve.from, curve.to, b, curve.ease))))
   ease: curve.ease
   part [a, b]
   arc: ((p.kind == "arc") ? { centre: p.centre, radius: p.radius, sweep: p.sweep, e1: p.e1, e2: p.e2 } : null)
@@ -197,7 +199,18 @@ function sizeFieldCurve(z) = {
   from [(z.ax ? z.from[0] : 0), (z.ay ? z.from[1] : 0), (z.az ? z.from[2] : 0)]
 }
 
-template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "", keep = []) {
+template sizeField(
+  name,
+  zones,
+  sizes,
+  register = "size",
+  passes = [],
+  passSize = "",
+  frame = frameIdentity,
+  liveScale = null,
+  outside = "",
+  keep = []
+) {
   // The keep boxes, carried into the world, and the body register each body's last applied live ratio lives in; both
   // only where a live scale can change under them.
   let keeps = ((liveScale == null) ? [] : map(keep, b => frameBox(frame, b)))

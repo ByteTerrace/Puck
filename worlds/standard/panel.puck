@@ -288,10 +288,13 @@ template panelPlacements(panels) {
       yawDegrees: panel.yaw
       pointer: panelPointer
       if panelPages(panel) > 1 {
-        respond: map(range(1, panelPages(panel)), page => {
-          when: state(state: panelPage, key: panel.id, comparison: Equal, value: page)
-          prototypeId: $"{panel.id}-panel-{page}"
-        })
+        respond: map(
+          range(1, panelPages(panel)),
+          page => {
+            when: state(state: panelPage, key: panel.id, comparison: Equal, value: page)
+            prototypeId: $"{panel.id}-panel-{page}"
+          }
+        )
       }
     }
   }
@@ -419,25 +422,34 @@ let panelStandAt = [0, 0, 0.9]
 // along the glass's normal. A spawn point at each panel's stand, and each panel's terminal, which a world passes to its
 // one `terminalPlay`.
 let panelView = { halfHeight: 0.45, fill: 0.55, fov: 30 }
-function panelCameras(panels) = map(panels, panel => terminalCamera(
-  name: $"{panel.id}-panel-view",
-  anchor: { $type: "placement", placementId: $"{panel.id}-panel-screen" },
-  centre: (panelGlassAt * [-1, 1, -1]),
-  halfHeight: panelView.halfHeight,
-  fill: panelView.fill,
-  tilt: panelTilt,
-  fieldOfView: panelView.fov
-))
-function panelSpawns(panels) = map(panels, panel => {
-  id: $"{panel.id}-panel"
-  position: facingWorld(panel, panelStandAt)
-  yawDegrees: (facingYaw(panel) + 180)
-})
-function panelTerminals(panels) = map(panels, panel => {
-  at: facingWorld(panel, [0, 0, 0.7])
-  camera: $"{panel.id}-panel-view"
-  spawn: $"{panel.id}-panel"
-})
+function panelCameras(panels) = map(
+  panels,
+  panel => terminalCamera(
+    name: $"{panel.id}-panel-view",
+    anchor: { $type: "placement", placementId: $"{panel.id}-panel-screen" },
+    centre: (panelGlassAt * [-1, 1, -1]),
+    halfHeight: panelView.halfHeight,
+    fill: panelView.fill,
+    tilt: panelTilt,
+    fieldOfView: panelView.fov
+  )
+)
+function panelSpawns(panels) = map(
+  panels,
+  panel => {
+    id: $"{panel.id}-panel"
+    position: facingWorld(panel, panelStandAt)
+    yawDegrees: (facingYaw(panel) + 180)
+  }
+)
+function panelTerminals(panels) = map(
+  panels,
+  panel => {
+    at: facingWorld(panel, [0, 0, 0.7])
+    camera: $"{panel.id}-panel-view"
+    spawn: $"{panel.id}-panel"
+  }
+)
 // The subjects a world's visitors need Control over to tap `panels`' glasses (`visitorAdmissionRow`'s `controls`): the
 // glass's contact sweep reads only a participant that holds its placement.
 function panelControls(panels) = map(panels, panel => $"placement:{panel.id}-panel-screen")

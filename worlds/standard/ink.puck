@@ -95,14 +95,49 @@ function inkStrokes(pitch, width, spacing) = dot(
 // The width's unevenness along a line: a noise over the surface, about one.
 function inkWobble(amount, scale) = 1 + amount * 0.6 * lattice(surface.layerPosition * scale, uint(40503))
 
-shade template ink(weight, thin, bold, tint, silhouette = 1, crease = 1, objects = 1, materials = 0, fold = 0.5, far = 0, wobble = 0, wobbleScale = 1, structural uneven = 0) {
+shade template ink(
+  weight,
+  thin,
+  bold,
+  tint,
+  silhouette = 1,
+  crease = 1,
+  objects = 1,
+  materials = 0,
+  fold = 0.5,
+  far = 0,
+  wobble = 0,
+  wobbleScale = 1,
+  structural uneven = 0
+) {
   ink {
     let width = inkWidth(weight, thin, bold) * (uneven ? inkWobble(wobble, wobbleScale) : 1)
     color: ink.under * tint
     coverage: inkEdges(width, inkPresence(weight, thin), silhouette, crease, objects, materials, fold, far)
   }
 }
-shade template inkHatched(weight, thin, bold, tint, hatch, hatchPitch, hatchWidth, hatchSpacing, hatchThreshold, hatchSoftness, hatchLevel, silhouette = 1, crease = 1, objects = 1, materials = 0, fold = 0.5, far = 0, wobble = 0, wobbleScale = 1, structural uneven = 0) {
+shade template inkHatched(
+  weight,
+  thin,
+  bold,
+  tint,
+  hatch,
+  hatchPitch,
+  hatchWidth,
+  hatchSpacing,
+  hatchThreshold,
+  hatchSoftness,
+  hatchLevel,
+  silhouette = 1,
+  crease = 1,
+  objects = 1,
+  materials = 0,
+  fold = 0.5,
+  far = 0,
+  wobble = 0,
+  wobbleScale = 1,
+  structural uneven = 0
+) {
   light {
     let cosine = max((light.cosine + surface.wrap) / (1 + surface.wrap), 0)
     // The shade a strong directional light leaves, as far as the light reaches the surface's surroundings: a closed

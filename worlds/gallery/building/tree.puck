@@ -172,10 +172,12 @@ let treeWalkTop = (treeTreadTop((treeTreadCount - 1)) + 2.4)
 function treeClumpClear(at, size) = (let p = [(treeX - at[0]), (galleryFloor[0] + at[1]), (treeZ - at[2])] in
 let rh = ((1.4 * size[0]) + 0.3) in
 let rv = ((1.4 * size[1]) + 0.3) in
-(((vectorLength((at * [1, 0, 1])) - rh) > (treeRim + 0.3)) or ((at[1] - rv) > treeWalkTop)) and
-  all(treeDeckPoints, q => ((vectorLength(((p - q) * [1, 0, 1])) > (rh + 1.1)) or
+(((vectorLength((at * [1, 0, 1])) - rh) > (treeRim + 0.3)) or ((at[1] - rv) > treeWalkTop)) and all(
+  treeDeckPoints,
+  q => ((vectorLength(((p - q) * [1, 0, 1])) > (rh + 1.1)) or
     ((p[1] - rv) > (q[1] + 2.3)) or
-    ((p[1] + rv) < (q[1] - 1.4)))))
+    ((p[1] + rv) < (q[1] - 1.4)))
+))
 function treeRingAt(ring, i) = leafClusterAt(
   ring.centre,
   ring.radius,
@@ -195,8 +197,11 @@ function treeForkRing(b, i) = (treeForkFoliage with {
   turn: (31 * i)
   wander: 0.7
 })
-let treeForksKept = map(range(0, length(treeLimbs)), i => (let ring = treeForkRing(treeLimbs[i], i) in
-filter(range(0, ring.count), n => treeClumpClear(treeRingAt(ring, n), ring.size))))
+let treeForksKept = map(
+  range(0, length(treeLimbs)),
+  i => (let ring = treeForkRing(treeLimbs[i], i) in
+  filter(range(0, ring.count), n => treeClumpClear(treeRingAt(ring, n), ring.size)))
+)
 
 // A bough crosses the walkway's annulus level, between two of its turns: `treeBoughGap` over the tread at its bearing
 // (over a walker's head and under the brackets of the turn above), in the highest turn whose crossing stands under the
@@ -277,7 +282,19 @@ let treeLight = celStyle with {
   form: 0.15
   bands: 4
 }
-function treeBarkRow(color, under, seed, frame, plates, twist = 0, mossHeight = 2.5, ageHeight = 0, flareHeight = 0, youngCurvature = 4, hollows = p => 0) = barkSurface(
+function treeBarkRow(
+  color,
+  under,
+  seed,
+  frame,
+  plates,
+  twist = 0,
+  mossHeight = 2.5,
+  ageHeight = 0,
+  flareHeight = 0,
+  youngCurvature = 4,
+  hollows = p => 0
+) = barkSurface(
   color,
   under,
   lookTree.barkCrest,
@@ -328,18 +345,29 @@ let treeTrunkBark = celPaint(
   treeLight
 )
 // Timber (wood.puck's timberSurface) of `color`, worn toward lookTree.worn.
-function treeTimberSurface(color, seed, mode = 0, frame = [0, 0, 0, 1], wear = 0, path = [0, 0], polish = 0, roughness = 0.6) = galleryCel(timberSurface(
+function treeTimberSurface(
   color,
-  lookTree.worn,
   seed,
-  mode: mode,
-  frame: frame,
-  seam: treeGrainSeam,
-  wear: wear,
-  path: path,
-  polish: polish,
-  roughness: roughness
-))
+  mode = 0,
+  frame = [0, 0, 0, 1],
+  wear = 0,
+  path = [0, 0],
+  polish = 0,
+  roughness = 0.6
+) = galleryCel(
+  timberSurface(
+    color,
+    lookTree.worn,
+    seed,
+    mode: mode,
+    frame: frame,
+    seam: treeGrainSeam,
+    wear: wear,
+    path: path,
+    polish: polish,
+    roughness: roughness
+  )
+)
 
 // A pad's tree-frame point `r` metres out from the axis along its tread's bearing and `lat` metres across it (positive
 // round the way the spiral climbs), at its top.

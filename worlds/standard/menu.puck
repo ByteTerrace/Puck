@@ -101,12 +101,16 @@ function menuCompanionText(kind, code, look) = ((code == 6) ? "" :
 
 // The family that offers the menu's channels while it is open. Opening and closing keep `keep` held, so a body
 // glancing at its worn screen while it walks keeps walking.
-function menuFamily(suspendedBy = [], channels = ["menuStep", "menuPage", "confirm", "cancel"], keep = [
-  "forward"
-  "strafe"
-  "turn"
-  "run"
-]) = {
+function menuFamily(
+  suspendedBy = [],
+  channels = ["menuStep", "menuPage", "confirm", "cancel"],
+  keep = [
+    "forward"
+    "strafe"
+    "turn"
+    "run"
+  ]
+) = {
   name: "menu"
   selector { kind: BodyState, name: "menu" }
   default: "closed"
@@ -127,16 +131,7 @@ function menuFamily(suspendedBy = [], channels = ["menuStep", "menuPage", "confi
 function menuScreenPaints(parent, half, kinds, key = "0", look = menuLook) = concat(
   [
     // The tabs across the top, a rule under them, the page's lines and the controls along the bottom.
-    menuScreenText(
-      parent,
-      half,
-      [-0.94, 0.94, 0.62, 0.94],
-      $"{{state.menuTabs.{key}}}",
-      look.dim,
-      0.2,
-      "center",
-      true
-    )
+    menuScreenText(parent, half, [-0.94, 0.94, 0.62, 0.94], $"{{state.menuTabs.{key}}}", look.dim, 0.2, "center", true)
     {
       parent: parent
       type: "Box"
@@ -166,16 +161,19 @@ function menuScreenPaints(parent, half, kinds, key = "0", look = menuLook) = con
       true
     )
   ],
-  map(kinds, (kind, i) => menuScreenText(
-    parent,
-    half,
-    [-0.9, 0.9, (menuCompanionTop(i) - 0.26), menuCompanionTop(i)],
-    $"{{state.menuCompanion{i}.{key}}}",
-    look.kept,
-    0.2,
-    "left",
-    true
-  ))
+  map(
+    kinds,
+    (kind, i) => menuScreenText(
+      parent,
+      half,
+      [-0.9, 0.9, (menuCompanionTop(i) - 0.26), menuCompanionTop(i)],
+      $"{{state.menuCompanion{i}.{key}}}",
+      look.kept,
+      0.2,
+      "left",
+      true
+    )
+  )
 )
 // The top of the companions page's i-th line, as a fraction of the screen's half height.
 function menuCompanionTop(i) = (0.46 - (i * 0.3))
@@ -208,14 +206,29 @@ function menuScreenText(parent, half, box, template, ink, em, align, markup, wra
 // own Start, and a mode offers a seat only one of the two channels, so `startSources` keeps that button bound to
 // `start` beside `menu` (the page lists both; the seat's mode decides which one answers). `hold` is how long `start` is
 // held at a machine to open the menu.
-template menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 1s, openSources = [
-  "gamepad.start"
-  "keyboard.escape"
-], startSources = ["gamepad.start"], stepUpSources = [
-  "gamepad.dpadUp"
-], stepDownSources = ["gamepad.dpadDown"], pageNextSources = ["gamepad.dpadRight"], pagePreviousSources = [
-  "gamepad.dpadLeft"
-], pickSources = ["gamepad.buttonSouth"], backSources = ["gamepad.buttonEast"], look = menuLook) {
+template menuPlay(
+  kinds,
+  pages = menuPages,
+  glance = 0.55,
+  moving = 0.2,
+  hold = 1s,
+  openSources = [
+    "gamepad.start"
+    "keyboard.escape"
+  ],
+  startSources = ["gamepad.start"],
+  stepUpSources = [
+    "gamepad.dpadUp"
+  ],
+  stepDownSources = ["gamepad.dpadDown"],
+  pageNextSources = ["gamepad.dpadRight"],
+  pagePreviousSources = [
+    "gamepad.dpadLeft"
+  ],
+  pickSources = ["gamepad.buttonSouth"],
+  backSources = ["gamepad.buttonEast"],
+  look = menuLook
+) {
   let pageCount = length(pages)
   let companionCount = length(kinds)
   let codes = range(0, 7)

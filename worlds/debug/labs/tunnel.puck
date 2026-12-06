@@ -51,12 +51,15 @@ let labTunnelPalette = [
 
 // The west wall's face (z across, y up) as boxes left round each mouth's hole, cut with the bounds library's plan cut
 // over that face, and turned back into the wall's boxes.
-let labTunnelHoles = map(labTunnelMouths, m => {
-  x0: (m.at[2] - (m.hole.width / 2))
-  x1: (m.at[2] + (m.hole.width / 2))
-  z0: m.at[1]
-  z1: (m.at[1] + m.hole.height)
-})
+let labTunnelHoles = map(
+  labTunnelMouths,
+  m => {
+    x0: (m.at[2] - (m.hole.width / 2))
+    x1: (m.at[2] + (m.hole.width / 2))
+    z0: m.at[1]
+    z1: (m.at[1] + m.hole.height)
+  }
+)
 let labTunnelWallBoxes = map(
   boundsCutAll(
     [{ id: "wall", x0: labTunnelHall.z0, x1: labTunnelHall.z1, z0: labTunnelWall.y0, z1: labTunnelWall.y1 }],

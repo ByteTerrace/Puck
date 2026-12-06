@@ -77,10 +77,14 @@ dayCycle(
   airOpacity: airFade,
   cloudOpacity: cloudFade,
   space: [
-    gradient(name: "void", luminance: spaceLuminance, stops: [
-      { elevation: -1, color: spaceColor }
-      { elevation: 1, color: spaceColor }
-    ])
+    gradient(
+      name: "void",
+      luminance: spaceLuminance,
+      stops: [
+        { elevation: -1, color: spaceColor }
+        { elevation: 1, color: spaceColor }
+      ]
+    )
   ],
   cloudiness: 0.3,
   moonPeak: 6,
@@ -101,13 +105,17 @@ dayCycle(
   // The companion's light: a second, redder light and a second shadow, risen and set with the sun and dimmed by the
   // same horizon.
   otherLights: [
-    starLight(of: companionStar, turns: [sunTurn, companionTurn], illuminance: {
-      clock: altitude
-      keys [
-        { at: 0, value: sunIlluminance("day", companionStar.illuminance) }
-        { at: 300, value: sunIlluminance("day", companionStar.illuminance) }
-        { at: 2250, value: companionStar.illuminance, ease: Step }
-      ]
-    })
+    starLight(
+      of: companionStar,
+      turns: [sunTurn, companionTurn],
+      illuminance: {
+        clock: altitude
+        keys [
+          { at: 0, value: sunIlluminance("day", companionStar.illuminance) }
+          { at: 300, value: sunIlluminance("day", companionStar.illuminance) }
+          { at: 2250, value: companionStar.illuminance, ease: Step }
+        ]
+      }
+    )
   ]
 )

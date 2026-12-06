@@ -40,22 +40,25 @@ let motionCourseShots = [
 ]
 
 // The studio's camera rows, for the importer's `cameras` section.
-let motionStudioCameras = map(concat(motionShots, motionCourseShots), shot => {
-  name: shot.name
-  anchor: entity(index: 0)
-  rig {
+let motionStudioCameras = map(
+  concat(motionShots, motionCourseShots),
+  shot => {
     name: shot.name
-    version: "puck.camera.program.v1"
-    operations [
-      { $type: "anchor", subject { $type: "reference" } }
-      { $type: "offset", value: shot.eye, worldAxes: shot.worldAxes }
-      { $type: "lookAt", subject { $type: "reference" }, targetOffset: shot.aim, worldAxes: true }
-      { $type: "fieldOfView", fieldOfViewRadians: shot.fov }
-    ]
+    anchor: entity(index: 0)
+    rig {
+      name: shot.name
+      version: "puck.camera.program.v1"
+      operations [
+        { $type: "anchor", subject { $type: "reference" } }
+        { $type: "offset", value: shot.eye, worldAxes: shot.worldAxes }
+        { $type: "lookAt", subject { $type: "reference" }, targetOffset: shot.aim, worldAxes: true }
+        { $type: "fieldOfView", fieldOfViewRadians: shot.fov }
+      ]
+    }
+    renderWidth: 960
+    renderHeight: 540
   }
-  renderWidth: 960
-  renderHeight: 540
-})
+)
 
 // The three axis markers, each a box of half-extents `scale` standing at the offset `at` from the studio's centre.
 let motionStudioAxes = [

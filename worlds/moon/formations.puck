@@ -117,18 +117,21 @@ template moonSpireCluster(site) {
 // Columns: basalt in hexagonal columns on a honeycomb two rings deep, taller toward the middle and stepped, as lava
 // that cooled slowly cracks; the low ones at the edge are steps a traveller climbs to the top.
 let moonColumnRadius = 1.1
-let moonColumns = flatMap(range(-2, 3), q => flatMap(range(-2, 3), r => let ring = maximum(
-  absolute(q),
-  maximum(absolute(r), absolute(q + r))
-) in
-((ring <= 2) ? [
-  {
-    q: q
-    r: r
-    ring: ring
-    height: (1.4 + ((2 - ring) * 1.9)) + (1.6 * roundUnit(83, ((q * 7) + r)))
-  }
-] : [])))
+let moonColumns = flatMap(
+  range(-2, 3),
+  q => flatMap(
+    range(-2, 3),
+    r => let ring = maximum(absolute(q), maximum(absolute(r), absolute(q + r))) in
+    ((ring <= 2) ? [
+      {
+        q: q
+        r: r
+        ring: ring
+        height: (1.4 + ((2 - ring) * 1.9)) + (1.6 * roundUnit(83, ((q * 7) + r)))
+      }
+    ] : [])
+  )
+)
 template moonColumnCluster(site) {
   for (column, i) in moonColumns {
     shape Prism $"column-{i}" {

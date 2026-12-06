@@ -96,12 +96,15 @@ function learnDirectives(key, colors = learnColors) = [
   $"@color quiet {colors.quiet}"
 ]
 function learnMathsText(key, colors = learnColors) = join(
-  concat(learnDirectives(key, colors), [
-    $"@formula {{state.learnFormula.{key}}} equation"
-    $"@formula {{state.learnFormula.{key}}} values"
-    ""
-    $"@formula {{state.learnFormula.{key}}} steps"
-  ]),
+  concat(
+    learnDirectives(key, colors),
+    [
+      $"@formula {{state.learnFormula.{key}}} equation"
+      $"@formula {{state.learnFormula.{key}}} values"
+      ""
+      $"@formula {{state.learnFormula.{key}}} steps"
+    ]
+  ),
   "\n"
 )
 function learnTermsText(key, glossary = learnGlossary, colors = learnColors) = join(
