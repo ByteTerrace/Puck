@@ -108,6 +108,6 @@ public static partial class RuleCompiler {
             site: new OperandSite(AllowText: false, FieldLabel: "fromState", KeyFieldLabel: "fromKey", RuleName: ruleName, Verb: verb)
         );
 
-        return ConvertOperand(operand.Operand, CellKind.Int, ruleName, verb);
+        return ConvertOperand(operand.Operand, CellKind.Int, ruleName, verb, context);
     }
 }

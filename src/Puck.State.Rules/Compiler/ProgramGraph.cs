@@ -19,13 +19,13 @@ internal sealed class ProgramGraph {
         internal Node Make(UInt128 key) => new(m_token, m_inputs.ToArray(), key);
     }
 
-    internal CompiledProgram Intern(ReadOnlySpan<CompiledExpressionToken> tokens, CellKind carrier, CellKind result) {
+    internal CompiledProgram Intern(ReadOnlySpan<CompiledExpressionToken> tokens, CellKind carrier, CellKind? result) {
         var roots = Read(tokens, this, carrier, result);
         return roots.Length == 1 ? roots[0].Program : new CompiledProgram(roots);
     }
 
     internal static Node[] Read(ReadOnlySpan<CompiledExpressionToken> tokens, ProgramGraph? graph = null,
-        CellKind carrier = default, CellKind result = default) {
+        CellKind carrier = default, CellKind? result = null) {
         var stack = new List<Node>(tokens.Length);
         for (var index = 0; index < tokens.Length; index++) {
             var token = tokens[index];

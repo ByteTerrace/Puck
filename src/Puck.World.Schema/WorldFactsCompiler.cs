@@ -897,7 +897,7 @@ public static partial class WorldFactsCompiler {
         return new WorldRigidImpulseEffect(
             describe: $"applyRigidImpulse {effect.Key} <- heading:{effect.HeadingKey} magnitude:{effect.MagnitudeState}",
             heading: context.Ordinals(body: in heading),
-            magnitude: RuleCompiler.ConvertOperand(magnitude.Operand, CellKind.Fixed, ruleName, "applyRigidImpulse"),
+            magnitude: RuleCompiler.ConvertOperand(magnitude.Operand, CellKind.Fixed, ruleName, "applyRigidImpulse", context),
             target: context.Ordinals(body: in target)
         );
     }

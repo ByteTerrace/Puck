@@ -2434,6 +2434,8 @@ public static partial class DocumentLowering {
             diagnostics: scope.Diagnostics,
             sourcePath: template.DefinitionPath
         ).WithActiveTemplateParameters(names: template.Parameters.Select(selector: static parameter => parameter.Name));
+        // A template writes into the caller's document position. A module builds its own document before merging.
+        invocationScope.CurrentPointer = template.IsModule ? string.Empty : scope.CurrentPointer;
         var consumed = new HashSet<int>();
         var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");

@@ -1085,8 +1085,11 @@ dropped at any time without moving a hash.
 - A replaced arena, or a latch whose scheduler caches were forgotten
   (`RuleLatch.SchedulerEpoch`), marks every rule due.
 - A deadline is a gate conjunct whose falsehood alone closes the gate
-  (`RuleDeadline.Find`); its wake is checked against the live tick read at
-  capture, and any doubt gives tick 0, which no skip trusts.
+  (`RuleDeadline.Find`). The affine proof bounds every varying intermediate's
+  carrier and keeps an absent input closed until a dependency moves or a
+  carrier runs out. An unproven wake gives tick 0, which no skip trusts. An
+  affine tick equality can fire for a single tick, so the firing allowance
+  always judges it on the tick it is due.
 
 **Considered, and set aside.**
 

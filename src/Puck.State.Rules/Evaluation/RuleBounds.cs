@@ -154,7 +154,18 @@ public static class RuleBounds {
     private sealed class Assignments(RuleCompileContext context) : IStateReader {
         private readonly List<object> m_variables = [];
         private readonly List<long[]> m_domains = [];
+        private readonly Dictionary<(CellKind Kind, int Index, Template? Local), AssignmentRead> m_reads = [];
         private long m_count = 1L;
+
+        internal ProgramGraph Programs => context.Programs;
+
+        internal AssignmentRead Read(CellKind kind, int index, Template? local) {
+            var key = (kind, index, local);
+            if (!m_reads.TryGetValue(key, out var read)) {
+                m_reads.Add(key, read = new AssignmentRead(kind, index, local));
+            }
+            return read;
+        }
 
         // Each local's template, built once however many reads of it the programs hold; null for one that cannot be.
         public Dictionary<CompiledRuleLocal, Template?> Locals { get; } = new(comparer: ReferenceEqualityComparer.Instance);
@@ -237,7 +248,9 @@ public static class RuleBounds {
         public static Template? Build(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, Assignments assignments) {
             var tokens = program.ToArray();
             var bodies = new Dictionary<CompiledProgram, CompiledProgram>();
-            return Substitute(tokens, kind, assignments, bodies) ? new Template(new CompiledProgram(tokens), kind) : null;
+            return Substitute(tokens, kind, assignments, bodies)
+                ? new Template(assignments.Programs.Intern(tokens, kind, result: null), kind)
+                : null;
         }
         // The answer at the assignment last evaluated, kept so a template read at many sites runs once an assignment.
         private long m_assignment;
@@ -291,7 +304,7 @@ public static class RuleBounds {
                         return false;
                     }
 
-                    tokens[index] = token with { Operand = new AssignmentRead(operand.ValueKind, -1, bound) };
+                    tokens[index] = token with { Operand = assignments.Read(operand.ValueKind, -1, bound) };
 
                     continue;
                 }
@@ -302,7 +315,7 @@ public static class RuleBounds {
                     return false;
                 }
 
-                tokens[index] = token with { Operand = new AssignmentRead(operand.ValueKind, variable, null) };
+                tokens[index] = token with { Operand = assignments.Read(operand.ValueKind, variable, null) };
             }
 
             return true;
@@ -310,7 +323,7 @@ public static class RuleBounds {
                 if (bodies.TryGetValue(program, out var body)) { return body; }
                 var nested = program.ToArray();
                 if (!Substitute(nested, kind, assignments, bodies)) { return null; }
-                bodies.Add(program, body = new CompiledProgram(nested));
+                bodies.Add(program, body = assignments.Programs.Intern(nested, kind, result: null));
                 return body;
             }
         }

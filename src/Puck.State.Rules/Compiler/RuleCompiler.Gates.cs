@@ -989,8 +989,8 @@ public static partial class RuleCompiler {
         }
 
         var commonKind = lhs.ValueKind == CellKind.Fixed || rhs.ValueKind == CellKind.Fixed ? CellKind.Fixed : lhs.ValueKind;
-        var leftSource = ConvertOperand(lhs.Operand, commonKind, ruleName, "comparison left");
-        var rightSource = ConvertOperand(rhs.Operand, commonKind, ruleName, "comparison right");
+        var leftSource = ConvertOperand(lhs.Operand, commonKind, ruleName, "comparison left", context);
+        var rightSource = ConvertOperand(rhs.Operand, commonKind, ruleName, "comparison right", context);
         if (lhs.ValueKind == CellKind.Text) { ValidateTextComparison(comparison: comparison, length: 0, ruleName: ruleName); }
 
         return new GateToken(

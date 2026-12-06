@@ -905,8 +905,8 @@ Fix: write one `parameter <pass>.<member> = <value>` line per member inside the 
 Warning. An animated creation's blend group joins, by a blend other than `Union`, shapes that move independently. The
 seam stretches as they move.
 
-Fix: where the motion is meant, write `allow PUCK122 "why"` on the line before the row. Otherwise give both shapes one
-motion owner.
+Fix: where the motion is meant, put `allow PUCK122 "why"` above the statement that authors the flagged blend.
+Otherwise give both shapes one motion owner.
 
 ### PUCK126
 
@@ -972,7 +972,8 @@ Fix: add a part that covers the shape to the driver's `parts`, or remove the mot
 Warning. A later effector writes a shape an earlier effector's tip hangs from, so the later one can carry the earlier tip
 off its target.
 
-Fix: intended when the later contact should win. Otherwise reorder the effectors or split their chains.
+Fix: if the later contact should win, put `allow PUCK133 "why"` above the statement that authors its chain. Otherwise
+reorder the effectors or split their chains.
 
 ### PUCK138
 

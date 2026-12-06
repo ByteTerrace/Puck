@@ -1315,7 +1315,7 @@ public static partial class WorldDocumentEmitter {
         return spans;
 
         void Visit(JsonNode current, string pointer) {
-            if (sourceMap?.TryGetOrigin(jsonPointer: pointer, origin: out var origin) == true) { spans[pointer] = origin; }
+            if (sourceMap?.TryGetOrigin(jsonPointer: pointer, origin: out var origin, includeValues: true) == true) { spans[pointer] = origin; }
             if (current is JsonObject obj) {
                 foreach (var entry in obj) { if (entry.Value is not null) { Visit(current: entry.Value, pointer: DocumentJsonPointer.Child(name: entry.Key, pointer: pointer)); } }
             } else if (current is JsonArray array) {

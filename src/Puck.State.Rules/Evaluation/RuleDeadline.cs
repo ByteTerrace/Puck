@@ -20,7 +20,6 @@ public sealed class RuleDeadline {
     public bool TickOnLeft { get; }
     /// <summary>Gets whether the comparison tests for equality.</summary>
     public bool Exact => m_comparison == ExpressionOp.Equal;
-    internal bool Transient => Exact && m_affine.ReadsTickAlone;
 
     /// <summary>Finds the first affine tick comparison whose falsehood alone closes the gate.</summary>
     /// <param name="gate">The compiled gate.</param>

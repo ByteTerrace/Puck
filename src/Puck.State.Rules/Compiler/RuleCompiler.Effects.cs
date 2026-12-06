@@ -683,7 +683,7 @@ public static partial class RuleCompiler {
             } else if (fromState is not null) {
                 var sourceOperand = ResolveOperand(context: context, cell: fromKey, operand: fromState, site: new OperandSite(AllowText: (staticField.Kind == CellKind.Text), FieldLabel: "fromState", KeyFieldLabel: "fromKey", RuleName: ruleName, Verb: verb));
 
-                staticSource = ConvertOperand(sourceOperand.Operand, staticField.Kind, ruleName, verb);
+                staticSource = ConvertOperand(sourceOperand.Operand, staticField.Kind, ruleName, verb, context);
             }
             return new StaticInstanceFieldWriteEffect(describe: $"{verb} {rowName}", field: staticField, handle: staticHandle, pool: staticPool!, source: staticSource, text: text, write: write);
         }
@@ -980,7 +980,7 @@ public static partial class RuleCompiler {
             keyFrom: destination.KeyFrom,
             rowFrom: liveRow,
             rowOrdinal: rowOrdinal,
-            source: ConvertOperand(source.Operand, row.Kind, ruleName, verb),
+            source: ConvertOperand(source.Operand, row.Kind, ruleName, verb, context),
             text: null,
             write: write
         );
@@ -1088,7 +1088,7 @@ public static partial class RuleCompiler {
         } else if (fromState is not null) {
             var operand = ResolveOperand(context: context, cell: fromKey, operand: fromState, site: new OperandSite(AllowText: (field.Kind == CellKind.Text), FieldLabel: "fromState", KeyFieldLabel: "fromKey", RuleName: ruleName, Verb: verb));
 
-            source = ConvertOperand(operand.Operand, field.Kind, ruleName, verb);
+            source = ConvertOperand(operand.Operand, field.Kind, ruleName, verb, context);
         } else {
             throw new RuleException(detail: $"'{verb}' valueSeconds is not admitted for pool field '{binding.Name}.{field.Name}'", refusal: RuleRefusal.EffectSourceAmbiguous, ruleName: ruleName);
         }

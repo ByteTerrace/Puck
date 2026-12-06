@@ -8,7 +8,7 @@ internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int dep
     private const long FixedUnit = 1L << FixedQ4816.FractionBitCount;
 
     internal readonly record struct Step(ExpressionOp Operation, CellKind Carrier, int Arity, CompiledProgram? Invariant = null);
-    private readonly record struct Line(long Value, long Coefficient);
+    private readonly record struct Line(long? Value, long Coefficient);
     internal readonly record struct Proof(long Coefficient, Int128 Offset, ulong Through);
 
     internal static TickAffine? Lower(in CompiledValueSource source, CellKind kind) {
@@ -82,8 +82,14 @@ internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int dep
 
         foreach (var step in steps) {
             if (step.Invariant is { } invariant) {
-                if (!RuleExpressions.Evaluate(ref frame, invariant, kind).TryFinite(out var constant)) { return false; }
-                stack[count++] = new Line(constant, 0);
+                var answer = RuleExpressions.Evaluate(ref frame, invariant, kind);
+                if (answer.TryFinite(out var constant)) {
+                    stack[count++] = new Line(constant, 0);
+                } else if (answer.Case == FaultCase.Absent) {
+                    stack[count++] = default;
+                } else {
+                    return false;
+                }
                 continue;
             }
 
@@ -95,16 +101,22 @@ internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int dep
                 var scaled = slope * tick;
                 if (scaled > long.MaxValue) { return false; }
                 raw = (long)scaled;
+            } else if (stack[start].Value is not { } leftRaw || (step.Arity == 2 && stack[start + 1].Value is null)) {
+                // An absent input closes the comparison, while other intermediates still bound its wake.
+                count = start + 1;
+                stack[start] = default;
+                continue;
             } else if (step.Arity == 1) {
                 var input = stack[start];
-                if (!ExpressionArithmetic.TryUnary(step.Operation, step.Carrier, input.Value, out raw)) { return false; }
+                if (!ExpressionArithmetic.TryUnary(step.Operation, step.Carrier, leftRaw, out raw)) { return false; }
                 slope = step.Operation == ExpressionOp.Negate ? -(Int128)input.Coefficient : (Int128)input.Coefficient * FixedUnit;
             } else {
                 var left = stack[start];
                 var right = stack[start + 1];
-                if (!ExpressionArithmetic.TryBinary(step.Operation, step.Carrier, left.Value, right.Value, out raw)) { return false; }
+                var rightRaw = right.Value.GetValueOrDefault();
+                if (!ExpressionArithmetic.TryBinary(step.Operation, step.Carrier, leftRaw, rightRaw, out raw)) { return false; }
                 if (step.Operation == ExpressionOp.Multiply) {
-                    var (line, factor) = left.Coefficient != 0 ? (left, right.Value) : (right, left.Value);
+                    var (line, factor) = left.Coefficient != 0 ? (left, rightRaw) : (right, leftRaw);
                     var unit = step.Carrier == CellKind.Fixed ? FixedUnit : 1;
                     var scaledSlope = (Int128)line.Coefficient * factor;
                     if (scaledSlope % unit != 0) { return false; }
@@ -112,7 +124,7 @@ internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int dep
                     // An even integer shift preserves ties-to-even. An odd shift also works when the product
                     // does not begin on a tie, since its fractional part is constant across integer ticks.
                     if (unit > 1 && (slope & 1) != 0 &&
-                        Int128.Abs((Int128)left.Value * right.Value % unit) == unit / 2) { return false; }
+                        Int128.Abs((Int128)leftRaw * rightRaw % unit) == unit / 2) { return false; }
                 } else {
                     slope = (Int128)left.Coefficient +
                         (step.Operation == ExpressionOp.Add ? (Int128)right.Coefficient : -(Int128)right.Coefficient);
@@ -128,10 +140,7 @@ internal sealed class TickAffine(TickAffine.Step[] steps, CellKind kind, int dep
         }
 
         var result = stack[0];
-        proof = new Proof(result.Coefficient, (Int128)result.Value - (Int128)result.Coefficient * tick, through);
+        proof = new Proof(result.Coefficient, (Int128)result.Value.GetValueOrDefault() - (Int128)result.Coefficient * tick, through);
         return true;
     }
-
-    internal bool ReadsTickAlone => steps is [{ Operation: ExpressionOp.Operand, Invariant: null }] or
-        [{ Operation: ExpressionOp.Operand, Invariant: null }, { Operation: ExpressionOp.ToFixed }];
 }

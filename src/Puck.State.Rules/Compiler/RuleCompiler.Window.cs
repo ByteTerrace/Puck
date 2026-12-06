@@ -141,7 +141,7 @@ public static partial class RuleCompiler {
             site: new OperandSite(AllowText: false, FieldLabel: "fromState", KeyFieldLabel: "fromKey", RuleName: ruleName, Verb: verb)
         );
 
-        return ConvertOperand(operand.Operand, rowKind, ruleName, verb);
+        return ConvertOperand(operand.Operand, rowKind, ruleName, verb, context);
     }
     private static void RequireOneWindowShape(LiveRow live, StateDomain.Window window, string ruleName, string verb, RuleCompileContext context) {
         var rows = new List<CellAccess>();

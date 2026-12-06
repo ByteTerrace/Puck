@@ -3433,7 +3433,6 @@ template motionPrototypes() {
   }
   // A cutter sliding across the face of a still box through a smooth subtraction: it moves alone, so it cuts as an
   // operand of the box's group, which bakes again each time the cutter moves a step, and the bowl follows the tool.
-  allow PUCK122 "The moving cutter intentionally rebuilds the box's smooth subtraction as it slides."
   prototype "motion-carve" {
     document {
       clockDriver(key: "carve", cadence: 1.2)
@@ -3444,6 +3443,7 @@ template motionPrototypes() {
         scale [0.3, 0.3, 0.3]
       }
       shape Sphere "cutter" {
+        allow PUCK122 "The moving cutter intentionally rebuilds the box's smooth subtraction as it slides."
         blend: SmoothSubtraction
         group: 1
         material: accentMaterial
