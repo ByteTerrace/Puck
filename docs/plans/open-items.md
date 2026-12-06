@@ -1128,6 +1128,16 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
+**A creation the program builder refuses stops the whole World.** A jitter
+domain whose prototype's reach plus half its jitter passes half its spacing
+validates (`puck compile --validate`, whose `CreationCanonicalizer` checks only
+the jitter against the spacing), and then `SdfProgram.CellJitterLipschitz`
+throws at composition and the host stops. Failing case: a stepping-stone box of
+half extents 0.6 x 0.45 x 0.55 m, rounding 0.12, jittered 0.35 m on a 1.6 m
+spacing (`puck creation stats` reports it; the World dies). The fix refuses the
+one creation by name and draws the rest of the world, and the compile reports
+what `creation stats` does.
+
 **Reviews owed**, findings-only, each by a family other than its author's
 (Codex or Antigravity), on landed work in the review-only classes of
 [hazards](../development/hazards.md#silent-invariants):

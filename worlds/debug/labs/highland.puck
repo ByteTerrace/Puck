@@ -16,6 +16,7 @@ import "../../standard/camera"
 import "../../standard/skies"
 import "../../standard/terrain"
 import "../../standard/scatter"
+import "../../standard/foliage"
 import "../../standard/styles"
 import "lab-kit"
 
@@ -47,11 +48,13 @@ let highlandBands = [
   terrainBand("#5D6F77", amount: 1, slope: [38, terrainOpen], slopeWidth: 3)
   terrainBand("#9A5A43", amount: 0.8, slope: [44, terrainOpen], slopeWidth: 4, altitude: [0, 0.55], altitudeWidth: 0.1, period: 4.2)
 ]
-let highlandBreakup = { scale: 0.035, jitter [4, 0.6, 0.015], variation: 0.1, seed: 5501 }
+let highlandBreakup = { scale: 0.035, jitter [4, 0.6, 0.015], variation: 0.2, seed: 5501 }
 let highlandGroundRow = celPaint(
   terrainMaterial({ color: highlandTurf, roughness: 0.95, specular: 0.02 }, highlandBands, breakup: highlandBreakup, world: 1),
   highlandStyle
 )
+// The service track's graded gravel: a warm grey-ochre, paler than the scree, so the way reads as made.
+let highlandGravelRow = celPaint({ color: "#A89C7E", roughness: 0.97, specular: 0.02 }, highlandStyle)
 
 // ---- The ground ----
 
@@ -67,6 +70,36 @@ let highlandStream = [
   { label: "stream-5", position [-63, -0.7, 50], half [3, 1, 9], rotation: rotate([0, 1, 0], 12), rounding: 0.9 }
 ]
 let highlandTerrace = { position [38, 5.6, -50], half [16, 0.6, 9] }
+
+// The service track: a graded gravel way from the meadow's south side east and north to the terrace, climbing onto it
+// over its last stretch. Each point is where the track's top runs; a segment is a slab between two points, 4 m wide,
+// whose body reaches under the floor so the ramp stands on its own embankment. The floor's relief is kept out of the
+// track's slabs, so the ground runs flat to its edges as a graded way does.
+let highlandTrack = [
+  [6, 0.06, 46]
+  [22, 0.06, 32]
+  [42, 0.06, 16]
+  [57, 0.06, -4]
+  [60, 1.4, -22]
+  [52, 6.26, -39]
+]
+let highlandTrackWidth = 4
+function highlandTrackSegment(i) = let a = highlandTrack[i] in
+let b = highlandTrack[(i + 1)] in
+let run = hypotenuse((b[0] - a[0]), (b[2] - a[2])) in
+let pitch = (arcTangent2((b[1] - a[1]), run) * 1rad) in
+let deep = ((b[1] > 0.5) ? 4 : 0.5) in
+let turn = compose(rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)), rotate([1, 0, 0], (0 - pitch))) in
+{
+  label: $"track-{i}"
+  a: a
+  b: b
+  run: run
+  position: (((a + b) / 2) - rotatePoint(turn, [0, deep, 0]))
+  half [(highlandTrackWidth / 2), deep, ((run / 2) + 1)]
+  rotation: turn
+}
+let highlandTrackSegments = map(range(0, (length(highlandTrack) - 1)), i => highlandTrackSegment(i))
 
 // ---- The cliff ----
 
@@ -154,7 +187,7 @@ prototypes {
     document {
       name: "highland-ground"
       schema: "puck.creation.v2"
-      palette [highlandGroundRow]
+      palette [highlandGroundRow, highlandGravelRow]
       noise {
         frequency: 0.03
         amplitude: 3
@@ -183,6 +216,13 @@ prototypes {
                 position: cut.position
                 scale: cut.half
                 rotation: cut.rotation
+              }),
+              map(highlandTrackSegments, segment => {
+                type: "Box"
+                name: segment.label
+                position: segment.position
+                scale: (segment.half + [1.5, 0, 0])
+                rotation: segment.rotation
               })
             )
           }
@@ -221,6 +261,15 @@ prototypes {
           rotation: cut.rotation
         }
       }
+      for segment in highlandTrackSegments {
+        shape Box $"{segment.label}" {
+          material: 1
+          rounding: 0.04
+          position: segment.position
+          scale: segment.half
+          rotation: segment.rotation
+        }
+      }
     }
   }
 }
@@ -256,6 +305,222 @@ prototypes {
           scale: pinnacle.scale
           rotation: pinnacle.rotation
         }
+      }
+    }
+  }
+}
+
+// ---- The ground cover ----
+
+// The survey's field lattice: 2 m cells over the whole basin. `moisture` is wet in the hollow and along the stream bed
+// and dry elsewhere; `track` is one along the service track. The scatter programs read both, as the ground's paint reads
+// slope: reeds and tall grass follow the water, and nothing grows on the track.
+function highlandTrackRects(segment) = map(range(0, (ceiling((segment.run / 3)) + 1)), k =>
+  let at = (segment.a + ((segment.b - segment.a) * (k / ceiling((segment.run / 3))))) in
+  { $type: "rect", minX: (at[0] - 3), maxX: (at[0] + 3), minZ: (at[2] - 3), maxZ: (at[2] + 3), value: 1 }
+)
+state {
+  lattices [
+    field(name: "highlandSurveyGrid", origin: [-150, -6, -150], cellSize: 2, width: 150, depth: 150)
+  ]
+  world {
+    row {
+      name: "moisture"
+      kind: "Fixed"
+      domain: cellsOf(topology: highlandSurveyGrid)
+      field {
+        initial: 0.12
+        min: 0
+        max: 1
+        simulationOnly: true
+        paint: concat(
+          [{ $type: "rect", minX: -62, maxX: -30, minZ: -26, maxZ: 2, value: 0.95 }],
+          map(highlandStream, cut => {
+            $type: "rect"
+            minX: (cut.position[0] - 5)
+            maxX: (cut.position[0] + 5)
+            minZ: (cut.position[2] - (cut.half[2] + 1))
+            maxZ: (cut.position[2] + (cut.half[2] + 1))
+            value: 0.8
+          })
+        )
+      }
+    }
+    row {
+      name: "track"
+      kind: "Fixed"
+      domain: cellsOf(topology: highlandSurveyGrid)
+      field {
+        initial: 0
+        min: 0
+        max: 1
+        simulationOnly: true
+        paint: flatMap(highlandTrackSegments, segment => highlandTrackRects(segment))
+      }
+    }
+    // The survey's marks on single boulders: a cell keyed by a boulder's scatter id overrides it (-1 takes it away, a
+    // value of one or more picks variant value - 1, 3 the surveyed boulder).
+    table highlandSurvey capacity(64) bounds(-1..8)
+  }
+}
+
+// The wind over the basin: gusts from the west-south-west, their fronts lighting the grass a dry gold as they pass.
+let highlandGusts = meadowWind with {
+  velocity [2.2, 0, 1.3]
+  coverage: 0.25
+  seed: 11
+  surface { color: "#D6CC86", roughness: 0.8, metal: 0 }
+}
+// The kit's colours. The sward is the turf's own greens and golds; tall grass dries to straw at the tips; reeds are
+// darker and bluer; the flower drifts are the gallery's coral and cream; the boulders are the cliff's slate under moss.
+let swardGreens = ["#5E7034", "#9EAA52"]
+let swardGolds = ["#7C8A3E", "#B8B460"]
+let tallGrass = ["#6E7A3C", "#C4B66C"]
+let reedGreens = ["#4C6B3E", "#7F8F4A"]
+let slateRock = ["#5D6F77", "#8A9699", "#7F9A4A"]
+let surveyedRock = ["#D9733E", "#E8A06A", "#7F9A4A"]
+let scrubGreens = ["#3E5A44", "#4E6E4C", "#6A8550"]
+prototypes {
+  grassTuft("highland-sward", wind: highlandGusts, colors: swardGreens, shadows: false)
+  grassTuft("highland-sward-gold", wind: highlandGusts, colors: swardGolds, shadows: false)
+  grassTuft("highland-tall-grass", wind: highlandGusts, bendDistance: 0.3, colors: tallGrass, height: 2.2, spread: 1.3)
+  grassTuft("highland-reeds", wind: highlandGusts, bendDistance: 0.2, colors: reedGreens, height: 3.4, spread: 0.6, lean: 0.35)
+  flowerCluster("highland-coral", head: "#E8735A", accent: "#F2B48C", stem: "#5E7034", wind: highlandGusts)
+  flowerCluster("highland-cream", head: "#F4EAC8", accent: "#D9A441", stem: "#5E7034", wind: highlandGusts)
+  mossyRock("highland-boulder", colors: slateRock)
+  mossyRock("highland-surveyed", colors: surveyedRock)
+  scrubClump("highland-scrub", colors: scrubGreens)
+}
+
+// The programs that place the cover, each a density over the ground a sample lands on. `flat` is the share of the
+// ground gentle enough for turf; `clumps` and `drifts` are low-frequency lattice noise that gathers grass into clumps
+// and flowers into drifts; the track's row clears its way, and the moisture row draws the wet-ground species.
+let highlandTurfBand = terrainBand(highlandTurf, slope: [0 - terrainOpen, 22], slopeWidth: 5)
+let highlandScreeBand = terrainBand("#8B8672", slope: [24, 40], slopeWidth: 4)
+function highlandOffTrack() = (1 - field("track", surface.position))
+function highlandFlat() = terrainBandScatterDensity(highlandTurfBand, breakup: highlandBreakup)
+function highlandClumps(frequency, seed) = smoothstep(-0.2, 0.45, lattice(surface.position * frequency, seed))
+function highlandSwardProgram() = {
+  density: highlandFlat() * highlandOffTrack() * (0.55 + (0.45 * highlandClumps(0.09, 31)))
+  scale: 0.8 + 0.45 * scatterRandom(1)
+}
+function highlandTallProgram() = {
+  density: highlandOffTrack() * max(
+    smoothstep(0.25, 0.6, field("moisture", surface.position)) * (1 - smoothstep(0.75, 0.9, field("moisture", surface.position))),
+    terrainBandScatterDensity(terrainBand("#000000", slope: [10, 30], slopeWidth: 4), breakup: highlandBreakup) * highlandClumps(0.06, 43)
+  )
+  scale: 0.8 + 0.5 * scatterRandom(1)
+}
+function highlandReedProgram() = {
+  density: smoothstep(0.6, 0.85, field("moisture", surface.position)) * highlandClumps(0.2, 47)
+  scale: 0.75 + 0.5 * scatterRandom(1)
+}
+function highlandFlowerProgram() = {
+  density: highlandFlat() * highlandOffTrack() * smoothstep(0.3, 0.55, lattice(surface.position * 0.045, 57))
+  scale: 0.85 + 0.35 * scatterRandom(1)
+}
+// The boulders gather on the scree under the cliff and in the boulder field to the east round the ruins, and a few lie
+// out on the meadow; none on the track.
+function highlandBoulderProgram() = {
+  density: highlandOffTrack() * max(
+    max(terrainBandScatterDensity(highlandScreeBand, breakup: highlandBreakup),
+      (1 - smoothstep(14, 30, length((surface.position - [74, surface.position.y, -16]))))),
+    0.012
+  )
+  scale: 0.6 + 0.9 * scatterRandom(1) * scatterRandom(2)
+}
+function highlandScrubProgram() = {
+  density: terrainBandScatterDensity(highlandTurfBand, breakup: highlandBreakup) * smoothstep(5, 8, surface.position.y) * highlandClumps(0.05, 61)
+  scale: 0.7 + 0.6 * scatterRandom(1)
+}
+// One cover's placement: its spacing, cell and stream radius in metres, where it starts thinning, how far its copies
+// lean with the ground, its variants and its program (a call of one above, which the scatter compiles where it is
+// written). It projects its samples down onto the ground and the cliff and streams round the viewer, thinning toward its
+// stream radius. Solid cover has its collision built round a body as it nears, and a table overrides single copies.
+template highlandCoverPlacement(cover, program) {
+  placement $"{cover.label}" {
+    prototype: cover.variants[0].prototypeId
+    position [0, 0, 0]
+    if cover.solid {
+      solid
+      grip {
+        holdable: true
+      }
+    }
+    surface {
+      targets ["highland-ground", "highland-cliff"]
+      fromOffset [0, 60, 0]
+      direction [0, -1, 0]
+      reach: 90
+      minFacing: cover.facing
+    }
+    groundScatter(
+      bounds: scatterBounds([-140, -6, -140], [140, 40, 140]),
+      minSpacing: cover.spacing,
+      cellSize: cover.cell,
+      streamRadius: cover.radius,
+      thinFrom: cover.thinFrom,
+      thinTo: cover.radius,
+      alignToSurface: cover.align,
+      maxTiltDegrees: cover.tilt,
+      maxPerCell: 360,
+      stateTable: cover.table,
+      variants: cover.variants,
+      program: program
+    )
+  }
+}
+let highlandSward = {
+  label: "highland-sward", spacing: 0.45, cell: 8, radius: 30, thinFrom: 12, align: 0.6, tilt: 12, facing: 0.6, solid: false, table: ""
+  variants [scatterVariant("highland-sward", weight: 3, scaleRange: [0.85, 1.2]), scatterVariant("highland-sward-gold", weight: 2, scaleRange: [0.85, 1.2])]
+}
+let highlandFlowers = {
+  label: "highland-flowers", spacing: 1.1, cell: 12, radius: 44, thinFrom: 20, align: 0.6, tilt: 10, facing: 0.6, solid: false, table: ""
+  variants [scatterVariant("highland-coral", weight: 1, scaleRange: [0.85, 1.15]), scatterVariant("highland-cream", weight: 1, scaleRange: [0.85, 1.15])]
+}
+let highlandTallGrass = {
+  label: "highland-tall-grass", spacing: 0.9, cell: 12, radius: 52, thinFrom: 26, align: 0.4, tilt: 10, facing: 0.45, solid: false, table: ""
+  variants [scatterVariant("highland-tall-grass", weight: 1, scaleRange: [0.85, 1.25])]
+}
+let highlandReeds = {
+  label: "highland-reeds", spacing: 0.7, cell: 12, radius: 52, thinFrom: 26, align: 0.2, tilt: 6, facing: 0.5, solid: false, table: ""
+  variants [scatterVariant("highland-reeds", weight: 1, scaleRange: [0.8, 1.2])]
+}
+let highlandBoulders = {
+  label: "highland-boulders", spacing: 3.2, cell: 24, radius: 120, thinFrom: 60, align: 0.5, tilt: 16, facing: 0.25, solid: true, table: "highlandSurvey"
+  variants [
+    scatterVariant("highland-boulder", weight: 8, scaleRange: [0.6, 1.5]),
+    scatterVariant("highland-boulder", weight: 4, scaleRange: [1.4, 2.4]),
+    scatterVariant("highland-surveyed", weight: 0.2, scaleRange: [0.8, 1.2])
+  ]
+}
+let highlandScrub = {
+  label: "highland-scrub", spacing: 3, cell: 32, radius: 140, thinFrom: 70, align: 0.7, tilt: 14, facing: 0.6, solid: false, table: ""
+  variants [scatterVariant("highland-scrub", weight: 1, scaleRange: [0.8, 1.4])]
+}
+prototypes {
+  prototype "highland-stepping-stone" {
+    document {
+      name: "highland-stepping-stone"
+      schema: "puck.creation.v2"
+      palette [celPaint({ color: "#6E7E84", roughness: 0.92, specular: 0.04 }, highlandStyle)]
+      // A copy stays inside its cell: half the jitter plus the stone's reach under its tumble stays under half the
+      // spacing, or the packed program refuses the creation.
+      shape Box "stone" {
+        material: 0
+        rounding: 0.12
+        scale [0.5, 0.35, 0.45]
+        domain [
+          {
+            $type: "jitter"
+            spacing [2.3, 100, 2.3]
+            amount: 0.3
+            seed: 41
+            tumble: 0.12
+            limit [2, 0, 2]
+            flavor: Blue
+          }
+        ]
       }
     }
   }
@@ -313,6 +578,22 @@ placements {
       position [0, 0, 0]
       yawDegrees: sectorYaw(rim.compass)
       solid
+    }
+  }
+  // The cover, nearest and densest first.
+  highlandCoverPlacement(highlandSward, highlandSwardProgram())
+  highlandCoverPlacement(highlandFlowers, highlandFlowerProgram())
+  highlandCoverPlacement(highlandTallGrass, highlandTallProgram())
+  highlandCoverPlacement(highlandReeds, highlandReedProgram())
+  highlandCoverPlacement(highlandBoulders, highlandBoulderProgram())
+  highlandCoverPlacement(highlandScrub, highlandScrubProgram())
+  // Stepping stones across the stream bed's middle reach: one solid stone a hashed jitter repeats.
+  placement "highland-stepping-stones" {
+    prototype: "highland-stepping-stone"
+    position [-55, -0.7, 24]
+    solid
+    grip {
+      holdable: true
     }
   }
 }
