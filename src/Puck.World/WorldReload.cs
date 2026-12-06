@@ -1,3 +1,4 @@
+using Puck.Abstractions.Counting;
 using Puck.Assets;
 using Puck.Commands;
 using Puck.World.Machines;
@@ -44,17 +45,40 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
     private readonly Lock m_textGate = new();
 
     // Where one reading's time went, in milliseconds: compiling the source, composing, drawing and settling the
-    // compiled document, and checking its text assets.
+    // compiled document, checking its text assets, and cutting the delta against the revision the authority holds.
     private sealed class Phases {
+        public readonly long Started = System.Diagnostics.Stopwatch.GetTimestamp();
         public double CompileMilliseconds;
         public double LoadMilliseconds;
         public double TextMilliseconds;
+        public double DeltaMilliseconds;
     }
+    // The process's work counters a reload's answer reports the change of: what the edit cost the compiler, the
+    // composer, the validator and the rule compiler, the reasons a small edit is slow.
+    private static readonly WorkKind[] AnsweredWork = [WorldBootWork.Compiles, WorldBootWork.Compositions, WorldBootWork.Validations, WorldBootWork.RuleCompilations];
 
-    // One row's reload in flight: the row and its door's pending reload.
-    private readonly record struct RowReload(WorldInstance Row, WorldReloadDoor.Pending Pending) {
+    // One row's reload in flight: the row, its door's pending reload and where its reading's time went.
+    private readonly record struct RowReload(WorldInstance Row, WorldReloadDoor.Pending Pending, Phases Phases) {
         // A row's answer as the verb prints it: the boot row's as it stands, another row's tagged with its name.
         public CommandResult Tagged(CommandResult result) => (result with { Output = WorldArgs.TagInstance(instance: Row.Name, text: result.Output) });
+    }
+    // What the reload cost, as one line per row that reached its authority and one for the process's work since the line
+    // began, so the answer alone says why an edit took the time it did.
+    private static string Cost(List<RowReload> reloads, long[] work) {
+        var text = new System.Text.StringBuilder();
+
+        foreach (var reload in reloads) {
+            if (reload.Pending.Unsubmitted is not null) { continue; }
+            var phases = reload.Phases;
+
+            text.Append(value: '\n').Append(value: WorldArgs.TagInstance(instance: reload.Row.Name, text: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+                handler: $"[{Verb}: cost compile={phases.CompileMilliseconds:0} ms load={phases.LoadMilliseconds:0} ms text={phases.TextMilliseconds:0} ms delta={phases.DeltaMilliseconds:0} ms total={System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: phases.Started).TotalMilliseconds:0} ms]")));
+        }
+        text.Append(value: '\n').Append(value: $"[{Verb}: process work since the line began").Append(value: ':');
+        for (var index = 0; (index < AnsweredWork.Length); index++) {
+            text.Append(value: ' ').Append(value: AnsweredWork[index].Name).Append(value: "=+").Append(value: (WorldBootWork.Process.Read(kind: AnsweredWork[index]) - work[index]).ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return text.Append(value: ']').ToString();
     }
 
     /// <summary>The verb's forms: every running row, or the one a trailing <c>instance:</c> token names.</summary>
@@ -78,6 +102,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
     public CommandResult Run(CommandContext context, WorldInstance? only = null) {
         var loop = iterations.Begin(name: Verb, named: false);
         var reloads = new List<RowReload>();
+        var work = Array.ConvertAll(array: AnsweredWork, converter: static kind => WorldBootWork.Process.Read(kind: kind));
 
         Prune();
         if (only is not null) {
@@ -110,6 +135,8 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
                     iterations.Refuse(number: loop, refusal: combined.Output);
                 } else if (reloads.TrueForAll(match: static row => row.Pending.Unsubmitted is { IsError: false })) {
                     iterations.End(number: loop, reason: "the source is unchanged");
+                } else {
+                    combined = (combined with { Output = (combined.Output + Cost(reloads: reloads, work: work)) });
                 }
                 verdict.Settle(result: combined);
             });
@@ -209,6 +236,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
             // On the pump: adopts what the reading read, and reports where its time went before the delta is sent.
             taken: cut => {
                 if (reads is not null) { sourceWatch.AdoptReads(reads: reads); }
+                phases.DeltaMilliseconds = cut.DeltaMilliseconds;
                 if (!cut.Unchanged && (cut.Refusal is null)) {
                     Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
                         handler: $"[world.reload]{label} source compile={phases.CompileMilliseconds:0} ms load={phases.LoadMilliseconds:0} ms text={phases.TextMilliseconds:0} ms delta={cut.DeltaMilliseconds:0} ms patch={(cut.Delta?.Patch.Length ?? 0)} bytes"));
@@ -223,7 +251,7 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
 
         if (pending.Queued) { Console.Error.WriteLine(value: $"[world.reload]{label} queued behind the reload in flight; it reads the source once that one settles"); }
 
-        return new RowReload(Pending: pending, Row: row);
+        return new RowReload(Pending: pending, Phases: phases, Row: row);
     }
 
     // On the thread pool: reads the source as an edit (composed, drawn and settled, never admitted: the authority

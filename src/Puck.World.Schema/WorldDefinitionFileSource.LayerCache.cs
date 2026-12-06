@@ -61,7 +61,7 @@ public static partial class WorldDefinitionFileSource {
         var imports = new (WorldImport Import, string Key)[BinaryCacheEntry.ReadCount(reader)];
 
         for (var index = 0; index < imports.Length; index++) {
-            imports[index] = (new WorldImport(reader.ReadString(), ReadOptional(reader), reader.ReadBoolean()), ReadKey(reader));
+            imports[index] = (new WorldImport(reader.ReadString(), BinaryCacheEntry.ReadOptionalText(reader), reader.ReadBoolean()), ReadKey(reader));
         }
         if (!hasImports && (imports.Length != 0)) { throw new InvalidDataException("A composition index has unlisted imports."); }
         return new LayerIndex(hasImports, imports, ReadKey(reader), ReadMembers(reader, json));
@@ -78,7 +78,7 @@ public static partial class WorldDefinitionFileSource {
             var (document, alias, defaults) = layers.Imports[index];
 
             writer.Write(document);
-            WriteOptional(writer, alias);
+            BinaryCacheEntry.WriteOptionalText(writer, alias);
             writer.Write(defaults);
             writer.Write(layers.ImportLayers[index].Key!);
         }
@@ -98,12 +98,12 @@ public static partial class WorldDefinitionFileSource {
         var members = ReadMembers(reader, json);
         var path = reader.ReadString();
         var description = reader.ReadString();
-        var exports = reader.ReadBoolean() ? new WorldExports(ReadNames(reader), ReadNames(reader), ReadNames(reader)) : null;
+        var exports = reader.ReadBoolean() ? new WorldExports(BinaryCacheEntry.ReadTexts(reader), BinaryCacheEntry.ReadTexts(reader), BinaryCacheEntry.ReadTexts(reader)) : null;
         WorldModuleExports.Layer? walk = null;
 
         if (reader.ReadBoolean()) {
             walk = new WorldModuleExports.Layer(description);
-            walk.Declared.UnionWith(ReadNames(reader));
+            walk.Declared.UnionWith(BinaryCacheEntry.ReadTexts(reader));
             var count = BinaryCacheEntry.ReadCount(reader);
 
             for (var index = 0; index < count; index++) {
@@ -143,19 +143,6 @@ public static partial class WorldDefinitionFileSource {
     private static string ReadKey(BinaryReader reader) {
         var key = reader.ReadString();
         return ContentPin.TryParseHex(hex: key, pin: out _) ? key : throw new InvalidDataException("Invalid composition layer key.");
-    }
-
-    private static string? ReadOptional(BinaryReader reader) => reader.ReadBoolean() ? reader.ReadString() : null;
-
-    private static void WriteOptional(BinaryWriter writer, string? value) {
-        writer.Write(value is not null);
-        if (value is not null) { writer.Write(value); }
-    }
-
-    private static string[] ReadNames(BinaryReader reader) {
-        var names = new string[BinaryCacheEntry.ReadCount(reader)];
-        for (var index = 0; index < names.Length; index++) { names[index] = reader.ReadString(); }
-        return names;
     }
 
     private static void WriteNames(BinaryWriter writer, IReadOnlyCollection<string> names) {

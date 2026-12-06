@@ -1419,8 +1419,7 @@ public static partial class WorldDocumentEmitter {
             obj["key"] = StateChannelRefJsonConverter.ToNode(resolved.Key);
         }
 
-        var rootObj = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rObj) && (rObj is JsonObject ro)) ? ro : null);
-        var targetRowSpace = FindRowSpace(rootObj: rootObj, rowName: resolved.Row);
+        var targetRowSpace = FindRowSpace(rowName: resolved.Row, state: WorldDocumentView.Member(name: "state", scope: scope));
         var isVectorRow = (targetRowSpace is not null);
 
         if (isVectorRow && (discriminator != "setState")) {
