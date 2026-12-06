@@ -4195,6 +4195,7 @@ public static partial class WorldModelShape {
                 M("reads", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldExports), "Reads", Read | Write, static value => ((global::Puck.World.WorldExports)value).Reads, kind: WorldNameKind.Any, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
                 M("actions", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldExports), "Actions", Read | Write, static value => ((global::Puck.World.WorldExports)value).Actions, kind: WorldNameKind.Any, role: WorldNameRole.Names, facet: WorldExportFacet.Action),
                 M("bindings", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldExports), "Bindings", Read | Write, static value => ((global::Puck.World.WorldExports)value).Bindings, kind: WorldNameKind.Any, role: WorldNameRole.Names, facet: WorldExportFacet.Binding),
+                M("isEmpty", typeof(global::System.Boolean), typeof(global::Puck.World.WorldExports), "IsEmpty", None),
             ],
             []),
         T(typeof(global::Puck.World.WorldFaceRoute), true, JsonTypeInfoKind.Object, null,
