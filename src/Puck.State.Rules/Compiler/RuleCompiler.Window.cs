@@ -84,7 +84,7 @@ public static partial class RuleCompiler {
             RequireOneWindowShape(context: context, live: members, ruleName: ruleName, verb: "pushState", window: window);
         }
 
-        var source = ResolveWindowValueSource(
+        var source = ResolveNumericSource(
             context: context,
             expression: push.Expression,
             fromKey: push.FromKey,
@@ -92,7 +92,8 @@ public static partial class RuleCompiler {
             rowKind: row.Kind,
             ruleName: ruleName,
             value: push.Value,
-            verb: "pushState"
+            verb: "pushState",
+            allowed: "numeric 'value', 'expression' or 'fromState'"
         );
 
         return new WindowPushEffect(
@@ -104,7 +105,7 @@ public static partial class RuleCompiler {
             window: window
         );
     }
-    private static CompiledValueSource ResolveWindowValueSource(
+    private static CompiledValueSource ResolveNumericSource(
         decimal? value,
         ExpressionProgram? expression,
         StateChannelRef? fromState,
@@ -112,14 +113,15 @@ public static partial class RuleCompiler {
         CellKind rowKind,
         string ruleName,
         RuleCompileContext context,
-        string verb
+        string verb,
+        string allowed
     ) {
         if (
             ((((value is not null) ? 1 : 0) + ((expression is not null) ? 1 : 0)) + ((fromState is not null) ? 1 : 0)) != 1 ||
             ((fromKey is not null) && (fromState is null))
         ) {
             throw new RuleException(
-                detail: $"'{verb}' must name exactly one numeric 'value', 'expression' or 'fromState'",
+                detail: $"'{verb}' must name exactly one {allowed}",
                 refusal: RuleRefusal.EffectSourceAmbiguous,
                 ruleName: ruleName
             );

@@ -80,34 +80,7 @@ public static partial class RuleCompiler {
         }
     }
     // Exactly one whole-number source: a literal, an Int expression, or an Int copy of a cell.
-    private static CompiledValueSource ResolveWholeNumberSource(decimal? value, ExpressionProgram? expression, StateChannelRef? fromState, StateChannelRef? fromKey, string ruleName, RuleCompileContext context, string verb) {
-        if (
-            ((((value is not null) ? 1 : 0) + ((expression is not null) ? 1 : 0)) + ((fromState is not null) ? 1 : 0)) != 1 ||
-            ((fromKey is not null) && (fromState is null))
-        ) {
-            throw new RuleException(
-                detail: $"'{verb}' must name exactly one whole-number 'value', 'expression' or Int 'fromState'",
-                refusal: RuleRefusal.EffectSourceAmbiguous,
-                ruleName: ruleName
-            );
-        }
-        if (value is { } literal) {
-            return CompiledValueSource.Constant(rawValue: LiteralToRaw(kind: CellKind.Int, literal: literal, ruleName: ruleName, verb: verb));
-        }
-        if (expression is not null) {
-            return CompiledValueSource.FromExpression(
-                expression: CompileExpression(context: context, expression: expression, kind: CellKind.Int, ruleName: ruleName, verb: verb),
-                kind: CellKind.Int
-            );
-        }
-
-        var operand = ResolveOperand(
-            cell: fromKey,
-            context: context,
-            operand: fromState!,
-            site: new OperandSite(AllowText: false, FieldLabel: "fromState", KeyFieldLabel: "fromKey", RuleName: ruleName, Verb: verb)
-        );
-
-        return ConvertOperand(operand.Operand, CellKind.Int, ruleName, verb, context);
-    }
+    private static CompiledValueSource ResolveWholeNumberSource(decimal? value, ExpressionProgram? expression, StateChannelRef? fromState, StateChannelRef? fromKey, string ruleName, RuleCompileContext context, string verb) =>
+        ResolveNumericSource(value, expression, fromState, fromKey, CellKind.Int, ruleName, context, verb,
+            "whole-number 'value', 'expression' or Int 'fromState'");
 }
