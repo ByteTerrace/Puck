@@ -13,9 +13,13 @@ resolution didn't help: 1280×900 crawled the same way.
 - **Not seen on:** an RTX 4070 (Ada, AD104) on the same driver, 621.47, given the same DXIL.
 - **Compiler:** the DXIL came from DXC (Vulkan SDK 1.4.363.1) at `cs_6_6 -O3`. At `-O0` it was
   correct.
-- **Not seen in the resolve as it stands:** the current resolve, with its fill shaped differently,
-  read clean on the 2060 with the `&&` form too (about 100 pixels). The rule below is kept because
-  the trigger is a shape, not a statement, and any kernel can grow it.
+- **The resolve as it stands has the leap's shape:** a tile bounded by what the group reads, the
+  rate survey's words loaded in the fill, and the glass window's reset ahead of it, with every
+  dispatch-wide flag combined by `and()` and `or()`. On the 2060 under Direct3D 12 at 1920×1080
+  it reads as the fixed-tile resolve does: in the light lab's stained-glass room, 2,889 pixels
+  changed in luma by more than 40 over 16 presented frames, against 3,012 before it. A simpler fill
+  had read clean with the `&&` form too (about 100 pixels on the far-disclosure lab); the rule below
+  is kept because the trigger is a shape, not a statement.
 
 **Why the architecture decides.**
 

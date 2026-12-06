@@ -7,6 +7,7 @@
 // nothing else seeds or measures an edge.
 #ifndef PASSES_SDF_VIEWS_FILTER_HLSLI
 #define PASSES_SDF_VIEWS_FILTER_HLSLI
+#include "../frame/sdf-view-tiles.hlsli"
 
 // Whether views averages the occlusion, and the shadow visibilities, over the filter's window in a view mode. Both read
 // only the pass block and the view's mode, so they are uniform across a dispatch and every pass of one view agrees.
@@ -627,12 +628,6 @@ static const uint SdfShadeBinShaded = 1u;
 // (sdfViewLightList), which leaves out no light the lists would hold.
 static const uint SdfShadeTileUnpooled = 0xFFFFFFFFu;
 
-uint sdfShadeTilesAcross() {
-    return ((passGroup.imageExtent.x + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE);
-}
-uint sdfShadeTileCount() {
-    return (sdfShadeTilesAcross() * ((passGroup.imageExtent.y + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE));
-}
 // The words of one view's block, its pool aside. The filter pass's recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
 // words (SdfWorldPackage.ShadeTiles holds why every other word is written before it is read).
 uint sdfShadeViewWords() {
@@ -673,10 +668,6 @@ uint sdfShadeLightPoolCapacity(uint bufferWords) {
 }
 uint sdfShadeLightPoolBase(uint viewIndex, uint capacity) {
     return ((max(passGroup.viewportCount, 1u) * sdfShadeViewWords()) + (viewIndex * capacity));
-}
-// The tile a pixel lies in, in the row order the bins count tiles in.
-uint sdfShadeTileOf(uint2 pixel) {
-    return (((pixel.y / SDF_VISIBILITY_GROUP_EDGE) * sdfShadeTilesAcross()) + (pixel.x / SDF_VISIBILITY_GROUP_EDGE));
 }
 // A bin's job width in groups (SdfShadeDispatch), zero for a bin the frame records no job of.
 uint sdfShadeBinWidth(uint bin) {
