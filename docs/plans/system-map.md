@@ -372,6 +372,16 @@ how it looks, and whether it was meant, is unverified.
   world.
 - **Deleted:** the presenter's own position list.
 
+**The demand's solid cores and the lighting's occluders: different answers,
+kept apart.** The demand refuses a group that a body's certified core hides
+from every demand point (`SdfSolidCore`, carried on the instance and collected
+by `SdfMeshDemand.Hide`): a sphere proved inside the solid, so a refusal never
+drops a surface a view can see. The lighting's occluder (`SdfOccluder`, fitted
+by `WorldCreationOccluders`) is a stand-in for a creation's mass, fitted to its
+bounds, and may reach outside the solid, which a soft shadow tolerates and a
+refusal cannot. A body with a core could offer it to the lighting as its
+occluder (a moon's shadow on its planet); nothing reads it that way yet.
+
 **The far window switch and the demand: agree, already one door.** Both
 measure a fitted window by `WindowDemandOf` (`WorldWindowFrustumFit.ShownHeight`).
 The switch measures the whole glass rather than the part in view, so turning

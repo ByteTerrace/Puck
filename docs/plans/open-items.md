@@ -2806,18 +2806,26 @@ left worse, then the valley sectors' buried colliders.
   contact.
 - [high] One body walking on relieved ground costs about 0.8 to 1.0 ms of
   motion a tick on the moon (the flat foot's axis probes included), against
-  about 0.15 ms standing. Measured, warm, on the moon ground's contact
-  lowering (`WorldSolidContact`, regional): a point sample costs 1.9 µs with
-  the relief and 0.3 µs without; a bounds walk over a body-sized box 21.7 µs
-  with it and 4.5 µs without; `Pcg3dLatticeNoise.Fbm3` alone 0.7 µs for five
-  octaves; a dependent chain of `FixedQ4816` products 10.6 ns a product. A
-  walking body asks about 220 samples and 53 bounds walks a tick
-  (`physics.contact.field-samples`, `field-bounds`), so the relief's bounds
-  (`Pcg3dLatticeNoise.Fbm3Bounds` per octave, and the pad mask's
-  `MaskProductBounds`) are most of the step. At a crowd's scale that is the
-  contact budget: a cheaper fixed-point product (bit-identical, under the
-  Maths laws), fewer bounds walks a step, or a relief bound cached per region
-  would each answer part of it.
+  about 0.15 ms standing. A walking body asks about 220 point samples and 53
+  bounds walks a tick (`physics.contact.field-samples`, `field-bounds`).
+  Timed warm on the moon ground's contact lowering (`WorldSolidContact`,
+  regional, one instance), a point sample is 1.9 µs with the relief and
+  0.3 µs without, and a body-sized bounds walk splits as follows:
+  - the bare sphere: 0.65 µs, 3 instructions;
+  - the sphere with the relief: 2.1 µs, 10 instructions;
+  - the authored craters near the pad: about 3.8 µs more for about 24
+    instructions;
+  - the relief over the cratered ground: about 3.5 µs more;
+  - recording regions (`recordsRegions`): about 0.5 to 2 µs more.
+
+  So each interval instruction costs about 150 ns, whatever its kind, and
+  the whole walk is about 8.5 µs for 38 instructions. Where those 150 ns go
+  is unverified: a sampled profile cannot attribute it (the
+  [dotnet-performance](../../.claude/skills/dotnet-performance/SKILL.md)
+  skill says why). The next step is to time the walk's interval operations
+  alone (`FixedInterval`'s products, quotients and roots, in `Int128` with
+  directed rounding) against the instruction count. Fewer bounds walks a
+  step would answer part of it whatever they cost.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking
