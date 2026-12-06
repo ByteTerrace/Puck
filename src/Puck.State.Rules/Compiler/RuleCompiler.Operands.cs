@@ -302,7 +302,7 @@ public static partial class RuleCompiler {
         }
         if (operand.PoolField is { Pool: { } poolName, Slot: { } slot } poolField) {
             if (!context.Catalog.TryGetPool(name: CellName.Parse(candidate: poolName), pool: out var declaredPool) || (declaredPool is null)) {
-                throw new RuleException(detail: $"'{poolName}' names no declared pool", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
+                throw new RuleException(detail: $"'{poolName}' names no declared pool{PoolSuggestion(context: context, name: poolName)}", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
             }
             throw new RuleException(
                 detail: ((((uint)slot) >= ((uint)declaredPool.Capacity))
@@ -1528,7 +1528,7 @@ public static partial class RuleCompiler {
         )) {
             throw new RuleException(
                 detail: ((ordinal < 0)
-                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare"
+                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare{TableSuggestion(context: context, name: tokens[0])}"
                 : $"'{name}': table '{tokens[0]}' cannot load — {error}"),
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName

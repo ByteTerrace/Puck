@@ -129,7 +129,7 @@ public static partial class RuleCompiler {
 
     private static IRuleEffect ResolveClaim(ActionEffect.Claim effect, string ruleName, RuleCompileContext context) {
         if (!CellName.TryParse(candidate: effect.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null)) {
-            throw new RuleException(detail: $"'claim' names no declared pool '{effect.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"'claim' names no declared pool '{effect.Pool}'{PoolSuggestion(context: context, name: effect.Pool.Spelling, pairOnly: false)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
         if (effect.Effects is not { Count: > 0 }) {
             throw new RuleException(detail: "a claim must carry a non-empty effect list", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
@@ -177,7 +177,7 @@ public static partial class RuleCompiler {
     }
     private static IRuleEffect ResolveClaimPair(ActionEffect.ClaimPair effect, string ruleName, RuleCompileContext context) {
         if (!CellName.TryParse(candidate: effect.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null) || !pool.IsPair) {
-            throw new RuleException(detail: $"'claimPair' names no declared pair pool '{effect.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"'claimPair' names no declared pair pool '{effect.Pool}'{PoolSuggestion(context: context, name: effect.Pool.Spelling, pairOnly: true)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
         if (!context.TryInstanceBinding(name: effect.Left.Value, binding: out var left) || (left.Pool.Ordinal != pool.LeftPoolOrdinal)) {
             throw new RuleException(detail: $"'claimPair' left endpoint '{effect.Left}' is not bound to '{context.Catalog.Pools[pool.LeftPoolOrdinal].Name.Value}'", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
@@ -213,7 +213,7 @@ public static partial class RuleCompiler {
     }
     private static IRuleEffect ResolveForEachPool(ActionEffect.ForEachPool effect, string ruleName, RuleCompileContext context) {
         if (!CellName.TryParse(candidate: effect.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null)) {
-            throw new RuleException(detail: $"'for each' names no declared pool '{effect.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"'for each' names no declared pool '{effect.Pool}'{PoolSuggestion(context: context, name: effect.Pool.Spelling)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
 
         if (effect.Effects is not { Count: > 0 }) {

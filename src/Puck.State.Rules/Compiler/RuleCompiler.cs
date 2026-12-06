@@ -232,7 +232,7 @@ public static partial class RuleCompiler {
                 throw new RuleException(detail: "a rule may declare either 'forEach' or 'poolForEach', not both", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
             }
             if (!CellName.TryParse(candidate: poolIteration.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null)) {
-                throw new RuleException(detail: $"'poolForEach' names no declared pool '{poolIteration.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: rule.Name);
+                throw new RuleException(detail: $"'poolForEach' names no declared pool '{poolIteration.Pool}'{PoolSuggestion(context: context, name: poolIteration.Pool.Spelling)}", refusal: RuleRefusal.StateRowUnknown, ruleName: rule.Name);
             }
             try {
                 _ = context.PushInstanceBinding(name: poolIteration.Binding, pool: pool);
@@ -977,14 +977,28 @@ public static partial class RuleCompiler {
         }
     }
 
-    private static string RowSuggestion(string name, RuleCompileContext context) {
+    private static string NameSuggestion(IEnumerable<string> candidates, string name) {
         var suggestion = Puck.Assets.Documents.DocumentNearestNames.Suggestion(
-            candidates: context.Rows.Where(predicate: static row => !row.Generated).Select(selector: static row => row.Name.Value),
+            candidates: candidates,
             name: name
         );
 
         return ((suggestion.Length > 0) ? $".{suggestion}" : string.Empty);
     }
+    private static string RowSuggestion(string name, RuleCompileContext context) => NameSuggestion(
+        candidates: context.Rows.Where(predicate: static row => !row.Generated).Select(selector: static row => row.Name.Value),
+        name: name
+    );
+    private static string PoolSuggestion(string name, RuleCompileContext context, bool? pairOnly = null) => NameSuggestion(
+        candidates: context.Catalog.Pools
+            .Where(predicate: pool => (pairOnly is null) || (pool.IsPair == pairOnly.Value))
+            .Select(selector: static pool => pool.Name.Value),
+        name: name
+    );
+    private static string TableSuggestion(string name, RuleCompileContext context) => NameSuggestion(
+        candidates: context.Tables.Select(selector: static table => table.Name),
+        name: name
+    );
     private static StateRowDeclaration ResolveRequiredRow(string name, string ruleName, RuleCompileContext context, bool requireKeyed, Enum malformed, string channel, bool requireNumeric = false) {
         ArgumentNullException.ThrowIfNull(argument: context);
 

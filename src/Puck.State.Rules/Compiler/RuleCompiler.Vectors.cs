@@ -334,7 +334,7 @@ public static partial class RuleCompiler {
     }
     private static (StateRowDeclaration Row, StateSpace Space) ResolveVectorTable(string spelling, RuleCompileContext context, string ruleName, string where) {
         if (VectorOperand.CellOf(spelling) is not { Key: null } cell || context.FindRow(cell.Name.Spelling) is not { } row) {
-            throw new RuleException(detail: $"{where} addresses unknown table '{spelling}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"{where} addresses unknown table '{spelling}'{RowSuggestion(context: context, name: spelling)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
         if (row.Kind != CellKind.Vector || !row.IsKeyed) {
             throw new RuleException(detail: $"{where} row '{spelling}' must be a keyed Vector table", refusal: RuleRefusal.VectorOperandNotVector, ruleName: ruleName);
