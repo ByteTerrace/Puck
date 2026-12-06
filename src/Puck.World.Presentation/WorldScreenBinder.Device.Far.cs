@@ -90,9 +90,9 @@ public sealed partial class WorldScreenBinder {
         ((mirror.Definition.Render?.FarProduct is not null) || m_farWanted.ContainsKey(key: WorldDefinitionLoader.BootInstanceName));
 
     // The product of a world's current version, or null while none is built.
-    private SdfFarProduct? FarProductOf(string instance) =>
+    private SdfFarProduct? FarProductOf(string instance, WorldSessionMirror mirror) =>
         ((m_farProducts.TryGetValue(key: instance, value: out var state) && (state.Product is { } product) && (state.Source is { } source)
-            && (state.Revision == source.Document.Version))
+            && state.Revision == source.Document.Version && state.Revision.Activation == mirror.Document.Version.Activation)
             ? product
             : null);
     // The one door to the residency a world's product is taken from, of those the presentation holds anyway: the boot
@@ -138,7 +138,7 @@ public sealed partial class WorldScreenBinder {
     // is handed the world's whole scene, so a product is never named from less than that.
     private (WorldSessionMirror Mirror, SdfWorldResidency Residency)? FarLayerSourceOf(string instance) {
         foreach (var entry in InfinityEntries()) {
-            if (entry.Planned.Spec.FarProduct && (entry.Far is null) && (entry.Instance == instance) && SeesWhole(access: entry.Access.Level)
+            if (entry.Planned.Spec.FarProduct && (entry.Far is null) && (entry.Instance == instance) && SeesWhole(LayerAccessOf(entry.Hosted))
                 && (entry.Residency is { IsReleased: false } residency)) {
                 return (entry.Mirror, residency);
             }
@@ -162,7 +162,9 @@ public sealed partial class WorldScreenBinder {
         m_farSkyFitted.Clear();
         foreach (var root in m_infinityRoots.Values) {
             foreach (var (instance, hosted) in root.FarWants) {
-                m_farWanted[instance] = ((hosted is null) ? null : Observations.Current(token: hosted.Token));
+                var current = hosted is null ? null : Observations.Current(token: hosted.Token);
+                if (hosted is not null && !SeesWhole(AccessOf(current?.Observation))) { continue; }
+                m_farWanted[instance] = current;
                 if (root.Consumers.Count != 0) { _ = m_farSkyFitted.Add(item: instance); }
             }
         }

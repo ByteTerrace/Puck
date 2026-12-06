@@ -690,12 +690,13 @@ public sealed partial class SdfMeshPathBake {
         var handed = 0;
 
         using (EnterGate(site: BakeGate.Read)) {
+            if (LandsAhead) { return 0; }
             foreach (var group in m_groups) {
                 // Done and its own: not a stand-in, not landing ahead of the draws, not a replacement, and no follower
                 // still to visit (Follow empties Followers when it hands them over).
                 if (!group.Done || group.Retired || group.Ahead || (group.Replaces is not null) || (group.Followers is { Count: > 0 }) || (group.Mesh is not { } mesh) || !group.DrawsOwn) { continue; }
                 landed.Add(item: (group.Selector, mesh.Acquire()));
-                group.Mesh = null;
+                group.SetDraw(DrawChange.Extract);
                 handed++;
             }
         }
@@ -742,7 +743,9 @@ public sealed partial class SdfMeshPathBake {
     private const int OwingStill = 4;
 
     // Publishes what the bake owes, at a release of its lock. Under the gate.
-    private void PublishOwing() => Volatile.Write(location: ref m_owing, value: (((m_ahead.Count > 0) ? OwingAhead : 0) | (OwesWork() ? OwingWork : 0) | (OwesStill() ? OwingStill : 0)));
+    private void PublishOwing() => Volatile.Write(location: ref m_owing, value:
+        ((m_ahead.Count > 0) ? OwingAhead : 0) | (OwesWork() ? OwingWork : 0) |
+        (OwesStill() || (LandsAhead && m_drawRetries.Count > 0) ? OwingStill : 0));
     // Whether a landed product has not reached the dressed frame: the dresser acknowledges outside the lock.
     internal bool DressOwed() => DressedBefore(revision: Volatile.Read(location: ref m_productRevision));
     // Whether a landed product of anything but live geometry has not reached the dressed frame.
@@ -781,6 +784,7 @@ public sealed partial class SdfMeshPathBake {
 
             if (m_failedProducts > 0) { parts.Add(item: $"{m_failedProducts} required mesh product(s) failed"); }
             if (m_refusedProducts > 0 || m_refusedAhead > 0) { parts.Add(item: $"{m_refusedProducts + m_refusedAhead} required mesh product(s) refused"); }
+            if (LandsAhead && m_drawRetries.Count > 0) { parts.Add(item: $"{m_drawRetries.Count} mesh product(s) awaiting retry"); }
             if (m_ahead.Count > 0) { parts.Add(item: $"{m_ahead.Count} product(s) landing ahead of the draws"); }
             if ((m_program is not null) && (m_dressedRevision != m_productRevision)) { parts.Add(item: "a landed product the dressed frame has not taken"); }
             if (m_slice is not null) { parts.Add(item: "a field slice sampling"); }
@@ -942,6 +946,7 @@ public sealed partial class SdfMeshPathBake {
     private long m_floorsNamed = -1L;
 
     private enum AheadState : byte { Landing, Stands, Refused }
+    private enum DrawChange : byte { Offer, Keep, Publish, Extract }
 
     private void AwaitAhead(Group group) {
         m_ahead.Add(item: group);
@@ -1005,7 +1010,7 @@ public sealed partial class SdfMeshPathBake {
             TakeLandedRungs(frame: frame);
             scope.Continue(site: BakeGate.Retier);
             FinishReplacements();
-            FallbackAhead(frame);
+            RetryDraws(frame);
             if (m_evictions.Count > 0) {
                 scope.Continue(site: BakeGate.Evict);
                 Evict(frame: frame);
@@ -2329,14 +2334,14 @@ public sealed partial class SdfMeshPathBake {
         // static group's is in world space and a dynamic group's in its slot's frame, which its geometry holds.
         if (Library.TryTake(geometry: group.Sealed, identity: identity, materials: group.MaterialOrder, mesh: out var baked)) {
             ShowReplaced(group: group, old: old);
-            group.Mesh = baked;
-            group.Done = true;
+            CompleteDraw(group, SdfProductOutcome.Ready, baked);
             return true;
         }
         // Geometry an earlier bake found no surface in meshes nothing again.
         if (Library.HoldsEmpty(geometry: group.Sealed, identity: identity)) {
+            ShowReplaced(group: group, old: old);
             group.FoundNoSurface(how: ", as baked before");
-            group.Done = true;
+            CompleteDraw(group, SdfProductOutcome.Empty);
             return true;
         }
         // A dynamic group of a form the library holds a mesh of, baked with its other slots at another pose (a body
@@ -2345,8 +2350,7 @@ public sealed partial class SdfMeshPathBake {
         // reading one takes only a mesh cut where its operand stands.
         if (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: identity, materials: group.MaterialOrder, mesh: out var shaped)) {
             ShowReplaced(group: group, old: old);
-            group.Mesh = shaped;
-            group.Done = true;
+            CompleteDraw(group, SdfProductOutcome.Ready, shaped);
             group.Stored = true;
             return true;
         }
@@ -2649,9 +2653,7 @@ public sealed partial class SdfMeshPathBake {
             if (empty) {
                 group.InFlight = false;
                 group.FoundNoSurface(how: $" after {group.Refinements} refinements");
-                group.Next = null;
-                group.Done = true;
-                group.Mesh = null;
+                CompleteDraw(group, SdfProductOutcome.Empty);
                 return;
             }
 
@@ -3024,12 +3026,10 @@ public sealed partial class SdfMeshPathBake {
             if (!RefinementIsCurrent(group: group, final: final) || !GroupList.Holds(group: group)) { return; }
             if (empty) {
                 group.Contouring = false;
-                group.Outcome = ((refusal is null) ? "no crossed cell in the final lattice" : "lattice refused");
                 emptied = group.Final;
                 group.Final = null;
-                group.Next = null;
-                group.Done = true;
-                group.Mesh = null;
+                CompleteDraw(group, refusal is null ? SdfProductOutcome.Empty : SdfProductOutcome.Refused,
+                    reason: refusal is null ? "no crossed cell in the final lattice" : "lattice refused");
             } else if (!surface) {
                 group.Contouring = false;
                 final.Answered = 0;
@@ -3301,12 +3301,10 @@ public sealed partial class SdfMeshPathBake {
             group.Final = null;
             if (empty) {
                 if (contour is null) {
-                    EndShapeRefusal(group, "contour refused");
+                    CompleteDraw(group, SdfProductOutcome.Refused, reason: "contour refused");
                     return;
                 }
-                group.Outcome = "contour empty";
-                group.Done = true;
-                group.Mesh = null;
+                CompleteDraw(group, SdfProductOutcome.Empty, reason: "contour empty");
                 return;
             }
             group.Contour = contour;
@@ -3770,13 +3768,9 @@ public sealed partial class SdfMeshPathBake {
             m_accounts.RefinedCells += group.RefinedCells;
             group.RefinedCells = 0;
             group.Contouring = false;
-            if (mesh is null && group.Outcome is null) {
-                EndShapeRefusal(group, "mesh refused");
-            } else {
-                Draw(group: group, mesh: mesh);
-                group.Done = true;
-                if (mesh is not null) { group.Outcome = null; }
-            }
+            CompleteDraw(group, mesh is not null ? SdfProductOutcome.Ready :
+                group.Outcome is not null ? SdfProductOutcome.Empty : SdfProductOutcome.Refused,
+                mesh, reason: mesh is null ? group.Outcome ?? "mesh refused" : null);
 
             group.Points.Resize(0);
             group.PointMaterials.Resize(0);
@@ -3821,27 +3815,25 @@ public sealed partial class SdfMeshPathBake {
                 return;
             }
             m_accounts.Loaded++;
-            group.Done = true;
             group.Stored = true;
             if (mesh is null) { group.FoundNoSurface(how: ", as stored before"); }
-            Draw(group: group, mesh: mesh);
+            CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
         }
     }
-    // Makes a group's new mesh its product. A group rebaking after an edit keeps drawing its previous mesh until this
-    // one lands, and then until its words stand in the mesh region (Group.Mesh): the product revision changes when the
-    // drawn mesh does, so the dresser lists the new one.
-    private void Draw(Group group, SdfMesh? mesh) {
-        // A rung a ladder bake fills is its store entry alone: the claim handed in is let go, and the group keeps
-        // drawing the mesh of the group it stands in for until that group takes its place back (FinishReplacements).
-        if (group.Fill) {
-            mesh?.Release();
-            return;
-        }
-        group.Mesh = mesh;
+    private void CompleteDraw(Group group, SdfProductOutcome outcome, SdfMesh? mesh = null, string? reason = null) {
+        if (group.Fill) { mesh?.Release(); }
+        else { group.SetDraw(outcome == SdfProductOutcome.Ready ? DrawChange.Offer : DrawChange.Keep, mesh); }
+        group.Failed = outcome == SdfProductOutcome.Failed;
+        group.ProductRefused = outcome == SdfProductOutcome.Refused;
+        if (outcome == SdfProductOutcome.Ready || reason is not null) { group.Outcome = reason; }
+        group.Next = null;
+        group.Done = true;
         group.ResidentAt = 0;
         m_allResident = false;
-        // A group of the same shape still waiting to bake takes this rung at the next frame (TakeLandedRungs).
-        if (mesh is not null) { m_landedRungs.Add(item: (group.Shape, group.Tier)); }
+        if (mesh is not null && !group.Fill) { m_landedRungs.Add(item: (group.Shape, group.Tier)); }
+        if (group.Failed && group.Shown is null && group.Replaces is null) {
+            m_drawRetries.Add((group, m_preparedFrames + SdfMeshTier.HandFrames));
+        }
     }
     // Finishes the followers of the leaders done since it last ran (Follow), then records the bake's wall time once every
     // group is done and no floor owes its first detail, and reports it: the done line of the work its accounts opened
@@ -4164,63 +4156,87 @@ public sealed partial class SdfMeshPathBake {
                 return m_placedBytes;
             }
         }
-        // The group's product, and the mesh the frame draws for it (Shown). Invariant: a draw names a mesh that
-        // replaces a drawn one only once its words stand in the mesh region. This setter is the one door a product
-        // arrives by: where a residency's tables land the bake's meshes (LandsAhead), a product that replaces a drawn
-        // mesh waits ahead of the draws, the group still drawing what it drew, and ObserveResidency hands it the draws
-        // (ShowOwn) once the tables say it stands. A group's first mesh, and any product of a bake no tables observe,
-        // is drawn at once. The setter takes the claim handed in and lets go of the product's it replaces. A product
-        // set here is numbered in the group's own material order; a mesh numbered in another arrives only through
-        // TryStandIn or TryAdopt, and an order that moves under the meshes only through TryShift (SdfMeshNumbering).
-        public SdfMesh? Mesh {
-            get => m_mesh;
-            set {
-                var old = m_mesh;
-                var next = (Retired ? null : value);
-                var owner = Owner;
+        // The CPU product is available to the bake and the mesh library before it can become the group's draw.
+        public SdfMesh? Mesh => m_mesh;
 
-                if (Retired) { value?.Release(); }
-                if (ReferenceEquals(objA: old, objB: next) && (next is not null || m_shown is null)) {
-                    // The same product again: the claim handed in is one too many. A stand-in handed back as the group's
-                    // own product (equal geometry, taken from the store or a replaced group) is its own from now on.
-                    if (!Retired) { old?.Release(); }
-                    if ((next is not null) && ReferenceEquals(objA: next, objB: m_standIn)) {
-                        m_standIn = null;
-                        owner?.Touch(group: this);
-                        owner?.Judgeable(group: this);
-                    }
-                    return;
-                }
-                if ((next is not null) && ((m_shown ?? old) is not null) && (owner is { LandsAhead: true }) && !owner.Dormant(this)) {
-                    // A product that never took the draws is let go; the mesh the frame draws stays.
+        // The current draw can be displaced by a compatible product, or extracted by an offline bake. Completion
+        // without a product releases only what never took the draws. All live mesh claims change here.
+        public bool SetDraw(DrawChange change, SdfMesh? value = null, SdfMeshNumbering? numbering = null, SdfWorldTables? tables = null) {
+            if (Retired) {
+                value?.Release();
+                return false;
+            }
+            if (change == DrawChange.Publish) {
+                if (m_shown is not { } previous || m_mesh is not { } candidate || tables is null ||
+                    PlacementOf(tables, candidate) != AheadState.Stands) { return false; }
+                m_shown = null;
+                previous.Release();
+                m_standIn = null;
+                Owner?.Touch(group: this);
+                return true;
+            }
+            if (change == DrawChange.Keep) {
+                if (m_mesh is { } product) {
                     if (m_shown is null) {
-                        m_shown = old;
+                        m_shown = product;
                         m_shownNumbering = m_meshNumbering;
-                        AheadFrames = 0;
-                        owner.AwaitAhead(group: this);
+                        m_standIn = product;
                     } else {
-                        old?.Release();
+                        product.Release();
                     }
-                    m_mesh = next;
-                    m_meshNumbering = OwnNumbering;
-                    SdfMeshSkin.Count(counters: owner.Library.Skins, mesh: next);
-                    owner.Judgeable(group: this);
-                    return;
+                    m_mesh = null;
+                    Owner?.Touch(group: this);
                 }
-                m_mesh = next;
-                m_meshNumbering = OwnNumbering;
-                if (m_shown is { } shown) {
-                    m_shown = null;
-                    shown.Release();
+                return true;
+            }
+            var old = m_mesh;
+            var owner = Owner;
+            if (change == DrawChange.Extract) {
+                if (owner is { LandsAhead: true } || m_shown is not null) { return false; }
+                m_mesh = null;
+                old?.Release();
+                owner?.Touch(group: this);
+                return true;
+            }
+
+            ArgumentNullException.ThrowIfNull(value);
+            if (ReferenceEquals(old, value)) {
+                // The group's own product can be the same mesh it already draws as a stand-in.
+                value.Release();
+                if (m_shown is null && ReferenceEquals(value, m_standIn)) {
+                    m_standIn = null;
+                    owner?.Touch(group: this);
+                    owner?.Judgeable(group: this);
                 }
-                if (!ReferenceEquals(objA: next, objB: m_standIn)) { m_standIn = null; }
-                if (owner is not null) {
-                    owner.Touch(group: this);
-                    owner.Judgeable(group: this);
-                    if (next is not null) { SdfMeshSkin.Count(counters: owner.Library.Skins, mesh: next); }
+                return true;
+            }
+
+            var stage = Shown is { Lost: false } && ShownNumbering.ShiftTo(to: MaterialOrder) is not null &&
+                owner is { LandsAhead: true } && !owner.Dormant(this);
+            if (stage) {
+                if (!Ahead) { owner!.AwaitAhead(group: this); }
+                if (m_shown is null) {
+                    m_shown = old;
+                    m_shownNumbering = m_meshNumbering;
+                } else {
+                    old?.Release();
                 }
+                AheadFrames = 0;
+                RefusedFrames = 0;
+            } else {
+                m_shown?.Release();
+                m_shown = null;
+                m_standIn = null;
                 old?.Release();
             }
+            m_mesh = value;
+            m_meshNumbering = numbering ?? OwnNumbering;
+            if (owner is not null) {
+                if (!stage) { owner.Touch(group: this); }
+                owner.Judgeable(group: this);
+                SdfMeshSkin.Count(counters: owner.Library.Skins, mesh: value);
+            }
+            return true;
         }
         // The mesh the frame draws for the group: the one its product replaces while that lands ahead, else its product.
         public SdfMesh? Shown => (m_shown ?? m_mesh);
@@ -4228,23 +4244,10 @@ public sealed partial class SdfMeshPathBake {
         public bool Ahead => m_shown is not null && m_mesh is not null;
         // The frames the product has waited ahead of the draws (SdfMeshPathBake.ServeAhead).
         public int AheadFrames { get; set; }
-
-        public void GiveUpAhead() {
-            m_mesh?.Release();
-            m_mesh = null;
-            Owner?.Touch(group: this);
-        }
+        public int RefusedFrames { get; set; }
 
         public void ReleaseKeptFloor() => SetFloor(floor: null, geometry: null);
 
-        // Hands the draws to the product, letting go of the mesh it replaces. Under the owner's gate.
-        public void ShowOwn() {
-            if (m_shown is not { } shown) { return; }
-            m_shown = null;
-            shown.Release();
-            if (ReferenceEquals(objA: shown, objB: m_standIn)) { m_standIn = null; }
-            Owner?.Touch(group: this);
-        }
         // Invariant: every mesh the group draws or keeps (its product, the mesh it shows while a product lands ahead, its
         // kept floor) names the group's own materials, place for place, at the offset its numbering shifts to the group's
         // material order (SdfMeshNumbering.ShiftTo), and that offset is defined. The setter numbers a product in the
@@ -4259,8 +4262,7 @@ public sealed partial class SdfMeshPathBake {
         // numbering does not shift onto the group's order. Only a group drawing nothing yet takes one.
         public bool TryStandIn(SdfMesh mesh, SdfMeshNumbering numbering) {
             if ((m_mesh is not null) || (m_shown is not null) || (numbering.ShiftTo(to: MaterialOrder) is null)) { return false; }
-            Mesh = mesh.Acquire();
-            m_meshNumbering = numbering;
+            SetDraw(DrawChange.Offer, mesh.Acquire(), numbering);
             m_standIn = m_mesh;
             return true;
         }
@@ -4272,8 +4274,7 @@ public sealed partial class SdfMeshPathBake {
             if ((m_mesh is not null) || old.Failed || !old.Done || old.Ahead || !old.DrawsOwn || (old.Identity != Identity) ||
                 ((old.Sealed != Sealed) && !SameForm(group: this, old: old, unfinished: false)) ||
                 (old.m_mesh is not { Lost: false } mesh) || (old.m_meshNumbering.ShiftTo(to: MaterialOrder) is null)) { return false; }
-            Mesh = mesh.Acquire();
-            m_meshNumbering = old.m_meshNumbering;
+            SetDraw(DrawChange.Offer, mesh.Acquire(), old.m_meshNumbering);
             Done = true;
             return true;
         }
@@ -4307,12 +4308,10 @@ public sealed partial class SdfMeshPathBake {
         public bool DrawsOwn => !Failed && !ProductRefused &&
             (Shown is { } shown ? !ReferenceEquals(objA: shown, objB: m_standIn) : Done);
         public bool EmptyResult => CpuOutcome == SdfProductOutcome.Empty;
-        public bool SettledAbsent => CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.Refused or SdfProductOutcome.Failed;
         public SdfProductOutcome CpuOutcome => !Done ? SdfProductOutcome.Pending
             : Failed ? SdfProductOutcome.Failed
             : ProductRefused ? SdfProductOutcome.Refused
             : OwnProduct is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready;
-        public bool ShapeRefused { get; set; }
 
         private SdfMesh? m_shown;
         private SdfMeshNumbering m_meshNumbering = new(Order: [], Closed: true);
@@ -4827,10 +4826,7 @@ public sealed partial class SdfMeshPathBake {
             var carried = m_floorMaterials;
 
             Renumber(materials: materials);
-            Mesh = mesh;
-            // The mesh it drew while the renumbered one lands ahead names the old ids; where no offset carries them onto
-            // the new order, the renumbered mesh takes the draws at once rather than show them misread.
-            if (Ahead && (m_shownNumbering.ShiftTo(to: materials) is null)) { ShowOwn(); }
+            SetDraw(DrawChange.Offer, mesh);
             if (m_floor is { } floor) { SetFloor(floor: FloorIn(carried: carried, floor: floor, geometry: FloorGeometry, wanted: materials), geometry: FloorGeometry); }
         }
         // A claim on a floor whose triangles carry the ids `carried` numbers its shapes with, in the ids `wanted` numbers

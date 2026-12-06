@@ -81,12 +81,13 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
 
         var seen = new HashSet<SdfWorldResidency>(comparer: ReferenceEqualityComparer.Instance);
 
-        foreach (var node in binder.AllResidencies().Prepend(element: host)) {
+        var readers = renderProbe is { Root.Runtime: { } runtime, Views: { } views } ? views.ReadResidencies(runtime) : [];
+        foreach (var node in readers.Prepend(element: host)) {
             if (!seen.Add(item: node)) { continue; }
             var isHost = ReferenceEquals(objA: node, objB: host);
             // The world's own residency owes nothing while it stands aside (WorldScreenBinder.HostStandsAside): parked, with
             // no seat presented in it.
-            if (isHost ? binder.HostStandsAside : node.StandsParked || node.DisplayDemand.Observers.IsEmpty) { continue; }
+            if (isHost && binder.HostStandsAside) { continue; }
 
             var prefix = (isHost ? string.Empty : $"{node.Name} ");
 

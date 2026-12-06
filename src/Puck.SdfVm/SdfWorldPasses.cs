@@ -111,17 +111,30 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <summary>Finds the first reported view residency still preparing or baking its geometry. A newly held view
     /// owes its first program before its GPU work has asked the bake for anything. Read on the host pump.</summary>
     /// <returns>The pending view residency, or <see langword="null"/> once all reported views settle.</returns>
-    public SdfWorldResidency? FirstPendingViewBake() {
+    public SdfWorldResidency? FirstPendingViewBake(RenderGraphRuntime runtime) {
+        foreach (var residency in ReadResidencies(runtime)) {
+            if (ReferenceEquals(residency, m_host)) { continue; }
+            if (residency.SourceWaiting is not null || residency.BakeUnsettled || residency.MeshPathBake.Filling) {
+                return residency;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Enumerates the active residencies reached by the latest render schedule, including retained images.</summary>
+    public IReadOnlyList<SdfWorldResidency> ReadResidencies(RenderGraphRuntime runtime) {
+        ArgumentNullException.ThrowIfNull(runtime);
+        if (runtime.Latest is not { } schedule) { return []; }
+        var readers = new List<SdfWorldResidency>();
         lock (m_gate) {
-            foreach (var residency in m_residencies.Keys) {
-                if (ReferenceEquals(residency, m_host) || residency.IsReleased || residency.StandsParked) { continue; }
-                var bake = residency.MeshPathBake;
-                if (residency.SourceWaiting is not null || residency.BakeUnsettled || bake.Filling) {
-                    return residency;
+            foreach (var row in schedule.Instances) {
+                if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
+                if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { IsReleased: false, StandsParked: false } residency) {
+                    readers.Add(residency);
                 }
             }
-            return null;
         }
+        return readers;
     }
 
     /// <summary>Names geometry still owed by a displayed contributor. A newly scheduled render owes its geometry

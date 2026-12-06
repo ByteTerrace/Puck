@@ -136,7 +136,7 @@ public sealed partial class WorldScreenBinder {
 
             feed.FarWants = ((joins is not null) && (feed.FarBelow is not null));
             if (far != FarWindow.Whole) { joins = null; }
-            SettleFar(draw: far, far: ((far == FarWindow.Product) ? FarProductOf(instance: feed.InstanceName) : null), feed: feed);
+            SettleFar(draw: far, far: ((far == FarWindow.Product) ? FarProductOf(instance: feed.InstanceName, mirror: feed.Mirror) : null), feed: feed);
 
             var shared = ((home || (joins is not null) || (far != FarWindow.Whole)) ? null : SharedSceneOf(feed: feed));
 

@@ -84,6 +84,12 @@ public sealed class SdfDisplayDemand {
                     break;
                 }
             }
+            // A footprint is measured by the pixels it covers. Keep subpixel changes relative to the last accepted
+            // height on the same view and cut. A larger resize or a newly visible view publishes immediately.
+            if (SameView(observer, prior) && observer.CutRevision == prior.CutRevision &&
+                MathF.Abs(observer.PixelHeight - prior.PixelHeight) < 1f) {
+                observer = observer with { PixelHeight = prior.PixelHeight };
+            }
             observer = observer with {
                 CameraRevision = SameView(observer, prior) && prior.Camera == observer.Camera
                     ? prior.CameraRevision : previous.CameraRevision + 1,

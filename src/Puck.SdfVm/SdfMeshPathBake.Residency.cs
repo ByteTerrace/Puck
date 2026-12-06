@@ -51,6 +51,7 @@ public sealed partial class SdfMeshPathBake {
         using (EnterGate(site: BakeGate.Observe)) {
             if (ReferenceEquals(m_aheadTables, tables)) { m_aheadTables = null; }
             if (ReferenceEquals(m_observedTables, tables)) {
+                tables.Grant.Selector.ForgetDemand(tables.Grant);
                 m_observedTables = null;
                 m_allResident = false;
             }
@@ -280,12 +281,8 @@ public sealed partial class SdfMeshPathBake {
     private void FollowDone(Group group, Group leader) {
         if (group.Done || !ReferenceEquals(objA: group.Leader, objB: leader)) { return; }
         group.Leader = null;
-        if (leader.EmptyResult) {
-            group.ShapeRefused = leader.ShapeRefused;
-            group.Outcome = leader.Outcome;
-            group.Done = true;
-            // A follower rebaking keeps drawing its previous mesh until the result lands; an empty one lands too.
-            Draw(group: group, mesh: null);
+        if (leader.CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.Refused) {
+            CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);
             return;
         }
         // Renumbering the mesh for the follower's materials copies arrays as large as the mesh, so it runs on the
@@ -321,9 +318,8 @@ public sealed partial class SdfMeshPathBake {
 
             if (taken || empty) {
                 if (empty) { group.FoundNoSurface(how: ", as another group baked it"); }
-                group.Done = true;
                 group.Stored = taken;
-                Draw(group: group, mesh: mesh);
+                CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
                 if (share is not null) {
                     Library.Shares.Count(kind: SdfMeshBakeShare.Landed);
                     m_accounts.JoinedLanded++;
@@ -382,20 +378,6 @@ public sealed partial class SdfMeshPathBake {
     }
     internal static void Progressed() => BakeWorkers.Progressed();
 
-    private void EndShapeRefusal(Group group, string reason) {
-        group.ShapeRefused = true;
-        group.Outcome = reason;
-        group.Next = null;
-        Draw(group, mesh: null);
-        group.Done = true;
-    }
-    private static void EndUnusable(Group group, SdfProductOutcome outcome, string? reason) {
-        group.Failed = outcome == SdfProductOutcome.Failed;
-        group.ProductRefused = outcome == SdfProductOutcome.Refused;
-        group.Outcome = reason;
-        group.Next = null;
-        group.Done = true;
-    }
     // Finishes a group whose stage threw: it keeps drawing the mesh it drew before, if any, and a later program plans it
     // again rather than keeping the failure (Keeps).
     private void Fail(Group group, Exception exception) {
@@ -413,8 +395,7 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             group.InFlight = false;
             if (group.Done || !GroupList.Holds(group: group)) { return; }
-            if (group.Replaces is null) { Draw(group, mesh: null); }
-            EndUnusable(group, SdfProductOutcome.Failed, $"failed: {exception.GetType().Name}");
+            CompleteDraw(group, SdfProductOutcome.Failed, reason: $"failed: {exception.GetType().Name}");
         }
     }
     /// <summary>Gets a count that advances each time a pool worker finishes a work item of any bake. Read it before
@@ -452,6 +433,7 @@ public sealed partial class SdfMeshPathBake {
             }
             foreach (var (_, _, room, _) in m_parked) { room.Dispose(); }
             m_parked.Clear();
+            m_drawRetries.Clear();
             // Pool work still reading the program holds a claim of its own (ClaimProgram).
             Puck.SignedDistance.SdfProgram.Exchange(held: ref m_program, next: null);
             RetireReadback();
@@ -571,6 +553,12 @@ public sealed partial class SdfMeshPathBake {
                     continue;
                 }
                 if (group.LandedAt == 0) { group.LandedAt = now; }
+                if (refused > 0 && !group.Ahead && group.Replaces is null && group.Mesh is { } first && dressed &&
+                    PlacementOf(tables, first) == AheadState.Refused) {
+                    RetryCoarser(group);
+                    // At the coarsest tier the draw's name keeps the placement request alive in the region.
+                    continue;
+                }
                 // A landed group in reach whose drawn mesh's words the region owes is a hole, as is one still bringing its
                 // first mesh (m_unshown).
                 if (!group.Retired && !Dormant(group: group) && group.HasDemandBox && (group.Shown is { } shown) && AnyPiece(mesh: shown, tables: tables, test: static (region, piece) => region.OwesMesh(mesh: piece)) && (group.Priority > 1f)) { holes++; }
@@ -599,7 +587,7 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // Names the tables the products that wait ahead of the draws, then hands the draws to those whose every piece
-    // stands in the mesh region: the one place a product that replaces a drawn mesh takes the draws (Group.ShowOwn).
+    // stands in the mesh region through Group.SetDraw.
     // The standing products take the draws together, once none is still landing or one has waited
     // SdfMeshTier.HandFrames: each hand-over moves the draws every view renders from, so a wave moves them once.
     // A product handed its draws stays named ahead until the next frame's draws name it, so the region keeps its
@@ -621,29 +609,27 @@ public sealed partial class SdfMeshPathBake {
             foreach (var group in m_ahead) {
                 if (!group.Done || !group.Listed || group.Retired || !group.Ahead ||
                     group.Shown is not { } previous || group.Mesh is not { } next ||
-                    !AnyPiece(next, tables, static (region, part) => region.RefusesAhead(part))) { continue; }
+                    PlacementOf(tables, next) != AheadState.Refused) { continue; }
 
                 var rows = dresser.RowsFor(group, previous);
                 if (rows.Count == 0) { continue; }
                 var givesFloor = ReferenceEquals(group.KeptFloor, previous) &&
                     !m_groups.Any(other => !ReferenceEquals(other, group) && other.Listed && !other.Retired &&
                         ReferenceEquals(other.KeptFloor, previous));
-                tables.MeshStore.CancelExchange(tables, previous, next);
                 m_exchangeReleases.Add(new(previous, rows, givesFloor));
                 m_exchangeSuccessors.Add(next);
-                if (!TryExchange(tables, previous, next)) { return false; }
+                if (!TryExchange(tables, group, next)) { continue; }
                 if (givesFloor) { group.ReleaseKeptFloor(); }
-                group.ShowOwn();
+                _ = group.SetDraw(DrawChange.Publish, tables: tables);
                 m_ahead.Remove(group);
                 m_aheadRevision++;
                 m_handed++;
                 m_exchanged++;
                 return true;
             }
-            var form = ExchangeFormAhead(tables, dresser);
-            if (form is null) { tables.MeshStore.CancelExchange(tables); }
-            if (form == true) { m_exchanged++; }
-            return form == true;
+            if (!ExchangeFormAhead(tables, dresser)) { return false; }
+            m_exchanged++;
+            return true;
         }
     }
 
@@ -655,23 +641,72 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    private readonly List<Group> m_aheadFallbacks = [];
+    private readonly List<(Group Group, long Due)> m_drawRetries = [];
+
+    private void RetryCoarser(Group group) {
+        if (group.Tier >= group.CoarsestTier || group.RefusedFrames == int.MaxValue) { return; }
+        group.RefusedFrames = int.MaxValue;
+        m_drawRetries.Add((group, m_preparedFrames));
+    }
+
+    private void RetryDraws(SdfFrame frame) {
+        if (!LandsAhead) { return; }
+        var started = 0;
+        for (var at = m_drawRetries.Count - 1; at >= 0 && started < SdfMeshTier.FirstsPerFrame; at--) {
+            var (group, due) = m_drawRetries[at];
+            var listed = GroupList.Holds(group) && !group.Retired;
+            if (listed && m_preparedFrames < due) { continue; }
+            m_drawRetries.RemoveAt(at);
+            if (!listed) { continue; }
+            // The first failed attempt has no workspace left. Plan a new group and enter through the same content ticket.
+            if (Retier(frame, group.Index, group, group.Failed ? group.Tier : group.Tier + 1, delta: 0L,
+                pressed: !group.Failed, retry: true) != TierStart.None) { started++; }
+        }
+    }
+
+    private static AheadState PlacementOf(SdfWorldTables tables, SdfMesh mesh) {
+        var state = AheadState.Stands;
+        for (var piece = 0; piece < mesh.PieceCount; piece++) {
+            var part = mesh.Piece(piece);
+            if (tables.MeshStands(part)) { continue; }
+            if (!tables.RefusesAhead(part)) { return AheadState.Landing; }
+            state = AheadState.Refused;
+        }
+        return state;
+    }
+
+    // Whole-form and template handoffs require a current product. A retained draw remains available for its existing
+    // readers, even when the new product has failed, been refused or settled empty.
+    private static SdfProductOutcome DrawOutcome(Group group, SdfWorldTables? tables) {
+        var outcome = group.CpuOutcome;
+        if (outcome is SdfProductOutcome.Failed or SdfProductOutcome.Refused) { return outcome; }
+        if (group.Ahead || group.FirstDetailOwed) { return SdfProductOutcome.Pending; }
+        if (outcome == SdfProductOutcome.Empty && group.Shown is not null) { return SdfProductOutcome.Refused; }
+        if (outcome != SdfProductOutcome.Ready || tables is null || group.Shown is not { } mesh) { return outcome; }
+        return PlacementOf(tables, mesh) switch {
+            AheadState.Stands => SdfProductOutcome.Ready,
+            AheadState.Refused => SdfProductOutcome.Refused,
+            _ => SdfProductOutcome.Pending,
+        };
+    }
 
     private void ServeAhead(SdfWorldTables tables) {
         var floorsMoved = (m_floorsNamed != m_floorRevision);
         var dormantMoved = DormantNamesMoved();
+        var standInsMoved = m_standInsNamed != m_copyLayoutRevision ||
+            (m_awaitedInstances.Count > 0 && m_dormantNamedProduct != m_productRevision);
 
-        if ((m_ahead.Count == 0) && !floorsMoved && !dormantMoved && (m_aheadNamed == m_aheadRevision) && ReferenceEquals(objA: tables, objB: m_aheadTables)) { return; }
+        if ((m_ahead.Count == 0) && !floorsMoved && !dormantMoved && !standInsMoved && (m_aheadNamed == m_aheadRevision) && ReferenceEquals(objA: tables, objB: m_aheadTables)) { return; }
         for (var at = (m_ahead.Count - 1); (at >= 0); at--) {
             var group = m_ahead[at];
 
             // A group retired, or whose product was replaced by none, waits on nothing.
-            if (group.Retired || !group.Ahead || (group.Mesh is null)) {
+            if (!group.Listed || group.Retired || !group.Ahead || (group.Mesh is null)) {
                 m_ahead.RemoveAt(index: at);
                 m_aheadRevision++;
             }
         }
-        if ((m_aheadNamed != m_aheadRevision) || floorsMoved || dormantMoved || !ReferenceEquals(objA: tables, objB: m_aheadTables)) {
+        if ((m_aheadNamed != m_aheadRevision) || floorsMoved || dormantMoved || standInsMoved || !ReferenceEquals(objA: tables, objB: m_aheadTables)) {
             m_aheadMeshes.Clear();
             foreach (var group in m_ahead) {
                 var mesh = group.Mesh!;
@@ -682,6 +717,7 @@ public sealed partial class SdfMeshPathBake {
             // share of the pool falls or a draw needs their words; the kept floors after them keep their words. Only the
             // groups that keep a floor hold one, and the walk drops the retired ones from that list, in order.
             AppendHeldMeshes(meshes: m_aheadMeshes);
+            NameStandInSuccessors(m_aheadMeshes);
             var products = m_aheadMeshes.Count;
             var kept = 0;
 
@@ -710,15 +746,10 @@ public sealed partial class SdfMeshPathBake {
         m_aheadStates.Clear();
         foreach (var group in m_ahead) {
             var mesh = group.Mesh!;
-            var state = AheadState.Stands;
-
-            for (var piece = 0; ((state != AheadState.Landing) && (piece < mesh.PieceCount)); piece++) {
-                var part = mesh.Piece(index: piece);
-
-                if (tables.MeshStands(mesh: part)) { continue; }
-                state = (tables.RefusesAhead(mesh: part) ? AheadState.Refused : AheadState.Landing);
-            }
-            group.AheadFrames++;
+            var state = PlacementOf(tables, mesh);
+            if (state == AheadState.Refused && tables.MeshStore.PacksExchange(tables, group, mesh)) { state = AheadState.Landing; }
+            group.AheadFrames = state == AheadState.Stands ? group.AheadFrames + 1 : 0;
+            group.RefusedFrames = state == AheadState.Refused ? group.RefusedFrames + 1 : 0;
             if (state == AheadState.Landing) { landing = true; }
             if (state == AheadState.Stands) { waited = Math.Max(val1: waited, val2: group.AheadFrames); }
             if (state == AheadState.Refused) { refused++; }
@@ -730,14 +761,12 @@ public sealed partial class SdfMeshPathBake {
             var state = m_aheadStates[at];
 
             var group = m_ahead[at];
-            if (state == AheadState.Stands && hand) {
-                group.ShowOwn();
+            if (state == AheadState.Stands && hand && group.SetDraw(DrawChange.Publish, tables: tables)) {
                 m_handed++;
-            } else if (state != AheadState.Stands && group.AheadFrames >= MostAheadFrames && group.Done) {
-                group.GiveUpAhead();
-                EndUnusable(group, SdfProductOutcome.Refused, "mesh replacement did not land");
-                if (group.Replaces is null && group.Tier < group.CoarsestTier) { m_aheadFallbacks.Add(group); }
-                else if (group.Replaces is null) { Draw(group, mesh: null); }
+            } else if (state == AheadState.Refused && group.RefusedFrames >= MostAheadFrames && group.Done) {
+                tables.MeshStore.CancelExchange(tables, group, group.Mesh!);
+                CompleteDraw(group, SdfProductOutcome.Refused, reason: "mesh placement refused");
+                if (group.Replaces is null) { RetryCoarser(group); }
             } else {
                 continue;
             }

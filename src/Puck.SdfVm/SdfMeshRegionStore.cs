@@ -228,7 +228,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     internal void Detach(SdfWorldTables client, List<(SdfMesh Mesh, bool Product)> ahead) {
         lock (m_gate) {
             if (m_disposed || !m_clients.Remove(item: client)) { return; }
-            CancelExchange(client);
+            PruneExchanges(client, ahead: null);
             m_scratch.Clear();
             foreach (var (mesh, use) in m_uses) { if (use.IndexOf(client: client) >= 0) { m_scratch.Add(item: mesh); } }
             // Each mesh's own count goes, one name at a time: a mesh a renumbered one draws its geometry from is listed
@@ -375,6 +375,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             foreach (var (mesh, product) in held) { m_arena.UnnameAhead(mesh: mesh, product: product); }
             held.Clear();
             for (var index = 0; (index < m_scratch.Count); index++) { held.Add(item: (m_scratch[index], (index >= floors))); }
+            PruneExchanges(client, held);
             m_standing.Clear();
             m_scratch.Clear();
             Plan(planner: client);
@@ -843,7 +844,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                     MemoryAccount.Shared.CompleteDeferredTrim();
                 }
             }
-            if (m_exchangeCanceled && m_exchange?.Upload.Pack is { IsCompleted: true }) { FinishCanceledExchange(); }
+            ReapExchanges();
             if (m_backingRefused) { Cover(); }
         } finally {
             m_gate.Exit();
@@ -878,7 +879,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_disposed = true;
             if (m_trimListening) { MemoryAccount.Shared.TrimRequested -= RequestTrim; m_trimListening = false; }
             if (Interlocked.Exchange(location1: ref m_trimRequested, value: 0) != 0) { MemoryAccount.Shared.CompleteDeferredTrim(); }
-            FinishCanceledExchange();
+            DisposeExchanges();
             DisposeLanding();
             m_owed.Clear();
             m_arena.Dispose();

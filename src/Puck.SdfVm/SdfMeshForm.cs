@@ -10,7 +10,6 @@ namespace Puck.SdfVm;
 /// owner, and no two bodies share one.</param>
 public sealed class SdfMeshForm(object Owner) {
     private int m_drawn;
-    internal int HeldFrames;
 
     /// <summary>Gets what the form is an alternative of: the forms of one owner are drawn one at a time.</summary>
     public object Owner { get; } = (Owner ?? throw new ArgumentNullException(paramName: nameof(Owner)));

@@ -233,6 +233,12 @@ public sealed class SdfMeshDemand {
     internal void ApplyStaged() {
         if (!m_stagedOwed) { return; }
         m_stagedOwed = false;
+        if (m_stagedCount == Count) {
+            var index = 0;
+            while (index < Count && m_staged[index] == PointAt(index: index) &&
+                ReferenceEquals(m_stagedSources[index], m_sources[index]) && m_stagedCuts[index] == m_cuts[index]) { index++; }
+            if (index == Count) { return; }
+        }
 
         var count = 0;
         var travel = 0f;

@@ -151,8 +151,6 @@ public sealed partial class SdfMeshPathBake {
     // go with the claims it took. Under the gate, on the frame's thread.
     private void GiveBack(Group replacement, Group replaced, int index) {
         Replace(group: replaced, index: index);
-        // A failed fallback can return to an earlier refusal whose draw was a stand-in from an edit.
-        if (replaced.ProductRefused && replaced.Shown is not null) { Draw(replaced, mesh: null); }
         // Cleared first: a retired group retires the group it replaces.
         replacement.Replaces = null;
         m_retiredGroups.Add(item: replacement);

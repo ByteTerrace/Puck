@@ -7,14 +7,11 @@ namespace Puck.SdfVm;
 public sealed partial class SdfMeshRegionStore {
     internal readonly record struct ExchangeRelease(SdfMesh Mesh, SdfMeshRows.Run Rows, bool GivesFloor);
 
-    private sealed class Exchange(SdfWorldTables client, object previous, object next, LandingJob upload) {
-        public readonly SdfWorldTables Client = client;
-        public readonly object Previous = previous;
-        public readonly object Next = next;
-        public readonly LandingJob Upload = upload;
-    }
+    private readonly record struct ExchangeKey(SdfWorldTables Client, object Previous, object Next);
 
-    private Exchange? m_exchange;
+    private readonly Dictionary<ExchangeKey, LandingJob> m_exchanges = [];
+    private readonly List<(SdfWorldTables Client, LandingJob Upload)> m_abandonedExchanges = [];
+    private readonly List<ExchangeKey> m_finishedExchanges = [];
     private readonly List<SdfMesh> m_exchangeLeaving = [];
     private readonly List<SdfMesh> m_exchangeArriving = [];
     private readonly List<int> m_exchangeOffsets = [];
@@ -27,9 +24,14 @@ public sealed partial class SdfMeshRegionStore {
         IReadOnlyList<ExchangeRelease> releases, IReadOnlyList<SdfMesh> successors, List<(SdfMesh Mesh, bool Product)> ahead) {
         lock (m_gate) {
             if (m_disposed || m_unsubmitted != 0 || m_region.OwesMoves || m_region.OwesCarry || m_region.OwesGathers) { return false; }
-            if (m_exchange is { } held && (!ReferenceEquals(held.Client, client) ||
-                !ReferenceEquals(held.Previous, previous) || !ReferenceEquals(held.Next, next))) { return false; }
-            if (m_exchangeCanceled || m_exchange is { Upload.Pack.IsCompleted: false }) { return false; }
+            var key = new ExchangeKey(client, previous, next);
+            m_exchanges.TryGetValue(key, out var upload);
+            if (upload?.Pack is { IsCompleted: false }) { return false; }
+            if (upload is null && ExchangePacksOf(client) >= UploadSlots) { return false; }
+            if (upload is not null && (upload.Pack is not { IsCompletedSuccessfully: true } || upload.Failures is { Count: > 0 })) {
+                AbandonExchange(key);
+                return false;
+            }
 
             m_exchangeLeaving.Clear();
             m_exchangeArriving.Clear();
@@ -44,28 +46,31 @@ public sealed partial class SdfMeshRegionStore {
                     if (!m_exchangeLeaving.Contains(mesh)) { m_exchangeLeaving.Add(mesh); }
                 }
             }
-            if (m_exchangeLeaving.Count == 0) { return false; }
             foreach (var successor in successors) {
                 for (var piece = 0; piece < successor.PieceCount; piece++) {
                     var mesh = successor.Piece(piece);
-                    if (!Add(mesh) || (mesh.GeometrySource is { } source && !Add(source))) { return false; }
+                    if (!Add(mesh) || (mesh.GeometrySource is { } source && !Add(source))) {
+                        AbandonExchange(key);
+                        return false;
+                    }
                 }
             }
-            if (m_exchangeArriving.Count is 0 or > GpuRegion.MaxCopyRuns) { return false; }
-            var ranges = m_arena.PlanExchange(m_exchangeLeaving, m_exchangeArriving, m_exchangeOffsets, Backed);
-            if (ranges is null) { return false; }
-            if (m_exchange is null) {
-                BeginExchange(client, previous, next);
+            if (m_exchangeLeaving.Count == 0 || m_exchangeArriving.Count is 0 or > GpuRegion.MaxCopyRuns) {
+                AbandonExchange(key);
                 return false;
             }
-
-            var upload = m_exchange.Upload;
-            if (upload.Pack is not { IsCompletedSuccessfully: true } || upload.Failures is { Count: > 0 }) {
+            var ranges = m_arena.PlanExchange(m_exchangeLeaving, m_exchangeArriving, m_exchangeOffsets, Backed);
+            if (ranges is null) {
+                AbandonExchange(key);
+                return false;
+            }
+            if (upload is null) {
+                BeginExchange(key);
                 return false;
             }
             // The arena could have placed some pieces while the worker packed. Only copy the pieces that still need it.
             if (m_exchangeArriving.Any(mesh => !upload.Claimed.Contains(mesh))) {
-                FinishCanceledExchange();
+                AbandonExchange(key);
                 return false;
             }
             if (!m_freeUploadSlots.TryPop(out var slot)) { return false; }
@@ -95,7 +100,7 @@ public sealed partial class SdfMeshRegionStore {
             }
             ReturnLandingBuffer(upload.Buffer, used: true, retire: true);
             ReleasePackClaims(upload);
-            m_exchange = null;
+            _ = m_exchanges.Remove(key);
 
             foreach (var mesh in m_exchangeLeaving) {
                 if (ahead.Remove((mesh, false))) { m_arena.UnnameAhead(mesh, product: false); }
@@ -122,7 +127,12 @@ public sealed partial class SdfMeshRegionStore {
         }
 
         bool Add(SdfMesh mesh) {
-            if (StandsOne(mesh) || m_exchangeArriving.Contains(mesh)) { return true; }
+            if (StandsOne(mesh)) {
+                // A successor that reuses geometry still reads its placement after the exchange.
+                _ = m_exchangeLeaving.Remove(mesh);
+                return true;
+            }
+            if (m_exchangeArriving.Contains(mesh)) { return true; }
             if (mesh.Lost) { return false; }
             if (!RefusesAheadOne(mesh) || m_arena.NamesDraw(mesh)) { return false; }
             if (m_arena.Placements.ContainsKey(mesh)) { m_exchangeLeaving.Add(mesh); }
@@ -136,7 +146,7 @@ public sealed partial class SdfMeshRegionStore {
         }
     }
 
-    private void BeginExchange(SdfWorldTables client, object previous, object next) {
+    private void BeginExchange(ExchangeKey key) {
         var upload = new LandingJob(this) { Packer = new MeshWords() };
         try {
             foreach (var mesh in m_exchangeArriving) {
@@ -150,7 +160,7 @@ public sealed partial class SdfMeshRegionStore {
             upload.PackedSlices = new bool[upload.Slices.Count];
             Array.Fill(upload.PackedSlices, true);
             upload.Pack = Task.Run(upload.PackWords);
-            m_exchange = new Exchange(client, previous, next, upload);
+            m_exchanges.Add(key, upload);
         } catch (Exception error) when (error is GpuMemoryRefusedException or HostMemoryRefusedException) {
             // The group will accept its coarser tier if storage remains tight.
         } finally {
@@ -161,28 +171,64 @@ public sealed partial class SdfMeshRegionStore {
         }
     }
 
-    internal void CancelExchange(SdfWorldTables client, object? previous = null, object? next = null) {
+    internal bool PacksExchange(SdfWorldTables client, object previous, object next) {
         lock (m_gate) {
-            if (m_exchange is not { } held || !ReferenceEquals(held.Client, client) ||
-                (ReferenceEquals(held.Previous, previous) && ReferenceEquals(held.Next, next))) { return; }
-            if (held.Upload.Pack is { IsCompleted: true }) { FinishCanceledExchange(); }
-            else { m_exchangeCanceled = true; }
+            return m_exchanges.TryGetValue(new(client, previous, next), out var upload) && upload.Pack is { IsCompleted: false };
         }
     }
 
-    private bool m_exchangeCanceled;
+    internal void CancelExchange(SdfWorldTables client, object previous, object next) {
+        lock (m_gate) { AbandonExchange(new(client, previous, next)); }
+    }
 
-    private void FinishCanceledExchange() {
-        if (m_exchange is not { } held) { return; }
+    private void AbandonExchange(ExchangeKey key) {
+        if (!m_exchanges.Remove(key, out var upload)) { return; }
+        if (upload.Pack is { IsCompleted: true }) { ReleaseExchange(upload); }
+        else { m_abandonedExchanges.Add((key.Client, upload)); }
+    }
+
+    private int ExchangePacksOf(SdfWorldTables client) {
+        var count = 0;
+        foreach (var key in m_exchanges.Keys) { if (ReferenceEquals(key.Client, client)) { count++; } }
+        foreach (var (owner, _) in m_abandonedExchanges) { if (ReferenceEquals(owner, client)) { count++; } }
+        return count;
+    }
+
+    private void PruneExchanges(SdfWorldTables client, List<(SdfMesh Mesh, bool Product)>? ahead) {
+        foreach (var (key, upload) in m_exchanges) {
+            if (!ReferenceEquals(key.Client, client)) { continue; }
+            if (ahead is null || upload.Claimed.Any(mesh => !ahead.Contains((mesh, true)) && !ahead.Contains((mesh, false)))) {
+                m_finishedExchanges.Add(key);
+            }
+        }
+        foreach (var key in m_finishedExchanges) { AbandonExchange(key); }
+        m_finishedExchanges.Clear();
+    }
+
+    private void ReapExchanges() {
+        for (var index = m_abandonedExchanges.Count - 1; index >= 0; index--) {
+            var (_, upload) = m_abandonedExchanges[index];
+            if (upload.Pack is not { IsCompleted: true }) { continue; }
+            m_abandonedExchanges.RemoveAt(index);
+            ReleaseExchange(upload);
+        }
+    }
+
+    private void DisposeExchanges() {
+        foreach (var upload in m_exchanges.Values) { ReleaseExchange(upload); }
+        foreach (var (_, upload) in m_abandonedExchanges) { ReleaseExchange(upload); }
+        m_exchanges.Clear();
+        m_abandonedExchanges.Clear();
+    }
+
+    private void ReleaseExchange(LandingJob upload) {
         try {
-            held.Upload.Pack?.GetAwaiter().GetResult();
+            upload.Pack?.GetAwaiter().GetResult();
         } catch (Exception error) {
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[sdf.mesh-region] replacement packing failed: {error.Message}");
         } finally {
-            ReleasePackClaims(held.Upload);
-            ReturnLandingBuffer(held.Upload.Buffer, used: false);
-            m_exchange = null;
-            m_exchangeCanceled = false;
+            ReleasePackClaims(upload);
+            ReturnLandingBuffer(upload.Buffer, used: false);
         }
     }
 }

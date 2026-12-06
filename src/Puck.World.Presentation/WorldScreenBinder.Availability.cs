@@ -489,11 +489,11 @@ public sealed partial class WorldScreenBinder {
         ? WorldSessionAccess.Everything
         : AccessOf(observation: hosted.Observation));
     // The access an observation gives its viewer now: everything its world holds, what it discloses, or nothing.
-    private static WorldSessionAccess AccessOf(WorldObservationAdmission? observation) => ((observation is null)
+    private static WorldSessionAccess AccessOf(WorldObservationAdmission? observation) => ((observation is not { Ended: false, CanObserve: true })
         ? WorldSessionAccess.None
         : ((observation.Proof is { SharesAuthority: true })
             ? WorldSessionAccess.Everything
-            : (observation.CanObserve ? WorldSessionAccess.Disclosed : WorldSessionAccess.None)));
+            : WorldSessionAccess.Disclosed));
     // Whether a viewer with this access may be shown its world's far product, or have one named or built from what it is
     // delivered: only one its authority proves is handed the world's whole scene, since the product holds every static
     // placement of the world, which a session handed less may not be shown. A viewer handed less draws its world as its

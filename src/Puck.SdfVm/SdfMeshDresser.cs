@@ -59,7 +59,7 @@ public sealed class SdfMeshDresser : IDisposable {
 
     // The bake's copy layout revision and product revision the last dress reconciled every group at. The group walk
     // stands while both do: the bake moves its product revision on every change to its group list, a group's drawn mesh
-    // or the tier it was baked at (SdfMeshPathBake.Replace, Group.Mesh, Group.ShowOwn, FinishReplacements), and its copy
+    // or the tier it was baked at (SdfMeshPathBake.Replace, Group.SetDraw, FinishReplacements), and its copy
     // layout revision on every change to a group's copies (IndexCopies), which are all a group's rows read.
     private long m_layout = -1;
     private long m_product = -1;

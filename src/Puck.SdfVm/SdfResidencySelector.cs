@@ -99,13 +99,13 @@ public sealed class SdfResidencySelector {
     private int m_biasPressed;
     private int m_biasQuiet;
 
-    private int m_biasWait = SdfMeshTier.BiasQuietFrames;
+    private long m_bounceLimit;
     private int m_biasSinceLowered = int.MaxValue;
     // What the latest bounce proved: the bias it fell to and had to rise from again, with each residency's demand revision
     // then (SdfResidencyGrant.BounceRevision). Invariant: while every residency's demand stands where the bounce left it, the
     // bias never falls to that level again, since the same demand at the same bias names the same bytes and would press
-    // again. A still view therefore re-plans no tier for the budget; any reader that moves (a fresh report's
-    // DemandRevision) or a residency that comes or goes reopens it. Enforced in Decide, the only place the bias falls
+    // again. Report age changes how much budget a view can ask for. Its demand stands until a new report, a park, or
+    // release changes it. Enforced in Decide, the only place the bias falls
     // (DemandStands). The withheld decisions are counted.
     private int m_bounceLevel = -1;
     private long m_fallsWithheld;
@@ -319,9 +319,14 @@ public sealed class SdfResidencySelector {
     internal void Release(SdfResidencyGrant grant) {
         lock (m_gate) {
             _ = m_grants.Remove(item: grant);
+            if (grant.BounceRevision >= 0) { m_bounceLevel = -1; }
             if (ReferenceEquals(objA: m_region, objB: grant)) { m_region = null; m_regionNamed = 0L; }
         }
         PublishFloors();
+    }
+
+    internal void ForgetDemand(SdfResidencyGrant grant) {
+        lock (m_gate) { grant.ReportedAt = 0; }
     }
     internal void NoteRegionNamed(SdfResidencyGrant grant, long bytes) {
         lock (m_gate) { if (ReferenceEquals(objA: m_region, objB: grant)) { m_regionNamed = bytes; } }
@@ -431,9 +436,7 @@ public sealed class SdfResidencySelector {
     // residencies together name more than the budget holds or any fresh report presses (its draws past its own budget,
     // or a mesh its region refuses), rises half a rung once the budget has pressed for the hold with no residency holding
     // detail it can give up and some residency's demand still moving under another half rung (SdfDetailReport.Floored),
-    // and falls half a rung once every residency has fit a half rung finer for the quiet wait,
-    // which doubles when a rise follows a fall closely and halves again, down to SdfMeshTier.BiasQuietFrames, at each
-    // fall that follows a fall with no rise between.
+    // and falls half a rung once every residency has fit a half rung finer for the quiet wait.
     internal int Decide(SdfResidencyGrant grant, in SdfDetailReport report) {
         var now = Time.GetTimestamp();
         var fresh = ((long)(FreshSeconds * Time.TimestampFrequency));
@@ -485,34 +488,32 @@ public sealed class SdfResidencySelector {
                 // not taken: the demand rests over the budget at its floors.
                 if (anySpare || !coarsens) {
                     m_biasPressed = 0;
-                } else if (((m_biasPressed += elapsed) >= SdfMeshTier.HoldFrames) && (bias < SdfMeshTier.MaxBias)) {
+                } else if (m_biasPressed >= SdfMeshTier.HoldFrames && bias < SdfMeshTier.MaxBias) {
                     Volatile.Write(location: ref m_bias, value: (bias + 1));
                     m_biasRaised++;
                     m_biasPressed = 0;
-                    // A step up soon after a step down is a bounce: the next step down waits twice as long, and none falls
-                    // to the level that bounced while the demand it bounced under stands.
-                    if (m_biasSinceLowered < m_biasWait) {
-                        m_biasWait = ((int)Math.Min(val1: (2L * m_biasWait), val2: (1L << 20)));
+                    // A step up soon after a step down records the demand and limit it bounced under.
+                    if (m_biasSinceLowered < SdfMeshTier.BiasQuietFrames) {
                         m_bounceLevel = bias;
-                        foreach (var other in m_grants) { other.BounceRevision = FreshRevision(grant: other, now: now, fresh: fresh); }
+                        m_bounceLimit = limitNow;
+                        foreach (var other in m_grants) { other.BounceRevision = DemandRevisionOf(other); }
                     }
                     m_biasSinceLowered = int.MaxValue;
+                } else {
+                    m_biasPressed = Math.Min(SdfMeshTier.HoldFrames, m_biasPressed + elapsed);
                 }
             } else {
                 m_biasPressed = 0;
-                var withheld = ((bias - 1) == m_bounceLevel) && DemandStands(now: now, fresh: fresh);
+                var withheld = ((bias - 1) == m_bounceLevel) && limitNow <= m_bounceLimit && DemandStands();
 
                 if (withheld && (bias > 0) && canLower) { m_fallsWithheld++; }
                 if ((bias > 0) && canLower && !withheld) {
                     fallPending = true;
-                    if ((m_biasQuiet += elapsed) >= m_biasWait) {
+                    if ((m_biasQuiet += elapsed) >= SdfMeshTier.BiasQuietFrames) {
                         fallPending = false;
                         Volatile.Write(location: ref m_bias, value: (bias - 1));
                         m_biasLowered++;
                         m_biasQuiet = 0;
-                        // A step down that follows a step down held: no rise came after it, so the room has returned and
-                        // the wait a bounce doubled halves back toward the quiet wait.
-                        if (m_biasSinceLowered != int.MaxValue) { m_biasWait = Math.Max(val1: SdfMeshTier.BiasQuietFrames, val2: (m_biasWait / 2)); }
                         m_biasSinceLowered = 0;
                     }
                 } else {
@@ -532,13 +533,11 @@ public sealed class SdfResidencySelector {
             lock (m_gate) { return (m_biasRaised, m_biasLowered); }
         }
     }
-    // Under m_gate: a residency's demand revision while its report is fresh, -1 otherwise.
-    private static long FreshRevision(SdfResidencyGrant grant, long now, long fresh) =>
-        (((grant.ReportedAt != 0L) && ((now - grant.ReportedAt) <= fresh)) ? grant.Report.DemandRevision : -1L);
-    // Under m_gate: whether every residency's demand stands where the latest bounce found it, the same residencies fresh.
-    private bool DemandStands(long now, long fresh) {
+    private static long DemandRevisionOf(SdfResidencyGrant grant) => grant.ReportedAt != 0 ? grant.Report.DemandRevision : -1L;
+
+    private bool DemandStands() {
         foreach (var grant in m_grants) {
-            if (FreshRevision(grant: grant, now: now, fresh: fresh) != grant.BounceRevision) { return false; }
+            if (DemandRevisionOf(grant) != grant.BounceRevision) { return false; }
         }
         return true;
     }

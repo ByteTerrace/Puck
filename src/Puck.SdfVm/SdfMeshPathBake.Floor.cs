@@ -115,17 +115,6 @@ public sealed partial class SdfMeshPathBake {
             floor.DemandPixel = group.DemandPixel;
             m_evicted++;
             m_evictedBytes += bytes;
-            if (group.AcquireFloorFor(planned: floor) is { } kept) {
-                floor.TakeDemandBox();
-                Replace(group: floor, index: index);
-                floor.Identity = Identity.Value;
-                floor.Mesh = kept;
-                floor.Done = true;
-                floor.Stored = true;
-                m_retiredGroups.Add(item: group);
-                group.Retired = true;
-                continue;
-            }
             floor.RetierDeltaBytes = -bytes;
             _ = StartReplacement(group: floor, index: index, old: group);
         }

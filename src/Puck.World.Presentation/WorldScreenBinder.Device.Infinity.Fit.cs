@@ -48,7 +48,7 @@ public sealed partial class WorldScreenBinder {
     }
     private void FitSessionSky(SessionFeed feed, List<SdfViewSnapshot> views, SdfSky sky, uint width, uint height) {
         BeginInfinityConsumers(target: feed);
-        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName, RootAccessOf(feed: feed));
+        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName, RootAccessOf(feed: feed), feed: feed);
 
         if (views.Count != 0) { FitInfinity(root, null, feed.RegistrationName, feed, views, 0, sky, width, height); }
         FitNestedCameraSkies(feed.Nested, root, null, feed, views, sky);
@@ -89,7 +89,7 @@ public sealed partial class WorldScreenBinder {
         EndInfinityConsumers(target: scene);
     }
     private void FitFeedSky(SessionFeed feed, object target, List<SdfViewSnapshot> views, int index, SdfSky sky) {
-        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName, RootAccessOf(feed: feed));
+        var root = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName, RootAccessOf(feed: feed), feed: feed);
 
         FitInfinity(root, null, feed.RegistrationName, target, views, index, sky,
             ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth)),

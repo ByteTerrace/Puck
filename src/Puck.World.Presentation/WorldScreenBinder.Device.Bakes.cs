@@ -80,8 +80,6 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
 
     internal string? PendingMeshResidencyReason => PendingMeshResidency;
 
-    internal IEnumerable<SdfWorldResidency> AllResidencies() => Residencies();
-
     private string? PendingMeshResidency => ((ViewHost is not { } host)
         ? "the world has no residency"
         : ((!HostStandsAside && (host.MeshResidencyPending is { } pending))
@@ -123,7 +121,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
                 return new(Kind: PendingBakeKind.HostBaking, Residency: world);
             }
         }
-        if (m_renderProbe?.Views?.FirstPendingViewBake() is { } view) {
+        if (m_renderProbe is { Root.Runtime: { } runtime, Views: { } views } && views.FirstPendingViewBake(runtime) is { } view) {
             return new(Kind: PendingBakeKind.ViewBaking, Residency: view);
         }
         if (!parked && !world.MeshPathBake.DetailSettled) {
