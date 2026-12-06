@@ -69,10 +69,13 @@ let kSlotX = map(range(0, 14), z => patienceCentreX + (3 - kColumn[z]) * patienc
 // its face-up part fanned after it, and the foundations.
 let kReadTurns = concat(
   [{ zone: 1, pile: "klondikeWasteOf", under: "" }],
-  flatMap(range(2, 9), z => [
-    { zone: z, pile: $"klondikeDown{z}Of", under: "" },
-    { zone: z, pile: $"klondikePile{z}Of", under: $"klondikeDown{z}Of" }
-  ]),
+  flatMap(
+    range(2, 9),
+    z => [
+      { zone: z, pile: $"klondikeDown{z}Of", under: "" },
+      { zone: z, pile: $"klondikePile{z}Of", under: $"klondikeDown{z}Of" }
+    ]
+  ),
   map(range(10, 14), z => { zone: z, pile: $"klondikePile{z}Of", under: "" })
 )
 let kReadCount = length(kReadTurns)
@@ -141,13 +144,16 @@ template patienceDeck() {
 }
 
 // One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands.
-function patienceStationPool(station) = map(range(0, 52), k => {
-  id: $"{station.id}-card{k}"
-  prototype: patienceFaces[k]
-  look: patienceFaces[k]
-  at: patienceHome(station)
-  yaw: gameStationYaw(station)
-})
+function patienceStationPool(station) = map(
+  range(0, 52),
+  k => {
+    id: $"{station.id}-card{k}"
+    prototype: patienceFaces[k]
+    look: patienceFaces[k]
+    at: patienceHome(station)
+    yaw: gameStationYaw(station)
+  }
+)
 // Where every body of a station is placed: at the station's centre, just under its glass, turned with it.
 function patienceHome(station) = gameStationPoint(station, [0, (gameStationSurface - 0.03), 0])
 
@@ -158,7 +164,12 @@ function patienceHome(station) = gameStationPoint(station, [0, (gameStationSurfa
 template patienceStationCards(station, index = 0, holodeck = true) {
   if holodeck {
     placements {
-      holodeckPool(bodies: patienceStationPool(station), kit: "cardSlab", pool: $"{index}", parent: station.parent)
+      holodeckPool(
+        bodies: patienceStationPool(station),
+        kit: "cardSlab",
+        pool: $"{index}",
+        parent: (station.parent ?? null)
+      )
     }
   }
   placements {
@@ -182,7 +193,7 @@ template patienceStationCards(station, index = 0, holodeck = true) {
           look: body.look
           source: "Idle"
         }
-        if station.parent != null {
+        if not isAbsent(station.parent) {
           parent: station.parent
         }
         position: patienceHome(station)
@@ -242,7 +253,7 @@ template patienceStationSpots(station, index) {
   for z in [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13] {
     placement $"{station.id}-spot-k{z}" {
       prototype: "patienceSpot"
-      if station.parent != null {
+      if not isAbsent(station.parent) {
         parent: station.parent
       }
       position: gameStationWorld(station, kSlotX[z], (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ))
@@ -258,7 +269,7 @@ template patienceStationSpots(station, index) {
   for z in range(0, 16) {
     placement $"{station.id}-spot-f{z}" {
       prototype: "patienceSpotHidden"
-      if station.parent != null {
+      if not isAbsent(station.parent) {
         parent: station.parent
       }
       position: gameStationWorld(station, fSlotX[z], (z < 8 ? patienceTopRowZ : patienceTableauZ))
@@ -287,20 +298,35 @@ template patienceSlotsGraph() {
       origin: [0, 0, 0],
       cellSize: 0.05,
       cells: concat(
-        flatMap(range(0, 14), z => map(range(0, kCaps[z]), j => {
-          id: $"z{z}-{j}",
-          centre: patienceLocal(kSlotX[z], (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
-            [0, patienceSurface + patienceCardLayer * j, 0]
-        })),
-        flatMap(range(0, 16), z => map(range(0, fCaps[z]), j => {
-          id: $"f{z}-{j}",
-          centre: patienceLocal(fSlotX[z], (z < 8 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
-            [0, patienceSurface + patienceCardLayer * j, 0]
-        })),
-        map(range(0, 24), j => {
-          id: $"fd-{j}",
-          centre: patienceLocal(fSlotX[0], patienceTopRowZ) + [0, patienceSurface + patienceCardLayer * j, 0]
-        }),
+        flatMap(
+          range(0, 14),
+          z => map(
+            range(0, kCaps[z]),
+            j => {
+              id: $"z{z}-{j}",
+              centre: patienceLocal(kSlotX[z], (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
+                [0, patienceSurface + patienceCardLayer * j, 0]
+            }
+          )
+        ),
+        flatMap(
+          range(0, 16),
+          z => map(
+            range(0, fCaps[z]),
+            j => {
+              id: $"f{z}-{j}",
+              centre: patienceLocal(fSlotX[z], (z < 8 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
+                [0, patienceSurface + patienceCardLayer * j, 0]
+            }
+          )
+        ),
+        map(
+          range(0, 24),
+          j => {
+            id: $"fd-{j}",
+            centre: patienceLocal(fSlotX[0], patienceTopRowZ) + [0, patienceSurface + patienceCardLayer * j, 0]
+          }
+        ),
         [{ id: "away", centre: patienceLocal(0, 0) + [0, -0.03, 0] }]
       ),
       directions: [{ name: "none", opposite: "none" }],

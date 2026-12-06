@@ -7,8 +7,8 @@ namespace Puck.State.Rules;
 /// <para>Each subprogram that does not read the row is evaluated whole by the one evaluator
 /// (<see cref="RuleExpressions.Evaluate"/>), so a fold, a call, a board query or a local keeps exactly the meaning a
 /// live evaluation gives it. Only the steps that carry the row's cells are lowered here: a literal cell read, a sum
-/// over the whole row, addition, subtraction, negation, a product with one factor that does not read the row, and a
-/// select whose condition does not. Each such step is held in the <see cref="CellKind.Int"/> carrier and computes its
+/// over the whole row, addition, subtraction, negation, and a product with one factor that does not read the row.
+/// Each such step is held in the <see cref="CellKind.Int"/> carrier and computes its
 /// value through the same <see cref="ExpressionArithmetic"/> operation the evaluator's node for it applies, so whole
 /// numbers stay exact and the affine form is exact. A Fixed, Bool or Text carrier on any step that carries the row,
 /// or any other operation over the row, leaves the program unlowered.</para>
@@ -27,7 +27,6 @@ public sealed class AffineRowProgram {
         Subtract,
         Negate,
         Multiply,
-        Select,
     }
 
     private readonly record struct Step(StepKind Kind, int Index);
@@ -130,7 +129,6 @@ public sealed class AffineRowProgram {
                     ExpressionOp.Subtract => StepKind.Subtract,
                     ExpressionOp.Negate => StepKind.Negate,
                     ExpressionOp.Multiply => StepKind.Multiply,
-                    ExpressionOp.Select => StepKind.Select,
                     _ => StepKind.Invariant,
                 });
 
@@ -140,21 +138,16 @@ public sealed class AffineRowProgram {
                     (token.Call is not null) ||
                     (token.Fold is not null) ||
                     (token.Board is not null) ||
-                    (consumes != ((step == StepKind.Negate) ? 1 : ((step == StepKind.Select) ? 3 : 2)))
+                    (consumes != ((step == StepKind.Negate) ? 1 : 2))
                 ) {
                     return null;
                 }
-                // A product is affine only while one factor is fixed across the row's assignments; a select only
-                // while its condition is.
-                if (
-                    ((step == StepKind.Multiply) && (children[0].Kind != StepKind.Invariant) && (children[1].Kind != StepKind.Invariant)) ||
-                    ((step == StepKind.Select) && (children[0].Kind != StepKind.Invariant))
-                ) {
+                // A product is affine only while one factor is fixed across the row's assignments.
+                if ((step == StepKind.Multiply) && (children[0].Kind != StepKind.Invariant) && (children[1].Kind != StepKind.Invariant)) {
                     return null;
                 }
-                // An operand that does not read the row joins the Int arithmetic only in the Int carrier; a select's
-                // condition is read for its truth alone.
-                for (var child = ((step == StepKind.Select) ? 1 : 0); (child < children.Count); child++) {
+                // An operand that does not read the row joins the Int arithmetic only in the Int carrier.
+                for (var child = 0; (child < children.Count); child++) {
                     if ((children[child].Kind == StepKind.Invariant) && ((tokens[children[child].End].CarrierKind ?? kind) != CellKind.Int)) {
                         return null;
                     }
@@ -335,20 +328,6 @@ public sealed class AffineRowProgram {
                         if (!Bounded(slot: left)) {
                             return false;
                         }
-
-                        break;
-                    }
-                case StepKind.Select: {
-                        // Every operand of a select runs (the evaluator's select is eager), and each was proven over the
-                        // box as it was pushed; the condition, fixed across the box, picks one.
-                        var (condition, chosen) = ((top - 3), ((m_values[top - 3] != 0L) ? (top - 2) : (top - 1)));
-
-                        if (m_carries[chosen]) {
-                            Slopes(slot: chosen).CopyTo(destination: Slopes(slot: condition));
-                        }
-
-                        Push(carries: m_carries[chosen], top: condition, value: m_values[chosen]);
-                        top -= 2;
 
                         break;
                     }

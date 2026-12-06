@@ -16,7 +16,7 @@ public sealed class WorldStagingFontLawTests {
         using var files = new TemporaryDirectory(prefix: "puck-tracked-compose-");
 
         files.WriteText(name: "base.world.json", text: """{"title":"inherited"}""");
-        var path = files.WriteText(name: "entry.world.json", text: """{"basis":"base"}""");
+        var path = files.WriteText(name: "entry.world.json", text: """{"imports":[{"document":"base","defaults":true}]}""");
         var bytes = File.ReadAllBytes(path: path);
         var firstOrigins = new WorldDocumentOrigins();
 
@@ -53,13 +53,13 @@ public sealed class WorldStagingFontLawTests {
         files.WriteText(name: "source/base.world.json", text: """
             {"title":"inherited title"}
             """);
-        var world = new JsonObject { ["schema"] = WorldDefinition.SchemaVersion, ["basis"] = "base" };
+        var world = new JsonObject { ["schema"] = WorldDefinition.SchemaVersion, ["imports"] = new JsonArray { new JsonObject { ["document"] = "base", ["defaults"] = true } } };
 
         Assert.True(condition: WorldStaging.TryWrite(catalog: CliWorldVocabulary.EnsureInstalled(), world: world, name: "base", sourceDirectory: files.PathOf(name: "source"),
             directory: files.PathOf(name: "staged"), path: out var staged, reason: out var reason), userMessage: reason);
         Assert.Equal(expected: "inherited title", actual: JsonNode.Parse(utf8Json: File.ReadAllBytes(path: staged))!["title"]!.GetValue<string>());
     }
-    [InlineData("basis")]
+    [InlineData("defaults")]
     [InlineData("import")]
     [InlineData("alias")]
     [Theory]
@@ -79,16 +79,14 @@ public sealed class WorldStagingFontLawTests {
             var basis = files.PathOf(name: "basis").Replace(newChar: '/', oldChar: '\\');
             var world = new JsonObject { ["schema"] = WorldDefinition.SchemaVersion };
 
-            if (mode == "basis") {
-                world["basis"] = basis;
-            } else {
-                var import = new JsonObject { ["document"] = basis };
+            var import = new JsonObject { ["document"] = basis };
 
-                if (mode == "alias") {
-                    import["as"] = "library";
-                }
-                world["imports"] = new JsonArray { import };
+            if (mode == "defaults") {
+                import["defaults"] = true;
+            } else if (mode == "alias") {
+                import["as"] = "library";
             }
+            world["imports"] = new JsonArray { import };
             Assert.True(condition: WorldStaging.TryWrite(catalog: CliWorldVocabulary.EnsureInstalled(),
                 world: world, name: "entry", sourceDirectory: source, directory: files.PathOf(name: "staged"),
                 path: out var staged, reason: out var reason
@@ -124,7 +122,7 @@ public sealed class WorldStagingFontLawTests {
         files.WriteText(name: "base/basis.world.json", text: basis.ToJsonString());
         var world = new JsonObject {
             ["schema"] = WorldDefinition.SchemaVersion,
-            ["basis"] = "base/basis",
+            ["imports"] = new JsonArray { new JsonObject { ["document"] = "base/basis", ["defaults"] = true } },
             ["text"] = new JsonObject {
                 ["defaultFont"] = "keep",
                 ["fonts"] = new JsonArray {

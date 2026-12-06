@@ -15,9 +15,9 @@ public class RoundTripFidelityTests {
     private static readonly Dictionary<string, Fidelity> Cases = new(comparer: StringComparer.Ordinal) {
         // A row without its own prototypeId is completed by the basis chain; filling yawDegrees/scale here would
         // override the value composition was about to supply.
-        ["a basis-partial placement row keeps exactly the keys it authored"] = new(
+        ["a partial placement row over defaults keeps exactly the keys it authored"] = new(
             Json: """
-                {"schema":"puck.world.definition.v1","basis":"b.json","placements":{"rows":[
+                {"schema":"puck.world.definition.v1","imports":[{"document":"b","defaults":true}],"placements":{"rows":[
                   {"id":"tabletop","parent":"marketCourt","position":[-8,-0.5,6],"yawDegrees":0}
                 ]}}
                 """,

@@ -36,7 +36,13 @@ function moonSitePoint(site, p) = (site.direction * moonRadius) + rotatePoint(mo
 function moonSiteRotation(site, q) = compose(moonSiteTurn(site), q)
 
 // Joints on basalt: grooves along the borders of irregular cells, `size` metres across, `depth` deep.
-function moonJoints(size, depth, seed) = { frequency: (1 / size), amplitude: depth, mode: "Border", randomness: 0.46, seed: seed }
+function moonJoints(size, depth, seed) = {
+  frequency: (1 / size)
+  amplitude: depth
+  mode: "Border"
+  randomness: 0.46
+  seed: seed
+}
 
 // An arch: a ring of rock sunk past its centre in the ground, `size` times ten and a half metres across its ring,
 // leaning a little, worn as weathering wears one: its feet buttressed broad, its span carved thinner from inside so its
@@ -111,18 +117,21 @@ template moonSpireCluster(site) {
 // Columns: basalt in hexagonal columns on a honeycomb two rings deep, taller toward the middle and stepped, as lava
 // that cooled slowly cracks; the low ones at the edge are steps a traveller climbs to the top.
 let moonColumnRadius = 1.1
-let moonColumns = flatMap(range(-2, 3), q => flatMap(range(-2, 3), r => let ring = maximum(
-  absolute(q),
-  maximum(absolute(r), absolute(q + r))
-) in
-((ring <= 2) ? [
-  {
-    q: q
-    r: r
-    ring: ring
-    height: (1.4 + ((2 - ring) * 1.9)) + (1.6 * roundUnit(83, ((q * 7) + r)))
-  }
-] : [])))
+let moonColumns = flatMap(
+  range(-2, 3),
+  q => flatMap(
+    range(-2, 3),
+    r => let ring = maximum(absolute(q), maximum(absolute(r), absolute(q + r))) in
+    ((ring <= 2) ? [
+      {
+        q: q
+        r: r
+        ring: ring
+        height: (1.4 + ((2 - ring) * 1.9)) + (1.6 * roundUnit(83, ((q * 7) + r)))
+      }
+    ] : [])
+  )
+)
 template moonColumnCluster(site) {
   for (column, i) in moonColumns {
     shape Prism $"column-{i}" {
@@ -140,7 +149,10 @@ template moonColumnCluster(site) {
           ((column.r * 0.866) * (moonColumnRadius * 1.82))
         ]
       )
-      rotation: moonSiteRotation(site, compose(rotate([0, 1, 0], (30 + (9 * roundUnit(91, i)))), rotate([1, 0, 0], -90)))
+      rotation: moonSiteRotation(
+        site,
+        compose(rotate([0, 1, 0], (30 + (9 * roundUnit(91, i)))), rotate([1, 0, 0], -90))
+      )
       scale [moonColumnRadius, moonColumnRadius, ((column.height + moonFootSink) / 2)]
     }
   }

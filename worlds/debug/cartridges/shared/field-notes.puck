@@ -498,12 +498,15 @@ let blockSize = (textWidth * textRows)
 let groups = flatMap(subjects, s => map(range(1, (questionLevels + 1)), l => questionsOf(s, l)))
 let orderedQuestions = flatMap(groups, g => g)
 let groupStarts = scan(map(groups, g => length(g)))
-let questionBlocks = flatMap(orderedQuestions, q => concat(
-  textBlock(q.prompt, textWidth, textRows),
-  flatMap(q.choices, c => padCodes(textCodes(c), answerWidth)),
-  [q.answer],
-  map(range(0, (blockSize - ((3 * answerWidth) + 1))), i => 0)
-))
+let questionBlocks = flatMap(
+  orderedQuestions,
+  q => concat(
+    textBlock(q.prompt, textWidth, textRows),
+    flatMap(q.choices, c => padCodes(textCodes(c), answerWidth)),
+    [q.answer],
+    map(range(0, (blockSize - ((3 * answerWidth) + 1))), i => 0)
+  )
+)
 let clueBlock = (2 * length(orderedQuestions))
 let clueBlocks = flatMap(
   valleySpots,

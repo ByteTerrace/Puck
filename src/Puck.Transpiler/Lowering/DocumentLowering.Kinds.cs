@@ -54,7 +54,7 @@ public static partial class DocumentLowering {
     /// <param name="expression">The expression.</param>
     /// <returns><see langword="true"/> for an arithmetic shape.</returns>
     public static bool CarriesArithmetic(ExpressionNode expression) =>
-        ((expression is BinaryExpressionNode or UnaryExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
+        ((expression is BinaryExpressionNode or ChainExpressionNode or UnaryExpressionNode or PrefixChainExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
         ((expression is CallExpressionNode call) && ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name))));
     // `open` holds the let and element expressions being closed, so one that reads itself is left to the evaluator to
     // refuse.
@@ -66,18 +66,47 @@ public static partial class DocumentLowering {
                 return (((Close(expr: bin.Left, open: open, scope: scope) is { } left) && (Close(expr: bin.Right, open: open, scope: scope) is { } right))
                     ? new Syntax.Binary(Left: Grouped(node: left), Operator: bin.Operator, Right: Grouped(node: right))
                     : null);
+            // A run closes operand by operand into the operations it stands for.
+            case ChainExpressionNode chain when (ExpressionOperators.TryFindSymbol(descriptor: out var link, symbol: chain.Operators[0]) && (link!.Binding != 0)): {
+                    if (Close(expr: chain.Operands[0], open: open, scope: scope) is not { } folded) { return null; }
+                    for (var index = 0; (index < chain.Operators.Count); index++) {
+                        if (Close(expr: chain.Operands[index + 1], open: open, scope: scope) is not { } joined) { return null; }
+                        folded = new Syntax.Binary(Left: Grouped(node: folded), Operator: chain.Operators[index], Right: Grouped(node: joined));
+                    }
+                    return folded;
+                }
+            case PrefixChainExpressionNode prefixes:
+                return Close(expr: prefixes.ToUnary(), open: open, scope: scope);
             case UnaryExpressionNode { Operator: "+" } plus:
                 return Close(expr: plus.Operand, open: open, scope: scope);
             case UnaryExpressionNode { Operator: "-" or "not" or "~" } unary:
                 return ((Close(expr: unary.Operand, open: open, scope: scope) is { } operand)
                     ? new Syntax.Unary(Operand: Grouped(node: operand), Operator: unary.Operator)
                     : null);
-            case ConditionalExpressionNode choice:
-                return (((Close(expr: choice.Condition, open: open, scope: scope) is { } condition) &&
-                    (Close(expr: choice.WhenTrue, open: open, scope: scope) is { } whenTrue) &&
-                    (Close(expr: choice.WhenFalse, open: open, scope: scope) is { } whenFalse))
-                    ? new Syntax.Ternary(Condition: Grouped(node: condition), WhenFalse: Grouped(node: whenFalse), WhenTrue: Grouped(node: whenTrue))
-                    : null);
+            // A condition constants decide closes only the arm it takes (ResidualFold.Decides), so a read or a fault in
+            // the arm it rules out is never made, whatever the place's kind.
+            case ConditionalExpressionNode choice: {
+                    if (Close(expr: choice.Condition, open: open, scope: scope) is not { } condition) { return null; }
+                    if (DecidedInEveryKind(program: condition, truth: out var holds)) {
+                        return Close(expr: (holds ? choice.WhenTrue : choice.WhenFalse), open: open, scope: scope);
+                    }
+                    return (((Close(expr: choice.WhenTrue, open: open, scope: scope) is { } whenTrue) &&
+                        (Close(expr: choice.WhenFalse, open: open, scope: scope) is { } whenFalse))
+                        ? new Syntax.Ternary(Condition: Grouped(node: condition), WhenFalse: Grouped(node: whenFalse), WhenTrue: Grouped(node: whenTrue))
+                        : null);
+                }
+            // An optional read the compiler finds is that read, and one that finds nothing is the right side.
+            case BinaryExpressionNode { Operator: "??" } coalesce:
+                return Close(expr: ((EvaluateOptional(expression: coalesce.Left, scope: scope) is null) ? coalesce.Right : coalesce.Left), open: open, scope: scope);
+            // An absence test over what the compiler knows is the 1 or 0 it answers.
+            case CallExpressionNode absence when (!scope.Constants.ContainsKey(key: absence.Name) &&
+                IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: (absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null), name: absence.Name)):
+                return Leaf(value: EvaluateAbsence(read: absence.Arguments[0].Value, scope: scope));
+            // A fold over a list the compiler knows is the chain it stands for written out (ListFolds), each element's
+            // term closed where it is written, so a place of a kind folds `sum(xs, x => x)` as it folds `xs[0] + xs[1]`.
+            case CallExpressionNode fold when (ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: (fold.Arguments.Count > 1) && (fold.Arguments[1].Value is LambdaExpressionNode)) &&
+                !scope.Constants.ContainsKey(key: fold.Name)):
+                return CloseFold(fold: fold, open: open, scope: scope);
             // A let is its own expression closed where it was written, never its value read as a real first, so a let
             // that only an Int place reads (`let q = -7 / 2`) means there what it means in place, and one whose real
             // arithmetic has no value (`let bad = 1 / 0`) faults there as the expression written in place does. What
@@ -116,6 +145,53 @@ public static partial class DocumentLowering {
                 return Leaf(value: EvaluateValue(expr: expr, scope: scope));
         }
     }
+    // Whether a closed condition has one truth in every kind: a whole literal, or arithmetic that reads nothing and
+    // whose Int and Fixed folds agree on zero.
+    private static bool DecidedInEveryKind(Syntax.SyntaxNode program, out bool truth) {
+        if (ResidualFold.Decides(node: program, truth: out truth)) { return true; }
+        if (IsClosedArithmetic(node: program) &&
+            TryFold(kind: CellKind.Int, program: program, raw: out var whole, refusal: out _, text: out _) &&
+            TryFold(kind: CellKind.Fixed, program: program, raw: out var fraction, refusal: out _, text: out _) &&
+            ((whole != 0L) == (fraction != 0L))) {
+            truth = (whole != 0L);
+            return true;
+        }
+        return false;
+    }
+    // A list fold over a list the compiler knows, written out as its chain with each term closed; the value the
+    // document's real arithmetic gives when the list or a term cannot be closed.
+    private static Syntax.SyntaxNode? CloseFold(CallExpressionNode fold, DocumentScope scope, HashSet<ExpressionNode> open) {
+        var arguments = fold.Arguments;
+        var first = (fold.Name == "first");
+        var term = ((LambdaExpressionNode)arguments[1].Value);
+        var value = ((first && (arguments.Count == 4)) ? (arguments[2].Value as LambdaExpressionNode) : null);
+
+        if (arguments.Any(predicate: static argument => (argument.Name is not null)) || (term.Parameters.Count > 2) || (value?.Parameters.Count > 2) ||
+            (first && (((arguments.Count == 4) && (value is null)) || (arguments[^1].Value is LambdaExpressionNode))) ||
+            (EvaluateValue(expr: arguments[0].Value, scope: scope) is not JsonArray items)) {
+            return Leaf(value: EvaluateValue(expr: fold, scope: scope));
+        }
+        var closes = true;
+        var chain = ListFolds.Fold(
+            count: items.Count,
+            name: fold.Name,
+            otherwise: (first ? () => Closed(body: arguments[^1].Value, within: scope) : null),
+            refusal: out _,
+            spelling: ResidualFoldSpelling.Instance,
+            term: index => Closed(body: term.Body, within: DocumentBuiltins.AppliedIndexed(first: items[index], index: index, lambda: term, scope: scope)),
+            value: (first ? index => ((value is null)
+                ? Term(program: Leaf(value: items[index]))
+                : Closed(body: value.Body, within: DocumentBuiltins.AppliedIndexed(first: items[index], index: index, lambda: value, scope: scope))) : null)
+        );
+
+        return ((closes && (chain?.Node is { } program)) ? program : Leaf(value: EvaluateValue(expr: fold, scope: scope)));
+
+        ResidualTerm Closed(ExpressionNode body, DocumentScope within) => Term(program: Close(expr: body, open: open, scope: within));
+        ResidualTerm Term(Syntax.SyntaxNode? program) {
+            closes &= (program is not null);
+            return new(instructions: 1, node: (program ?? new Syntax.Literal(Value: 0m)), written: program);
+        }
+    }
     /// <summary>One element of a compile-time array or record as it is written: its key in the value (an index for an
     /// array, a member name for a record), its expression and the scope the expression is written in.</summary>
     /// <param name="Key">The element's key, as the lowered value keys it.</param>
@@ -139,18 +215,8 @@ public static partial class DocumentLowering {
         switch (expr) {
             case ArrayExpressionNode array when !array.Elements.Any(predicate: static element => (element is ForExpressionNode)):
                 return (true, [.. array.Elements.Select(selector: (element, index) => new WrittenElement(Expression: element, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: scope))]);
-            case ObjectExpressionNode record when !record.Properties.Any(predicate: static property => (property.Name == "$type")): {
-                    var members = new List<WrittenElement>(capacity: record.Properties.Count);
-
-                    // A member written twice holds its last value, in its first place, as the lowered record does.
-                    foreach (var property in record.Properties) {
-                        var at = members.FindIndex(match: member => (member.Key == property.Name));
-                        var member = new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope);
-
-                        if (at < 0) { members.Add(item: member); } else { members[at] = member; }
-                    }
-                    return (false, members);
-                }
+            case ObjectExpressionNode record when !record.Properties.Any(predicate: static property => (property.Name == "$type")):
+                return (false, [.. ObjectMembers(record: record, scope: scope).Select(selector: property => new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope))]);
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
                     if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
@@ -228,6 +294,7 @@ public static partial class DocumentLowering {
         Syntax.SourceGroup group => IsClosedArithmetic(node: group.Value),
         Syntax.Unary unary => IsClosedArithmetic(node: unary.Operand),
         Syntax.Binary binary => (IsClosedArithmetic(node: binary.Left) && IsClosedArithmetic(node: binary.Right)),
+        Syntax.SourceSum sum => sum.Terms.All(predicate: IsClosedArithmetic),
         Syntax.Ternary choice => (IsClosedArithmetic(node: choice.Condition) && IsClosedArithmetic(node: choice.WhenTrue) && IsClosedArithmetic(node: choice.WhenFalse)),
         Syntax.SourceCall call => (ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name)) && call.Arguments.All(predicate: static argument => ((argument.Name is null) && IsClosedArithmetic(node: argument.Value)))),
         _ => false,

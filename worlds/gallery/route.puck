@@ -81,14 +81,18 @@ let netShotStart = netButtonAt + [-1.98, 0.02, 0.31]
 let netShotEnd = netButtonAt + [0.41, -0.04, 0.04]
 let netShotLook = netButtonAt + [0.378, 1.655, 0.817]
 
-cinematicShot(name: "netShot", command: "gallery.netshot", keys: [
-  { eye: netButtonAt + [-2.066, 1.74, 0.103], target: netButtonAt + [-1.687, 1.741, 1.029] }
-  { eye: netButtonAt + [-1.876, 1.74, 0.101], target: null }
-  { eye: netButtonAt + [-1.701, 1.74, -0.063], target: null }
-  { eye: netButtonAt + [-1.107, 1.74, -0.111], target: netButtonAt + [-0.88, 1.709, 0.862] }
-  { eye: netButtonAt + [-0.679, 1.74, -0.089], target: netButtonAt + [-0.526, 1.698, 0.898] }
-  { eye: netButtonAt + [0.425, 1.68, -0.182], target: netShotLook }
-])
+cinematicShot(
+  name: "netShot",
+  command: "gallery.netshot",
+  keys: [
+    { eye: netButtonAt + [-2.066, 1.74, 0.103], target: netButtonAt + [-1.687, 1.741, 1.029] }
+    { eye: netButtonAt + [-1.876, 1.74, 0.101], target: null }
+    { eye: netButtonAt + [-1.701, 1.74, -0.063], target: null }
+    { eye: netButtonAt + [-1.107, 1.74, -0.111], target: netButtonAt + [-0.88, 1.709, 0.862] }
+    { eye: netButtonAt + [-0.679, 1.74, -0.089], target: netButtonAt + [-0.526, 1.698, 0.898] }
+    { eye: netButtonAt + [0.425, 1.68, -0.182], target: netShotLook }
+  ]
+)
 
 // Seat 1 can set the gallery's existing sky clock for the quick route's night leg, play the net-button shot and take the
 // full-size pass the shot's walk needs.
@@ -187,27 +191,43 @@ routes [
     name: "gallery-quick"
     program: "walker"
     chapters [
-      quickStop("level 3 portals", "portal-south-5", [
-        { $type: "line", text: "world.state.cell.set day $value 0.5" }
-        stand(3)
-      ])
-      quickStop("tree barrier glass", "gallery-barrier", [
-        walkTo(barrierX, toyboxLevel, northAisle, "run", 0.15)
-        face(0, 3)
-        walkTo((barrierX + arcadePitch), toyboxLevel, northAisle, "run")
-      ])
-      quickStop("twelve board-game stations", "boardroom", [
-        walkTo(bayX(galleryGameBays[0]), gameStationLevel, southTables)
-        face(180, 2)
-        walkTo(bayX(galleryGameBays[(length(galleryGameBays) - 1)]), gameStationLevel, southTables)
-        face(180, 2)
-      ])
-      quickStop("arcade at night", "gallery-arcade", [
-        { $type: "line", text: "world.state.cell.set day $value 0" }
-        face(0, 2)
-        walkTo(arcadeEnd, toyboxLevel, southAisle, "run")
-        face(0, galleryRestSeconds)
-      ])
+      quickStop(
+        "level 3 portals",
+        "portal-south-5",
+        [
+          { $type: "line", text: "world.state.cell.set day $value 0.5" }
+          stand(3)
+        ]
+      )
+      quickStop(
+        "tree barrier glass",
+        "gallery-barrier",
+        [
+          walkTo(barrierX, toyboxLevel, northAisle, "run", 0.15)
+          face(0, 3)
+          walkTo((barrierX + arcadePitch), toyboxLevel, northAisle, "run")
+        ]
+      )
+      quickStop(
+        "twelve board-game stations",
+        "boardroom",
+        [
+          walkTo(bayX(galleryGameBays[0]), gameStationLevel, southTables)
+          face(180, 2)
+          walkTo(bayX(galleryGameBays[(length(galleryGameBays) - 1)]), gameStationLevel, southTables)
+          face(180, 2)
+        ]
+      )
+      quickStop(
+        "arcade at night",
+        "gallery-arcade",
+        [
+          { $type: "line", text: "world.state.cell.set day $value 0" }
+          face(0, 2)
+          walkTo(arcadeEnd, toyboxLevel, southAisle, "run")
+          face(0, galleryRestSeconds)
+        ]
+      )
     ]
   }
   // The net-button shot for a recording (`route.play net-button quiet`): the shot holds a second, dollies two seconds

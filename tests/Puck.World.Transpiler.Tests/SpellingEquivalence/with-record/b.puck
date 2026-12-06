@@ -7,7 +7,6 @@ kits [
     bodyMotionProgram: "walk"
     motion {
       stepHeight: 0.3
-      facingSnap: false
       groundSnap: 0.3
       moveFrame: World
       speed {

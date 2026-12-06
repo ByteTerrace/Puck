@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interop;
 using Windows.Win32.Graphics.Direct3D12;
@@ -27,7 +28,7 @@ public sealed unsafe class DirectXHeapArena {
     /// <summary>The bytes of a shared heap.</summary>
     public const ulong HeapBytes = (64UL << 20);
     /// <summary>The bytes of a heap kept for tiles (<see cref="PlaceTiles"/>): a few of a mapped buffer's chunks, so a heap
-    /// empties, and is freed, once those few are unmapped. A buffer gives chunks back scattered across the heaps that
+    /// empties, and is freed once idle, once those few are unmapped. A buffer gives chunks back scattered across the heaps that
     /// backed them, and a heap holding many chunks strands most of what a shrink returns.</summary>
     public const ulong TileHeapBytes = (4UL << 20);
 
@@ -70,8 +71,8 @@ public sealed unsafe class DirectXHeapArena {
         m_device = device;
         m_memory = memory;
         m_prioritized = prioritized;
-        m_pool = new(allocate: Allocate, blockBytes: HeapBytes, free: (heap, _) => Free(heap: heap));
-        m_tiles = new(allocate: Allocate, blockBytes: TileHeapBytes, free: (heap, _) => Free(heap: heap));
+        m_pool = new(admit: Admit, allocate: Allocate, blockBytes: HeapBytes, free: (heap, _) => Free(heap: heap));
+        m_tiles = new(admit: Admit, allocate: Allocate, blockBytes: TileHeapBytes, free: (heap, _) => Free(heap: heap));
         if (m_memory is not null) { m_memory.TrimRequested += Trim; }
     }
 
@@ -161,6 +162,16 @@ public sealed unsafe class DirectXHeapArena {
     /// holds, which only <see cref="PlaceTiles"/> takes. A heap is freed only once every run in it is returned, so tiles
     /// returned from many heaps leave this room behind them.</summary>
     public ulong SpareTileBytes => m_tiles.FreeBytes(key: TileKey);
+    /// <summary>Makes sure the heaps kept for tiles hold <paramref name="bytes"/> unplaced before a reserved buffer places
+    /// a burst of runs, on a thread that defers block creation (<see cref="GpuMemoryProvisioning.Defer"/>): when they do
+    /// not, the heaps the shortfall needs are made on the provisioning thread and the burst is refused as deferred
+    /// (<see cref="GpuMemoryPool{TKey, TBlock}.EnsureRoom"/>). On any other thread it does nothing.</summary>
+    /// <param name="bytes">The bytes of the runs the burst places.</param>
+    /// <param name="family">The family the runs are named to, whose reservation pays for a heap the burst makes.</param>
+    /// <exception cref="GpuMemoryRefusedException">The room is being made, or the last heap made for tiles was
+    /// refused.</exception>
+    /// <exception cref="ObjectDisposedException">The arena was retired (<see cref="FreeAll"/>).</exception>
+    public void EnsureTileRoom(ulong bytes, string family) => m_tiles.EnsureRoom(bytes: bytes, key: TileKey, payer: family);
     /// <summary>Places a run of 64 KiB tiles a reserved buffer maps (<see cref="DirectXGpuMappedBuffer"/>): a range of a
     /// default-heap buffer heap kept for tiles alone, admitted and counted as any heap is, and named to the family in the
     /// counts. The caller maps it and gives it back through <see cref="ReturnTiles"/> once no queue reads it.</summary>
@@ -182,7 +193,8 @@ public sealed unsafe class DirectXHeapArena {
         )
     );
     /// <summary>Gives back a run of tiles <see cref="PlaceTiles"/> placed, once no queue reads it: its name leaves the
-    /// counts and its range returns to its heap, which the arena frees when it empties. A retired arena takes nothing
+    /// counts and its range returns to its heap, which the pool frees once it has stood empty for
+    /// <see cref="GpuMemoryPool{TKey, TBlock}.IdleSeconds"/>. A retired arena takes nothing
     /// back.</summary>
     /// <param name="tiles">The run's placement.</param>
     public void ReturnTiles(DirectXTilePlacement tiles) {
@@ -220,31 +232,45 @@ public sealed unsafe class DirectXHeapArena {
 
     // Asks the ledger for the heap at its size, creates it and counts it in the segment its type's memory pool lies in.
     // A heap the account or the device refuses is never created, and its grant is handed back.
-    private nint Allocate(GpuMemoryBlockRequest<HeapKey> request) {
+    // Asks the ledger for a heap's bytes, on the placing thread.
+    private GpuMemoryGrant? Admit(GpuMemoryBlockRequest<HeapKey> request) {
+        var properties = new D3D12_HEAP_PROPERTIES { Type = request.Key.Type };
+
+        return m_memory?.Admit(
+            bytes: checked((long)request.Bytes),
+            device: m_device,
+            family: null,
+            payer: request.Payer,
+            payerBytes: checked((long)request.PayerBytes),
+            role: request.Key.Role,
+            segment: DirectXDeviceMemory.SegmentOf(calls: m_calls, heap: in properties, segments: m_memory.SegmentsOf(device: m_device))
+        );
+    }
+    // Creates an admitted heap and counts it, on the placing thread or the provisioning thread.
+    private nint Allocate(GpuMemoryBlockRequest<HeapKey> request, GpuMemoryGrant? grant) {
+        Span<long> marks = stackalloc long[AllocateSteps.Length + 1];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         var key = request.Key;
         var description = new D3D12_HEAP_DESC {
             Flags = key.Category,
             Properties = new D3D12_HEAP_PROPERTIES { Type = key.Type },
             SizeInBytes = request.Bytes,
         };
-        var grant = m_memory?.Admit(
-            bytes: checked((long)request.Bytes),
-            device: m_device,
-            family: null,
-            payer: request.Payer,
-            payerBytes: checked((long)request.PayerBytes),
-            role: key.Role,
-            segment: DirectXDeviceMemory.SegmentOf(calls: m_calls, heap: in description.Properties, segments: m_memory.SegmentsOf(device: m_device))
-        );
         ID3D12Heap* heap = null;
 
         DirectXDeviceMemory.Settle(calls: m_calls, grant: grant, operation: "ID3D12Device::CreateHeap", result: m_calls.CreateHeap(description: &description, heap: &heap));
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (grant is not null) { m_memory!.CountAllocated(allocation: ((nint)heap), grant: grant); }
         // A refused priority leaves the heap at the default, which is a working heap.
         if ((key.Priority != GpuResidencyPriority.Normal) && m_calls.SetResidencyPriority(pageable: heap, priority: key.Priority)) { m_memory?.CountPrioritized(bytes: checked((long)request.Bytes)); }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: AllocateSteps, source: "Puck.DirectX", tag: $"[d3d12.heap] long create for {request.Payer ?? "no family"} on {Thread.CurrentThread.Name ?? "an unnamed thread"}", countName: "bytes", count: checked((long)request.Bytes));
 
         return ((nint)heap);
     }
+    // The parts of creating a heap the long-steps line names: the device's creation, and counting and prioritizing it.
+    private static readonly string[] AllocateSteps = ["create", "count"];
     // Releases a heap and counts its release; the device's teardown and an emptied heap release alike.
     private void Free(nint heap) {
         _ = m_memory?.CountReleased(allocation: heap, device: m_device);

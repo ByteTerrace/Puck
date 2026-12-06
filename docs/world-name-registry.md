@@ -11040,7 +11040,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `shades{*}.values[].name` | `SdfShadeValue.Name` | a value local to its shade program |
 | `shades{*}.values[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `shades{*}.values[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
-| `basis` | `WorldDefinition.Basis` | a path or document locator |
 | `documentId` | `WorldDefinition.DocumentId` | a path or document locator |
 | `imports[].document` | `WorldImport.Document` | a path or document locator |
 | `imports[].as` | `WorldImport.As` | a module alias |

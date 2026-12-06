@@ -95,14 +95,49 @@ function inkStrokes(pitch, width, spacing) = dot(
 // The width's unevenness along a line: a noise over the surface, about one.
 function inkWobble(amount, scale) = 1 + amount * 0.6 * lattice(surface.layerPosition * scale, uint(40503))
 
-shade template ink(weight, thin, bold, tint, silhouette = 1, crease = 1, objects = 1, materials = 0, fold = 0.5, far = 0, wobble = 0, wobbleScale = 1, structural uneven = 0) {
+shade template ink(
+  weight,
+  thin,
+  bold,
+  tint,
+  silhouette = 1,
+  crease = 1,
+  objects = 1,
+  materials = 0,
+  fold = 0.5,
+  far = 0,
+  wobble = 0,
+  wobbleScale = 1,
+  structural uneven = 0
+) {
   ink {
     let width = inkWidth(weight, thin, bold) * (uneven ? inkWobble(wobble, wobbleScale) : 1)
     color: ink.under * tint
     coverage: inkEdges(width, inkPresence(weight, thin), silhouette, crease, objects, materials, fold, far)
   }
 }
-shade template inkHatched(weight, thin, bold, tint, hatch, hatchPitch, hatchWidth, hatchSpacing, hatchThreshold, hatchSoftness, hatchLevel, silhouette = 1, crease = 1, objects = 1, materials = 0, fold = 0.5, far = 0, wobble = 0, wobbleScale = 1, structural uneven = 0) {
+shade template inkHatched(
+  weight,
+  thin,
+  bold,
+  tint,
+  hatch,
+  hatchPitch,
+  hatchWidth,
+  hatchSpacing,
+  hatchThreshold,
+  hatchSoftness,
+  hatchLevel,
+  silhouette = 1,
+  crease = 1,
+  objects = 1,
+  materials = 0,
+  fold = 0.5,
+  far = 0,
+  wobble = 0,
+  wobbleScale = 1,
+  structural uneven = 0
+) {
   light {
     let cosine = max((light.cosine + surface.wrap) / (1 + surface.wrap), 0)
     // The shade a strong directional light leaves, as far as the light reaches the surface's surroundings: a closed
@@ -122,9 +157,9 @@ shade template inkHatched(weight, thin, bold, tint, hatch, hatchPitch, hatchWidt
   }
 }
 
-// Lays an ink over a row's program: the row shades as it did and the ink is drawn over it.
+// Lays an ink over a row's program: the row shades as it did, if it has a program, and the ink is drawn over it.
 function inked(base, pen) = base with {
-  shade [base.shade, ink(
+  shade [base.shade ?? null, ink(
       pen.weight,
       pen.thin,
       pen.bold,
@@ -141,9 +176,9 @@ function inked(base, pen) = base with {
     )
   ]
 }
-// Lays a hatched ink over a row's program.
+// Lays a hatched ink over a row's program, if it has one.
 function hatched(base, pen) = base with {
-  shade [base.shade, inkHatched(
+  shade [base.shade ?? null, inkHatched(
       pen.weight,
       pen.thin,
       pen.bold,

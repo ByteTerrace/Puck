@@ -66,8 +66,12 @@ template motionWatch(windows, bodyIndex = 0, states = []) {
         }
       }
       // `<count>Seen` holds the body's count as the window's rule last read it; `motionPrimed` says it has read once.
-      for row in concat(["motionTicks", "motionGrounded", "motionPrimed"], map(counts, c => c.row), map(counts, c => $"{c.row}Seen"),
-        map(states, s => $"{s}Ticks")) {
+      for row in concat(
+        ["motionTicks", "motionGrounded", "motionPrimed"],
+        map(counts, c => c.row),
+        map(counts, c => $"{c.row}Seen"),
+        map(states, s => $"{s}Ticks")
+      ) {
         table $"{row}" capacity(length(names)) {
           for n in names {
             $"{n}" = 0
@@ -75,7 +79,8 @@ template motionWatch(windows, bodyIndex = 0, states = []) {
         }
       }
       for row in ["motionSpeedMax", "motionSpeedSum", "motionSpeedMean", "motionPathMax", "motionShownPathMax", "motionRiseMax",
-        "motionFallMax", "motionAirborne", "motionLeftX", "motionLeftY", "motionLeftZ"] {
+        "motionFallMax", "motionAirborne", "motionLeftX", "motionLeftY", "motionLeftZ"
+      ] {
         table $"{row}" capacity(length(names)) {
           for n in names {
             $"{n}" = 0.0

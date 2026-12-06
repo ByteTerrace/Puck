@@ -572,18 +572,18 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     )
                     : "none"
                 );
-                var basis = ((isHost && WorldDefinitionFileSource.TryPeekBasis(
-                    basisPath: out var basisPath,
+                var imports = ((isHost && WorldDefinitionFileSource.TryPeekComposition(
+                    imports: out var peekedImports,
                     path: source,
-                    reason: out var unusedPeekReason
-                ) && (basisPath is { }))
-                    ? Puck.Abstractions.PuckPaths.Normalize(path: basisPath)
+                    reason: out _
+                ) && (peekedImports.Count > 0))
+                    ? string.Join(separator: ",", values: peekedImports.Select(selector: static import => Puck.Abstractions.PuckPaths.Normalize(path: import.Document)))
                     : "none"
                 );
-                // The process's document accounting sits beside `source` and `basis` because it is a fact about the
+                // The process's document accounting sits beside `source` and `imports` because it is a fact about the
                 // documents this process merged, not about the world one of them describes: `shared` counts the
                 // reaches answered from a document already composed here, which is what a shard's four neighbours
-                // and its own basis all naming one island turns into.
+                // and its own defaults all naming one island turns into.
                 var documents = (isHost ? string.Create(
                     provider: CultureInfo.InvariantCulture,
                     handler: $"composed {WorldBootWork.Current.Read(kind: WorldBootWork.Compositions)} shared {WorldBootWork.Current.Read(kind: WorldBootWork.CompositionsShared)} held {WorldDefinitionFileSource.ComposedDocumentsHeld} ({WorldDefinitionFileSource.ComposedDocumentBytes} bytes)"
@@ -597,7 +597,7 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
 
                 var machineFaults = (isOperator ? string.Concat(values: server.Machines.InstanceNames.Select(selector: name => server.Machines.InstanceState(name: name))
                     .Where(predicate: state => (state?.Fault is not null)).Select(selector: state => $" machine {state!.Value.Name} {state.Value.Status}: {state.Value.Fault}")) : string.Empty);
-                var provenance = (isHost ? $" source {source} basis {basis} documents {documents}" : string.Empty);
+                var provenance = (isHost ? $" source {source} imports {imports} documents {documents}" : string.Empty);
                 var sleeping = (isOperator ? $" sleeping {server.Population.SleepingCount}" : string.Empty);
 
                 return new CommandResult(Output: string.Create(

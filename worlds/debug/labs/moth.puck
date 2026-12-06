@@ -27,9 +27,9 @@
 // `--world worlds/debug/labs/moth.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-moth"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/camera"
@@ -290,7 +290,11 @@ function boardWidthFor(characters, em) = ((characters * em * 0.64) + 0.6)
 // posts to the floor. Its text is `em` metres tall, a line to each `\n`, and it is as wide as its longest line needs (at
 // least 2 m) and as tall as its lines (at least 0.8 m) unless `width` or `height` says otherwise, so no line wraps past
 // its edge or prints below it.
-function mothBoard(text, x, z, y, width = null, height = null, em = 0.42) = let lines = (count(scalars(text), c => (c == 10)) + 1) in {
+function mothBoard(text, x, z, y, width = null, height = null, em = 0.42) = let lines = (count(
+  scalars(text),
+  c => (c == 10)
+) + 1) in
+{
   text: text
   x: x
   z: z
@@ -322,18 +326,21 @@ template mothBoards(boards) {
       scale [(b.width / 2), (b.height / 2), 0.03]
     }
   }
-  textRuns: map(boards, b => {
-    text: b.text
-    position [b.x, ((b.y + (((b.lines - 1) * 0.625) * b.em)) - (0.35 * b.em)), (b.z + 0.03)]
-    rotation [0, 0, 0, 1]
-    emHeight: b.em
-    depth: 0.006
-    mode: "emboss"
-    material: 2
-    align: "center"
-    maxWidth: (b.width - 0.3)
-    lineSpacing: 1.04
-  })
+  textRuns: map(
+    boards,
+    b => {
+      text: b.text
+      position [b.x, ((b.y + (((b.lines - 1) * 0.625) * b.em)) - (0.35 * b.em)), (b.z + 0.03)]
+      rotation [0, 0, 0, 1]
+      emHeight: b.em
+      depth: 0.006
+      mode: "emboss"
+      material: 2
+      align: "center"
+      maxWidth: (b.width - 0.3)
+      lineSpacing: 1.04
+    }
+  )
 }
 
 let mothSigns = [
@@ -764,15 +771,18 @@ let mothTerrainGroups = [
   {
     id: "stairs"
     boards: concat(
-      map(mothStairs, flight => mothBoard(
-        text: $"{flight.riser} m\nrisers",
-        x: flight.x,
-        z: -6,
-        y: ((flight.riser * mothTreads) + 1.15),
-        width: 2.2,
-        height: 1.1,
-        em: 0.4
-      )),
+      map(
+        mothStairs,
+        flight => mothBoard(
+          text: $"{flight.riser} m\nrisers",
+          x: flight.x,
+          z: -6,
+          y: ((flight.riser * mothTreads) + 1.15),
+          width: 2.2,
+          height: 1.1,
+          em: 0.4
+        )
+      ),
       [mothBanner(text: "STAIRS\nA STEP OF 0.25 M OR 0.35 M", x: 34, z: -6.8, y: 6.3)]
     )
   }
@@ -874,12 +884,15 @@ prototypes {
         line: [0, (mothPlatformHeight + 0.0075), (0 - 3.5)],
         half: 1.5,
         runs: concat(
-          map(range(1, (length(mothGapWidths) + 1)), i => floorText(
-            $"{mothGapWidths[(i - 1)]} m gap",
-            [0, (mothPlatformHeight + 0.012), (0 - (mothPlatformStart(i) - mothGapWidths[(i - 1)] - 1))],
-            0.65,
-            2.8
-          )),
+          map(
+            range(1, (length(mothGapWidths) + 1)),
+            i => floorText(
+              $"{mothGapWidths[(i - 1)]} m gap",
+              [0, (mothPlatformHeight + 0.012), (0 - (mothPlatformStart(i) - mothGapWidths[(i - 1)] - 1))],
+              0.65,
+              2.8
+            )
+          ),
           // In the run-up's first half, clear of the first gap's lettering a metre short of its far end.
           [floorText("RUN-UP", [0, (mothPlatformHeight + 0.012), (0 - (mothStairsRun + (mothRunUp / 3)))], 0.8, 2.8)],
           map(mothLedgeHeights, (h, k) => floorText($"{h} m", [(8 + (3.2 * k)), 0.012, 1.8], 0.7, 2.4))
@@ -894,15 +907,18 @@ prototypes {
       schema: "puck.creation.v2"
       mothBoards(
         boards: concat(
-          map(range(1, (length(mothGapWidths) + 1)), i => mothBoard(
-            text: $"{mothGapWidths[(i - 1)]} m\ngap",
-            x: -2.7,
-            z: (0 - (mothPlatformStart(i) - (mothGapWidths[(i - 1)] / 2))),
-            y: 3.2,
-            width: 2.2,
-            height: 1.1,
-            em: 0.45
-          )),
+          map(
+            range(1, (length(mothGapWidths) + 1)),
+            i => mothBoard(
+              text: $"{mothGapWidths[(i - 1)]} m\ngap",
+              x: -2.7,
+              z: (0 - (mothPlatformStart(i) - (mothGapWidths[(i - 1)] / 2))),
+              y: 3.2,
+              width: 2.2,
+              height: 1.1,
+              em: 0.45
+            )
+          ),
           map(mothLedgeHeights, (h, k) => mothBoard(text: $"{h} m", x: (8 + (3.2 * k)), z: -3.6, y: (h + 0.95)))
         )
       )
@@ -1186,13 +1202,7 @@ prototypes {
       schema: "puck.creation.v2"
       mothBoards(
         boards: concat(
-          map(mothSuitForms, form => mothBoard(
-            text: form.label,
-            x: form.x,
-            z: -5.2,
-            y: 1.9,
-            em: 0.26
-          )),
+          map(mothSuitForms, form => mothBoard(text: form.label, x: form.x, z: -5.2, y: 1.9, em: 0.26)),
           map(mothSuitLedges, (h, k) => mothBoard(text: $"{h} m", x: ((k * 6) - 3), z: -12, y: (h + 0.9)))
         )
       )

@@ -141,8 +141,7 @@ public sealed partial class PipelineOverrideLawTests : IDisposable {
                 name: "left"
             )
         ));
-        _ = WorldDefinitionSerialization.SavePreservingBasis(
-            basisPath: out _,
+        _ = WorldDefinitionSerialization.SavePreservingImports(
             definition: fixture.Server.Definition,
             imports: out _,
             note: out _,

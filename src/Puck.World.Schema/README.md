@@ -505,10 +505,10 @@ regardless of the zone's own disclosure. Author `capacity` on a `keysOf` row
 to both price and disclose it correctly.
 
 Each imported game under `Assets/worlds/games/` is a document fragment,
-composed through `imports` (see "Document composition" below) rather than a
-single-parent `basis` chain: a `basis` chain cannot express "several
+composed through ordinary `imports` (see "Document composition" below) rather
+than `defaults` imports: one document refining another cannot express "several
 independent slices of one document" without imposing an artificial order
-between unrelated games, while imports can, because sibling imports are
+between unrelated games, while sibling imports can, because they are
 collision-checked rather than silently overridden—a same-name member of an
 object or of a same-key row, or an unkeyed list, two games both declare refuses
 by name unless the importing file's own body restates it. Content genuinely shared between two
@@ -777,16 +777,13 @@ distinct registers across the document, and passes on a screen's slab.
 rows: `Screen`/`Address`/`Length`)—the machine-memory-watch event family's
 addon-scoped declaration.
 
-**Document composition.** A world file may name a `basis`—another document it
-layers over, resolved against its own directory—and/or `imports`—an ORDERED
-list of fragment entries it fans in, each `{"document": "<path>"}` resolved
-against its own directory the same way, optionally `"as": "<alias>"`
-(`WorldImport`), letting several files each own one disjoint slice of a world
-(one per game in the garden) instead of forcing every slice through the
-single-parent basis chain. An import can carry `"defaults": true` to supply
-values that ordinary imports refine. Composition applies the basis, defaults
-imports, ordinary imports, and the file's own body in order. Each tier folds
-its imports in list order. Across layers, authored members override, omitted members inherit, an
+**Document composition.** A world file may name `imports`—an ORDERED list of
+entries, each `{"document": "<path>"}` resolved against its own directory,
+optionally `"as": "<alias>"` (`WorldImport`). An entry carrying
+`"defaults": true` names a document the file refines; the others let several
+files each own one disjoint slice of a world (one per game in the garden).
+Composition applies the defaults imports, the ordinary imports, and the file's
+own body in order. Each tier folds its imports in list order. Across layers, authored members override, omitted members inherit, an
 authored `null` clears, `$type`-changed union objects replace wholesale, and
 an object carrying `"$replace": true` replaces wholesale with its member order and literal nulls preserved
 (the marker is consumed). The inverse diff uses this when merging cannot reproduce an object's key order.
@@ -794,20 +791,20 @@ Identity-keyed row lists (the first of `id`/`name`/`key`/`index` on every row of
 both sides—`key` covers a state row's own `cells`—or a grant row's
 `grantee`+`capability`+`subject` triple) merge by key with
 `{"…", "$drop": true}` tombstones and a leading `{"$replace": true}` marker for
-wholesale replacement. Between basis and a derived document that relationship is
-a refine (the derived row always wins); between two imports in the same tier it is a
+wholesale replacement. Between a layer and the one above it that relationship is
+a refine (the upper row always wins); between two imports in the same tier it is a
 collision—a same-name member of an object or of a same-key row (whose other
 members combine), or the same unkeyed list, authored by both refuses by name UNLESS the importing file's own body also declares that
 same path (the explicit resolution; two imports merely agreeing on an inherited
-value, e.g. through a shared basis, never collides, and an empty list authors no
+value, e.g. through a shared import, never collides, and an empty list authors no
 row to collide with). `WorldDocumentBasis.cs`
 owns the merge, the import fold (`TryMergeImports`), and the inverse diff;
-`WorldDefinitionFileSource.cs` resolves the whole basis-and-import graph
-(depth-capped, cycles refused by name, both edge types sharing the one ceiling)
-on every file load—boot, `world.load`/`world.reload`, replay re-drives, and
-neighbour resolution—strips the consumed `basis`/`imports` members, and hands
-the composed tree to the one strict parse → migrate → validate gate, so a live
-document never carries either and every wire egress is self-contained. A
+`WorldDefinitionFileSource.cs` resolves the whole import graph (depth-capped,
+cycles refused by name) on every file load—boot, `world.load`/`world.reload`,
+replay re-drives, and neighbour resolution—strips the consumed `imports`
+member, and hands the composed tree to the one strict parse → migrate →
+validate gate, so a live document never carries it and every wire egress is
+self-contained. A
 derived document's content pin folds each distinct document's SHA-256 digest in
 first-read order (`TryComposeChainBytes`), so a template or import edit moves every dependent
 pin. Callers that need the effective scalar's authored file, JSON pointer and
@@ -827,13 +824,13 @@ basis before entering the same mutation path, preserving independent inputs and
 results; cached images store bytes, never caller-owned mutable trees.
 
 `world.save` preserves the derivation of the file it overwrites
-(`SavePreservingBasis`): the delta is taken against the canonical form of the
-basis-plus-imports stack, so a row the save left alone stays out of it, and it
+(`SavePreservingImports`): the delta is taken against the canonical form of the
+composed imports, so a row the save left alone stays out of it, and it
 is proved before anything lands by composing the bytes to be written through
 the same composer a load uses and comparing the parsed result with the saved
 definition. A delta that composition refuses (a host restating a row its import
 does not export) or that parses to anything else degrades to a flat save with a
-named note. `world.status` echoes the source file's basis;
+named note. `world.status` echoes the source file's imports;
 `world.imports` prints the whole resolved composition stack in merge order, each
 file paired with the alias it composed under and the top-level keys its own JSON
 declares. A partial template or
@@ -850,14 +847,13 @@ compile-cache, compiled-world and physical asset-read/preparation counts depend
 on held products, so they are pacing-class; the remaining kinds follow their
 `WorldBootWork` declarations. The loaders are static, so they count into the
 ledger a flow attributes (`WorldBootWork.Attribute`) or else the process
-ledger; a law attributes its own. `IWorldDocumentSource` generalizes the basis-chain walk (but not the
-import fan-in) onto any byte-level document source, so storage sync
+ledger; a law attributes its own. `IWorldDocumentSource` generalizes import
+composition onto any byte-level document source, so storage sync
 (`Puck.World.Server`'s `WorldStorageDocumentSource`, over a flat
-`puck/worlds/basis/` cloud namespace) composes a synced basis delta exactly like
-a directory load does. The wire still never
-carries a basis- or import-bearing document: a live document's `Basis`/`Imports`
-are always `null` (stripped at load), so nothing reaches the wire un-flattened
-regardless.
+`puck/worlds/basis/` cloud namespace) composes a synced delta exactly like a
+directory load does. The wire still never carries an import-bearing document: a
+live document's `Imports` are always `null` (stripped at load), so nothing
+reaches the wire un-flattened regardless.
 
 **Name registry and aliased imports.** A model property declares its module namespace, spelling and export facet with
 `DocumentNameAttribute`. `DocumentTextAttribute` identifies literal text and names that
@@ -890,13 +886,17 @@ underscores), refused by name otherwise. The same fragment composes twice under
 two aliases (`experimental/tests/Puck.World.Fixtures/twin-tictactoe-host.puck`),
 and an entry with no `as` composes its names unchanged.
 
-**Exports: a module's names are private by default.** A module document may
-carry an `exports` record (`WorldExports.cs`) with three lists—`reads`,
+**Exports: a module's names are private by default.** Every import is a module
+except a `defaults` import of a world by a document that is that world (the
+imported document writes a `documentId`, and the importer writes the same one or
+none), which lends the importer and the imports beside it every name it
+declares. A module
+document may carry an `exports` record (`WorldExports.cs`) with three lists—`reads`,
 `actions`, `bindings`—each naming declarations of the module as the module
 spells them. Everything the module declares and does not list is internal to
 it: at compose time (`WorldModuleExports.cs`, in the same pass that prefixes an
 alias) every other layer of the composition—the importing file's own body,
-its basis, each sibling import—is walked over the same registry, and the
+its `defaults` imports, each sibling import—is walked over the same registry, and the
 first registered site spelling a module's private name refuses by name, quoting
 the site's JSON path, the module, and the export list that would admit it. The
 list a site binds through is the registry field's facet

@@ -30,8 +30,14 @@ public static partial class PuckParser {
         var start = cursor.Offset;
         var (line, column) = GetLineAndColumn(context.Scanner.Buffer, start);
         var text = ScanOperandSpan(context, stopKeywords: null);
-        var operand = ValidatedOperand(diagnostics: diagnostics, span: new SourceSpan(start, cursor.Offset - start, line, column), text: text);
-        if (operand.Syntax is not null) { return CreateGate(operand); }
+        var operand = ValidatedOperand(context, text, new SourceSpan(start, cursor.Offset - start, line, column), diagnostics);
+        if (operand.Syntax is not null) {
+            var gate = CreateGate(operand);
+            if (text.Contains('/') && Tokens(context).HasComment(start, cursor.Offset)) {
+                gate = gate with { Trivia = gate.Trivia with { CommentedOperand = text } };
+            }
+            return gate;
+        }
         return new ComparisonPredicateNode(operand, "!=", CreateOperand(text: "0", form: DocumentValueForm.Expression));
     }
     /// <summary>Classifies an ordinary expression as a gate without a second expression grammar.</summary>

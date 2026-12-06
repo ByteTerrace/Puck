@@ -1,7 +1,7 @@
 // Two bodies start abreast in open air and receive the same linear move on the same world tick.
 schema: "puck.world.definition.v1"
-basis: "labs/climbing"
 documentId: "lab-climbing"
+import "labs/climbing" defaults
 import "../standard/architecture"
 
 bodies {

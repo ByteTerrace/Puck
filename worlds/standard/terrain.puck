@@ -106,21 +106,27 @@ template terrainRelief(seed, amplitude = 4, frequency = 0.02, octaves = 6, masks
 function terrainCarveMask(basins, cuts = [], fade = 8) = {
   fade: fade
   shapes: concat(
-    map(basins, basin => {
-      type: "Superellipsoid"
-      name: basin.label
-      exponent: 2
-      position: sectorPoint([basin.lateral, basin.y, basin.radial])
-      scale: basin.radii
-    }),
-    map(cuts, cut => {
-      type: "Box"
-      name: cut.label
-      rounding: cut.rounding
-      position: sectorPoint(cut.position)
-      scale: cut.half
-      rotation: sectorTurn(cut.rotation)
-    })
+    map(
+      basins,
+      basin => {
+        type: "Superellipsoid"
+        name: basin.label
+        exponent: 2
+        position: sectorPoint([basin.lateral, basin.y, basin.radial])
+        scale: basin.radii
+      }
+    ),
+    map(
+      cuts,
+      cut => {
+        type: "Box"
+        name: cut.label
+        rounding: cut.rounding
+        position: sectorPoint(cut.position)
+        scale: cut.half
+        rotation: sectorTurn(cut.rotation)
+      }
+    )
   )
 }
 
@@ -151,9 +157,11 @@ function roundUnit(seed, i) = floorModulo(hash(seed, i), 1000003) / 1000003
 // point's share of the cap (the whole sphere is 41253 square degrees).
 let roundGolden = 180 * (3 - squareRoot(5))
 function roundSpacing(n, cap = 180) = squareRoot(((41253 * (1 - cosine(cap * roundDegree))) / 2) / n)
-function roundLattice(i, n, seed, turn = 0, jitter = 0, around = [0, 1, 0], cap = 180) = let spread = jitter * roundSpacing(n, cap: cap) in
+function roundLattice(i, n, seed, turn = 0, jitter = 0, around = [0, 1, 0], cap = 180) = let spread = jitter *
+  roundSpacing(n, cap: cap) in
 let polar = clamp(
-  (arcCosine(1 - (((i + 0.5) / n) * (1 - cosine(cap * roundDegree)))) / roundDegree) - (spread * (roundUnit(seed, (2 * i)) - 0.5)),
+  (arcCosine(1 - (((i + 0.5) / n) * (1 - cosine(cap * roundDegree)))) / roundDegree) -
+    (spread * (roundUnit(seed, (2 * i)) - 0.5)),
   0,
   minimum(cap, 178)
 ) in
@@ -161,7 +169,8 @@ rotatePoint(
   roundTilt(around),
   roundDirection(
     90 - polar,
-    ((i * roundGolden) + turn) + ((spread * (roundUnit(seed, ((2 * i) + 1)) - 0.5)) / maximum(sine(polar * roundDegree), 0.25))
+    ((i * roundGolden) + turn) +
+      ((spread * (roundUnit(seed, ((2 * i) + 1)) - 0.5)) / maximum(sine(polar * roundDegree), 0.25))
   )
 )
 
@@ -185,7 +194,8 @@ let roundCraterReach = 1.45
 // Whether `crater` keeps clear of every crater in `others` on a body of radius `body`.
 function roundClear(crater, others, body) = all(
   others,
-  other => ((roundApart(crater.direction, other.direction) * body) > ((crater.radius + other.radius) * roundCraterReach))
+  other => ((roundApart(crater.direction, other.direction) * body) >
+    ((crater.radius + other.radius) * roundCraterReach))
 )
 
 // A crater field over a round body of radius `body`: up to `count` craters on the golden-angle lattice (seeded by
@@ -195,13 +205,38 @@ function roundClear(crater, others, body) = all(
 // traveller walks; otherwise the whole body. A seeded draw keeps a `keep` share of the lattice, and a crater is dropped
 // where it would not keep clear (roundClear) of `clear`: larger craters already laid down, or areas written as craters
 // that are to stay smooth (a landing pad's cap). Craters are named `{label}-{i}`.
-function roundCraterField(label, count, body, radii, seed, turn = 0, keep = 1, depth = 0.25, rim = 0.05, peakFrom = 1000000, peak = 0.45, around = [0, 1, 0], reach = 0, clear = []) = filter(
+function roundCraterField(
+  label,
+  count,
+  body,
+  radii,
+  seed,
+  turn = 0,
+  keep = 1,
+  depth = 0.25,
+  rim = 0.05,
+  peakFrom = 1000000,
+  peak = 0.45,
+  around = [
+    0, 1, 0
+  ],
+  reach = 0,
+  clear = []
+) = filter(
   map(
     filter(range(0, count), i => (roundUnit((seed + 1), i) < keep)),
     i => let size = (radii[0] * power((radii[1] / radii[0]), (roundUnit((seed + 2), i) * roundUnit((seed + 3), i)))) in
     roundCrater(
       $"{label}-{i}",
-      roundLattice(i, count, seed, turn: turn, jitter: 0.35, around: around, cap: ((reach > 0) ? minimum(180, ((reach / body) / roundDegree)) : 180)),
+      roundLattice(
+        i,
+        count,
+        seed,
+        turn: turn,
+        jitter: 0.35,
+        around: around,
+        cap: ((reach > 0) ? minimum(180, ((reach / body) / roundDegree)) : 180)
+      ),
       size,
       depth: (depth * (0.85 + (0.3 * roundUnit((seed + 4), i)))),
       rim: (rim * (0.85 + (0.3 * roundUnit((seed + 5), i)))),
@@ -233,7 +268,8 @@ template terrainCrater(crater, body, material = 0) {
   let crest = crater.rim * crater.radius
   let crestHeight = plane + crest
   let floorHeight = body - (crater.depth * crater.radius)
-  let bowlHeight = (((ring * ring) + (crestHeight * crestHeight)) - (floorHeight * floorHeight)) / (2 * (crestHeight - floorHeight))
+  let bowlHeight = (((ring * ring) + (crestHeight * crestHeight)) - (floorHeight * floorHeight)) /
+    (2 * (crestHeight - floorHeight))
   let bowlRadius = bowlHeight - floorHeight
   // The cone's side falls at `fall` from the axis's normal plane; its tip stands over the crest on the axis, and its
   // base reaches past the foot but short of where the ground's own fall overtakes it.
@@ -291,10 +327,27 @@ function terrainReads(use, reading) = reading == 1 ? (use == 1) + (use == 3) + (
   reading == 2 ? (use == 2) + (use == 3) + (use == 6) + (use == 7) :
   4 <= use
 function terrainWrap(value, period) = period > 0 ? value - period * floor(value / max(period, 0.000001)) : value
-function terrainMask(i, use, slope, altitude, curvature, breakup, jitter, footprint, amount, slopeLo, slopeHi, slopeWidth, altitudeLo, altitudeHi, altitudeWidth, period, curvatureLo, curvatureHi, curvatureWidth) = terrainPick(
+function terrainMask(
+  i,
+  use,
+  slope,
+  altitude,
+  curvature,
+  breakup,
+  jitter,
+  footprint,
   amount,
-  i
-) *
+  slopeLo,
+  slopeHi,
+  slopeWidth,
+  altitudeLo,
+  altitudeHi,
+  altitudeWidth,
+  period,
+  curvatureLo,
+  curvatureHi,
+  curvatureWidth
+) = terrainPick(amount, i) *
   (terrainReads(use, 1) > 0 ? shadeRange(
     slope + breakup * jitter.x,
     terrainPick(slopeLo, i),
@@ -314,7 +367,37 @@ function terrainMask(i, use, slope, altitude, curvature, breakup, jitter, footpr
     terrainPick(curvatureWidth, i)
   ) : 1)
 
-shade template terrain(color0, color1, color2, color3, amount, roughness, specular, slopeLo, slopeHi, slopeWidth, altitudeLo, altitudeHi, altitudeWidth, period, curvatureLo, curvatureHi, curvatureWidth, scale, jitter, variation, seed, radius = 0, structural count = 4, structural use0 = 7, structural use1 = 7, structural use2 = 7, structural use3 = 7, structural world = 0, structural radial = 0) {
+shade template terrain(
+  color0,
+  color1,
+  color2,
+  color3,
+  amount,
+  roughness,
+  specular,
+  slopeLo,
+  slopeHi,
+  slopeWidth,
+  altitudeLo,
+  altitudeHi,
+  altitudeWidth,
+  period,
+  curvatureLo,
+  curvatureHi,
+  curvatureWidth,
+  scale,
+  jitter,
+  variation,
+  seed,
+  radius = 0,
+  structural count = 4,
+  structural use0 = 7,
+  structural use1 = 7,
+  structural use2 = 7,
+  structural use3 = 7,
+  structural world = 0,
+  structural radial = 0
+) {
   surface {
     let p = world ? surface.position : surface.layerPosition
     let n = world ? surface.normal : toLayer(surface.normal)
@@ -432,10 +515,22 @@ shade template terrain(color0, color1, color2, color3, amount, roughness, specul
 // names it, so a band names only the masks it uses: `terrainBand("#7A8F3E", slope: [0, 32])` is turf on what lies
 // flatter than 32 degrees.
 let terrainOpen = 1000000
-function terrainBand(color, amount = 1, roughness = 0.95, specular = 0.02, slope = [0 - terrainOpen, terrainOpen], slopeWidth = 6, altitude = [
-  0 - terrainOpen
-  terrainOpen
-], altitudeWidth = 2, period = 0, curvature = [0 - terrainOpen, terrainOpen], curvatureWidth = 0.02) = {
+function terrainBand(
+  color,
+  amount = 1,
+  roughness = 0.95,
+  specular = 0.02,
+  slope = [0 - terrainOpen, terrainOpen],
+  slopeWidth = 6,
+  altitude = [
+    0 - terrainOpen
+    terrainOpen
+  ],
+  altitudeWidth = 2,
+  period = 0,
+  curvature = [0 - terrainOpen, terrainOpen],
+  curvatureWidth = 0.02
+) = {
   color: color
   amount: amount
   roughness: roughness
@@ -500,7 +595,7 @@ function terrainColumns(bands) = {
 // Structural arguments are plain numbers here: a structural argument reaches the program as its expression, which reads
 // a function's scalar parameters but not a member of its record parameters.
 function terrainProgram(base, c, breakup, count, use0, use1, use2, use3, world, radial, radius) = base with {
-  shade [base.shade, terrain(
+  shade [base.shade ?? null, terrain(
       c.color0,
       c.color1,
       c.color2,

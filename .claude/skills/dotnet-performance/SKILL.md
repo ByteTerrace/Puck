@@ -18,6 +18,7 @@ Find effective runtime and analyzer settings in `Directory.Build.props`, the tar
 - `host.memory`'s `jit methods` counts tier-up as well as first compiles.
 - A long pause that is all suspension is a starved thread, not a heap. `CollectorWatch` splits each pause into suspend and work.
 - A runtime or SDK change moves the baseline. Rebuild the base commit on the new SDK before comparing.
+- `dotnet-trace`'s sampled stacks land only where the runtime can stop a thread, so they over-charge helpers that have loops and safe points (`Buffer.BulkMoveWithWriteBarrier`, `Buffer.Memmove`) and under-charge tight inlined arithmetic. Before acting on a sampled profile, confirm the cost by timing variants of the workload with one ingredient removed at a time.
 
 ## Read a hot method's assembly
 

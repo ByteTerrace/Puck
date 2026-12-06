@@ -63,7 +63,13 @@ function onFootControls() = {
             { channel: "rise", id: "fly", label: "Fly", scale: 1, sources ["gamepad.rightStickPress"] }
             { channel: "rise", id: "rise", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
             { channel: "jump", id: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
-            { channel: "rise", id: "descend", label: "Descend", scale: -1, sources ["keyboard.controlLeft", "gamepad.buttonEast"] }
+            {
+              channel: "rise"
+              id: "descend"
+              label: "Descend"
+              scale: -1
+              sources ["keyboard.controlLeft", "gamepad.buttonEast"]
+            }
             { channel: "start", id: "start", scale: 1, sources ["gamepad.start"] }
             { channel: "select", id: "select", scale: 1, sources ["gamepad.back"] }
             // The context button: engage what is in reach (a terminal, a screen, a table, a craft), and leave it again.

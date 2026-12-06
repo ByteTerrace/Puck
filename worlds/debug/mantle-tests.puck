@@ -6,9 +6,9 @@
 // She is posed facing each face (yaw 0 faces -Z), 4 m south of it for a run and 1.5 m for a jump.
 // `puck test worlds/debug/mantle-tests.puck`.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "mantle-tests"
 
+import "stage" defaults
 import "../gallery/set-controls"
 
 let mantleLedges = [0.6, 1, 1.4, 1.8, 2.2, 2.6]

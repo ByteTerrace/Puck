@@ -1,8 +1,8 @@
 // Execution witnesses: wrapped backfaces under a blocker, lane-turned normals,
 // the standard cel phases, and local flow on rotated static glass copies.
 schema: "puck.world.definition.v1"
-basis: "shade-checks"
 documentId: "shade-surface-checks"
+import "shade-checks" defaults
 import "../standard/styles"
 import "../standard/water"
 import "../standard/stars"

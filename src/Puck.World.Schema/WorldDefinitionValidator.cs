@@ -936,14 +936,10 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"schema '{(definition.Schema ?? "(absent)")}' is not '{WorldDefinition.SchemaVersion}'.");
         }
 
-        // The file-load boundary composes and strips `basis` (see WorldDocumentBasis), so one surviving to
+        // The file-load boundary composes and strips `imports` (see WorldDocumentBasis), so one surviving to
         // validation arrived on a path with no directory to resolve it against — a wire document, a replay embed,
         // or a hand-built candidate. It must be a delta someone forgot to compose; running it as-is would silently
         // drop everything it meant to inherit.
-        if (definition.Basis is { } basis) {
-            errors.Add(item: $"basis '{basis}' survived to validation — a basis resolves only at the file-load boundary; this document arrived somewhere no basis can be resolved, so it must be composed (flattened) before it can run.");
-        }
-
         if (definition.Imports is { } imports) {
             errors.Add(item: $"imports [{string.Join(
                 separator: ", ",

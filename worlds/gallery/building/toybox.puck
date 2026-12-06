@@ -139,16 +139,19 @@ template galleryToybox(frame, home = "") {
   // Every deck runs its own pick from the owner's local deck folder (`toyboxPick`, dealt by `toybox-deal`) while no
   // cartridge is in; before the first deal, and in a clean checkout with no local folder, it boots its library's folder
   // default or its shipped program.
-  machines: map(toyboxStations, s => (deckMachine(s.machine, $"{home}../cartridges/deck/{s.cartridge}.deck") with {
-    contentFolders: toyboxLibrary(home)
-    preferFolderDefault: true
-    contentBy { state: toyboxTitle, key: s.id, wrapFrom: toyboxLocalFirst }
-    attention {
-      within: frameLength(frame, toyboxAttention)
-      behind: frameLength(frame, toyboxBehind)
-      region: toyboxAttendedFrom
-    }
-  }))
+  machines: map(
+    toyboxStations,
+    s => (deckMachine(s.machine, $"{home}../cartridges/deck/{s.cartridge}.deck") with {
+      contentFolders: toyboxLibrary(home)
+      preferFolderDefault: true
+      contentBy { state: toyboxTitle, key: s.id, wrapFrom: toyboxLocalFirst }
+      attention {
+        within: frameLength(frame, toyboxAttention)
+        behind: frameLength(frame, toyboxBehind)
+        region: toyboxAttendedFrom
+      }
+    })
+  )
 
   // Each station's picture stands in its frame (a cabinet's bezel, a television's), upright in a television's and leaning
   // back in a cabinet's (`cabinetPictureUp`), its glass exactly the deck's picture at the largest size the frame holds. A

@@ -70,7 +70,6 @@ public class StringGrammarTests {
     [Theory]
     public void APrintedStringReadsBackAsTheValueItCameFrom(string value) {
         var source = PuckPrinter.Print(document: new DocumentNode(
-            Basis: null,
             Schema: "puck.world.definition.v1",
             Statements: [
                 new PropertyNode(

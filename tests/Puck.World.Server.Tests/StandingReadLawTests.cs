@@ -14,7 +14,7 @@ public sealed class StandingReadLawTests {
         using var files = new TemporaryDirectory(prefix: "puck-standing-read-");
 
         files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
-        var target = files.WriteText(name: "target.world.json", text: """{"basis":"basis"}""");
+        var target = files.WriteText(name: "target.world.json", text: """{"imports":[{"document":"basis","defaults":true}]}""");
         var source = Fixtures.BuildDocument() with {
             References = [new WorldReference(SafeName.Parse(candidate: "target"), WorldDocumentName.OfDocumentFile(path: target))],
             Destinations = [

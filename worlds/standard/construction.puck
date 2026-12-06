@@ -28,7 +28,16 @@
 let blockKinds = ["tile", "post", "panel"]
 
 // A socket. `position` and `yaw` are in the creation's frame (up +Y, a yaw of 0 faces -Z).
-function socket(name, position = [0, 0, 0], yaw = 0, kind = null, accepts = null, turns = null, cells = null, clear = false) = {
+function socket(
+  name,
+  position = [0, 0, 0],
+  yaw = 0,
+  kind = null,
+  accepts = null,
+  turns = null,
+  cells = null,
+  clear = false
+) = {
   name: name
   position: position
   yawDegrees: yaw
@@ -56,7 +65,16 @@ let constructionPalette = [
 // A build plate: a slab 10 cm thick on the floor, `columns` by `rows` cells of `pitch` metres, whose top is a lattice
 // socket taking `accepts` at four turns. Its socket is `clear`, so a module that would close onto a body or sink into
 // another module is refused.
-template buildPlate(id, columns, rows, pitch = 1, accepts = blockKinds, position = [0, 0, 0], yaw = 0, palette = constructionPalette) {
+template buildPlate(
+  id,
+  columns,
+  rows,
+  pitch = 1,
+  accepts = blockKinds,
+  position = [0, 0, 0],
+  yaw = 0,
+  palette = constructionPalette
+) {
   let halfX = (0.5 * columns * pitch)
   let halfZ = (0.5 * rows * pitch)
   prototypes {
@@ -117,13 +135,33 @@ template blockModule(id, kind, half, takes, turns = 4, material = 1, palette = c
 template blockKit(prefix = "block", palette = constructionPalette) {
   prototypes {
     prototype $"{prefix}-tile" {
-      blockModule(id: $"{prefix}-tile", kind: "tile", half: [0.48, 0.1, 0.48], takes: ["post", "panel"], palette: palette)
+      blockModule(
+        id: $"{prefix}-tile",
+        kind: "tile",
+        half: [0.48, 0.1, 0.48],
+        takes: ["post", "panel"],
+        palette: palette
+      )
     }
     prototype $"{prefix}-post" {
-      blockModule(id: $"{prefix}-post", kind: "post", half: [0.12, 1, 0.12], takes: ["tile", "post"], material: 2, palette: palette)
+      blockModule(
+        id: $"{prefix}-post",
+        kind: "post",
+        half: [0.12, 1, 0.12],
+        takes: ["tile", "post"],
+        material: 2,
+        palette: palette
+      )
     }
     prototype $"{prefix}-panel" {
-      blockModule(id: $"{prefix}-panel", kind: "panel", half: [0.48, 1, 0.06], takes: ["panel"], turns: 2, palette: palette)
+      blockModule(
+        id: $"{prefix}-panel",
+        kind: "panel",
+        half: [0.48, 1, 0.06],
+        takes: ["panel"],
+        turns: 2,
+        palette: palette
+      )
     }
   }
 }

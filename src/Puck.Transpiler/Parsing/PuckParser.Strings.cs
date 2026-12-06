@@ -1,7 +1,5 @@
 using Parlot.Fluent;
-using Puck.Assets.Documents;
 using Puck.State;
-using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Ast;
 
 namespace Puck.Transpiler.Parsing;
@@ -11,8 +9,6 @@ namespace Puck.Transpiler.Parsing;
 // interpolation whose `{…}` holes are ordinary expressions. A plain `"…"` never interpolates, so every string
 // written before this reads exactly as it did.
 public static partial class PuckParser {
-    private const string RawFence = "\"\"\"";
-
     /// <summary>The spellings a name read admits. A read takes the first form the text actually starts with, and
     /// fails without consuming anything when that form is not among the admitted ones.</summary>
     [Flags]
@@ -29,13 +25,21 @@ public static partial class PuckParser {
     /// <summary>How a name was written, for a printer that must write it back the same way.</summary>
     /// <param name="Quoted">Whether the name arrived as a quoted string rather than as a bare word.</param>
     /// <param name="Expression">The node a quoted or interpolated read also yields, or <see langword="null"/>.</param>
-    private readonly record struct NameSpelling(bool Quoted, ExpressionNode? Expression);
+    /// <param name="Written">The quoted or interpolated name exactly as written, or <see langword="null"/> for a bare
+    /// name.</param>
+    private readonly record struct NameSpelling(bool Quoted, ExpressionNode? Expression, string? Written = null) {
+        /// <summary>Returns what a diagnostic calls the name: an interpolated name as written, since its value is known
+        /// only at lowering, and any other name by its decoded text.</summary>
+        /// <param name="text">The decoded name the read returned.</param>
+        /// <returns>The name to show.</returns>
+        public string Shown(string text) => (((Expression is InterpolatedStringNode) && (Written is { } written)) ? written : text);
+    }
 
     /// <summary>Reads a name in whichever of its spellings <paramref name="admitted"/> allows: a bare identifier, a
     /// reserved-channel name, a quoted string (plain or raw), or a <c>$"…"</c> interpolation.</summary>
     /// <param name="context">The parse context.</param>
     /// <param name="admitted">The spellings this position accepts.</param>
-    /// <param name="text">The name's own text, decoded; the raw interpolation body for an interpolated read.</param>
+    /// <param name="text">The decoded name. An interpolated name is carried by <paramref name="spelling"/>.</param>
     /// <param name="spelling">How the name was written.</param>
     /// <returns><see langword="true"/> when a name was read.</returns>
     private static bool TryReadName(ParseContext context, NameForms admitted, out string text, out NameSpelling spelling) {
@@ -51,105 +55,56 @@ public static partial class PuckParser {
             return false;
         }
 
-        var startPosition = cursor.Position;
         var startOffset = cursor.Offset;
-        var interpolating = (
-            (cursor.Current == '$') &&
-            ((startOffset + 1) < buffer.Length) &&
-            (buffer[(startOffset + 1)] == '"')
-        );
-
-        if (interpolating || (cursor.Current == '"')) {
-            if ((admitted & (interpolating
-                ? NameForms.Interpolated
-                : NameForms.String
-            )) == 0) {
+        var tokens = Tokens(context);
+        if (tokens.At(startOffset) is { Kind: SourceLexemes.Kind.String } token) {
+            if ((admitted & (token.Interpolated ? NameForms.Interpolated : NameForms.String)) == 0) {
                 return false;
             }
-
-            var (line, col) = GetLineAndColumn(
-                buffer: buffer,
-                offset: startOffset
-            );
-            var quoteOffset = (interpolating
-                ? (startOffset + 1)
-                : startOffset
-            );
-
-            if (Matches(
-                buffer: buffer,
-                offset: quoteOffset,
-                token: RawFence
-            )) {
-                if (!TryReadRawString(
-                    context: context,
-                    interpolated: interpolating,
-                    quoteOffset: quoteOffset,
-                    text: out text
-                )) {
-                    throw CreateException(
-                        context: context,
-                        message: DiagnosticText.Compose(
-                            fix: "Close it with the same number of quote characters that opened it",
-                            problem: "A raw string literal is never closed"
-                        )
-                    );
-                }
-            } else {
-                if (!PuckStrings.TryRead(
-                    end: out var closed,
-                    error: out var failure,
-                    interpolated: interpolating,
-                    offset: quoteOffset,
-                    source: buffer,
-                    value: out text
-                )) {
-                    if (interpolating) {
-                        throw CreateException(
-                            context: context,
-                            message: $"Malformed interpolated string literal: {failure}"
-                        );
-                    }
-                    cursor.ResetPosition(position: startPosition);
-                    throw CreateException(
-                        context: context,
-                        message: $"Malformed string literal: {failure}"
-                    );
-                }
-                cursor.Advance(count: (closed - startOffset));
+            if (!token.Closed) {
+                cursor.Advance(token.End - token.Start);
+                throw tokens.Fault(token.Start, token.Interpolated
+                    ? "An interpolated string or its expression is missing a closing delimiter."
+                    : "A string literal is missing its closing quote.");
             }
 
-            var span = new SourceSpan(
-                startOffset,
-                (cursor.Offset - startOffset),
-                line,
-                col
-            );
-
-            var fenced = Matches(
-                buffer: buffer,
-                offset: quoteOffset,
-                token: RawFence
-            );
-
-            spelling = new NameSpelling(
-                Expression: (interpolating
-                    ? (BuildInterpolation(
-                        span: span,
-                        text: text
-                    ) with { RawFenced = fenced })
-                    : new LiteralExpressionNode(
-                        Value: text,
-                        Unit: null,
-                        Offset: span.Offset,
-                        Length: span.Length,
-                        Line: line,
-                        Column: col
-                    ) { RawFenced = fenced }),
-                Quoted: true
-            );
-
+            var span = tokens.Span(token.Start, token.End);
+            var raw = token.Fence == 3;
+            var content = token.Start + token.Fence + (token.Interpolated ? 1 : 0);
+            var end = token.End - token.Fence;
+            var layout = raw ? RawStringLayout.For(buffer, content, end) : default;
+            if (token.Segments is { } segments) {
+                var parts = new List<InterpolationSegment>(segments.Length);
+                foreach (var segment in segments) {
+                    cursor.Advance(segment.Start - cursor.Offset);
+                    if (segment.Hole) {
+                        cursor.Advance();
+                        try {
+                            var expression = ReadNestedExpression(context);
+                            SkipWhiteSpace(context);
+                            if (cursor.Offset != segment.End - 1) {
+                                throw CreateException(context, "Expected '}' after the interpolated expression");
+                            }
+                            parts.Add(new InterpolationSegment.Hole(expression));
+                        } catch (PuckParseException) {
+                            if (cursor.Offset < token.End) { cursor.Advance(token.End - cursor.Offset); }
+                            throw;
+                        }
+                    } else {
+                        parts.Add(new InterpolationSegment.Literal(LiteralText(segment.Start, segment.End)));
+                    }
+                }
+                spelling = new NameSpelling(true, new InterpolatedStringNode(parts, span.Offset, span.Length, span.Line, span.Column) { RawFenced = raw }, buffer[token.Start..token.End]);
+            } else {
+                text = LiteralText(content, end);
+                spelling = new NameSpelling(true, new LiteralExpressionNode(text, null, span.Offset, span.Length, span.Line, span.Column) { RawFenced = raw });
+            }
+            cursor.Advance(token.End - cursor.Offset);
             return true;
+
+            string LiteralText(int from, int to) => layout.Indent is null
+                ? PuckStrings.Decode(tokens, from, to, token.Interpolated, raw)
+                : layout.Decode(tokens, from, to, token.Interpolated);
         }
 
         // The reserved-channel walk is ExpressionSpelling's own — `:name` continuations, signed `:-N` segments, and
@@ -191,151 +146,35 @@ public static partial class PuckParser {
 
         return true;
     }
-    // A raw string runs to its closing fence with no escape processing at all. When the opening fence ends its own
-    // line and the closing fence begins its own line, the closing fence's indentation is stripped from every
-    // content line and the bracketing newlines are dropped -- so the text reads at the indentation it is written
-    // at, without carrying the surrounding code's.
-    private static bool TryReadRawString(ParseContext context, int quoteOffset, bool interpolated, out string text) {
-        var cursor = context.Scanner.Cursor;
-        var buffer = context.Scanner.Buffer;
-        var contentStart = (quoteOffset + RawFence.Length);
-        var end = SourceLexemes.End(buffer, interpolated ? quoteOffset - 1 : quoteOffset);
-        var closeOffset = end - RawFence.Length;
-
-        text = string.Empty;
-
-        if (closeOffset < contentStart || !Matches(buffer, closeOffset, RawFence)) {
-            return false;
+    // Raw indentation is removed only from literal ranges. Expressions keep the original source and offsets.
+    private readonly record struct RawStringLayout(int Start, int End, string? Indent) {
+        public static RawStringLayout For(string source, int from, int to) {
+            var first = source.IndexOf('\n', from, to - from);
+            if (first < 0 || !source.AsSpan(from, first - from).IsWhiteSpace()) { return default; }
+            var last = source.LastIndexOf('\n', to - 1, to - from);
+            var indent = source[(last + 1)..to];
+            if (!indent.AsSpan().IsWhiteSpace()) { return default; }
+            var end = last > first && source[last - 1] == '\r' ? last - 1 : last;
+            return new RawStringLayout(first + 1, Math.Max(first + 1, end), indent);
         }
 
-        var raw = buffer[contentStart..closeOffset];
-
-        cursor.ResetPosition(position: new Parlot.TextPosition(
-            (closeOffset + RawFence.Length),
-            0,
-            0
-        ));
-        SkipWhiteSpace(context: context);
-
-        var lines = raw.Replace(
-            comparisonType: StringComparison.Ordinal,
-            newValue: "\n",
-            oldValue: "\r\n"
-        ).Split('\n');
-
-        if (
-            (lines.Length < 2) ||
-            (lines[0].Trim().Length != 0) ||
-            (lines[^1].Trim().Length != 0)
-        ) {
-            text = raw;
-
-            return true;
+        public string Decode(SourceLexemes.Index tokens, int from, int to, bool interpolated) {
+            var source = tokens.Source;
+            var builder = new System.Text.StringBuilder();
+            for (var index = Math.Max(from, Start); index < Math.Min(to, End);) {
+                var lineEnd = source.IndexOf('\n', index, to - index);
+                if (lineEnd < 0) { lineEnd = to; }
+                var contentEnd = lineEnd > index && source[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd;
+                var line = source.AsSpan(index, contentEnd - index);
+                if (source[index - 1] == '\n') {
+                    var trimmed = line.StartsWith(Indent, StringComparison.Ordinal) ? line[Indent!.Length..] : line.TrimStart();
+                    index += line.Length - trimmed.Length;
+                }
+                builder.Append(PuckStrings.Decode(tokens, index, Math.Min(contentEnd, End), interpolated, raw: true));
+                if (lineEnd < to && lineEnd < End) { builder.Append('\n'); }
+                index = lineEnd + 1;
+            }
+            return builder.ToString();
         }
-
-        var indent = lines[^1];
-        var body = lines[1..^1];
-
-        for (var index = 0; (index < body.Length); ++index) {
-            body[index] = (body[index].StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: indent
-            )
-                ? body[index][indent.Length..]
-                : body[index].TrimStart()
-            );
-        }
-
-        text = string.Join(
-            '\n',
-            body
-        );
-
-        return true;
     }
-    // Splits interpolation text into its literal runs and its holes. `{{` and `}}` stand for one brace each, so a
-    // literal brace never needs a different string form.
-    private static InterpolatedStringNode BuildInterpolation(string text, SourceSpan span) {
-        var segments = new List<InterpolationSegment>();
-        var literal = new System.Text.StringBuilder();
-
-        for (var index = 0; (index < text.Length); ++index) {
-            var c = text[index];
-
-            if (
-                (c == '{') &&
-                ((index + 1) < text.Length) &&
-                (text[(index + 1)] == '{')
-            ) {
-                literal.Append(value: '{');
-                index++;
-
-                continue;
-            }
-
-            if (
-                (c == '}') &&
-                ((index + 1) < text.Length) &&
-                (text[(index + 1)] == '}')
-            ) {
-                literal.Append(value: '}');
-                index++;
-
-                continue;
-            }
-
-            if (c != '{') {
-                literal.Append(value: c);
-
-                continue;
-            }
-
-            var close = SourceLexemes.HoleEnd(
-                start: (index + 1),
-                source: text
-            );
-
-            if (close < 0) {
-                throw new PuckParseException(
-                    Puck.Assets.Documents.DiagnosticText.Compose(
-                        fix: "Close it with '}', or write '{{' for a literal brace",
-                        problem: "An interpolated string opens an expression with '{' that no '}' closes"
-                    ),
-                    span.Offset,
-                    span.Line,
-                    span.Column
-                ) {
-                    Code = PuckDiagnosticCodes.Syntax,
-                };
-            }
-
-            if (literal.Length > 0) {
-                segments.Add(item: new InterpolationSegment.Literal(Text: literal.ToString()));
-                literal.Clear();
-            }
-
-            segments.Add(item: new InterpolationSegment.Hole(Expression: ParseExpression(source: text[(index + 1)..close])));
-            index = close;
-        }
-
-        if (literal.Length > 0) {
-            segments.Add(item: new InterpolationSegment.Literal(Text: literal.ToString()));
-        }
-
-        return new InterpolatedStringNode(
-            Segments: segments,
-            Offset: span.Offset,
-            Length: span.Length,
-            Line: span.Line,
-            Column: span.Column
-        );
-    }
-    private static bool Matches(string buffer, int offset, string token) =>
-        (((offset + token.Length) <= buffer.Length) && (string.CompareOrdinal(
-            buffer,
-            offset,
-            token,
-            0,
-            token.Length
-        ) == 0));
 }

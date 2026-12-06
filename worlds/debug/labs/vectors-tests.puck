@@ -4,8 +4,9 @@
 // ranks the centroids by exact squared distance and writes the winner's key and its distance in the space's units.
 
 schema: "puck.world.definition.v1"
-basis: "rules"
 documentId: "rules"
+
+import "rules" defaults
 
 state {
   spaces {

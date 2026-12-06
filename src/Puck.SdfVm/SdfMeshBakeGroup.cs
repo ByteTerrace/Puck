@@ -435,22 +435,25 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     group.CastsNoShadow &= shadowless;
                 }
             } else if ((instance.BakeUnion >= 0) && (instance.Displacement is null) && (staticRun is { } run) && !glass && !run.Glass && (shadowless == run.CastsNoShadow) && (run.Displacement is null) && ((-(run.Selector + 1) + run.Instances) == index) && (all[(index - 1)].BakeUnion == instance.BakeUnion)) {
+                var (low, high) = StaticBound(instance: instance, radius: radius);
+
                 group = run;
                 group.Instances++;
-                group.Low = Vector3.Min(value1: group.Low, value2: (instance.Center - new Vector3(value: radius)));
-                group.High = Vector3.Max(value1: group.High, value2: (instance.Center + new Vector3(value: radius)));
+                group.Low = Vector3.Min(value1: group.Low, value2: low);
+                group.High = Vector3.Max(value1: group.High, value2: high);
             } else {
+                var (low, high) = StaticBound(instance: instance, radius: radius);
+
                 group = create(arg1: -(index + 1), arg2: false);
-                group.Low = (instance.Center - new Vector3(value: radius));
-                group.High = (instance.Center + new Vector3(value: radius));
+                group.Low = low;
+                group.High = high;
                 group.Glass = glass;
                 group.CastsNoShadow = shadowless;
                 group.Displacement = ((instance.Displacement is null) ? null : DisplacementOf(program: program, instance: index));
                 groups.Add(item: group);
             }
             if (!instance.IsDynamic) {
-                var low = (instance.Center - new Vector3(value: radius));
-                var high = (instance.Center + new Vector3(value: radius));
+                var (low, high) = StaticBound(instance: instance, radius: radius);
 
                 if (instance.Parts.Count > 0) {
                     AddStaticMembers(group: group, instance: instance, low: low, high: high);
@@ -608,6 +611,19 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     }
     // Gives a group whose every instance is fitted to its surface (SdfInstanceRange.Fitted) the box its members' boxes
     // span, in place of its bounds' cube. A group clamped to the reach, or with no member, keeps the cube.
+    // A static instance's bound in world axes: its sphere's cube, held to its box where the instance closes its field with
+    // that box (SdfInstanceRange.HasClosingBox), since nothing of its field lies outside it. A source tile's sphere holds its
+    // box's corners, so its cube is the box's diagonal wide, and a demand measured to it reads the tile as near as that.
+    private static (Vector3 Low, Vector3 High) StaticBound(SdfInstanceRange instance, float radius) {
+        var low = (instance.Center - new Vector3(value: radius));
+        var high = (instance.Center + new Vector3(value: radius));
+
+        if (instance.HasClosingBox && (instance.Box is { } box)) {
+            low = Vector3.Min(value1: high, value2: Vector3.Max(value1: low, value2: box.Low));
+            high = Vector3.Max(value1: low, value2: Vector3.Min(value1: high, value2: box.High));
+        }
+        return (low, high);
+    }
     private void Fit(SdfProgram program) {
         if (Clamped || (Members.Count == 0)) { return; }
         foreach (var instance in m_instances) {

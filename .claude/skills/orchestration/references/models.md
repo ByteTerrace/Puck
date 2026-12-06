@@ -104,7 +104,8 @@ when the check ends, and leaves one running only when the owner asks to play or 
 ## Codex models
 
 Codex runs any model; Astra (`gpt-6.2-astra`) is an escalation, not a default (AGENTS.md). Sol (`gpt-6.2-sol`)
-is the default, a peer of `specialist` and `implementer` for implementation, diagnosis,
+is the default (a ChatGPT-account login refuses a model outside its catalogue with `model_not_in_accessible_catalog`:
+launch the Sol the machine's `~/.codex/config.toml` names instead), a peer of `specialist` and `implementer` for implementation, diagnosis,
 invariant-heavy work and review. Pass the model and effort on every launch
 ([review-passes](../../review-passes/SKILL.md#before-launching)). Sol takes `low` to `max`, defaults to
 `medium`, and refuses `none` and `minimal`. The companion's `--effort` stops at `xhigh`; `max` needs

@@ -3,9 +3,10 @@
 // placement, its state, its rules and its console command as templates, and emits no document. Where a station stands,
 // which games its catalog holds and how each game's board is drawn are the importing world's.
 //
-// A station is `{ id, at, yaw }`: `id` names it in every cell keyed by station, `at` is the world point of its placement,
-// whose creation's floor lies `gameStationFloor` under it, so a station placed at a floor's height minus that stands on
-// the floor, and `yaw` (degrees, 0 when absent) turns the whole station about its placement: its table, glass and
+// A station is `{ id, at, yaw, parent }`: `id` names it in every cell keyed by station, `at` is the world point of its
+// placement, whose creation's floor lies `gameStationFloor` under it, so a station placed at a floor's height minus that
+// stands on the floor, `parent` (none when absent) is the placement its placement rides, and `yaw` (degrees, 0 when
+// absent) turns the whole station about its placement: its table, glass and
 // lettering, its chairs, its pick grid and every board and body its games stand on it. Everything below is written in
 // the station's own frame: its near chair is at its -Z edge facing +Z, so +Z runs away from that player and +X to their
 // left, and its far chair at its +Z edge faces back across the glass; at a yaw of 180 the near chair stands at the
@@ -138,7 +139,7 @@ let gameStationLook = {
 }
 
 // The station's yaw, in degrees, and the rotation it turns its frame into the world's by.
-function gameStationYaw(station) = ((station.yaw == null) ? 0 : station.yaw)
+function gameStationYaw(station) = (station.yaw ?? 0)
 function gameStationTurn(station) = rotate([0, 1, 0], gameStationYaw(station))
 // A point of the station's frame, `local` from its placement, in the world.
 function gameStationPoint(station, local) = (station.at + rotatePoint(gameStationTurn(station), local))
@@ -262,22 +263,25 @@ function gameStationLabels(catalog, labelSlot, titleSlot) = concat(
       maxWidth: (gameStationMenuLabel - 0.02)
     }
   ],
-  map(concat(map(catalog, game => game.title), ["NEW GAME"]), (title, button) => {
-    text: title
-    position [
-      gameStationMid(gameStationButtonRect(button, (length(catalog) + 1)))[0],
-      gameStationSurface,
-      gameStationMid(gameStationMenu)[1]
-    ]
-    rotation: displayReading
-    emHeight: gameStationMenuEm
-    depth: 0.0015
-    mode: "emboss"
-    material: labelSlot
-    align: "center"
-    anchor: "capMiddle"
-    maxWidth: (gameStationButtonPitch((length(catalog) + 1)) - (2 * gameStationGap))
-  })
+  map(
+    concat(map(catalog, game => game.title), ["NEW GAME"]),
+    (title, button) => {
+      text: title
+      position [
+        gameStationMid(gameStationButtonRect(button, (length(catalog) + 1)))[0],
+        gameStationSurface,
+        gameStationMid(gameStationMenu)[1]
+      ]
+      rotation: displayReading
+      emHeight: gameStationMenuEm
+      depth: 0.0015
+      mode: "emboss"
+      material: labelSlot
+      align: "center"
+      anchor: "capMiddle"
+      maxWidth: (gameStationButtonPitch((length(catalog) + 1)) - (2 * gameStationGap))
+    }
+  )
 )
 
 // The table: a thick cream cap bevelled at its rim with the glass set in it, a glowing line in the shadow under the
@@ -427,12 +431,17 @@ template gameStationPlacement(station, index) {
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
-      engage: tabletopEngagement(pitch: 62, margin: 0.12, surface: 0.02, seats: [
-        { yawDegrees: 180, setback: gameStationChairSetback }
-        { yawDegrees: 0, setback: gameStationChairSetback }
-      ])
+      engage: tabletopEngagement(
+        pitch: 62,
+        margin: 0.12,
+        surface: 0.02,
+        seats: [
+          { yawDegrees: 180, setback: gameStationChairSetback }
+          { yawDegrees: 0, setback: gameStationChairSetback }
+        ]
+      )
     }
-    if station.parent != null {
+    if not isAbsent(station.parent) {
       parent: station.parent
     }
     position: station.at

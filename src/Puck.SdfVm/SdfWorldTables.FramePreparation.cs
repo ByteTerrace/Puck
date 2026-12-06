@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.SignedDistance;
 
@@ -369,13 +371,18 @@ public sealed partial class SdfWorldTables {
             );
         }
 
+        Span<long> marks = stackalloc long[PackSteps.Length + 1];
+
+        marks[0] = Stopwatch.GetTimestamp();
         PackScreenReaches(frame: frame);
         PackFaceLights(frame: frame);
         PackOpeningLights();
+        marks[1] = Stopwatch.GetTimestamp();
         BeginMotionStaging(frame: frame);
         CollectReaders(frame: frame);
         _ = PackDynamicTransforms(frame: frame);
         PackSlotRateCodes(frame: frame);
+        marks[2] = Stopwatch.GetTimestamp();
 
         // The volume table is packed every frame; UploadProgram seeds the screen-surface table and
         // SetScreenSurface patches it, and SetScreenDecal/ClearScreenDecal patch the decal table.
@@ -386,8 +393,15 @@ public sealed partial class SdfWorldTables {
             bytes: m_volumeScratch,
             offset: 0
         );
+        marks[3] = Stopwatch.GetTimestamp();
         PackFrameSampled(frame: frame);
+        marks[4] = Stopwatch.GetTimestamp();
         StageMeshRegion(frame: frame);
+        marks[5] = Stopwatch.GetTimestamp();
         PackFormBandRows();
+        marks[6] = Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: PackSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long");
     }
+    // The steps a pack's diagnostic line names, in the order Pack runs them.
+    private static readonly string[] PackSteps = ["screens", "transforms", "lights", "sampled", "meshes", "forms"];
 }

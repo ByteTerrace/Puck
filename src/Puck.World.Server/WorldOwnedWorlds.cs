@@ -1275,10 +1275,10 @@ public sealed class WorldOwnedWorlds : IDisposable {
         m_revision = checkpoint.Revision;
     }
     /// <summary>Persists one identity, preserving the derivation of the file it overwrites — the same
-    /// <see cref="WorldDefinitionSerialization.SavePreservingBasis"/> contract <c>world.save</c> runs for the live
-    /// world's own document, applied to an owned world's own catalog file. An identity whose file authors a
-    /// <c>basis</c> (a hand-placed delta in <see cref="FilePath"/>'s <c>basis/</c> subdirectory, outside this
-    /// catalog's own <c>*.world.json</c> glob) keeps that derivation across every save; a flat identity keeps
+    /// <see cref="WorldDefinitionSerialization.SavePreservingImports"/> contract <c>world.save</c> runs for the live
+    /// world's own document, applied to an owned world's own catalog file. An identity whose file imports documents
+    /// (hand-placed in <see cref="FilePath"/>'s <c>basis/</c> subdirectory, outside this catalog's own
+    /// <c>*.world.json</c> glob) keeps that derivation across every save; a flat identity keeps
     /// writing flat. <see cref="Revision"/> advances only when the write actually changed the file's bytes, so a
     /// caller that re-saves an identity already matching disk (e.g. a push publishing live state before resolving
     /// its chain) never dirties the catalog by itself.
@@ -1324,8 +1324,7 @@ public sealed class WorldOwnedWorlds : IDisposable {
         string note;
 
         try {
-            _ = WorldDefinitionSerialization.SavePreservingBasis(
-                basisPath: out _,
+            _ = WorldDefinitionSerialization.SavePreservingImports(
                 catalog: m_machineCatalog,
                 catalogFingerprint: m_catalogFingerprint,
                 definition: document,

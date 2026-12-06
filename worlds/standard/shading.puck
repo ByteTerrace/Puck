@@ -215,7 +215,17 @@ function celBand(cosine, visibility, threshold, softness, combined, bands = 1) =
 // hue the sky and bounce keep, the rest their luminance alone; both then take `shadowTint`. So a lawn's green bounce
 // does not turn every shade olive, and a sunlit scene's shade holds a value near `restore × shadowTint` of its lit side.
 // The result is scene light: the view's display pass tones it, so a cel pixel passes one tone curve.
-shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, restore = 0, bleed = 1, form = 0, bands = 1) {
+shade template cel(
+  threshold,
+  softness,
+  shadowTint,
+  specularSize,
+  combined = 0,
+  restore = 0,
+  bleed = 1,
+  form = 0,
+  bands = 1
+) {
   light {
     // Kinds (SdfLightKind): 0 a directional, 2 a point or spot, 4 a line (tube), 5 a screen's or an emitter face's area
     // light, which glows without a band.
@@ -237,11 +247,7 @@ shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, 
       max(abs(dot(surface.geometricNormal, surface.rayDirection)), 0.2)
     let edgeWidth = max(size * mix(0.15, 2, specRough * (1 - combined)) + size * softness * 2, lobeAngle * turnPerPixel)
     let highlight = (size > 0 ? 1 : 0) *
-      smoothstep(
-        1 - size - edgeWidth * 0.5,
-        1 - size + min(edgeWidth * 0.5, size * 0.9),
-        dot(surface.normal, halfway)
-      ) *
+      smoothstep(1 - size - edgeWidth * 0.5, 1 - size + min(edgeWidth * 0.5, size * 0.9), dot(surface.normal, halfway)) *
       smoothstep(-2, 0.5, surface.curvature) *
       smoothstep(1.5, 4.5, lobeAngle / max(turnPerPixel, 0.000001))
     let reflectance = mix([surface.specular, surface.specular, surface.specular], surface.albedo, surface.metal)
@@ -267,7 +273,24 @@ shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, 
   }
 }
 
-shade template inset(origin, rotation, depth, ior, softness, amplitude, frequency, phase, color0, color1, color2, color3, radius0, radius1, radius2, radius3) {
+shade template inset(
+  origin,
+  rotation,
+  depth,
+  ior,
+  softness,
+  amplitude,
+  frequency,
+  phase,
+  color0,
+  color1,
+  color2,
+  color3,
+  radius0,
+  radius1,
+  radius2,
+  radius3
+) {
   surface {
     let p = inverseRotate(surface.layerPosition - origin, rotation)
     let n = inverseRotate(toLayer(surface.normal), rotation)
@@ -293,7 +316,23 @@ function flowPattern(q, shift0, shift1, along, squeeze, w0, w1, seed) = (w0 *
   lattice(flowSqueeze(q - shift0, along, squeeze), seed) +
   w1 * lattice(flowSqueeze(q - shift1, along, squeeze), seed)) /
   sqrt(max(w0 * w0 + w1 * w1, 0.000001))
-shade template flow(velocity, scale, stretch, cycles, tiltAmount, coverage, softness, color, roughness, metal, seed, structural world = 1, structural velocityLane = -1, structural coverageLane = -1, structural glass = 0) {
+shade template flow(
+  velocity,
+  scale,
+  stretch,
+  cycles,
+  tiltAmount,
+  coverage,
+  softness,
+  color,
+  roughness,
+  metal,
+  seed,
+  structural world = 1,
+  structural velocityLane = -1,
+  structural coverageLane = -1,
+  structural glass = 0
+) {
   surface {
     let point = world ? surface.position : surface.layerPosition
     let normal = world ? surface.normal : toLayer(surface.normal)
@@ -319,11 +358,7 @@ shade template flow(velocity, scale, stretch, cycles, tiltAmount, coverage, soft
     let fade = shadeFade(surface.footprint * scale)
     let threshold = 1 - cover
     let soft = max(softness, 0.001)
-    let revealed = mix(
-      cover,
-      smoothstep(threshold - soft, threshold + soft, 0.5 + 0.5 * clamp(value, -1, 1)),
-      fade
-    )
+    let revealed = mix(cover, smoothstep(threshold - soft, threshold + soft, 0.5 + 0.5 * clamp(value, -1, 1)), fade)
     let revealed = cover > 0 ? revealed : 0
     albedo: mix(material.albedo, color, revealed)
     roughness: glass ? material.roughness : mix(material.roughness, roughness, revealed)
@@ -383,9 +418,10 @@ shade template envelopeNormal(radii, soft) {
     normal: normalize(mix(surface.normal, normalize(drawDirection(surface.objectPosition / (radii * radii))), soft))
   }
 }
-// A row shaded as a soft volume: envelopeNormal first, then the row's own program, which colours and lights by it.
+// A row shaded as a soft volume: envelopeNormal first, then the row's own program, if it has one, which colours and
+// lights by it.
 function softVolume(base, radii, soft) = base with {
-  shade [envelopeNormal(radii, soft), base.shade]
+  shade [envelopeNormal(radii, soft), base.shade ?? null]
 }
 
 // Painterly variation over a large surface: the colour's value drifts by `amount` (a share of it, either way) over soft
@@ -402,9 +438,34 @@ shade template brushed(amount, scale, lean, seed) {
     albedo: mix(material.albedo, lean, saturate(drift) * amount) * (1 + amount * drift)
   }
 }
-shade template weathered(under, deposit, seed, scale, linesAmount, settle, edgeAmount, reach, threshold, noiseAmount, patternScale, softness, octaveRatio, octaveGain, turn, settleThreshold = 0.5, settleWidth = 0, settleScale = 1, frame = [
-  0, 0, 0, 1
-], origin = [0, 0, 0], twist = 0, structural octaves = 2, structural settleOwn = 0, structural grain = 0) {
+shade template weathered(
+  under,
+  deposit,
+  seed,
+  scale,
+  linesAmount,
+  settle,
+  edgeAmount,
+  reach,
+  threshold,
+  noiseAmount,
+  patternScale,
+  softness,
+  octaveRatio,
+  octaveGain,
+  turn,
+  settleThreshold = 0.5,
+  settleWidth = 0,
+  settleScale = 1,
+  frame = [
+    0, 0, 0, 1
+  ],
+  origin = [0, 0, 0],
+  twist = 0,
+  structural octaves = 2,
+  structural settleOwn = 0,
+  structural grain = 0
+) {
   surface {
     let frequency = scale * patternScale
     let local = grain > 0 ? inverseRotate(surface.layerPosition - origin, frame) : surface.layerPosition
@@ -425,10 +486,13 @@ shade template weathered(under, deposit, seed, scale, linesAmount, settle, edgeA
     let n = grain > 0 ? inverseRotate(toLayer(surface.normal), frame) : toLayer(surface.normal)
     let weights = pow(abs(n), 4)
     let weights = weights / max(dot(weights, [1, 1, 1]), 0.000001)
-    let line = dot(weights, [lines([p.y, p.z], seed, surface.footprint * max(frequency.y, frequency.z)),
-      lines([p.x, p.z], seed + uint(1), surface.footprint * max(frequency.x, frequency.z)),
-      lines([p.x, p.y], seed + uint(2), surface.footprint * max(frequency.x, frequency.y))
-    ])
+    let line = dot(
+      weights,
+      [lines([p.y, p.z], seed, surface.footprint * max(frequency.y, frequency.z)),
+        lines([p.x, p.z], seed + uint(1), surface.footprint * max(frequency.x, frequency.z)),
+        lines([p.x, p.y], seed + uint(2), surface.footprint * max(frequency.x, frequency.y))
+      ]
+    )
     let coverage = saturate(max(max(edgeAmount * edge, linesAmount * line), noiseAmount * noise))
     let aa = max(softness, max(min(rate, 0.25), 0.001))
     let reveal = smoothstep(max(threshold - aa, 0), threshold, coverage)
@@ -453,7 +517,23 @@ shade template weathered(under, deposit, seed, scale, linesAmount, settle, edgeA
 // power `power`, and the noise twinkles a `shimmer` share of it `twinkles` whole times each period. The surface's
 // reflections and highlights stay; the film composes no medium, so on a clear glass it reads as light over what lies
 // behind, tinted by the glass as every layer before it is.
-shade template magicFilm(low, swing, rate, offset, cycles, rings, centre, swirl, scale, rim, power, shimmer, twinkles, seed, phase = 0) {
+shade template magicFilm(
+  low,
+  swing,
+  rate,
+  offset,
+  cycles,
+  rings,
+  centre,
+  swirl,
+  scale,
+  rim,
+  power,
+  shimmer,
+  twinkles,
+  seed,
+  phase = 0
+) {
   compose {
     let turn = 2 * pi
     let facing = saturate(0 - dot(surface.normal, surface.rayDirection))

@@ -17,9 +17,9 @@
 // worlds/debug/labs/board-games-stress.puck --reproduce` plays every station's first turns twice and compares the runs.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "board-games-stress"
 
+import "stage" defaults
 import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"
@@ -37,14 +37,17 @@ metadata {
 let stressColumns = 4
 let stressRows = 3
 let stressSpacing = 4
-let stressStations = map(range(0, stressColumns * stressRows), index => {
-  id: $"s{index}"
-  at [
-    (index % stressColumns - (stressColumns - 1) / 2) * stressSpacing,
-    -0.5,
-    (floor(index / stressColumns) - (stressRows - 1) / 2) * stressSpacing
-  ]
-})
+let stressStations = map(
+  range(0, stressColumns * stressRows),
+  index => {
+    id: $"s{index}"
+    at [
+      (index % stressColumns - (stressColumns - 1) / 2) * stressSpacing,
+      -0.5,
+      (floor(index / stressColumns) - (stressRows - 1) / 2) * stressSpacing
+    ]
+  }
+)
 // Station `index` opens once its board has first rested and its group's start has passed: four groups (the column), 8
 // ticks apart. A station that passes no turn for 150 ticks (5 s at 30 Hz) starts afresh.
 function stressAutoplay(index) = {

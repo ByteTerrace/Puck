@@ -27,7 +27,7 @@ public static partial class CanaryCommand {
     // holding all of them, and answers the staged path for each source path. A leg's worlds are patched copies —
     // each carries its own endpoint and admission rows — so every reference they resolve must land on a copy rather
     // than on the shipped asset, which means the staged tree has to have the shipped tree's shape, not just its
-    // booted files: a shard names its basis one directory up, that basis names imports one directory down again,
+    // booted files: a shard imports its defaults one directory up, which import others one directory down again,
     // and an adjacency `references` row names a sibling. Anything short of the mirror leaves one of those three
     // resolving to nothing, and the process refuses its own definition before it ever listens.
     private static Dictionary<string, string> StageFederatedWorlds(IReadOnlyCollection<string> worldPaths, string federatedDirectory) {
@@ -99,7 +99,7 @@ public static partial class CanaryCommand {
         return staged;
     }
 
-    // A staged document's basis and imports resolve against its own directory. One that names a document outside the
+    // A staged document's imports resolve against its own directory. One that names a document outside the
     // mirrored tree, as a canary's own delta over a shipped world does, would name nothing from the copy, so it is rooted
     // where the source's resolves; one inside the tree keeps naming the staged copy, which is what a patched sibling is.
     public static void RootEscapingDocuments(string staged, string source, string mirror) {
@@ -132,13 +132,6 @@ public static partial class CanaryCommand {
                 path1: sourceDirectory,
                 path2: name
             )));
-        }
-
-        if (
-            (world[propertyName: WorldDocumentBasis.BasisMemberName]?.GetValue<string>() is { } basis) &&
-            (Rooted(name: basis) is { } rootedBasis)
-        ) {
-            world[propertyName: WorldDocumentBasis.BasisMemberName] = rootedBasis;
         }
 
         foreach (var entry in ((world[propertyName: WorldDocumentBasis.ImportsMemberName] as JsonArray) ?? [])) {

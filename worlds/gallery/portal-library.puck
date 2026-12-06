@@ -35,18 +35,21 @@ let galleryPortalLook = {
   ]
   plaque: "post"
 }
-function galleryPortalsIn(frame, library = galleryPortalLibrary, wiring = galleryPortalWiring) = map(galleryPortalBays, place => portalOf(
-  id: $"portal-{place.side}-{place.bay}",
-  x: place.at[0],
-  y: place.at[1],
-  z: (place.wall + (((place.yaw == 180) ? 1 : -1) * portalStandOff)),
-  yaw: place.yaw,
-  site: frame,
-  parent: "gallery",
-  look: galleryPortalLook,
-  library: library,
-  route: first(wiring, wired => (wired.portal == $"portal-{place.side}-{place.bay}"), wired => wired.route, null)
-))
+function galleryPortalsIn(frame, library = galleryPortalLibrary, wiring = galleryPortalWiring) = map(
+  galleryPortalBays,
+  place => portalOf(
+    id: $"portal-{place.side}-{place.bay}",
+    x: place.at[0],
+    y: place.at[1],
+    z: (place.wall + (((place.yaw == 180) ? 1 : -1) * portalStandOff)),
+    yaw: place.yaw,
+    site: frame,
+    parent: "gallery",
+    look: galleryPortalLook,
+    library: library,
+    route: first(wiring, wired => (wired.portal == $"portal-{place.side}-{place.bay}"), wired => wired.route, null)
+  )
+)
 // The gallery's panel set: level 3's portal panels (panel.puck's `panelSet`).
 function galleryPanelsIn(frame, library = galleryPortalLibrary, wiring = galleryPortalWiring) = panelSet(
   portalPanels(galleryPortalsIn(frame, library, wiring))

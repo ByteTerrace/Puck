@@ -173,23 +173,20 @@ public static class WorldSemanticValidator {
         }
     }
     /// <summary>Returns a value indicating whether <paramref name="loweredJson"/> is a ROOT — a whole world that
-    /// stands on its own or on a basis chain — rather than a MODULE, a fragment some other root imports.</summary>
-    /// <remarks>A root declares <see cref="WorldDefinition.SchemaVersion"/>, a <c>basis</c>, or both; every other document is a
-    /// module. Only a root is worth validating as a world (a module reports as missing every field its importer
-    /// supplies) and only a root's unresolvable names are real findings. <c>imports</c> alone does not make a root:
-    /// a module may itself import sibling modules.</remarks>
+    /// stands on its own or on the documents it imports — rather than a MODULE, a fragment some other root imports.</summary>
+    /// <remarks>A root declares <see cref="WorldDefinition.SchemaVersion"/>; every other document is a module. Only a
+    /// root is worth validating as a world (a module reports as missing every field its importer supplies) and only a
+    /// root's unresolvable names are real findings. <c>imports</c> alone does not make a root: a module may itself
+    /// import sibling modules.</remarks>
     /// <param name="loweredJson">The lowered document.</param>
     /// <returns><see langword="true"/> when the document is a root.</returns>
     public static bool IsRootDocument(JsonObject loweredJson) {
         ArgumentNullException.ThrowIfNull(loweredJson);
 
-        return (
-            (loweredJson["basis"] is not null) ||
-            string.Equals(
+        return string.Equals(
             a: loweredJson["schema"]?.ToString(),
             b: WorldDefinition.SchemaVersion,
             comparisonType: StringComparison.Ordinal
-        )
         );
     }
     /// <summary>Composes <paramref name="loweredJson"/>'s <c>basis</c>/<c>imports</c> graph, rooted beside
@@ -283,7 +280,7 @@ public static class WorldSemanticValidator {
 
         composed = loweredJson;
 
-        if ((loweredJson["basis"] is null) && (loweredJson["imports"] is null)) {
+        if (loweredJson["imports"] is null) {
             return true;
         }
 
@@ -318,8 +315,8 @@ public static class WorldSemanticValidator {
         return true;
     }
 
-    // Locates a composition refusal on the specific `/imports/<i>` entry named in `reason`, falling back to `/basis`
-    // and then `/imports/0`, so an imports-only document never lands its refusal on line 1.
+    // Locates a composition refusal on the specific `/imports/<i>` entry named in `reason`, falling back to
+    // `/imports/0`, so a composition refusal never lands on line 1.
     private static SourceSpan CompositionRefusalSpan(JsonObject loweredJson, string reason, SourceMap? sourceMap) {
         if (sourceMap is null) {
             return SourceSpan.None;
@@ -336,9 +333,6 @@ public static class WorldSemanticValidator {
                     return importSpan;
                 }
             }
-        }
-        if (sourceMap.TryGetSpan(jsonPointer: "/basis", span: out var basisSpan)) {
-            return basisSpan;
         }
         if (sourceMap.TryGetSpan(jsonPointer: "/imports/0", span: out var firstImportSpan)) {
             return firstImportSpan;

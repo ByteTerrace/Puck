@@ -3,6 +3,8 @@ using Puck.Assets.Documents;
 using Puck.State;
 using Puck.Transpiler.Ast;
 
+using static Puck.Transpiler.Lowering.DocumentBuiltins;
+
 namespace Puck.Transpiler.Lowering;
 
 /// <summary>
@@ -37,12 +39,13 @@ public static class DocumentScalars {
         var arguments = new long[function.Arity];
 
         for (var index = 0; (index < arguments.Length); ++index) {
-            var argument = DocumentLowering.EvaluateValue(
+            var argument = DocumentLowering.TruthAsNumber(value: DocumentLowering.EvaluateValue(
                 call.Arguments[index].Value,
                 scope,
                 fieldKey
-            );
+            ));
 
+            if (DocumentLowering.IsRefusedRead(value: argument)) { return argument; }
             if (!DocumentNumbers.TryInteger(
                 node: argument,
                 number: out arguments[index]
@@ -50,7 +53,7 @@ public static class DocumentScalars {
                 return Refuse(
                     scope: scope,
                     call: call,
-                    message: $"{call.Name} reads signed 64-bit whole numbers"
+                    message: $"{call.Name}'s argument {index + 1} must be a signed 64-bit whole number"
                 );
             }
         }
@@ -70,7 +73,6 @@ public static class DocumentScalars {
 
         return JsonValue.Create(value: value);
     }
-    private static JsonNode? Refuse(DocumentScope scope, CallExpressionNode call, string message) => DocumentBuiltins.Refuse(call: call, message: message, scope: scope);
 
     /// <summary>Folds a scalar call to the value it denotes.</summary>
     /// <param name="call">The call as written.</param>
@@ -141,7 +143,7 @@ public static class DocumentScalars {
             return Refuse(
                 scope: scope,
                 call: call,
-                message: $"{call.Name} takes {function.Arity} argument(s)"
+                message: $"{call.Name} expects {function.Arity} {(function.Arity == 1 ? "argument" : "arguments")}, but received {call.Arguments.Count}"
             );
         }
 
@@ -165,17 +167,18 @@ public static class DocumentScalars {
 
         // An argument that is not a number refuses the call before a later argument is evaluated.
         for (var index = 0; (index < arguments.Length); ++index) {
-            arguments[index] = DocumentLowering.EvaluateValue(
+            arguments[index] = DocumentLowering.TruthAsNumber(value: DocumentLowering.EvaluateValue(
                 expr: call.Arguments[index].Value,
                 scope: scope,
                 fieldKey: argumentKey
-            );
+            ));
 
+            if (DocumentLowering.IsRefusedRead(value: arguments[index])) { return arguments[index]; }
             if (!DocumentLowering.TryReadNumber(node: arguments[index], number: out _)) {
                 return Refuse(
                     scope: scope,
                     call: call,
-                    message: $"{call.Name} reads numbers known at compile time"
+                    message: $"{call.Name}'s argument {index + 1} must be a number known at compile time"
                 );
             }
         }
@@ -197,6 +200,10 @@ public static class DocumentScalars {
         var integers = new long[arguments.Count];
         var allIntegers = true;
 
+        foreach (var argument in arguments) {
+            if (DocumentLowering.IsRefusedRead(value: argument)) { return argument; }
+        }
+        arguments = [.. arguments.Select(selector: static argument => DocumentLowering.TruthAsNumber(value: argument))];
         for (var index = 0; (index < arguments.Count); ++index) {
             allIntegers &= DocumentNumbers.TryInteger(
                 node: arguments[index],
@@ -210,7 +217,7 @@ public static class DocumentScalars {
                 return Refuse(
                     scope: scope,
                     call: call,
-                    message: $"{call.Name} reads numbers known at compile time"
+                    message: $"{call.Name}'s argument {index + 1} must be a number known at compile time"
                 );
             }
         }
@@ -231,7 +238,7 @@ public static class DocumentScalars {
         ) {
             return Refuse(
                 call: call,
-                message: "squareRoot takes a nonnegative number",
+                message: "squareRoot's argument must be nonnegative",
                 scope: scope
             );
         }

@@ -1,7 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-granaries"
 
+import "stage" defaults
 import "../granaries"
 
 metadata {

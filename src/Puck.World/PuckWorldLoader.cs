@@ -60,7 +60,12 @@ internal static class PuckWorldLoader {
             var wrapper = resume
                 ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(savedDocument))!.AsObject()
                 : new System.Text.Json.Nodes.JsonObject();
-            wrapper[WorldDocumentBasis.BasisMemberName] = Puck.Abstractions.PuckPaths.Relative(staged, Path.Combine(basis, world.Name));
+            wrapper[WorldDocumentBasis.ImportsMemberName] = new System.Text.Json.Nodes.JsonArray {
+                new System.Text.Json.Nodes.JsonObject {
+                    [WorldImport.DocumentMemberName] = Puck.Abstractions.PuckPaths.Relative(staged, Path.Combine(basis, world.Name)),
+                    [WorldImport.DefaultsMemberName] = true,
+                },
+            };
             Puck.Confinement.AtomicFile.WriteAllBytes(Path.Combine(staged, name), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(wrapper));
         }
         var neighbours = new WorldFileNeighbourResolver(

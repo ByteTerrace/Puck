@@ -64,6 +64,8 @@ public sealed class HostFrameTimeline {
     private readonly long[] m_allocated = new long[Capacity];
     private readonly long[] m_threadAllocated = new long[Capacity];
     private readonly long[] m_produceBlocked = new long[Capacity];
+    // Where the iteration's longest fence wait of 20 ms or more blocked (GpuFenceBlocking.TakeLongest), or null.
+    private readonly string?[] m_fenceSites = new string?[Capacity];
     // The memory service's parts each iteration's start ran (NoteMemoryService), in the timeline's ticks.
     private readonly DeviceMemoryService[] m_memory = new DeviceMemoryService[Capacity];
     private readonly HostFrameWorkTimes[] m_workParts = new HostFrameWorkTimes[Capacity];
@@ -204,6 +206,7 @@ public sealed class HostFrameTimeline {
             m_allocated[slot] = (allocated - m_allocatedStart);
             m_threadAllocated[slot] = (threadAllocated - m_threadAllocatedStart);
             m_produceBlocked[slot] = m_openProduceBlocked;
+            m_fenceSites[slot] = GpuFenceBlocking.TakeLongest().Site;
             m_memory[slot] = m_openMemory;
             m_workParts[slot] = FrameWork.Times;
             m_steps[slot] = m_openSteps;
@@ -267,6 +270,7 @@ public sealed class HostFrameTimeline {
         m_allocatedStart = allocated;
         m_threadAllocatedStart = threadAllocated;
         m_blockedAtMark = GpuFenceBlocking.Blocked;
+        _ = GpuFenceBlocking.TakeLongest();
         m_servicedStart = HostWaits.ServicedTicks;
     }
     /// <summary>Charges the time since the previous mark to <paramref name="phase"/>, and, for
@@ -591,6 +595,7 @@ public sealed class HostFrameTimeline {
                 provider: CultureInfo.InvariantCulture,
                 handler: $"  #{indices[i]} {intervals[i]:0.00} ms{((i == busiestAt) ? " (busiest)" : "")}: input={Milliseconds(ticks: m_phases[phases]):0.00} commands={Milliseconds(ticks: m_phases[(phases + 1)]):0.00} simulate={Milliseconds(ticks: m_phases[(phases + 2)]):0.00} ({m_steps[slot]} steps) begin={Milliseconds(ticks: m_phases[(phases + 3)]):0.00} (memory read {Milliseconds(ticks: m_memory[slot].Read):0.00} reserve {Milliseconds(ticks: m_memory[slot].Reserve):0.00} owners {Milliseconds(ticks: m_memory[slot].Owners):0.00} trim {Milliseconds(ticks: m_memory[slot].Trim):0.00}) produce={Milliseconds(ticks: m_phases[(phases + 4)]):0.00} (fence {Milliseconds(ticks: m_produceBlocked[slot]):0.00}) present={Milliseconds(ticks: m_phases[(phases + 5)]):0.00} wait={Milliseconds(ticks: m_phases[(phases + 6)]):0.00} (late {Milliseconds(ticks: m_late[slot]):0.00}) serviced={ServicedMilliseconds(slot: slot):0.00} gc={m_collections[(slot * 3)]}/{m_collections[((slot * 3) + 1)]}/{m_collections[((slot * 3) + 2)]} pause={TimeSpan.FromTicks(value: m_pauses[slot]).TotalMilliseconds:0.00} allocated={m_allocated[slot]} thread-allocated={m_threadAllocated[slot]}"
             );
+            if (m_fenceSites[slot] is { } site) { _ = builder.Append(value: " fence-site=(").Append(value: site).Append(value: ')'); }
             AppendSlotParts(builder: builder, slot: slot);
         }
 

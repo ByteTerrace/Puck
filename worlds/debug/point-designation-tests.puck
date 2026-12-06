@@ -94,14 +94,7 @@ rule "citizen-b-to-a-position" {
 rule "citizen-c-to-a-computed-point" {
   when $tick >= 5
   mode: Edge
-  designate(
-    key: 3,
-    kind: Point,
-    register: "errand",
-    pointX: marketX,
-    pointY: 0,
-    pointZ: marketZ
-  )
+  designate(key: 3, kind: Point, register: "errand", pointX: marketX, pointY: 0, pointZ: marketZ)
 }
 
 looks [

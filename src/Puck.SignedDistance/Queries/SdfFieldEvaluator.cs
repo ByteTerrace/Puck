@@ -1329,8 +1329,17 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     // A relief mask in fixed point: its band on the grids both carriers hold exactly (SdfReliefBand), and its regions.
     private sealed record ReliefMaskFixed(FixedQ4816 Start, FixedQ4816 End, FixedQ4816 Inside, FixedQ4816 Outside, ReliefRegionFixed[] Regions);
     // One region in fixed point: its pose (the turn's interval constants built once, for the box walk) and its primitive.
-    // Inexact marks a pose off the raw grid under the render reading, whose origin a bound reads within a raw.
-    private sealed record ReliefRegionFixed(FixedVector3 Origin, FixedQuaternion Rotation, bool Identity, bool Inexact, RotationBounds Bounds, CompiledInstruction Primitive);
+    // Inexact marks a pose off the raw grid under the render reading, whose origin a bound reads within a raw. Fields,
+    // not properties: every mask walk reads the primitive and the turn's constants in place (an in argument), where a
+    // property would copy them, the primitive through the write-barrier helper since it holds references.
+    private sealed class ReliefRegionFixed(FixedVector3 Origin, FixedQuaternion Rotation, bool Identity, bool Inexact, RotationBounds Bounds, CompiledInstruction Primitive) {
+        public readonly FixedVector3 Origin = Origin;
+        public readonly FixedQuaternion Rotation = Rotation;
+        public readonly bool Identity = Identity;
+        public readonly bool Inexact = Inexact;
+        public readonly RotationBounds Bounds = Bounds;
+        public readonly CompiledInstruction Primitive = Primitive;
+    }
     // The compiled, fixed-point form of one SdfSweepCurve.
     private sealed record SweepCurveFixed(FixedVector3 A, FixedVector3 B, FixedVector3 C, FixedQ4816 RadiusStart, FixedQ4816 RadiusEnd, FixedQ4816 Bulge);
 }

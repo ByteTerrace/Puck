@@ -39,19 +39,19 @@ public unsafe partial interface IDirectXCommandCalls {
     /// <param name="resource">Receives the resource on success, owned by the caller.</param>
     /// <returns>The call's result.</returns>
     HRESULT CreateReservedResource(D3D12_RESOURCE_DESC* description, D3D12_RESOURCE_STATES initialState, ID3D12Resource** resource);
-    /// <summary>Asks <c>ID3D12CommandQueue::UpdateTileMappings</c> for one run of a buffer's tiles: maps
-    /// <paramref name="tileCount"/> tiles from <paramref name="firstTile"/> to as many tiles of <paramref name="heap"/>
-    /// from <paramref name="heapFirstTile"/>, or unmaps them when <paramref name="heap"/> is <see langword="null"/>. The
+    /// <summary>Asks <c>ID3D12CommandQueue::UpdateTileMappings</c>, in one call, for runs of a buffer's tiles: maps each
+    /// run's tiles to as many tiles of <paramref name="heap"/> from its heap's first tile, or unmaps them when
+    /// <paramref name="heap"/> is <see langword="null"/>. The
     /// queue performs it in submission order, after the work already executed on it and before the work executed
     /// later.</summary>
     /// <param name="queue">The queue.</param>
     /// <param name="resource">The reserved buffer.</param>
-    /// <param name="firstTile">The buffer's first tile of the run.</param>
-    /// <param name="tileCount">The run's tiles; at least one.</param>
-    /// <param name="heap">The heap the tiles map to, or <see langword="null"/> to unmap them.</param>
-    /// <param name="heapFirstTile">The heap's first tile of the run, in 64 KiB tiles from its start; ignored when
-    /// unmapping.</param>
-    void UpdateTileMappings(ID3D12CommandQueue* queue, ID3D12Resource* resource, uint firstTile, uint tileCount, ID3D12Heap* heap, uint heapFirstTile);
+    /// <param name="firstTiles">The buffer's first tile of each run.</param>
+    /// <param name="tileCounts">Each run's tiles, at least one, as many as <paramref name="firstTiles"/>.</param>
+    /// <param name="heap">The heap every run maps to, or <see langword="null"/> to unmap them.</param>
+    /// <param name="heapFirstTiles">The heap's first tile of each run, in 64 KiB tiles from its start, as many as
+    /// <paramref name="firstTiles"/>; ignored when unmapping.</param>
+    void UpdateTileMappings(ID3D12CommandQueue* queue, ID3D12Resource* resource, ReadOnlySpan<uint> firstTiles, ReadOnlySpan<uint> tileCounts, ID3D12Heap* heap, ReadOnlySpan<uint> heapFirstTiles);
     /// <summary>Asks <c>ID3D12Device1::SetResidencyPriority</c> to keep one heap or committed resource resident at a
     /// priority when the device is full.</summary>
     /// <param name="pageable">The <c>ID3D12Heap</c> or <c>ID3D12Resource</c>, which is an <c>ID3D12Pageable</c>.</param>
@@ -162,26 +162,43 @@ public readonly unsafe partial struct DirectXDeviceCommandCalls {
         );
     }
     /// <inheritdoc/>
-    public void UpdateTileMappings(ID3D12CommandQueue* queue, ID3D12Resource* resource, uint firstTile, uint tileCount, ID3D12Heap* heap, uint heapFirstTile) {
-        var coordinate = new D3D12_TILED_RESOURCE_COORDINATE { X = firstTile };
-        var size = new D3D12_TILE_REGION_SIZE { NumTiles = tileCount };
-        var flags = ((heap is null) ? D3D12_TILE_RANGE_FLAGS.D3D12_TILE_RANGE_FLAG_NULL : D3D12_TILE_RANGE_FLAGS.D3D12_TILE_RANGE_FLAG_NONE);
-        var start = heapFirstTile;
-        var count = tileCount;
+    public void UpdateTileMappings(ID3D12CommandQueue* queue, ID3D12Resource* resource, ReadOnlySpan<uint> firstTiles, ReadOnlySpan<uint> tileCounts, ID3D12Heap* heap, ReadOnlySpan<uint> heapFirstTiles) {
+        var runs = firstTiles.Length;
 
-        ((delegate* unmanaged[Stdcall]<ID3D12CommandQueue*, ID3D12Resource*, uint, D3D12_TILED_RESOURCE_COORDINATE*, D3D12_TILE_REGION_SIZE*, ID3D12Heap*, uint, D3D12_TILE_RANGE_FLAGS*, uint*, uint*, D3D12_TILE_MAPPING_FLAGS, void>)VtableOf(instance: queue)[QueueUpdateTileMappingsSlot])(
-            queue,
-            resource,
-            1U,
-            &coordinate,
-            &size,
-            heap,
-            1U,
-            &flags,
-            &start,
-            &count,
-            D3D12_TILE_MAPPING_FLAGS.D3D12_TILE_MAPPING_FLAG_NONE
-        );
+        if ((tileCounts.Length != runs) || (heapFirstTiles.Length != runs)) { throw new ArgumentException(message: "Every run needs its first tile, its tile count and its heap's first tile."); }
+        if (runs == 0) { return; }
+
+        // Each run is one resource region and one heap range of the same tiles, in the same order, which is how the call
+        // pairs them.
+        var coordinates = new D3D12_TILED_RESOURCE_COORDINATE[runs];
+        var sizes = new D3D12_TILE_REGION_SIZE[runs];
+        var flags = new D3D12_TILE_RANGE_FLAGS[runs];
+        var flag = ((heap is null) ? D3D12_TILE_RANGE_FLAGS.D3D12_TILE_RANGE_FLAG_NULL : D3D12_TILE_RANGE_FLAGS.D3D12_TILE_RANGE_FLAG_NONE);
+
+        for (var run = 0; (run < runs); run++) {
+            coordinates[run] = new D3D12_TILED_RESOURCE_COORDINATE { X = firstTiles[run] };
+            sizes[run] = new D3D12_TILE_REGION_SIZE { NumTiles = tileCounts[run] };
+            flags[run] = flag;
+        }
+        fixed (D3D12_TILED_RESOURCE_COORDINATE* coordinate = coordinates)
+        fixed (D3D12_TILE_REGION_SIZE* size = sizes)
+        fixed (D3D12_TILE_RANGE_FLAGS* rangeFlags = flags)
+        fixed (uint* starts = heapFirstTiles)
+        fixed (uint* counts = tileCounts) {
+            ((delegate* unmanaged[Stdcall]<ID3D12CommandQueue*, ID3D12Resource*, uint, D3D12_TILED_RESOURCE_COORDINATE*, D3D12_TILE_REGION_SIZE*, ID3D12Heap*, uint, D3D12_TILE_RANGE_FLAGS*, uint*, uint*, D3D12_TILE_MAPPING_FLAGS, void>)VtableOf(instance: queue)[QueueUpdateTileMappingsSlot])(
+                queue,
+                resource,
+                ((uint)runs),
+                coordinate,
+                size,
+                heap,
+                ((uint)runs),
+                rangeFlags,
+                starts,
+                counts,
+                D3D12_TILE_MAPPING_FLAGS.D3D12_TILE_MAPPING_FLAG_NONE
+            );
+        }
     }
     /// <inheritdoc/>
     public bool SetResidencyPriority(void* pageable, GpuResidencyPriority priority) {

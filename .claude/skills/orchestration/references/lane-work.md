@@ -55,7 +55,11 @@ A read-only brief (a review, an audit) makes no commit, so its output must outli
 
 - A Claude lane with a worktree of its own cannot write outside it, and the harness removes that
   worktree when the lane ends, so its findings travel in full in its hand-back and the lead saves
-  them on arrival.
+  them on arrival. The agent types whose `.claude/agents/*.md` sets `isolation: worktree`
+  (`specialist`, for one) always get one, whatever the launch passes, so a findings path a brief
+  names in the lead's checkout is refused and one inside the agent's worktree is deleted with it.
+  A file lost that way is rebuilt by replaying the agent's `Write`, `Edit` and heredoc calls from
+  its transcript, `~/.claude/projects/<project>/<session>/subagents/agent-<id>.jsonl`.
 - A findings-only Codex pass launched with `--sandbox read-only` can write no file, so its brief asks
   for the findings in full as its final message, and the lead saves that message from the lane log
   when the process exits.

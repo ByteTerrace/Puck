@@ -40,6 +40,10 @@ points at where the parser stopped. After an error the parser skips to the end o
 second error at a later line is a real one: the compiler drops the stray `}` that a failed block leaves behind rather
 than reporting it again.
 
+A second argument list on a call result, as in `f(a)(b)`, points to the second `(`.
+For a comparison chain such as `a > b > c`, write `a > b and b > c`. Parenthesize
+an inner comparison when you intend to use its numeric result.
+
 Example:
 
 ```puck
@@ -59,6 +63,8 @@ Cause: the operand text is checked by the rule language's own grammar, which dif
 Example: `when state.hp <` (nothing after the operator).
 
 Fix: complete or correct the expression the message quotes. The message ends with the parse error's own words.
+For chained comparisons at the same precedence, join the comparisons with `and`,
+as in `a > b and b > c`.
 
 ### PUCK003
 
@@ -145,9 +151,9 @@ Fix: move the inner effects into the outer transaction, or make the two siblings
 
 ### PUCK026
 
-A `rule` has no effect, so it can change nothing.
+A `rule` has no effect, so it can change nothing, or a construct header's computed name evaluated to empty text.
 
-Fix: add an effect (an assignment, `push`, `remove` or `schedule`), or delete the rule.
+Fix: add an effect (an assignment, `push`, `remove` or `schedule`), delete the rule, or supply a non-empty name.
 
 ### PUCK029
 
@@ -163,10 +169,11 @@ Fix: keep one. The bare flag is the default solid; the block overrides it.
 
 ### PUCK036
 
-A section block holds a statement its grammar has no place for.
+A section or construct block holds a statement its dispatcher has no place for.
 
-Cause: each section (`placements`, `prototypes` and the rest) accepts only its own statements. A statement that did not
-parse draws its parse error alone.
+Cause: every section and construct body (`views`, `state`, `spaces`, `placements`, `prototypes`, `rules`, `stabilize`,
+`decision`, `option`, `rule`) expands `let`, `if`, `for`, and template calls and then refuses any statement it does not
+handle instead of dropping it. A statement that did not parse draws its parse error alone.
 
 Fix: the message lists what the section admits. Write one of those forms.
 
@@ -208,11 +215,12 @@ Fix: write a `step` whose body is the step's own `when` and effects, give each s
 
 ### PUCK100
 
-A rule's name is a template parameter's own identifier, so every instantiation would mint the same name.
+A `rule`, `rules`, `stabilize`, `workflow`, or `step` name is a template parameter's own bare identifier, so every
+instantiation would mint the same name.
 
 Example: inside `template t(name) { rule name { ... } }`.
 
-Fix: use an interpolated name, `rule $"{name}-open" { }`, or move the rule outside the template.
+Fix: use an interpolated name, `rule $"{name}-open" { }`, or move the declaration outside the template.
 
 ### PUCK103
 
@@ -241,15 +249,14 @@ Fix: declare it with `let name = ...` earlier in the same or an enclosing scope,
 An import cannot be resolved. Either no file carries the name, the file does not parse, or the file is neither a source
 nor a document.
 
-Cause: the importer cannot tell what the named file is. When the file does not parse, the message carries the file's
-own first errors with their file, line and column.
+When the source does not parse, the message carries its errors with their file, line and column. Healthy sibling
+imports still bind. A name the failed import could have supplied does not produce an additional missing-name error.
 
 Example:
 
 ```text
-worlds/gallery/building/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse, so the importer cannot tell whether it is a library or a document. It reports:
+worlds/gallery/building/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse. The source reports:
   worlds/gallery/building/shell.puck(12,5): error PUCK001: Expected '}' closing block for 'rule', but found 'let'.
-  Fix the error in 'worlds/gallery/building/shell.puck' and compile again.
   imported from worlds/gallery/gallery.puck(2,1): Imported 'gallery/hall' here.
 ```
 
@@ -258,8 +265,8 @@ without its extension. For a file that does not parse, fix the errors the messag
 
 ### PUCK017
 
-The imports are malformed. This covers a cycle, a library that imports a document, a duplicate alias and an import
-graph that nests too deep.
+The imports are malformed. This covers a cycle, a library that imports a document, and a duplicate alias in one
+source. Give each alias a distinct name, including across library imports.
 
 Example: `a.puck` imports `b`, and `b.puck` imports `a`.
 
@@ -301,7 +308,7 @@ Fix: use the name of another shape in the same array. The message suggests the n
 
 ### PUCK035
 
-A basis or import graph cannot be composed. The diagnostic names the missing
+An import graph cannot be composed. The diagnostic names the missing
 document, cycle, conflicting path or invalid link. A composition has one
 `entry world`. For a conflict between imports, the importing document can
 write the disputed member or mark an import as a source of defaults.
@@ -317,9 +324,8 @@ that cannot be evaluated when the document compiles, or has the wrong number or 
 Example: `range(0)`, or `min(a, b)` where the spelling is `minimum`. A name bound to a value (a `let`, a parameter or a
 loop variable) hides a `function` of the same name, so calling it is refused with both names.
 
-Fix: pass compile-time values (literals, `let` constants and results of other functions), match the form the message
-quotes, and spell a function exactly as the vocabulary names it. Nothing at run time, such as state, can be an
-argument.
+Fix: use the message to identify the argument, count or domain to correct. Pass compile-time values such as
+literals, `let` constants and function results. Spell the function as the vocabulary names it.
 
 ### PUCK042
 
@@ -345,16 +351,18 @@ Fix: index with a whole number from 0 to the length minus one. Arrays count from
 
 ### PUCK044
 
-A `for` walks something that is not an array known at compile time.
+A `for` needs an array or a string known at compile time.
 
-Fix: walk an array literal, a `let` that holds one, or the result of `range` or `map`.
+Fix: use a literal, a `let` that holds a sequence, or the result of a collection function such as `range`.
 
 ### PUCK047
 
 Compilation work, source size, collection size or nesting depth exceeds a limit.
 
-Fix: split the source, generated data or nesting into smaller pieces. If a
-template calls itself, express the repetition with `for` or `map`.
+Fix: split the source, generated data or nesting into smaller pieces. If the
+message names parentheses, remove redundant groups or bind an inner expression
+to a name and use the name. If a template calls itself, express the repetition
+with `for` or `map`.
 
 ### PUCK048
 
@@ -445,7 +453,8 @@ acknowledged.
 
 A constant, a template or a template parameter is declared twice in one scope.
 
-Fix: rename or delete one. The second declaration is the one refused; the first stands.
+Rename or delete one. The first declaration stands, and the compiler points to the second in the file where it
+was written, including for declarations from imported libraries.
 
 ### PUCK134
 
@@ -458,11 +467,12 @@ names.
 
 ### PUCK135
 
-A template invocation passes an unknown, repeated or excess argument.
+A template or module invocation passes an unknown, repeated or excess argument, omits a required argument, or
+passes a positional argument after a named one.
 
 Example: `pillar(width: 2, heigh: 4)`.
 
-Fix: use the parameter names the message lists. A parameter is given once, by position or by name.
+Pass each required parameter once. Write any positional arguments before the named arguments.
 
 ### PUCK136
 
@@ -501,11 +511,45 @@ layout and comments, so a rewrite that would change what the file means is never
 
 Fix: report the file with the message; the source itself is not at fault.
 
+### PUCK142
+
+A block comment opens with `/*` and reaches the end of the source.
+
+Close the comment with `*/`. The diagnostic marks the opening delimiter.
+
+### PUCK143
+
+A comma is missing between items in a call or parameter list.
+
+Insert a comma between the two items. The diagnostic marks the gap after the preceding item.
+
+### PUCK144
+
+A parameter or generator binding declares the same name twice in one list.
+
+Give the second binding a distinct name and update its uses. The diagnostic marks the duplicate and gives the
+position of the original declaration.
+
+### PUCK145
+
+Formatting would discard or duplicate a comment. The diagnostic quotes the comment and gives its position in
+the original source or the proposed output. Report the source with the diagnostic.
+
+### PUCK146
+
+A rule's `local` reads another local declared after it, such as `local a = b` above `local b = 2`, or reads itself.
+
+Cause: a rule evaluates its locals in the order they are declared, all of them before its gate and effects, so a gate,
+an effect or a `when` may stand anywhere in the body and read any local, but a local that reads a later one has
+nothing to read yet.
+
+Fix: declare the local that is read above the local that reads it.
+
 ## Values and units
 
 ### PUCK024
 
-A value carries a unit in a field the dimension table does not cover.
+A value carries a unit into a model member whose schema admits no unit.
 
 Fix: remove the unit and write the number alone.
 
@@ -551,14 +595,16 @@ Fix: rename it.
 
 ### PUCK053
 
-A default or `bounds` argument does not fit the row's kind, or a declaration's `= value` is not the shape its row takes.
+A default, `bounds` argument, or pool/record initializer does not fit the cell's kind, or a declaration's `= value` is
+not the shape its row or pool takes.
 
 Example: `slot ready = 3` for a Bool row, `initial: a > b` where the comparison is not a constant, `table scores = 5`,
-or `pile deck of cards = 3`.
+`pile deck of cards = 3`, or `pool items of Item capacity(4) = 5`.
 
-Fix: write a literal of the row's kind: whole number for Int, decimal for Fixed, `true` or `false` for Bool, quoted text
-for Text. The message names the kind and what was written. A table's `= value` is an array, keyed `0`, `1`, ... in
-order, or an object, keyed by its members; a pile's is an array of its starting token keys.
+Fix: write a value of the cell's kind: whole number for Int, whole number or decimal for Fixed (`2` reads as `2.0`),
+`true` or `false` for Bool, quoted text for Text. The message names the kind and what was written. A table's `= value`
+is an array, keyed `0`, `1`, ... in order, or an object, keyed by its members; a pile's is an array of its starting
+token keys; a pool's is an array of seed objects.
 
 ### PUCK054
 
@@ -809,7 +855,7 @@ Fix: write the primitive exactly as it is named, with its capitals. The message 
 
 A state row or a record field names an enum the composed world does not declare.
 
-Fix: declare it with `enum Name { ... }` here or in the basis, or write a cell kind (`: Fixed`) if the cells are plain
+Fix: declare it with `enum Name { ... }` here or in an imported document, or write a cell kind (`: Fixed`) if the cells are plain
 values.
 
 ### PUCK106
@@ -823,10 +869,11 @@ use.
 
 ### PUCK107
 
-A row declaration's `: Type` names a record (`table cards: Card`). A row's cells hold a cell kind (`: Fixed`) or an
-enum's ordinals (`: Suit`); a record's instances live in a pool.
+A row declaration's `: Type` or a `record` field's `: Type` names a record (`table cards: Card` or `record Hand { card: Card }`).
+A row's cells and a record's fields hold a cell kind (`: Fixed`) or an enum's ordinals (`: Suit`); a record's instances
+live in a pool.
 
-Fix: declare `pool cards of Card capacity(...)`.
+Fix: declare `pool cards of Card capacity(...)`, or store an instance key/ordinal in the field.
 
 ### PUCK108
 
@@ -934,7 +981,7 @@ lane. The message lists the lanes that were written.
 
 ### PUCK030
 
-The world validator refused the composed document.
+The validator refused the composed world or cartridge document.
 
 Cause: the validator checks the whole world after composition: numeric ranges, references between sections, capacities
 and shapes. Its message names the member in the path the author reads (for example `render.shadowCoverage.near`), says
@@ -947,7 +994,7 @@ error PUCK030: 'render.farDistance' is 0.5, which is outside [1, 8192]. Write a 
 ```
 
 Fix: apply the correction the message gives. The report is placed on the line of the source that wrote the member, even
-when a basis or import wrote it.
+when an import wrote it.
 
 Capacity messages name what used the capacity. For example, `render.lights` holds at most 128 lights; the message lists
 how many are written, which index is the first that does not fit, and how many of each kind the section holds.
@@ -999,7 +1046,7 @@ Fix: declare it once with `let name = #rrggbb` and use the name, so a colour cha
 
 A state-row name resolves to no declared row. The message suggests the nearest rows.
 
-Fix: declare the row in `state.world`, or fix the spelling. A document that composes a basis cannot be checked
+Fix: declare the row in `state.world`, or fix the spelling. A document that composes imports cannot be checked
 standalone, so the linter reports this as a note.
 
 ### PUCK_LINT_006
@@ -1031,10 +1078,3 @@ Fix: use the prefix the message suggests.
 Warning. A vector `mix` term contributes less than 1/64 of the total weight.
 
 Fix: raise its weight, drop the term, or average over a history table instead.
-
-### PUCK_LINT_011
-
-Warning. A division or remainder sits in an arm of a choice (`?:`). A choice evaluates both arms, so a zero divisor
-faults even when the arm is not the one selected.
-
-Fix: guard the operation with an `if`/`else` effect or a short-circuit gate (`and`, `or`).

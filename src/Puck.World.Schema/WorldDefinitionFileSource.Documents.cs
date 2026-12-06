@@ -132,8 +132,8 @@ public static partial class WorldDefinitionFileSource {
     }
 
     // The directory-backed IWorldDocumentSource every local load walks over — the one place Path.Combine/
-    // Path.GetFullPath/File.Exists/File.ReadAllBytes for a basis reference live, so TryLoad's directory behavior and
-    // TryResolveChainFiles' push-side walk can never drift apart.
+    // Path.GetFullPath/File.Exists/File.ReadAllBytes for an import reference live, so TryLoad's directory behavior and
+    // TryResolveChainFiles' push-side read can never drift apart.
     // With a reader, every file it reads comes from the reader rather than the file system, and nothing it composes is
     // held, since no file proves a reader's image still stands.
     private sealed class DirectoryDocumentSource(Func<string, byte[]?>? read = null) : IWorldDocumentSource {
@@ -165,7 +165,7 @@ public static partial class WorldDefinitionFileSource {
             }
 
             if (!Exists(path: resolvedName)) {
-                reason = $"basis document '{name}' (named by {WorldDocumentLabel.Of(path: referrerName)}) does not exist.";
+                reason = $"document '{name}' (named by {WorldDocumentLabel.Of(path: referrerName)}) does not exist.";
 
                 return false;
             }
@@ -175,7 +175,7 @@ public static partial class WorldDefinitionFileSource {
                     ? CompileInputs.ReadAllBytes(path: resolvedName)
                     : read(arg: resolvedName));
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-                reason = $"cannot read basis document '{name}': {WorldDocumentLabel.Failure(exception: exception)}";
+                reason = $"cannot read document '{name}': {WorldDocumentLabel.Failure(exception: exception)}";
 
                 return false;
             }

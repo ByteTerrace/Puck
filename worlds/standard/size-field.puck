@@ -93,16 +93,21 @@ import "paths"
 // squared length, whose quotient with the foot's offset dotted along the span is its progress. Every value here folds
 // at expansion.
 let sizeFieldNoBox = { x0: 0, x1: 0, y0: 0, y1: 0, z0: 0, z1: 0 }
-function sizeFieldZone(frame, zone) = sizeFieldPrepared(sizeFieldPlaced(frame, ({
-  from [0, 0, 0]
-  to [0, 0, 0]
-  reach: 0
-  box: sizeFieldNoBox
-  end: zone.start
-  ease: 0
-  part [0, 1]
-  arc: null
-} with zone)))
+function sizeFieldZone(frame, zone) = sizeFieldPrepared(
+  sizeFieldPlaced(
+    frame,
+    ({
+      from [0, 0, 0]
+      to [0, 0, 0]
+      reach: 0
+      box: sizeFieldNoBox
+      end: zone.start
+      ease: 0
+      part [0, 1]
+      arc: null
+    } with zone)
+  )
+)
 
 // The exponent a progress t in [0, 1] along a path gives its size curve: t itself at `ease` 0, smoothstep's 3t^2 - 2t^3
 // at 1 (still at both ends), and the blend between. The field's rule reads it over a body's progress and an importer
@@ -150,10 +155,7 @@ let b = ((p.start + p.length) / curve.total) in
   end: curve.end
   reach: (curve.reach.base +
     (curve.reach.bySize *
-      maximum(
-        sizeFieldAt(curve.from, curve.to, a, curve.ease),
-        sizeFieldAt(curve.from, curve.to, b, curve.ease)
-      )))
+      maximum(sizeFieldAt(curve.from, curve.to, a, curve.ease), sizeFieldAt(curve.from, curve.to, b, curve.ease))))
   ease: curve.ease
   part [a, b]
   arc: ((p.kind == "arc") ? { centre: p.centre, radius: p.radius, sweep: p.sweep, e1: p.e1, e2: p.e2 } : null)
@@ -189,6 +191,8 @@ function sizeFieldSpanned(zone, span, spanSquared) = zone with {
   spanSquared: ((spanSquared > 0) ? spanSquared : 1)
   plain: ((zone.ease == 0) and (zone.part[0] == 0) and (zone.part[1] == 1))
   curved: (zone.arc != null)
+  // A zone that names no `end` ends at its `start` (sizeFieldZone), so it holds one size throughout.
+  constantSize: (zone.start == zone.end)
 }
 
 // Box zones on parallel flights can share exactly the same progress and size curve. Only moving axes enter the projection.
@@ -197,7 +201,18 @@ function sizeFieldCurve(z) = {
   from [(z.ax ? z.from[0] : 0), (z.ay ? z.from[1] : 0), (z.az ? z.from[2] : 0)]
 }
 
-template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "", keep = []) {
+template sizeField(
+  name,
+  zones,
+  sizes,
+  register = "size",
+  passes = [],
+  passSize = "",
+  frame = frameIdentity,
+  liveScale = null,
+  outside = "",
+  keep = []
+) {
   // The keep boxes, carried into the world, and the body register each body's last applied live ratio lives in; both
   // only where a live scale can change under them.
   let keeps = ((liveScale == null) ? [] : map(keep, b => frameBox(frame, b)))
@@ -217,7 +232,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     }
   }
 
-  let prepared = map(zones, zone => (sizeFieldZone(frame, zone) with { constantSize: (zone.start == zone.end) }))
+  let prepared = map(zones, zone => sizeFieldZone(frame, zone))
   let curves = map(prepared, z => sizeFieldCurve(z))
   let zoneCurves = map(prepared, (zone, i) => (zone with { first: indexOf(curves, curves[i]) }))
   let count = length(zoneCurves)
@@ -397,8 +412,10 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
       local last = bodyState(each, ratioRegister)
       local kept0 = 0
       for (b, k) in keeps {
-        local $"kept{k + 1}" = $"kept{k}" or
+        local $"kept{k + 1}" = (
+          $"kept{k}" or
           ((px >= b.x0) and (px <= b.x1) and (py >= b.y0) and (py <= b.y1) and (pz >= b.z0) and (pz <= b.z1))
+        )
       }
       local kept = $"kept{length(keeps)}"
       local drift = last != ratio
@@ -410,7 +427,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
       setBodyState(key: $each, state: register, expression: target)
     }
     for unused in ((length(keeps) == 0) ? [] : [0]) {
-      if (not (inside or hold)) and kept and drift {
+      if not (inside or hold) and kept and drift {
         setBodyState(key: $each, state: register, expression: bodyState(each, register) * ratio / last)
       }
       if drift {

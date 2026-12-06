@@ -5,17 +5,17 @@ using Puck.Assets.Documents;
 namespace Puck.World;
 
 /// <summary>
-/// Layered world-document composition — the mechanism behind the document root's <c>basis</c> member (see
-/// <see cref="WorldDefinition.Basis"/>). A world file naming a basis is a delta: at load,
-/// <see cref="WorldDefinitionFileSource"/> resolves the basis chain (each file's <c>basis</c> against its own
-/// directory), merges each derived tree over its basis with <see cref="TryMerge"/>, strips the consumed <c>basis</c>
-/// member, and hands the composed tree to the one strict parse → migrate → validate gate every flat document already
-/// crosses. Composition is raw-JSON-tree work, deliberately: a partial basis document (a template authoring only the
-/// shared sections) cannot parse as a <see cref="WorldDefinition"/> on its own — the context's required-member
-/// posture refuses it — so the model only ever sees the finished composition.
+/// Layered world-document composition — the mechanism behind the document root's <c>imports</c> member (see
+/// <see cref="WorldDefinition.Imports"/>). A world file naming imports is a delta: at load,
+/// <see cref="WorldDefinitionFileSource"/> resolves each import against the file's own directory, composes it, merges
+/// the layers in order with <see cref="TryMerge"/>, strips the consumed <c>imports</c> member, and hands the composed
+/// tree to the one strict parse → migrate → validate gate every flat document already crosses. Composition is
+/// raw-JSON-tree work, deliberately: a partial document (a template authoring only the shared sections) cannot parse
+/// as a <see cref="WorldDefinition"/> on its own — the context's required-member posture refuses it — so the model
+/// only ever sees the finished composition.
 /// </summary>
 /// <remarks>
-/// <para>Merge rules (derived over basis, derived wins):</para>
+/// <para>Merge rules, for a layer (the derived tree) over the layer below it (its basis), the derived tree winning:</para>
 /// <list type="bullet">
 /// <item><description>Objects merge member-wise, recursively: a member the derived tree authors replaces or refines
 /// the basis's; a member it omits inherits; an authored <c>null</c> removes the inherited member (how a derived
@@ -55,33 +55,27 @@ namespace Puck.World;
 /// <see cref="TryMerge"/> over the basis reproduces the target — the derivation-preserving <c>world.save</c> path.
 /// Callers must verify the round trip (<see cref="TryMerge"/> + <see cref="Puck.Abstractions.Documents.OrderedJson.Equals"/>) before trusting a
 /// computed delta, and fall back to a flat save when it fails.</para>
-/// <para><c>imports</c> is the fan-in half of composition beside <c>basis</c>'s single-parent chain: an ordered list
-/// of <see cref="WorldImport"/> entries (each document resolved against the importing file's own directory, exactly
-/// like <c>basis</c>; an entry carrying <c>as</c> composes its fragment's names under that alias through
-/// <see cref="WorldModuleNamespace"/>), letting several documents each own one disjoint slice of a world (one per
-/// a subsystem used by multiple worlds) rather than forcing every slice through one basis chain. Each import is fully
-/// resolved, including its own <c>basis</c> and <c>imports</c>. <see cref="TryMergeImports"/> folds defaults imports
-/// and ordinary imports separately in authored order. Composition applies the basis, the two import tiers, and the
-/// file's own body in order, each refining the one before. Both consumed
-/// members are stripped before the strict parse, exactly like <c>basis</c>. Collision policy: within the basis
-/// chain a derived row REFINES its same-key basis row (unchanged, the rule above) — imports are the opposite,
-/// siblings within their tier, so a same-name member of an object or of a same-key row, or a same
-/// unkeyed list, both authored by two imports is a refusal by name (naming the two importing fragments) UNLESS the importing file's own
-/// body also declares that same path — the explicit resolution <see cref="TryMergeImports"/>'s remarks describe. Two
-/// imports agreeing on a value (typically because they share a common ancestor somewhere in their own basis/import
-/// graphs) never collide, so a shared basis diamond composes fine. Cycles across basis and import edges together
-/// refuse by name, and both share the one <see cref="MaxChainDepth"/> ceiling.</para>
+/// <para><c>imports</c> is an ordered list of <see cref="WorldImport"/> entries, each document resolved against the
+/// importing file's own directory; an entry carrying <c>as</c> composes its fragment's names under that alias through
+/// <see cref="WorldModuleNamespace"/>. Each import is fully resolved, including its own <c>imports</c>. Composition
+/// applies two tiers and then the file's own body, each refining the layer below with the merge rules above: first the
+/// <c>defaults</c> imports (the documents this file refines), then the ordinary imports, then the body. Within a tier
+/// the imports are siblings, folded in authored order by <see cref="TryMergeImports"/>: a same-name member of an object
+/// or of a same-key row, or a same unkeyed list, authored by two imports of one tier is a refusal by name (naming the
+/// two importing fragments) UNLESS the importing file's own body also declares that same path — the explicit
+/// resolution <see cref="TryMergeImports"/>'s remarks describe. Two imports agreeing on a value (typically because
+/// they share a common import of their own) never collide, so a diamond composes fine. The consumed member is
+/// stripped before the strict parse. Cycles refuse by name, and every path shares the one <see cref="MaxChainDepth"/>
+/// ceiling.</para>
 /// </remarks>
 public static class WorldDocumentBasis {
-    /// <summary>The document root member naming the basis document this file layers over.</summary>
-    public const string BasisMemberName = "basis";
     /// <summary>The tombstone member: a row carrying <c>"$drop": true</c> beside its identity key removes the
     /// same-key basis row during a keyed-list merge.</summary>
     public const string DropMemberName = "$drop";
     /// <summary>Positions a keyed row before another surviving row's identity during composition.</summary>
     public const string BeforeMemberName = "$before";
-    /// <summary>The document root member naming, in order, the fragment documents this file imports — the fan-in
-    /// half of composition beside the single-parent <see cref="BasisMemberName"/> chain (see the type remarks).</summary>
+    /// <summary>The document root member naming, in order, the documents this file imports (see the type
+    /// remarks).</summary>
     public const string ImportsMemberName = "imports";
     /// <summary>The document root member holding the world's shade programs, each under its content identity; its rows
     /// compose whole (see the type remarks).</summary>

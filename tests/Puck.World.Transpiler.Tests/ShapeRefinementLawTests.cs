@@ -47,7 +47,7 @@ public sealed class ShapeRefinementLawTests {
 
         var (composed, _) = Compose(
             basis: $"prototypes {{\n  prototype \"thing\" {{\n    document {{\n{Creation}      shape Capsule \"body\" {{\n        position [0, 0.3, 0]\n        scale [0.3, 2.2, 0.3]\n      }}\n      shape Box \"visor\" {{\n        material: 1\n        position [0, 1.5, 0.27]\n        scale [0.2, 0.06, 0.05]\n      }}\n    }}\n  }}\n}}\n",
-            child: "basis: \"base\"\n\nprototypes {\n  prototype \"thing\" {\n    document {\n      shape Box \"visor\" { scale [0.4, 0.06, 0.05] }\n      shape Sphere \"knob\" { scale [0.1, 0.1, 0.1] }\n    }\n  }\n}\n",
+            child: "import \"base\" defaults\n\nprototypes {\n  prototype \"thing\" {\n    document {\n      shape Box \"visor\" { scale [0.4, 0.06, 0.05] }\n      shape Sphere \"knob\" { scale [0.1, 0.1, 0.1] }\n    }\n  }\n}\n",
             files: files
         );
         var shapes = Read(composed: composed).Shapes!;
@@ -66,7 +66,7 @@ public sealed class ShapeRefinementLawTests {
 
         var (composed, diagnostics) = Compose(
             basis: $"prototypes {{\n  prototype \"thing\" {{\n    document {{\n{Creation}      shape Box {{ scale [1, 1, 1] }}\n      shape Box {{ scale [2, 2, 2] }}\n    }}\n  }}\n}}\n",
-            child: "basis: \"base\"\n\nprototypes {\n  prototype \"thing\" {\n    document {\n      shape Box \"a\" { scale [3, 3, 3] }\n    }\n  }\n}\n",
+            child: "import \"base\" defaults\n\nprototypes {\n  prototype \"thing\" {\n    document {\n      shape Box \"a\" { scale [3, 3, 3] }\n    }\n  }\n}\n",
             files: files
         );
 

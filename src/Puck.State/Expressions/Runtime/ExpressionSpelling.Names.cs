@@ -15,11 +15,12 @@ public static partial class ExpressionSpelling {
     public static string PrintName(string name, bool quoted = false) {
         ArgumentNullException.ThrowIfNull(argument: name);
 
-        return ((quoted || RowNameNeedsBackquoteForDotSafety(name: name) || !IsBareName(name: name))
+        return ((quoted || NeedsBackquotes(name: name))
             ? $"`{name}`"
             : name
         );
     }
+    private static bool NeedsBackquotes(string name) => (RowNameNeedsBackquoteForDotSafety(name: name) || !IsBareName(name: name));
     /// <summary>Returns the author's spelling of a parsed name: backquoted exactly where it was written backquoted
     /// (<see cref="PrintName(string, bool)"/>), and otherwise as written.</summary>
     /// <param name="name">The parsed name.</param>

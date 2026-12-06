@@ -7,9 +7,9 @@
 // Its document id is `lab-custody`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-custody"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"

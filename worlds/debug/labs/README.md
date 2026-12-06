@@ -27,12 +27,12 @@ Start a lab directly with the `puck` server: `puck_world_start` with
 `document: worlds/debug/labs/<lab>.puck` (and `windowed: true` on a granted GPU
 leg). By hand, `--world worlds/debug/labs/<lab>.puck` on the
 [puck-world recipe](../../../.claude/skills/puck-world/SKILL.md#running-it).
-Every lab on a floor is built on the labs' stage (`basis: "stage"`,
+Every lab on a floor is built on the labs' stage (`import "stage" defaults`,
 [stage.puck](stage.puck): the debug set on an 18 m inspection floor, seating the
 Moth through the standard player module at its centre spawn `stage`), and a lab
 standing its own site (the tree's) or seating another character (the avatar
 lab's home, which seats the standard's walker) on the set itself
-(`basis: "../set"`), which seats no one, composing its own player. A lab
+(`import "../set" defaults`), which seats no one, composing its own player. A lab
 that declares a spawn point names where its seats boot (`bodies.seatSpawns`),
 or composition refuses it, and `puck reach` checks every lab's spawns and route
 points stand on ground and are walked to
@@ -659,8 +659,8 @@ wears the visit's own Moth; one claiming the Moth is substituted in the home,
 since her looks read rows no module carries yet. Each world's door leads to
 the other. Both stand under the labs' midday ([still-noon.puck](../still-noon.puck)),
 its sky mode and the set's controls and noclip (lab-standard). The home stands
-on the debug set (`basis: "../set"`), the visit on the labs' stage, which seats
-the Moth (`basis: "stage"`). Each floor carries a sign that says where you are and what
+on the debug set (`import "../set" defaults`), the visit on the labs' stage, which seats
+the Moth (`import "stage" defaults`). Each floor carries a sign that says where you are and what
 to do, and each door shows its destination's title on its lintel.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
@@ -746,7 +746,7 @@ and its walkway alone, with just enough of the building for every branch to
 land: the hall's floor about the trunk, a stretch of balcony at each landing,
 the magic barrier behind each level-1 landing and the doorway at each level-2
 and level-3 landing, under the debug world's day, on the debug set
-(`basis: "../set"`) with the Moth composed as its player.
+(`import "../set" defaults`) with the Moth composed as its player.
 [tree-walk-tests.puck](../tree-walk-tests.puck) plays the walkway's route
 `tree-walk` through seat 1's own controls on this lab and reads where the walk
 got to and why it stopped, if it did. Place: `hero`, at the walkway's approach.

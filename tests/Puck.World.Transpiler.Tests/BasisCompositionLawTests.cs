@@ -7,9 +7,9 @@ using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
 
-/// <summary>A document composed over a basis is written and refused as its own source: an enum member it writes reads
-/// as its basis reads it, a compile of it rests on the basis it read, and a refusal of one of its rows lands on that
-/// row's line however many rows the basis contributes ahead of it.</summary>
+/// <summary>A document composed over a defaults import is written and refused as its own source: an enum member it
+/// writes reads as the imported document reads it, a compile of it rests on the document it read, and a refusal of one
+/// of its rows lands on that row's line however many rows the import contributes ahead of it.</summary>
 public sealed class BasisCompositionLawTests {
     private const string Element = "enum Element {\n    Nothing\n    Air\n    Water\n    Fire\n    Earth\n}\n";
     private const string Suit = "enum Suit {\n    Clubs\n    Hearts\n}\n";
@@ -57,7 +57,7 @@ public sealed class BasisCompositionLawTests {
 
     // The source that declares the enum carries it into the composed state. The child can name its members in
     // slots, tables, record defaults and pool seeds without emitting a second enum definition.
-    [InlineData("basis: \"base\"")]
+    [InlineData("import \"base\" defaults")]
     [InlineData("import \"base\"")]
     [InlineData("import \"bundle\"")]
     [Theory]
@@ -85,8 +85,8 @@ public sealed class BasisCompositionLawTests {
         Assert.Equal(expected: 3L, actual: Row(document: document, name: "recipe")["cells"]![0]!["value"]!.GetValue<long>());
         Assert.Null(@object: document["state"]!["enums"]);
     }
-    // A basis member spelled like one of the child's own names cannot also read bare, and the one place in the child
-    // that member comes from is its `basis` line.
+    // A member of an enum the defaults declare, spelled like one of the child's own names, cannot also read bare, and
+    // the one place in the child that member comes from is its import line.
     [Fact]
     public void ABasisMemberSpelledLikeAChildsLetIsRefusedAtTheBasisLine() {
         using var files = new TemporaryDirectory();
@@ -95,16 +95,16 @@ public sealed class BasisCompositionLawTests {
 
         var child = files.WriteText(
             name: "child.puck",
-            text: "basis: \"base\"\n\nlet Air = 7\n\nstate {\n    world {\n        slot left: Element = Element.Water\n    }\n}\n"
+            text: "import \"base\" defaults\n\nlet Air = 7\n\nstate {\n    world {\n        slot left: Element = Element.Water\n    }\n}\n"
         );
         var compilation = Compile(path: child);
 
         WorldSources.AssertRefusedAt(
             code: PuckDiagnosticCodes.EnumMemberShadowsConstant,
             diagnostics: compilation.Diagnostics,
-            label: "a basis member spelled like a let",
-            mentions: "(declared by the basis)",
-            needle: "basis:",
+            label: "an imported member spelled like a let",
+            mentions: "(imported from 'base')",
+            needle: "import \"base\" defaults",
             source: File.ReadAllText(path: child)
         );
     }
@@ -117,7 +117,7 @@ public sealed class BasisCompositionLawTests {
         var basis = files.WriteText(name: "base.puck", text: Basis(enums: Element));
         var child = files.WriteText(
             name: "child.puck",
-            text: "basis: \"base\"\n\nstate {\n    world {\n        slot left: Element = Air\n    }\n}\n"
+            text: "import \"base\" defaults\n\nstate {\n    world {\n        slot left: Element = Air\n    }\n}\n"
         );
         var cache = new WorldCompileSession();
 
@@ -142,9 +142,9 @@ public sealed class BasisCompositionLawTests {
     public void ABasisCycleCompiles() {
         using var files = new TemporaryDirectory();
 
-        _ = files.WriteText(name: "b.puck", text: $"basis: \"a\"\n\nstate {{\n{Element}    world {{\n        slot b = 0\n    }}\n}}\n");
+        _ = files.WriteText(name: "b.puck", text: $"import \"a\" defaults\n\nstate {{\n{Element}    world {{\n        slot b = 0\n    }}\n}}\n");
 
-        var a = files.WriteText(name: "a.puck", text: $"basis: \"b\"\n\nstate {{\n{Suit}    world {{\n        slot a = 0\n    }}\n}}\n");
+        var a = files.WriteText(name: "a.puck", text: $"import \"b\" defaults\n\nstate {{\n{Suit}    world {{\n        slot a = 0\n    }}\n}}\n");
         var compilation = Compile(path: a);
 
         Assert.False(
@@ -186,7 +186,7 @@ public sealed class BasisCompositionLawTests {
 
         var child = files.WriteText(
             name: "child.puck",
-            text: $"basis: \"base\"\n\nstate {{\n    world {{\n{world}    }}\n}}\n"
+            text: $"{WorldSources.Header}import \"base\" defaults\n\nstate {{\n    world {{\n{world}    }}\n}}\n"
         );
 
         var (diagnostics, source) = Diagnose(path: child);
@@ -202,7 +202,7 @@ public sealed class BasisCompositionLawTests {
     /// <summary>A test in a source that inherits state from a basis or an import resolves enum member names, given
     /// lines (both slot and keyed rows) and verdict witness rows (Int, Fixed, Bool and Text) against the composed
     /// inherited state, and refuses a keyed given line against an inherited slot row.</summary>
-    [InlineData("basis: \"base\"")]
+    [InlineData("import \"base\" defaults")]
     [InlineData("import \"addon\"")]
     [Theory]
     public void ATestResolvesGivenLinesEnumsAndWitnessesFromInheritedState(string header) {

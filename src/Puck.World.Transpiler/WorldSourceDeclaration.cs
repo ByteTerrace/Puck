@@ -10,7 +10,7 @@ namespace Puck.World.Transpiler;
 /// (<see cref="WorldCompilation.DocumentNames"/>), and the lowering admits exactly the worlds read here, so the two
 /// never disagree.</summary>
 /// <param name="EmitsDocument">Whether the source emits a document. A module library does not: it names no schema and
-/// no basis, declares no world, hands over at least one <c>let</c>, <c>template</c> or <c>test</c>, and every
+/// no basis, declares no world, hands over at least one <c>let</c>, <c>template</c>, <c>test</c> or un-faceted <c>export</c>, and every
 /// statement at its top level is one of those or an <c>import</c>, none of which reaches the document it is written
 /// in; the sources importing it carry what it defines. A library may import only other libraries: a document it
 /// imported would compose into nothing, and the import walk refuses it
@@ -25,7 +25,7 @@ public sealed record WorldSourceDeclaration(bool EmitsDocument, IReadOnlyList<st
     public static WorldSourceDeclaration Of(DocumentNode document) {
         ArgumentNullException.ThrowIfNull(argument: document);
 
-        var emits = ((document.Schema is not null) || (document.Basis is not null));
+        var emits = (document.Schema is not null);
         var worlds = new List<string>();
         var imports = false;
         var hands = false;
@@ -44,9 +44,7 @@ public sealed record WorldSourceDeclaration(bool EmitsDocument, IReadOnlyList<st
                 case ImportNode:
                     imports = true;
                     break;
-                case ExportNode { FacetExplicit: false }:
-                    break;
-                case LetNode or TemplateNode or TestDeclarationNode:
+                case LetNode or TemplateNode or TestDeclarationNode or ExportNode { FacetExplicit: false }:
                     hands = true;
                     break;
                 case ErrorStatementNode:

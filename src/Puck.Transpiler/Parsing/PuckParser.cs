@@ -12,8 +12,6 @@ namespace Puck.Transpiler.Parsing;
 
 /// <summary>High-performance recursive-descent parser for the Puck authoring language.</summary>
 public static partial class PuckParser {
-    private static readonly PuckWhiteSpaceParser WhiteSpace = new();
-
     /// <summary>Reads the top-level schema directive by running the scanner/lexer only, skipping comments, strings, and nested blocks.</summary>
     /// <param name="source">The source text.</param>
     /// <param name="schema">The parsed top-level schema string, or null if omitted.</param>
@@ -51,12 +49,10 @@ public static partial class PuckParser {
                     continue;
                 }
 
-                // Strings (raw, interpolated, or regular)
-                if ((c == '"') || ((c == '$') && (cursor.PeekNext() == '"'))) {
-                    if (TryReadName(admitted: NameForms.Interpolated | NameForms.String, context: context, spelling: out _, text: out _)) {
-                        SkipWhiteSpace(context: context);
-                        continue;
-                    }
+                if (Tokens(context).At(cursor.Offset) is { Kind: SourceLexemes.Kind.String or SourceLexemes.Kind.Backquoted } token) {
+                    cursor.Advance(token.End - token.Start);
+                    SkipWhiteSpace(context);
+                    continue;
                 }
 
                 // Numbers: digits or negative number
@@ -111,18 +107,22 @@ public static partial class PuckParser {
         string? defaultSchema = null,
         DiagnosticBag? diagnostics = null,
         IDocumentVocabulary? vocabulary = null
+    ) => ParseDocumentWithDiagnostics(source, defaultSchema, diagnostics, vocabulary, out _);
+
+    internal static CompilationResult<DocumentNode> ParseDocumentWithDiagnostics(
+        string source, string? defaultSchema, DiagnosticBag? diagnostics, IDocumentVocabulary? vocabulary, out SourceLexemes.Index? tokens
     ) {
         ArgumentNullException.ThrowIfNull(source);
 
         diagnostics ??= new DiagnosticBag();
-        try { SourceLexemes.Validate(source: source); } catch (PuckParseException error) {
-            diagnostics.ReportError(code: error.Code, message: error.Reason, span: new SourceSpan(error.Offset, 1, error.Line, error.Column));
+        tokens = null;
+        ParseContext context;
+        try { context = CreateContext(diagnostics: diagnostics, source: source, vocabulary: vocabulary); } catch (PuckParseException error) {
+            diagnostics.ReportError(code: error.Code, message: error.Reason, span: new SourceSpan(error.Offset, Math.Max(1, error.Length), error.Line, error.Column));
             return new CompilationResult<DocumentNode>(Diagnostics: diagnostics, Value: null);
         }
-        var context = CreateContext(diagnostics: diagnostics, source: source, vocabulary: vocabulary);
+        tokens = Tokens(context);
         var schema = defaultSchema;
-        string? basis = null;
-        var basisSpan = SourceSpan.None;
         var schemaSpan = SourceSpan.None;
         var statements = new List<StatementNode>();
         var recovering = false;
@@ -130,7 +130,7 @@ public static partial class PuckParser {
         SkipWhiteSpace(context: context);
 
         while (!context.Scanner.Cursor.Eof) {
-            // Peek next token to check for header schema / basis directives
+            // Peek next token to check for the header schema directive
             if (TryMatchKeyword(context: context, keyword: "schema")) {
                 var schemaStart = (context.Scanner.Cursor.Offset - "schema".Length);
 
@@ -148,26 +148,6 @@ public static partial class PuckParser {
                 }
                 var (sLine, sCol) = GetLineAndColumn(buffer: source, offset: context.Scanner.Cursor.Offset);
                 diagnostics.ReportError(code: PuckDiagnosticCodes.Syntax, message: "Expected schema identifier or string after 'schema'", span: new SourceSpan(context.Scanner.Cursor.Offset, 1, sLine, sCol));
-                SynchronizeToStatementBoundary(context: context);
-                continue;
-            }
-
-            if (TryMatchKeyword(context: context, keyword: "basis")) {
-                var basisStart = (context.Scanner.Cursor.Offset - "basis".Length);
-
-                var (basisLine, basisCol) = GetLineAndColumn(buffer: source, offset: basisStart);
-                SkipWhiteSpace(context: context);
-                TryConsume(c: ':', context: context);
-                TryConsume(c: '=', context: context);
-                SkipWhiteSpace(context: context);
-                if (TryReadName(admitted: NameForms.String, context: context, spelling: out _, text: out var basisVal)) {
-                    basis = basisVal;
-                    basisSpan = new SourceSpan(basisStart, (context.Scanner.Cursor.Offset - basisStart), basisLine, basisCol);
-                    ConsumeSeparator(context: context);
-                    continue;
-                }
-                var (bLine, bCol) = GetLineAndColumn(buffer: source, offset: context.Scanner.Cursor.Offset);
-                diagnostics.ReportError(code: PuckDiagnosticCodes.Syntax, message: "Expected string path after 'basis'", span: new SourceSpan(context.Scanner.Cursor.Offset, 1, bLine, bCol));
                 SynchronizeToStatementBoundary(context: context);
                 continue;
             }
@@ -205,19 +185,17 @@ public static partial class PuckParser {
         var (line, col) = GetLineAndColumn(buffer: source, offset: 0);
         var doc = new DocumentNode(
             Schema: schema,
-            Basis: basis,
             Statements: statements,
             Offset: 0,
             Length: source.Length,
             Line: line,
             Column: col
         ) {
-            BasisSpan = ((basisSpan.Line > 0) ? basisSpan : new SourceSpan(0, source.Length, line, col)),
             SchemaSpan = schemaSpan,
         };
 
         try {
-            return new CompilationResult<DocumentNode>(Diagnostics: diagnostics, Value: PuckSyntaxTrivia.Attach(document: doc, source: source));
+            return new CompilationResult<DocumentNode>(Diagnostics: diagnostics, Value: PuckSyntaxTrivia.Attach(document: doc, tokens: tokens));
         } catch (PuckParseException error) {
             diagnostics.ReportError(code: error.Code, message: error.Reason, span: new SourceSpan(error.Offset, 1, error.Line, error.Column));
             return new CompilationResult<DocumentNode>(Diagnostics: diagnostics, Value: null);
@@ -235,7 +213,10 @@ public static partial class PuckParser {
         if (result.Diagnostics.HasErrors) {
             var firstError = result.Diagnostics.First(predicate: d => (d.Severity == DiagnosticSeverity.Error));
 
-            throw new PuckParseException(firstError.Message, offset: firstError.Span.Offset, line: firstError.Span.Line, column: firstError.Span.Column) { Code = firstError.Code };
+            throw new PuckParseException(firstError.Message, offset: firstError.Span.Offset, line: firstError.Span.Line, column: firstError.Span.Column) {
+                Code = firstError.Code,
+                Length = firstError.Span.Length,
+            };
         }
         return result.Value!;
     }
@@ -244,8 +225,6 @@ public static partial class PuckParser {
     /// <returns>The parsed expression AST.</returns>
     public static ExpressionNode ParseExpression(string source) {
         ArgumentNullException.ThrowIfNull(source);
-        SourceLexemes.Validate(source: source);
-
         var context = CreateContext(source: source);
 
         SkipWhiteSpace(context: context);
@@ -302,8 +281,8 @@ public static partial class PuckParser {
             if (diagnostics is null) {
                 throw;
             }
-            diagnostics.ReportError(code: ex.Code, message: ReasonOf(buffer: context.Scanner.Buffer, fault: ex), span: new SourceSpan(ex.Offset, Math.Max(val1: 1, val2: (cursor.Offset - ex.Offset)), ex.Line, ex.Column));
-            SynchronizeToStatementBoundary(context: context);
+            diagnostics.ReportError(code: ex.Code, message: ReasonOf(buffer: context.Scanner.Buffer, fault: ex), span: new SourceSpan(ex.Offset, ex.Length > 0 ? ex.Length : Math.Max(1, cursor.Offset - ex.Offset), ex.Line, ex.Column));
+            SynchronizeToStatementBoundary(context, startOffset);
             var len = Math.Max(val1: 1, val2: (cursor.Offset - startOffset));
 
             return new ErrorStatementNode(ex.Message, startOffset, len, line, col);
@@ -378,8 +357,9 @@ public static partial class PuckParser {
                 : (PuckDiagnosticCodes.Syntax, startOffset, line, col, UnreadableStatementReason(fault: ex))
             );
 
-            diagnostics.ReportError(code: code, message: message, span: new SourceSpan(offset, Math.Max(val1: 1, val2: (cursor.Offset - offset)), faultLine, faultCol));
-            SynchronizeToStatementBoundary(context: context);
+            var length = ex is PuckParseException { Length: > 0 } located ? located.Length : Math.Max(1, cursor.Offset - offset);
+            diagnostics.ReportError(code, message, new SourceSpan(offset, length, faultLine, faultCol));
+            SynchronizeToStatementBoundary(context, startOffset);
 
             return new ErrorStatementNode(message, startOffset, Math.Max(val1: 1, val2: (cursor.Offset - startOffset)), line, col);
         }
@@ -524,32 +504,7 @@ public static partial class PuckParser {
         }
 
         if (TryMatchStatementKeyword(context: context, keyword: "let")) {
-            SkipWhiteSpace(context: context);
-            if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var varName)) {
-                throw CreateException(context: context, message: "Expected identifier after 'let'");
-            }
-
-            SkipWhiteSpace(context: context);
-            var colon = false;
-
-            if (!TryConsume(c: '=', context: context) && !(colon = TryConsume(c: ':', context: context))) {
-                throw CreateException(context: context, message: $"Expected '=' or ':' after variable name '{varName}'");
-            }
-
-            // `let reach: m = 3` annotates the value's unit; `let reach: 3` is the colon spelling of `=`. Only a colon
-            // takes an annotation, so `let twice = x => x * 2` is a lambda, never a unit `x`.
-            var unit = (colon ? TryReadUnitAnnotation(context: context) : null);
-            var valueStart = context.Scanner.Cursor.Offset;
-
-            var (valueLine, valueColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: valueStart);
-            var val = ParseExpression(context: context);
-            var len = (context.Scanner.Cursor.Offset - startOffset);
-
-            if (unit is not null) {
-                val = new UnitAnnotationNode(Column: valueColumn, Length: (context.Scanner.Cursor.Offset - valueStart), Line: valueLine, Offset: valueStart, Unit: unit, Value: val);
-            }
-
-            return new LetNode(Column: col, Length: len, Line: line, Name: varName, Offset: startOffset, Value: val);
+            return ParseLetStatement(context, startOffset, line, col);
         }
 
         if (TryMatchStatementKeyword(context: context, keyword: "for")) {
@@ -557,7 +512,7 @@ public static partial class PuckParser {
         }
 
         if (TryMatchStatementKeyword(context: context, keyword: "if")) {
-            return ParseConditionalStatement(col: col, context: context, diagnostics: diagnostics, line: line, schema: schema, startOffset: startOffset, vocabulary: vocabulary);
+            return ParseIfStatement(col: col, context: context, diagnostics: diagnostics, line: line, schema: schema, startOffset: startOffset, vocabulary: vocabulary);
         }
 
         if (TryMatchStatementKeyword(context: context, keyword: "use")) {
@@ -671,8 +626,8 @@ public static partial class PuckParser {
             // round-trips this way), so names crossing a newline must be told apart from the next statement: a
             // continuation line is one indented deeper than the `export` keyword's own column. Without that test a
             // bare `export action` swallows the following statement's leading token as an export name.
-            if (facetExplicit && (!AtEndOfLogicalStatement(buffer: context.Scanner.Buffer, offset: context.Scanner.Cursor.Offset)
-                || ContinuesOnDeeperIndentedLine(context.Scanner.Buffer, context.Scanner.Cursor.Offset, col))) {
+            if (facetExplicit && (!AtEndOfLogicalStatement(context, context.Scanner.Cursor.Offset)
+                || ContinuesOnDeeperIndentedLine(context, context.Scanner.Cursor.Offset, col))) {
                 while (true) {
                     SkipWhiteSpace(context: context);
                     if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var exportName)) {
@@ -743,7 +698,9 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: $"Expected '{{' body for template '{templateName}'");
             }
 
-            var body = ParseBlock(context, identifier: templateName, name: null, target: null, startOffset: startOffset, line: line, col: col, diagnostics: diagnostics);
+            var bodyStart = cursor.Offset;
+            var (bodyLine, bodyColumn) = GetLineAndColumn(context.Scanner.Buffer, bodyStart);
+            var body = ParseBlock(context, identifier: templateName, name: null, target: null, startOffset: bodyStart, line: bodyLine, col: bodyColumn, diagnostics: diagnostics);
             var len = (cursor.Offset - startOffset);
 
             return new TemplateNode(Body: body, Column: col, Length: len, Line: line, Name: templateName, Offset: startOffset, Parameters: parameters) { IsModule = isModule, IsShade = isShade };
@@ -772,10 +729,10 @@ public static partial class PuckParser {
         // A row or pool declaration opens only when its name follows the keyword on the same line, so an ordinary
         // `table: ...`, `slot: ...` or `pool: ...` property, its colon right after the word, still parses as a property.
         // A row declaration's name may be an interpolation, which no property spells either.
-        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier, context: context, keyword: "pool")) {
+        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "pool")) {
             return ParseStatePoolDeclaration(col: col, context: context, line: line, startOffset: startOffset);
         }
-        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier, context: context, keyword: "pairPool")) {
+        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "pairPool")) {
             return ParseStatePairPoolDeclaration(col: col, context: context, line: line, startOffset: startOffset);
         }
 
@@ -803,19 +760,19 @@ public static partial class PuckParser {
             return ParseRuleBlock(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset);
         }
 
-        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "table")) {
+        if (TryMatchRowKeyword(context, "table")) {
             return ParseStateTableDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
-        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "slot")) {
+        if (TryMatchRowKeyword(context, "slot")) {
             return ParseStateSlotDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
-        if (TryMatchPileKeyword(context: context)) {
+        if (TryMatchRowKeyword(context, "pile")) {
             return ParseStatePileDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
-        if (TryMatchKeywordFollowedByName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, keyword: "grid")) {
+        if (TryMatchRowKeyword(context, "grid")) {
             return ParseStateGridDeclaration(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
@@ -917,7 +874,7 @@ public static partial class PuckParser {
         // flag inside a `placement { }` row. Tested BEFORE the two-token block form below, because that form spans
         // whitespace including newlines and would otherwise read a flag and the block statement following it as one
         // `identifier name { }` header.
-        if ((context.Scanner.Buffer[startOffset] != '"') && AtEndOfLogicalStatement(buffer: context.Scanner.Buffer, offset: afterFirstIdOffset)) {
+        if ((context.Scanner.Buffer[startOffset] != '"') && AtEndOfLogicalStatement(context, afterFirstIdOffset)) {
             cursor.ResetPosition(position: afterFirstIdPosition);
 
             return new FlagStatementNode(Column: col, Length: (afterFirstIdOffset - startOffset), Line: line, Name: firstId, Offset: startOffset);
@@ -971,10 +928,8 @@ public static partial class PuckParser {
             }
         }
 
-        throw CreateException(context: context, message: DiagnosticText.Compose(
-                fix: $"Check what follows '{firstId}': a block takes a name and '{{', a property takes ':' or '='",
-                problem: $"The text after '{firstId}' does not form a statement"
-            ));
+        throw Tokens(context).Fault(afterFirstIdOffset,
+            $"A property named '{firstId}' needs ':' or '=' before its value. For a named block, follow the block name with '{{'.");
     }
     // `for item in sequence { … }` and `for (item, index) in sequence { … }`.
     // `body` parses one statement of the loop's body where the loop stands somewhere other than a document block,
@@ -987,15 +942,12 @@ public static partial class PuckParser {
 
         return new ForStatementNode(item, index, sequence, statements, startOffset, (cursor.Offset - startOffset), line, col);
     }
-    // `if cond { … }`, with an optional `else { … }` or `else if …` tail, in document position. An `else if` is an Else
-    // holding one nested ConditionalStatementNode, as a rule body's `if` chains. `body` parses one statement of each
-    // branch where the `if` stands somewhere other than a document block, such as a table's cell body.
-    private static ConditionalStatementNode ParseConditionalStatement(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, string? schema, IDocumentVocabulary? vocabulary, Func<ParseContext, DiagnosticBag?, StatementNode?>? body = null) {
+    // A rule reads a gate and document positions read a compile-time value. Both share the branch syntax.
+    private static StatementNode ParseIfStatement(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, string? schema = null, IDocumentVocabulary? vocabulary = null, Func<ParseContext, DiagnosticBag?, StatementNode?>? body = null, bool rule = false) {
         var cursor = context.Scanner.Cursor;
-        var condition = ParseExpression(context: context);
+        SyntaxNode condition = rule ? ParseGate(context, diagnostics) : ParseExpression(context);
 
         SkipWhiteSpace(context: context);
-        var openOffset = cursor.Offset;
         if (!TryConsume(c: '{', context: context)) {
             throw CreateException(context: context, message: "Expected '{' starting an 'if' body");
         }
@@ -1013,7 +965,7 @@ public static partial class PuckParser {
             var (elseLine, elseCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: elseStart);
 
             if (TryMatchKeyword(context: context, keyword: "if")) {
-                otherwise = [ParseConditionalStatement(body: body, col: elseCol, context: context, diagnostics: diagnostics, line: elseLine, schema: schema, startOffset: elseStart, vocabulary: vocabulary)];
+                otherwise = [ParseIfStatement(body: body, col: elseCol, context: context, diagnostics: diagnostics, line: elseLine, rule: rule, schema: schema, startOffset: elseStart, vocabulary: vocabulary)];
             } else {
                 if (!TryConsume(c: '{', context: context)) {
                     throw CreateException(context: context, message: "Expected '{' or 'if' after 'else'");
@@ -1025,7 +977,10 @@ public static partial class PuckParser {
             cursor.ResetPosition(position: savedPosition);
         }
 
-        return new ConditionalStatementNode(condition, then, otherwise, startOffset, (cursor.Offset - startOffset), line, col) { BodyOpenOffset = openOffset };
+        var length = cursor.Offset - startOffset;
+        return condition is PredicateNode gate
+            ? new IfStatementNode(gate, then, otherwise, startOffset, length, line, col)
+            : new ConditionalStatementNode((ExpressionNode)condition, then, otherwise, startOffset, length, line, col);
     }
     // The statements of a compile-time body after its opening brace, through its closing one. `body` parses one statement
     // where the body stands somewhere other than a document block; null parses document statements.
@@ -1054,35 +1009,15 @@ public static partial class PuckParser {
 
         SkipWhiteSpace(context: context);
 
-        string item;
-        string? index = null;
-
-        if (cursor.Current == '(') {
-            cursor.Advance();
-            SkipWhiteSpace(context: context);
-
-            if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out item)) {
-                throw CreateException(context: context, message: "Expected an item name after 'for ('");
-            }
-
-            SkipWhiteSpace(context: context);
-
-            if (TryConsume(c: ',', context: context)) {
-                SkipWhiteSpace(context: context);
-
-                if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out index)) {
-                    throw CreateException(context: context, message: "Expected an index name after 'for (item,'");
-                }
-            }
-
-            SkipWhiteSpace(context: context);
-
-            if (!TryConsume(c: ')', context: context)) {
-                throw CreateException(context: context, message: "Expected ')' closing a 'for' binding list");
-            }
-        } else if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out item)) {
-            throw CreateException(context: context, message: "Expected an item name after 'for'");
+        var binders = new Dictionary<string, SourceSpan>(StringComparer.Ordinal);
+        var names = cursor.Current == '('
+            ? ReadList(context, '(', ')', "generator bindings", ListSeparators.Comma, _ => ReadBinder(context, "generator bindings", binders))
+            : [ReadBinder(context, "generator bindings", binders)];
+        if (names.Count is < 1 or > 2) {
+            throw CreateException(context, "A generator takes an item name and an optional index name");
         }
+        var item = names[0];
+        var index = names.Count == 2 ? names[1] : null;
 
         SkipWhiteSpace(context: context);
 
@@ -1137,87 +1072,48 @@ public static partial class PuckParser {
 
         return new BlockNode(Identifier: identifier, Name: name, Target: target, Statements: statements, Offset: startOffset, Length: len, Line: line, Column: col);
     }
-    private static void SynchronizeToStatementBoundary(ParseContext context) {
+    private static void SynchronizeToStatementBoundary(ParseContext context, int statementStart = -1) {
         var cursor = context.Scanner.Cursor;
-        var startOffset = cursor.Offset;
-        var braceDepth = 0;
-        var parenDepth = 0;
-        var bracketDepth = 0;
+        var tokens = Tokens(context);
+        if (statementStart < 0) { statementStart = cursor.Offset; }
+        var offset = cursor.Offset;
 
-        while (!cursor.Eof) {
-            var c = cursor.Current;
+        // The failed reader may have looked through the end of the statement for a continuation.
+        if (offset > statementStart && tokens.HasLineBreak(tokens.TriviaStart(offset), offset)) { return; }
 
-            if (c == '{') {
-                braceDepth++;
-                cursor.Advance();
-                continue;
-            }
-            if (c == '}') {
-                if (braceDepth > 0) {
-                    braceDepth--;
-                    cursor.Advance();
-                    continue;
-                }
-                // Stop at closing brace of the current block without consuming it,
-                // but if we started right on it, consume it to prevent infinite loop
-                if (cursor.Offset == startOffset) {
-                    cursor.Advance();
-                }
+        while (offset < tokens.Source.Length) {
+            var next = tokens.SkipTrivia(offset);
+            if (tokens.HasLineBreak(offset, next)) {
+                offset = next;
                 break;
             }
-            if (c == '(') {
-                parenDepth++;
-                cursor.Advance();
-                continue;
+            offset = next;
+            if (offset >= tokens.Source.Length || tokens.Source[offset] == '}') { break; }
+            if (tokens.Source[offset] is ';' or ',') {
+                offset++;
+                break;
             }
-            if (c == ')') {
-                if (parenDepth > 0) {
-                    parenDepth--;
-                }
-                cursor.Advance();
-                continue;
+            if (tokens.At(offset) is { Kind: not SourceLexemes.Kind.None } token) {
+                offset = token.End;
+            } else if (tokens.Close(offset) is var close && close >= 0) {
+                offset = close + 1;
+            } else {
+                offset++;
             }
-            if (c == '[') {
-                bracketDepth++;
-                cursor.Advance();
-                continue;
-            }
-            if (c == ']') {
-                if (bracketDepth > 0) {
-                    bracketDepth--;
-                }
-                cursor.Advance();
-                continue;
-            }
-
-            // Check for statement delimiters when not inside nested parens/brackets
-            if ((braceDepth == 0) && (parenDepth == 0) && (bracketDepth == 0)) {
-                if (c == ';') {
-                    cursor.Advance();
-                    SkipWhiteSpace(context: context);
-                    return;
-                }
-                if ((c == '\n') || (c == '\r')) {
-                    cursor.Advance();
-                    SkipWhiteSpace(context: context);
-                    return;
-                }
-            }
-
-            cursor.Advance();
         }
-        SkipWhiteSpace(context: context);
+        if (offset > cursor.Offset) { cursor.Advance(offset - cursor.Offset); }
+        SkipWhiteSpace(context);
     }
     private static ExpressionNode ParsePostfixExpression(ParseContext context, bool allowWith = true) {
         var expr = ParsePrimaryExpression(context: context);
 
         while (true) {
-            var beforeTrivia = context.Scanner.Cursor.Offset;
-
             SkipWhiteSpace(context: context);
 
-            var trivia = context.Scanner.Buffer.AsSpan(beforeTrivia, (context.Scanner.Cursor.Offset - beforeTrivia));
-            var separated = (trivia.IndexOf(value: '\n') >= 0);
+            var tokens = Tokens(context);
+            var next = context.Scanner.Cursor.Offset;
+            var previousEnd = tokens.TriviaStart(next);
+            var separated = tokens.HasLineBreak(previousEnd, next);
             var cur = context.Scanner.Cursor.Current;
 
             if ((cur == '.') && (context.Scanner.Cursor.PeekNext() != '.')) {
@@ -1234,10 +1130,10 @@ public static partial class PuckParser {
 
             // Index read: expr[index]. The '[' must be ADJACENT — an array's elements are newline-separated, so a
             // '[' that opens the next line is the next element, never an index on the previous one.
-            if ((cur == '[') && !separated) {
+            if ((cur == '[') && previousEnd == next) {
                 context.Scanner.Cursor.Advance();
 
-                var index = ParseExpression(context: context);
+                var index = ReadNestedExpression(context);
 
                 SkipWhiteSpace(context: context);
 
@@ -1251,6 +1147,7 @@ public static partial class PuckParser {
             }
 
             // Function call on identifier expression: expr(arg1, arg2)
+            if (cur == '(' && BreaksListItem(context)) { break; }
             if ((cur == '(') && (expr is IdentifierExpressionNode identExpr)) {
                 expr = ParseCallExpression(context, identExpr.Name, identExpr.Offset, identExpr.Line, identExpr.Column);
                 continue;
@@ -1302,7 +1199,7 @@ public static partial class PuckParser {
             var length = (cursor.Offset - startOffset);
 
             SkipWhiteSpace(context: context);
-            return ((cursor.Current == '(')
+            return ((cursor.Current == '(' && !BreaksListItem(context))
                 ? ParseCallExpression(col: col, context: context, functionName: quoted, line: line, startOffset: startOffset)
                 : new IdentifierExpressionNode(Column: col, Length: length, Line: line, Name: $"`{quoted}`", Offset: startOffset));
         }
@@ -1318,7 +1215,7 @@ public static partial class PuckParser {
         // Parentheses: ( expr )
         if (cursor.Current == '(') {
             cursor.Advance();
-            var inner = ParseExpression(context: context);
+            var inner = ReadNestedExpression(context);
 
             SkipWhiteSpace(context: context);
             if (!TryConsume(c: ')', context: context)) {
@@ -1402,22 +1299,15 @@ public static partial class PuckParser {
             while (!cursor.Eof && (char.IsAsciiHexDigit(c: cursor.Current) || (cursor.Current == '_'))) {
                 cursor.Advance();
             }
-            var hexLen = (cursor.Offset - hexStart);
+            var rawHex = context.Scanner.Buffer[hexStart..cursor.Offset].Replace("_", "");
+            var spelling = context.Scanner.Buffer[startOffset..cursor.Offset];
 
-            if (hexLen == 0) {
-                throw CreateException(context: context, message: DiagnosticText.Compose(
-                    example: "0xFF",
-                    fix: "Write one or more hexadecimal digits after '0x'",
-                    problem: "'0x' is not followed by a hexadecimal digit"
-                ));
+            if (rawHex.Length == 0) {
+                throw Tokens(context).Fault(startOffset, $"'{spelling}' has no hexadecimal digits. Write at least one digit after '0x'.", length: cursor.Offset - startOffset);
             }
-            var rawHex = context.Scanner.Buffer.Substring(length: hexLen, startIndex: hexStart).Replace(newValue: "", oldValue: "_");
 
             if (!long.TryParse(rawHex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var hexVal)) {
-                throw CreateException(context: context, message: DiagnosticText.Compose(
-                    fix: "Use at most 16 hexadecimal digits",
-                    problem: $"The hex literal '0x{rawHex}' has too many digits"
-                ));
+                throw Tokens(context).Fault(startOffset, $"'{spelling}' does not fit a 64-bit hexadecimal integer.", length: cursor.Offset - startOffset);
             }
             var totalHexVal = (isNegative ? -hexVal : hexVal);
 
@@ -1455,7 +1345,8 @@ public static partial class PuckParser {
             var afterExponent = (cursor.Offset + 1);
             var buffer = context.Scanner.Buffer;
 
-            if ((afterExponent < buffer.Length) && (buffer[afterExponent] is '+' or '-')) {
+            var signedExponent = afterExponent < buffer.Length && buffer[afterExponent] is '+' or '-';
+            if (signedExponent) {
                 afterExponent++;
             }
             if ((afterExponent < buffer.Length) && char.IsAsciiDigit(c: buffer[afterExponent])) {
@@ -1465,6 +1356,9 @@ public static partial class PuckParser {
                     cursor.Advance();
                 }
                 numLength = (cursor.Offset - numStart);
+            } else if (signedExponent) {
+                cursor.Advance(afterExponent - cursor.Offset);
+                throw Tokens(context).Fault(startOffset, $"'{buffer[startOffset..afterExponent]}' needs digits after the exponent sign.", length: afterExponent - startOffset);
             }
         }
 
@@ -1484,13 +1378,8 @@ public static partial class PuckParser {
             if (!long.TryParse(signedNumStr, System.Globalization.CultureInfo.InvariantCulture, out var l)) {
                 if (ulong.TryParse(cleanNumStr, System.Globalization.CultureInfo.InvariantCulture, out var ul) && !isNegative) {
                     numVal = ul;
-                } else if (double.TryParse(signedNumStr, System.Globalization.CultureInfo.InvariantCulture, out var dbl)) {
-                    numVal = dbl;
                 } else {
-                    throw CreateException(context: context, message: DiagnosticText.Compose(
-                        fix: "Use a whole number that fits in a signed 64-bit integer, or write it as a decimal such as 1e19 if it is a real value",
-                        problem: $"The integer '{signedNumStr}' is too large"
-                    ));
+                    throw Tokens(context).Fault(startOffset, $"'{context.Scanner.Buffer[startOffset..cursor.Offset]}' does not fit a 64-bit integer. Use an exponent to write an approximate decimal.", length: cursor.Offset - startOffset);
                 }
             } else {
                 numVal = l;
@@ -1602,66 +1491,36 @@ public static partial class PuckParser {
 
         return new ColorExpressionNode(Hex: hex, Offset: startOffset, Length: (cursor.Offset - startOffset), Line: line, Column: col);
     }
+    private static LetNode ParseLetStatement(ParseContext context, int start, int line, int column) {
+        var cursor = context.Scanner.Cursor;
+        if (!TryReadName(context, NameForms.Identifier, out var name, out _)) {
+            throw CreateException(context, "Expected identifier after 'let'");
+        }
+        var colon = false;
+        if (!TryConsume(context, '=') && !(colon = TryConsume(context, ':'))) {
+            throw CreateException(context, $"Expected '=' or ':' after variable name '{name}'");
+        }
+        var unit = colon ? TryReadUnitAnnotation(context) : null;
+        SkipWhiteSpace(context);
+        var valueStart = cursor.Offset;
+        var value = ParseExpression(context);
+        if (unit is not null) {
+            var (valueLine, valueColumn) = GetLineAndColumn(context.Scanner.Buffer, valueStart);
+            value = new UnitAnnotationNode(Unit: unit, Value: value, Offset: valueStart, Length: cursor.Offset - valueStart, Line: valueLine, Column: valueColumn);
+        }
+        return new LetNode(Name: name, Value: value, Offset: start, Length: cursor.Offset - start, Line: line, Column: column);
+    }
+
     private static ArrayExpressionNode ParseArrayExpression(ParseContext context) {
         var cursor = context.Scanner.Cursor;
-        var startOffset = cursor.Offset;
-
-        var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
-
-        cursor.Advance(); // consume '['
-        var elements = ParseArrayElements(context: context, terminator: ']');
-
-        SkipWhiteSpace(context: context);
-        if (!TryConsume(c: ']', context: context)) {
-            throw CreateException(context: context, message: "Expected ']' closing array");
-        }
-
-        return new ArrayExpressionNode(Elements: elements, Offset: startOffset, Length: (cursor.Offset - startOffset), Line: line, Column: col);
+        var start = cursor.Offset;
+        var (line, column) = GetLineAndColumn(context.Scanner.Buffer, start);
+        var elements = ReadList(context, '[', ']', "array", ListSeparators.Array, _ => ReadArrayItem(context));
+        return new ArrayExpressionNode(Elements: elements, Offset: start, Length: cursor.Offset - start, Line: line, Column: column);
     }
-    private static List<ExpressionNode> ParseArrayElements(ParseContext context, char terminator, List<LetNode>? bindings = null) {
-        var cursor = context.Scanner.Cursor;
-        var elements = new List<ExpressionNode>();
 
-        SkipWhiteSpace(context: context);
-
-        while (!cursor.Eof && (cursor.Current != terminator)) {
-            if ((bindings is not null) && (elements.Count == 0) && TryMatchStatementKeyword(context: context, keyword: "let")) {
-                var letStart = (cursor.Offset - "let".Length);
-
-                var (letLine, letCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: letStart);
-
-                SkipWhiteSpace(context: context);
-                if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var varName)) {
-                    throw CreateException(context: context, message: "Expected identifier after 'let'");
-                }
-                SkipWhiteSpace(context: context);
-                if (!TryConsume(c: '=', context: context) && !TryConsume(c: ':', context: context)) {
-                    throw CreateException(context: context, message: $"Expected '=' or ':' after variable name '{varName}'");
-                }
-                var val = ParseExpression(context: context);
-                var letLength = ((val.Offset + val.Length) - letStart);
-
-                bindings.Add(item: new LetNode(Column: letCol, Length: letLength, Line: letLine, Name: varName, Offset: letStart, Value: val));
-                ConsumeSeparator(context: context);
-                SkipWhiteSpace(context: context);
-                continue;
-            }
-
-            if (TryParseForExpression(context: context, loop: out var loop)) {
-                elements.Add(item: loop);
-            } else {
-                elements.Add(item: ParseExpression(context: context));
-            }
-
-            SkipWhiteSpace(context: context);
-            if (cursor.Current == ',') {
-                cursor.Advance();
-                SkipWhiteSpace(context: context);
-            }
-        }
-
-        return elements;
-    }
+    private static ExpressionNode ReadArrayItem(ParseContext context) =>
+        TryParseForExpression(context, out var loop) ? loop : ParseExpression(context);
     private static bool TryParseForExpression(ParseContext context, out ForExpressionNode loop) {
         loop = null!;
         var cursor = context.Scanner.Cursor;
@@ -1674,12 +1533,17 @@ public static partial class PuckParser {
         var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
         var (item, index, sequence) = ParseForHead(context: context);
         var bindings = new List<LetNode>();
-        var body = ParseArrayElements(bindings: bindings, context: context, terminator: '}');
-
-        SkipWhiteSpace(context: context);
-        if (!TryConsume(c: '}', context: context)) {
-            throw CreateException(context: context, message: "Expected '}' closing a 'for' expression");
-        }
+        var nodes = ReadList<SyntaxNode>(context, '{', '}', "generator body", ListSeparators.Array, itemIndex => {
+            var start = cursor.Offset;
+            if (itemIndex == bindings.Count && TryMatchStatementKeyword(context, "let")) {
+                var (bindingLine, bindingColumn) = GetLineAndColumn(context.Scanner.Buffer, start);
+                var binding = ParseLetStatement(context, start, bindingLine, bindingColumn);
+                bindings.Add(binding);
+                return binding;
+            }
+            return ReadArrayItem(context);
+        }, opened: true);
+        var body = nodes.OfType<ExpressionNode>().ToArray();
 
         loop = new ForExpressionNode(
             Body: body,
@@ -1696,109 +1560,51 @@ public static partial class PuckParser {
     }
     private static ObjectExpressionNode ParseObjectExpression(ParseContext context) {
         var cursor = context.Scanner.Cursor;
-        var startOffset = cursor.Offset;
-
-        var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
-
-        cursor.Advance(); // consume '{'
-        var properties = new List<PropertyNode>();
-
-        SkipWhiteSpace(context: context);
-
-        while (!cursor.Eof && (cursor.Current != '}')) {
-            var propStart = cursor.Offset;
-
-            var (pLine, pCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: propStart);
-
-            if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out _, text: out var propKey)) {
-                throw CreateException(context: context, message: $"Expected property key inside object, got '{cursor.Current}'");
+        var start = cursor.Offset;
+        var (line, column) = GetLineAndColumn(context.Scanner.Buffer, start);
+        var properties = ReadList(context, '{', '}', "object", ListSeparators.Object, itemIndex => {
+            var property = cursor.Offset;
+            var (propertyLine, propertyColumn) = GetLineAndColumn(context.Scanner.Buffer, property);
+            if (!TryReadName(context, NameForms.Identifier | NameForms.String, out var key, out _)) {
+                throw CreateException(context, $"Expected property key inside object, got '{cursor.Current}'");
             }
 
-            SkipWhiteSpace(context: context);
-            if ((cursor.Current == ':') || (cursor.Current == '=')) {
+            SkipWhiteSpace(context);
+            var value = cursor.Current switch {
+                ':' or '=' => ReadPropertyValue(),
+                '{' => ParseObjectExpression(context),
+                '[' => ParseArrayExpression(context),
+                _ => throw CreateException(context, $"Expected ':', '=', '{{', or '[' after property key '{key}'"),
+            };
+            return new PropertyNode(Name: key, Value: value, Offset: property, Length: cursor.Offset - property, Line: propertyLine, Column: propertyColumn);
+
+            ExpressionNode ReadPropertyValue() {
                 cursor.Advance();
-                SkipWhiteSpace(context: context);
-
-                // `key: { }` and `key: [ ]` read as `key { }` and `key [ ]`: one node, printed without the separator.
-                var valExpr = cursor.Current switch {
-                    '{' => ParseObjectExpression(context: context),
-                    '[' => ParseArrayExpression(context: context),
-                    _ => ParseMemberValue(context: context),
-                };
-
-                properties.Add(item: new PropertyNode(Name: propKey, Value: valExpr, Offset: propStart, Length: (cursor.Offset - propStart), Line: pLine, Column: pCol));
-            } else if (cursor.Current == '{') {
-                var nestedObj = ParseObjectExpression(context: context);
-
-                properties.Add(item: new PropertyNode(Name: propKey, Value: nestedObj, Offset: propStart, Length: (cursor.Offset - propStart), Line: pLine, Column: pCol));
-            } else if (cursor.Current == '[') {
-                var nestedArr = ParseArrayExpression(context: context);
-
-                properties.Add(item: new PropertyNode(Name: propKey, Value: nestedArr, Offset: propStart, Length: (cursor.Offset - propStart), Line: pLine, Column: pCol));
-            } else {
-                throw CreateException(context: context, message: $"Expected ':', '=', '{{', or '[' after property key '{propKey}'");
+                return ParseMemberValue(context);
             }
-
-            ConsumeSeparator(context: context);
-        }
-
-        if (!TryConsume(c: '}', context: context)) {
-            throw CreateException(context: context, message: "Expected '}' closing object expression");
-        }
-
-        return new ObjectExpressionNode(Properties: properties, Offset: startOffset, Length: (cursor.Offset - startOffset), Line: line, Column: col);
+        });
+        return new ObjectExpressionNode(Properties: properties, Offset: start, Length: cursor.Offset - start, Line: line, Column: column);
     }
+
     private static CallExpressionNode ParseCallExpression(ParseContext context, string functionName, int startOffset, int line, int col) {
         var cursor = context.Scanner.Cursor;
-
-        if (!TryConsume(c: '(', context: context)) {
-            throw CreateException(context: context, message: $"Expected '(' after function name '{functionName}'");
+        var arguments = ReadList(context, '(', ')', $"call to '{functionName}'", ListSeparators.Comma, index => {
+            var start = cursor.Offset;
+            var beforeName = cursor.Position;
+            var (argumentLine, argumentColumn) = GetLineAndColumn(context.Scanner.Buffer, start);
+            var name = TryReadName(context, NameForms.Identifier, out var candidate, out _) && TryConsume(context, ':')
+                ? candidate
+                : null;
+            if (name is null) { cursor.ResetPosition(beforeName); }
+            var value = ParseArgumentValue(context, functionName, name, index);
+            return new ArgumentNode(Name: name, Value: value, Offset: start, Length: cursor.Offset - start, Line: argumentLine, Column: argumentColumn);
+        });
+        var tokens = Tokens(context);
+        var next = tokens.SkipTrivia(cursor.Offset);
+        if (next < tokens.Source.Length && tokens.Source[next] == '(' && !tokens.HasLineBreak(cursor.Offset, next)) {
+            throw tokens.Fault(next, "A call's result cannot be called.");
         }
-
-        var arguments = new List<ArgumentNode>();
-
-        SkipWhiteSpace(context: context);
-
-        while (!cursor.Eof && (cursor.Current != ')')) {
-            var argStart = cursor.Offset;
-
-            var (aLine, aCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: argStart);
-            string? argName = null;
-
-            // Check if named argument: name: expr
-            var peekPosition = cursor.Position;
-
-            if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var candidateName)) {
-                SkipWhiteSpace(context: context);
-                if (cursor.Current == ':') {
-                    cursor.Advance();
-                    argName = candidateName;
-                } else {
-                    // Reset to before candidateName
-                    cursor.ResetPosition(position: peekPosition);
-                }
-            }
-
-            var val = ParseArgumentValue(argumentName: argName, callName: functionName, context: context, positionalIndex: arguments.Count);
-
-            arguments.Add(item: new ArgumentNode(Name: argName, Value: val, Offset: argStart, Length: (cursor.Offset - argStart), Line: aLine, Column: aCol));
-
-            SkipWhiteSpace(context: context);
-            if (cursor.Current == ',') {
-                cursor.Advance();
-                SkipWhiteSpace(context: context);
-            } else {
-                break;
-            }
-        }
-
-        if (!TryConsume(c: ')', context: context)) {
-            throw CreateException(context: context, message: $"Expected ')' closing call to '{functionName}'");
-        }
-
-        var totalLen = (cursor.Offset - startOffset);
-
-        return new CallExpressionNode(Arguments: arguments, Column: col, Length: totalLen, Line: line, Name: functionName, Offset: startOffset);
+        return new CallExpressionNode(Name: functionName, Arguments: arguments, Offset: startOffset, Length: cursor.Offset - startOffset, Line: line, Column: col);
     }
     private static bool TryMatchKeyword(ParseContext context, string keyword) {
         var cursor = context.Scanner.Cursor;
@@ -1833,23 +1639,12 @@ public static partial class PuckParser {
     // declare a kind (`Point`, `Module exporting a, b`), and a shade parameter may carry `structural`.
     private static List<TemplateParameterNode> ParseParameterList(ParseContext context, string owner, bool allowModuleKinds = false, bool allowStructural = false) {
         var cursor = context.Scanner.Cursor;
-        var parameters = new List<TemplateParameterNode>();
-
-        SkipWhiteSpace(context: context);
-        if (!TryConsume(c: '(', context: context)) {
-            throw CreateException(context: context, message: $"Expected '(' opening {owner}'s parameters");
-        }
-        SkipWhiteSpace(context: context);
-        while (!cursor.Eof && (cursor.Current != ')')) {
+        var binders = new Dictionary<string, SourceSpan>(StringComparer.Ordinal);
+        return ReadList(context, '(', ')', $"{owner}'s parameters", ListSeparators.Comma, itemIndex => {
             var parameterStart = cursor.Offset;
-
-            var (parameterLine, parameterColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: parameterStart);
-            var structural = (allowStructural && TryMatchKeyword(context: context, keyword: "structural"));
-
-            if (structural) { SkipWhiteSpace(context: context); }
-            if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var parameterName)) {
-                throw CreateException(context: context, message: $"Expected a parameter name in {owner}");
-            }
+            var (parameterLine, parameterColumn) = GetLineAndColumn(context.Scanner.Buffer, parameterStart);
+            var structural = allowStructural && TryMatchKeyword(context, "structural");
+            var parameterName = ReadBinder(context, $"{owner}'s parameters", binders);
 
             string? kind = null;
             string? unit = null;
@@ -1910,7 +1705,7 @@ public static partial class PuckParser {
             }
             var fallback = (TryConsume(c: '=', context: context) ? ParseExpression(context: context) : null);
 
-            parameters.Add(item: new TemplateParameterNode(
+            return new TemplateParameterNode(
                 Column: parameterColumn,
                 DefaultValue: fallback,
                 Length: (cursor.Offset - parameterStart),
@@ -1922,15 +1717,8 @@ public static partial class PuckParser {
                 Kind = kind,
                 RequiredExports = requiredExports,
                 Unit = unit,
-            });
-            SkipWhiteSpace(context: context);
-            if (!TryConsume(c: ',', context: context)) { break; }
-            SkipWhiteSpace(context: context);
-        }
-        if (!TryConsume(c: ')', context: context)) {
-            throw CreateException(context: context, message: $"Expected ')' closing {owner}'s parameters");
-        }
-        return parameters;
+            };
+        });
     }
     // `rule template name(p, q = d) { … }`: rule-body statements spliced into the rule body that calls the template.
     private static TemplateNode ParseRuleTemplate(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics) {
@@ -1973,11 +1761,7 @@ public static partial class PuckParser {
         }
 
         var buffer = cursor.Buffer;
-        var probe = cursor.Offset;
-
-        while ((probe < buffer.Length) && (buffer[probe] is ' ' or '\t')) {
-            probe++;
-        }
+        var probe = Tokens(context).SkipTrivia(cursor.Offset);
         // A keyword followed by ':', '{', '[' or a lone '=' is a member named by the word, never the statement.
         if ((probe < buffer.Length) && ((buffer[probe] is ':' or '{' or '[') || ((buffer[probe] == '=') && (((probe + 1) >= buffer.Length) || (buffer[(probe + 1)] != '='))))) {
             cursor.ResetPosition(position: saved);
@@ -1987,20 +1771,35 @@ public static partial class PuckParser {
 
         return true;
     }
-    private static bool TryMatchKeywordFollowedByName(ParseContext context, string keyword, NameForms admitted) {
+    private static bool TryMatchRowKeyword(ParseContext context, string keyword) {
+        if (TryMatchKeywordFollowedByName(context, keyword, NameForms.Identifier | NameForms.Interpolated | NameForms.String, acrossLines: true)) {
+            return true;
+        }
         var cursor = context.Scanner.Cursor;
         var saved = cursor.Position;
+        if (!TryMatchKeyword(context, keyword)) { return false; }
+        var tokens = Tokens(context);
+        var next = tokens.SkipTrivia(cursor.Offset);
+        if (next == tokens.Source.Length || tokens.Source[next] is '}' or ',' or ';') { return true; }
+        cursor.ResetPosition(saved);
+        return false;
+    }
 
-        if (TryMatchKeyword(context: context, keyword: keyword) && SkipSpacesOnLine(context: context)) {
-            if (TryReadName(admitted: admitted, context: context, spelling: out _, text: out _)) {
-                cursor.ResetPosition(position: saved);
+    private static bool TryMatchKeywordFollowedByName(ParseContext context, string keyword, NameForms admitted, bool acrossLines = false) {
+        var cursor = context.Scanner.Cursor;
+        var saved = cursor.Position;
+        if (!TryMatchKeyword(context, keyword)) { return false; }
 
-                return TryMatchKeyword(context: context, keyword: keyword);
-            }
+        var tokens = Tokens(context);
+        var next = tokens.SkipTrivia(cursor.Offset, sameLine: !acrossLines);
+        var token = tokens.At(next);
+        if (next != cursor.Offset &&
+            ((token.Kind == SourceLexemes.Kind.String && (admitted & (token.Interpolated ? NameForms.Interpolated : NameForms.String)) != 0) ||
+            ((admitted & NameForms.Identifier) != 0 && IdentifierSpelling.ScanName(tokens.Source, next) > 0))) {
+            return true;
         }
 
-        cursor.ResetPosition(position: saved);
-
+        cursor.ResetPosition(saved);
         return false;
     }
     // A call statement through an aliased import, `m.sized(size: 7)`: the dotted segments must touch and end at '(',
@@ -2061,24 +1860,25 @@ public static partial class PuckParser {
             SkipWhiteSpace(context: context);
         }
     }
-    private static void SkipWhiteSpace(ParseContext context) {
-        var result = new ParseResult<TextSpan>();
+    private static SourceLexemes.Index Tokens(ParseContext context) => ((PuckParseContext)context).Tokens;
 
-        WhiteSpace.Parse(context: context, result: ref result);
+    private static void SkipWhiteSpace(ParseContext context) {
+        var cursor = context.Scanner.Cursor;
+        var next = Tokens(context).SkipTrivia(cursor.Offset);
+        if (next > cursor.Offset) { cursor.Advance(next - cursor.Offset); }
     }
-    private static ParseContext CreateContext(string source, IDocumentVocabulary? vocabulary = null, DiagnosticBag? diagnostics = null) {
-        return new PuckParseContext(diagnostics: diagnostics, scanner: new Scanner(buffer: source), vocabulary: vocabulary) {
-            WhiteSpaceParser = WhiteSpace,
-        };
-    }
+    private static ParseContext CreateContext(string source, IDocumentVocabulary? vocabulary = null, DiagnosticBag? diagnostics = null) =>
+        new PuckParseContext(new Scanner(buffer: source), vocabulary, diagnostics);
 
     // The vocabulary and the bag ride the context so the expression grammar, which threads neither, can ask how a
     // call's argument is written.
     private sealed class PuckParseContext(Scanner scanner, IDocumentVocabulary? vocabulary, DiagnosticBag? diagnostics) : ParseContext(scanner) {
+        public SourceLexemes.Index Tokens { get; } = new(scanner.Buffer);
         public DiagnosticBag? Bag { get; } = diagnostics;
         public IDocumentVocabulary? Vocabulary { get; } = vocabulary;
 
         public int ExpressionDepth { get; set; }
+        public bool LineSeparatedItems { get; set; }
     }
 
     // An argument the vocabulary owns (a name, a cell key, a value expression) carries its parsed operand tree
@@ -2092,7 +1892,7 @@ public static partial class PuckParser {
             (context is PuckParseContext { Vocabulary: { } vocabulary } owned) &&
             ((argumentName ?? vocabulary.NameCallArgument(callName: callName, positionalIndex: positionalIndex)) is { } resolved) &&
             (vocabulary.ClassifyArgument(argumentName: resolved, callName: callName) is var form and (DocumentValueForm.Name or DocumentValueForm.Key or DocumentValueForm.Expression)) &&
-            !IsWholeStringOrContainer(buffer: context.Scanner.Buffer, offset: cursor.Offset)
+            !IsWholeStringOrContainer(context, cursor.Offset)
         ) {
             var start = cursor.Offset;
 
@@ -2110,7 +1910,7 @@ public static partial class PuckParser {
 
             var span = new SourceSpan(start, (cursor.Offset - start), line, column);
 
-            var operand = CreateOperand(column: column, form: form, length: span.Length, line: line, offset: start, text: text);
+            var operand = CreateOperand(context, text, span, form);
 
             if (form == DocumentValueForm.Expression) {
                 operand = ValidateOperand(operand, owned.Bag);
@@ -2141,7 +1941,7 @@ public static partial class PuckParser {
 
         var position = cursor.Position;
 
-        if (IsWholeStringOrContainer(buffer: context.Scanner.Buffer, offset: position.Offset)) {
+        if (IsWholeStringOrContainer(context, position.Offset)) {
             return ParseExpression(context: context);
         }
 
@@ -2153,7 +1953,7 @@ public static partial class PuckParser {
 
             // The compile-time grammar reads ahead for an operator, so it may already stand past a line break: it
             // read the whole member when a line ended behind it or a terminator stands in front of it.
-            if (BrokeLine(buffer: context.Scanner.Buffer, offset: cursor.Offset) || EndsMemberValue(buffer: context.Scanner.Buffer, offset: cursor.Offset)) {
+            if (AtEndOfLogicalStatement(context, Tokens(context).TriviaStart(cursor.Offset), expressionClosers: true)) {
                 return parsed;
             }
         } catch (PuckParseException error) {
@@ -2167,7 +1967,7 @@ public static partial class PuckParser {
         var (line, column) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: position.Offset);
         var held = ScanOperandSpan(context: context, stopKeywords: null);
 
-        var operand = CreateOperand(column: column, form: DocumentValueForm.Unclassified, length: (cursor.Offset - position.Offset), line: line, offset: position.Offset, text: held);
+        var operand = CreateOperand(context, held, new SourceSpan(position.Offset, cursor.Offset - position.Offset, line, column), DocumentValueForm.Unclassified);
 
         if ((held.Length > 0) && (operand.Syntax is not null)) {
             return operand;
@@ -2180,39 +1980,13 @@ public static partial class PuckParser {
 
         return parsed!;
     }
-    private static bool BrokeLine(string buffer, int offset) {
-        for (var index = (offset - 1); ((index >= 0) && char.IsWhiteSpace(c: buffer[index])); index--) {
-            if (buffer[index] is '\n' or '\r') {
-                return true;
-            }
-        }
-
-        return false;
+    // An interpolation can stand alone or supply one atom to an operand.
+    private static bool IsWholeStringOrContainer(ParseContext context, int offset) {
+        var tokens = Tokens(context);
+        return offset < tokens.Source.Length &&
+            (tokens.Source[offset] is '"' or '[' or '{' ||
+            (tokens.At(offset) is { Kind: SourceLexemes.Kind.String } token && AtEndOfLogicalStatement(context, token.End, expressionClosers: true)));
     }
-    private static bool EndsMemberValue(string buffer, int offset) {
-        while ((offset < buffer.Length) && (buffer[offset] is ' ' or '\t')) {
-            offset++;
-        }
-
-        return (
-            (offset >= buffer.Length) ||
-            (buffer[offset] is ',' or '}' or ')' or ']' or ';' or '\n' or '\r') ||
-            ((buffer[offset] == '/') && ((offset + 1) < buffer.Length) && (buffer[(offset + 1)] is '/' or '*'))
-        );
-    }
-    // A string literal is the member's whole value only when the value ends where the string closes: an
-    // interpolated string with more behind it is an atom that opens an operand.
-    private static bool IsWholeStringOrContainer(string buffer, int offset) => (
-        (offset < buffer.Length) &&
-        (
-            (buffer[offset] is '"' or '[' or '{') ||
-            (
-                (buffer[offset] == '$') && ((offset + 1) < buffer.Length) && (buffer[(offset + 1)] == '"') &&
-                (StringLiteralEnd(buffer: buffer, offset: offset) is var end) &&
-                ((end < 0) || EndsMemberValue(buffer: buffer, offset: end))
-            )
-        )
-    );
 
     private static readonly Puck.Abstractions.CodeDerivedTable<string, int[]> LineStartsCache = new();
 
@@ -2221,14 +1995,14 @@ public static partial class PuckParser {
             var starts = new List<int> { 0 };
 
             for (var i = 0; (i < b.Length); i++) {
-                if (b[i] == '\n') {
+                if (b[i] == '\n' || (b[i] == '\r' && (i + 1 >= b.Length || b[i + 1] != '\n'))) {
                     starts.Add(item: (i + 1));
                 }
             }
 
             return starts.ToArray();
         });
-    private static (int Line, int Column) GetLineAndColumn(string buffer, int offset) {
+    internal static (int Line, int Column) GetLineAndColumn(string buffer, int offset) {
         var starts = GetLineStarts(buffer: buffer);
         var idx = Array.BinarySearch(array: starts, value: offset);
 

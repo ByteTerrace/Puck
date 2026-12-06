@@ -511,11 +511,25 @@ winner would make moving an import change unrelated settings. Marking individual
 values as defaults in their defining module would require authors to change that
 module before reusing it in a new context. Explicit tiers keep the neutral
 default. Peers must agree or the importing body must settle the named conflict.
-The mechanism supplies no look or setting. It uses the existing basis overlay
-rules between tiers, including keyed row refinement.
+The mechanism supplies no look or setting. It uses the ordinary overlay rules
+between tiers, including keyed row refinement.
+
+An import is a module that binds only what it exports, whichever tier it
+sits in, so a world composing another world's pieces reaches only their exports
+(the authors' worlds compose the gallery that way). The exception is a
+`defaults` import of a world by a document that is that world: the imported
+document writes a `documentId`, and the importer writes the same one or none.
+That is the world refined (its tests, its saved deltas, the resume wrapper),
+which reads the world's own names, so it lends the importer, and the imports
+beside it, every name it declares. Identity marks the relationship rather than
+the tier, because a `defaults` import of another world's pieces only orders
+values and must keep their encapsulation. A fragment such as `gallery/set`
+writes no `documentId`, so no importer, with an identity or without one,
+reaches past its exports. One import form with two tiers carries both relationships,
+so a document names everything it composes in one ordered list.
 
 Enums travel with the document that defines them. Before lowering a world, the
-compiler reads the enum definitions supplied by its basis and imports, so the
+compiler reads the enum definitions supplied by its imports, so the
 ordinal used by a rule comes from the vocabulary the world composes. Keeping
 each enum declaration in its owning fragment lets chess and its callers share
 one member order. See [document imports](../reference/dsl.md#composing-document-imports).
@@ -715,10 +729,11 @@ is PUCK024, and two dimensions meeting where they must agree are PUCK137.
   radians everywhere else, which is the only unit a field's context decides).
 - **Where it stops.** Anything the rules do not cover (a member read, a record,
   a call to an author's `function`, a collection builtin) infers as unknown and
-  is never refused, so the check refuses only what it has proven wrong. Template
-  and function parameters take no annotation yet, and the field table
-  (`WorldDocumentEmitterUnits`) still classifies fields by name and holds no
-  compound dimension; both are [open items](../plans/open-items.md#authoring-units).
+  is never refused, so the check refuses only what it has proven wrong. Each
+  model member's dimension (including compound dimensions such as `m/s` and
+  `rad/s`) comes from `WorldModelShape` / `[DocumentUnit]` carried through
+  lowering; template and function parameter annotations and creation-local unit
+  `u` remain [open items](../plans/open-items.md#authoring-units).
 - **Door.** `DocumentDimensions` is the one judge, called by
   `DocumentLowering.Evaluate` once per expression a field receives;
   `UnitConversion` is the one table of what a unit measures and is worth.
@@ -803,11 +818,11 @@ and truth operators yield Int even when they read Fixed operands. An unconstrain
 integral expression infers Int; a decimal spelling such as `1.0` selects Fixed
 for an unconstrained expression. A gate converts its result to truth without
 a kind annotation.
-Rule locals run in declaration order before the rule's gate and effects.
-Declarations after a gate or effect are refused: move the declaration before
-the gate to request that pre-effect read. A local may read earlier locals,
-never a later declaration. This keeps the runtime's existing evaluation
-model visible in the source.
+Rule locals run in declaration order before the rule's gate and effects, so a
+local may stand anywhere in the body and the gate and every effect read every
+local. A local may read earlier locals, never a later declaration or itself
+(PUCK146, which names both locals as written), which keeps the runtime's
+evaluation order visible where it matters: between locals.
 
 ### Numeric kinds
 

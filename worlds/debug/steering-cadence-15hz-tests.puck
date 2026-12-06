@@ -2,8 +2,9 @@
 // the half tick it overshot into the next, and 0.7 s is ten and a half ticks. `puck test
 // worlds/debug/steering-cadence-15hz-tests.puck --reproduce` replays it bit for bit.
 schema: "puck.world.definition.v1"
-basis: "steering-cadence-tests"
 documentId: "steering-cadence-15hz-tests"
+
+import "steering-cadence-tests" defaults
 
 simulation {
   rateHz: 15

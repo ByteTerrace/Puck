@@ -383,10 +383,9 @@ public sealed record WorldProjectionDocument(
 /// <para>At <see cref="WorldDisclosureTier.Replica"/> <see cref="Compose"/> answers <see langword="null"/> and the
 /// caller sends the definition whole, in the compact form every definition travels in
 /// (<see cref="WorldDefinitionSerialization.SerializeCompact"/>). For a flat document that download re-serializes to
-/// the authored file's canonical bytes; for a document loaded from a <c>basis</c> delta it is the flattened
-/// composition — self-contained by
-/// construction, since a live document never carries a basis (see <see cref="WorldDefinition.Basis"/>), and a
-/// receiver has no directory to resolve one against.</para>
+/// the authored file's canonical bytes; for a document composed from imports it is the flattened composition —
+/// self-contained by construction, since a live document never carries imports (see
+/// <see cref="WorldDefinition.Imports"/>), and a receiver has no directory to resolve one against.</para>
 /// </remarks>
 public static class WorldProjection {
     /// <summary>Gets the definition an observer holds when nothing of a world is disclosed to it — the

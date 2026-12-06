@@ -14,9 +14,9 @@
 // decision's common and option effects are one firing. W16 distinguishes an absent body target from a stored zero.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "rule-faults-tests"
 
+import "stage" defaults
 import "stand-in"
 
 let faultAlphabet = [
@@ -43,12 +43,20 @@ patterns [
 
 state {
   lattices [
-    grid(name: "faultGrid", origin: [0, 0, 0], cellSize: 1, width: 2, depth: 2, wrap: None, directions: [
-      { name: "N", x: 0, y: -1 }
-      { name: "E", x: 1, y: 0 }
-      { name: "S", x: 0, y: 1 }
-      { name: "W", x: -1, y: 0 }
-    ])
+    grid(
+      name: "faultGrid",
+      origin: [0, 0, 0],
+      cellSize: 1,
+      width: 2,
+      depth: 2,
+      wrap: None,
+      directions: [
+        { name: "N", x: 0, y: -1 }
+        { name: "E", x: 1, y: 0 }
+        { name: "S", x: 0, y: 1 }
+        { name: "W", x: -1, y: 0 }
+      ]
+    )
     grid(name: "searchGrid", origin: [0, 0, 0], cellSize: 1, width: 4, depth: 1, wrap: None)
   ]
   spaces {
@@ -639,12 +647,12 @@ rule "token-absent" {
 
 // W7: the left side reads an empty pile's endpoint, absent; the right side is still read, and its fault wins.
 rule "absent-left-fault" {
-  when not (tokens[zone(emptyDeck, last)] + 0) == cards[1 / a]
+  when not tokens[zone(emptyDeck, last)] == cards[1 / a]
   mode: Level
   fired.absentLeft += 1
 }
 rule "absent-left-absent" {
-  when not (tokens[zone(emptyDeck, last)] + 0) == cards[b]
+  when not tokens[zone(emptyDeck, last)] == cards[b]
   mode: Level
   control.absentLeft += 1
 }
@@ -817,7 +825,7 @@ rule "neighbour-score-fault" {
     option "meet" {
       score: meetScore[$right] / choiceDivisor
       decided.scoreLanded += 1
-      neighbors {
+      neighbors: {
         candidateBudget: 8
         halfAngleDegrees: 180
         maxCandidates: 4
@@ -844,7 +852,7 @@ rule "neighbour-effect-fault" {
       score: meetScore[$right]
       decided.effectLanded += 1
       decided.effectSink = meetScore[$right] / choiceDivisor
-      neighbors {
+      neighbors: {
         candidateBudget: 8
         halfAngleDegrees: 180
         maxCandidates: 4
@@ -871,7 +879,7 @@ rule "liveness-untaken-removal" {
     option "meet" {
       score: meetScore[$right]
       decided.untakenLanded += 1
-      neighbors {
+      neighbors: {
         candidateBudget: 8
         halfAngleDegrees: 180
         maxCandidates: 4
@@ -896,7 +904,7 @@ rule "liveness-removal" {
     option "meet" {
       score: removedScore[$right]
       decided.removedOption += 1
-      neighbors {
+      neighbors: {
         candidateBudget: 8
         halfAngleDegrees: 180
         maxCandidates: 4
@@ -923,7 +931,7 @@ rule "liveness-count-alone" {
     option "meet" {
       score: aloneScore[$right]
       decided.aloneOption += 1
-      neighbors {
+      neighbors: {
         candidateBudget: 8
         halfAngleDegrees: 180
         maxCandidates: 4
@@ -951,7 +959,7 @@ rule "liveness-count-install" {
     option "meet" {
       score: countedScore[$right]
       decided.countedOption += 1
-      neighbors {
+      neighbors: {
         candidateBudget: 8
         halfAngleDegrees: 180
         maxCandidates: 4

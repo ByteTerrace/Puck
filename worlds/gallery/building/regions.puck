@@ -11,14 +11,17 @@ function storeyPlace(name, level, x0, x1, z0, z1) = {
 
 function galleryStoreyId(level) = $"gallery-level-{level}"
 
-let galleryStoreyPlaces = map(range(0, 4), level => storeyPlace(
-  galleryStoreyId(level),
-  level,
-  galleryWestIn,
-  galleryEast,
-  (wingSouth + galleryWall),
-  galleryNorth
-))
+let galleryStoreyPlaces = map(
+  range(0, 4),
+  level => storeyPlace(
+    galleryStoreyId(level),
+    level,
+    galleryWestIn,
+    galleryEast,
+    (wingSouth + galleryWall),
+    galleryNorth
+  )
+)
 
 // The building's inside as one place: within the walls' inner faces, from half a metre under level 0's floor to the
 // roof, every storey round the nave's void. The wing's strip over the forecourt stays out, so no stretch of ground

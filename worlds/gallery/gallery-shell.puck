@@ -5,9 +5,9 @@
 // `--world worlds/gallery/gallery-shell.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "set"
 documentId: "gallery-shell"
 
+import "set" defaults
 import "defaults"
 import "shapes"
 import "building/layout"

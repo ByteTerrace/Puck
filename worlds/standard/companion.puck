@@ -648,7 +648,15 @@ template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
 // radians, `focusDistance` how far ahead it looks, and `response` the `dynamics` row it eases on (camera.puck's
 // `cameraOperatorResponse` authors `camera-operator`; null holds it rigid to the body's every turn). `slot` is the
 // companion's population slot, as `companion` names it.
-template companionEye(owner, slot, name = null, eyeOffset = [0, 0.13, -0.1], fov = 1.0, focusDistance = 6, response = "camera-operator") {
+template companionEye(
+  owner,
+  slot,
+  name = null,
+  eyeOffset = [0, 0.13, -0.1],
+  fov = 1.0,
+  focusDistance = 6,
+  response = "camera-operator"
+) {
   cameras [
     ridingCamera(
       name: ((name == null) ? $"companion{owner}-eye" : name),

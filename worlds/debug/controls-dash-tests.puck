@@ -2,9 +2,9 @@
 // The small studio uses the real Moth kit and bindings without unrelated debug machines: D moves right and the pad's
 // West button dashes, the standard's only dash bind.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "controls-dash-tests"
 
+import "stage" defaults
 import "../gallery/set-controls"
 
 prototypes {

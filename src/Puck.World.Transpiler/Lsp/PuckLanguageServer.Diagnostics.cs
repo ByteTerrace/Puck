@@ -505,9 +505,9 @@ public sealed partial class PuckLanguageServer {
 
                     if (
                         (m_lastCompilations.TryGetValue(key: ownerUri, value: out var lastComp)) &&
-                        (lastComp.SourceMap.TryGetSpan(jsonPointer: "/basis", span: out var basisSpan) || lastComp.SourceMap.TryGetSpan(jsonPointer: "/imports/0", span: out basisSpan))
+                        lastComp.SourceMap.TryGetSpan(jsonPointer: "/imports/0", span: out var importSpan)
                     ) {
-                        useSpan = basisSpan;
+                        useSpan = importSpan;
                     }
 
                     var ownerLabel = ((diagnosis.Request.SourcePath is { Length: > 0 } path)

@@ -255,8 +255,8 @@ public sealed partial record TransformStatementNode(
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record TransactionStatementNode(
-    IReadOnlyList<StatementNode> MainEffects,
-    IReadOnlyList<StatementNode>? OnFailureEffects,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> MainEffects,
+    [property: SyntaxBody(alternate: true)] IReadOnlyList<StatementNode>? OnFailureEffects,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -285,8 +285,8 @@ public sealed partial record TransactionStatementNode(
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record IfStatementNode(
     PredicateNode Condition,
-    IReadOnlyList<StatementNode> Then,
-    IReadOnlyList<StatementNode>? Else,
+    [property: SyntaxBody(nameof(IfStatementNode.Condition))] IReadOnlyList<StatementNode> Then,
+    [property: SyntaxBody(alternate: true)] IReadOnlyList<StatementNode>? Else,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -311,7 +311,7 @@ public sealed partial record IfStatementNode(
 public sealed partial record RepeatStatementNode(
     ExpressionNode Count,
     string Index,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody(nameof(RepeatStatementNode.Count))] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -344,7 +344,7 @@ public sealed partial record BreakStatementNode(
 public sealed partial record ClaimStatementNode(
     string Pool,
     string Alias,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -356,7 +356,7 @@ public sealed partial record ClaimPairStatementNode(
     string Left,
     string Right,
     string Alias,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -374,7 +374,7 @@ public sealed partial record ReleaseStatementNode(
 public sealed partial record PoolForEachStatementNode(
     string Pool,
     string Alias,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,

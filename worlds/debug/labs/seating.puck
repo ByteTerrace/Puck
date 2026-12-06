@@ -10,9 +10,9 @@
 // Read the answer with `world.state seatingReport`. `help seating` lists the verbs.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-seating"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"
@@ -156,12 +156,7 @@ rule "seating-solve" {
 // seating exists.
 rule "seating-starved" {
   when seatingRequest == 2
-  transform solveFinite(
-    budget: 1,
-    variables: seatUnknowns,
-    relations: rules,
-    refusal: seatingVerdict
-  )
+  transform solveFinite(budget: 1, variables: seatUnknowns, relations: rules, refusal: seatingVerdict)
   seatingRefusedKey = seatingKey
   seatingStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS SEATING STANDS"
   seatingEpoch += 1

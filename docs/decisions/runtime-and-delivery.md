@@ -23,7 +23,7 @@ flag still takes a `.puck` source or a `.world.json` document.
 `entry`. The entry is a document name, never a file, so one manifest serves the
 source tree (the entry's `.puck` source) and a compiled package (its
 `.world.json`). The manifest lists no files: the folder is the payload, and a
-world's basis and imports are its source's own business.
+world's imports are its source's own business.
 `Puck.World.WorldPackageManifest` is the one reader, strict about every member.
 
 **No world, no boot (owner ruling).** `Puck.World` launched without `--world`

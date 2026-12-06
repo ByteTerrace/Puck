@@ -3,7 +3,7 @@
 // hero spawn 68 m clear of everything and the inspection cameras round it. A lab builds on the labs' stage, which
 // carries none of the debug world's layout.
 schema: "puck.world.definition.v1"
-basis: "labs/stage"
+import "labs/stage" defaults
 import "../standard/camera"
 
 documentId: "debug-stage"
@@ -21,15 +21,18 @@ function tileCamera(name, eye, target) = lookCamera(name, eye, target, 0.62, 6, 
 // Eight tile cameras at 45-degree steps round `centre` ([x, z]) at height `y`, `radius` out and looking at `target`,
 // from the front (-Z) turning toward -X; eyes are rounded to 0.1 mm.
 let tileRingSides = ["front", "front-left", "left", "back-left", "back", "back-right", "right", "front-right"]
-function tileRing(prefix, centre, y, radius, target) = map(range(0, 8), i => tileCamera(
-  $"{prefix}-{tileRingSides[i]}",
-  [
-    round((centre[0] - radius * sine(i * 0.7853981633974483)) * 10000) / 10000,
-    y,
-    round((centre[1] - radius * cosine(i * 0.7853981633974483)) * 10000) / 10000
-  ],
-  target
-))
+function tileRing(prefix, centre, y, radius, target) = map(
+  range(0, 8),
+  i => tileCamera(
+    $"{prefix}-{tileRingSides[i]}",
+    [
+      round((centre[0] - radius * sine(i * 0.7853981633974483)) * 10000) / 10000,
+      y,
+      round((centre[1] - radius * cosine(i * 0.7853981633974483)) * 10000) / 10000
+    ],
+    target
+  )
+)
 
 cameras: concat(
   // Eight cameras round the jetpack alone, framed on her hovering 2 m above the hero spawn (body.pose 48 2 -48 0 0 0 in

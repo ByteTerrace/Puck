@@ -15,8 +15,8 @@ public sealed class SessionGenerationLawTests {
         using var files = new TemporaryDirectory(prefix: "puck-session-generation-");
 
         files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
-        var running = files.WriteText(name: "running.world.json", text: """{"basis":"basis"}""");
-        var created = files.WriteText(name: "created.world.json", text: """{"basis":"basis"}""");
+        var running = files.WriteText(name: "running.world.json", text: """{"imports":[{"document":"basis","defaults":true}]}""");
+        var created = files.WriteText(name: "created.world.json", text: """{"imports":[{"document":"basis","defaults":true}]}""");
         var source = Fixtures.BuildDocument() with {
             References = [
                 new WorldReference(SafeName.Parse(candidate: "absent"), WorldDocumentName.OfDocumentFile(path: Path.Combine(files.RootPath, "absent.world.json"))),

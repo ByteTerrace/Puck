@@ -124,35 +124,63 @@ public static partial class PuckParser {
     );
 
     // Precedence climbing over the rule language's own operator table, so a value and a rule operand group the same
-    // text the same way. Every operator associates to the left, and a comparison yields 1 or 0 like any operator.
+    // text the same way. Operators of one level in a row are one run, gathered in a loop and built once as a
+    // ChainExpressionNode (a BinaryExpressionNode for two operands), so a run's length is no depth.
     private static ExpressionNode ParseInfixExpression(ParseContext context, int minimum) {
-        var left = ((minimum <= RangeLevel)
+        var first = ((minimum <= RangeLevel)
             ? ParseRangeExpression(context: context)
             : ParseUnaryExpression(context: context)
         );
+        // The run being gathered: its operands, operators and the offset each operator's operation ends at.
+        var operands = new List<ExpressionNode> { first };
+        var operators = new List<string>();
+        var ends = new List<int>();
+        string? previous = null;
 
         while (true) {
             SkipWhiteSpace(context: context);
 
-            if (MatchInfix(context: context) is not { } symbol) {
-                return left;
+            if (BreaksListItem(context) || MatchInfix(context: context) is not { } symbol) {
+                return Run(operands: operands, operators: operators, ends: ends);
             }
 
             var level = InfixLevel(symbol: symbol);
 
             if (level < minimum) {
-                return left;
+                return Run(operands: operands, operators: operators, ends: ends);
             }
+            if ((previous is not null) && ExpressionOperators.IsComparisonChain(previous, symbol)) {
+                throw Tokens(context).Fault(context.Scanner.Cursor.Offset,
+                    ExpressionOperators.ComparisonChainDiagnostic(previous, symbol), length: symbol.Length);
+            }
+            // An operator of another level, or a coalescence, ends the run so far: it becomes the left operand.
+            if ((operators.Count > 0) && ((InfixLevel(symbol: operators[0]) != level) || (symbol == "??") || (operators[0] == "??"))) {
+                var built = Run(operands: operands, operators: operators, ends: ends);
 
+                operands = [built];
+                operators = [];
+                ends = [];
+            }
+            previous = symbol;
             context.Scanner.Cursor.Advance(count: symbol.Length);
 
-            var right = ParseInfixExpression(
+            operands.Add(item: ParseInfixExpression(
                 context: context,
                 minimum: (level + 1)
-            );
-
-            left = new BinaryExpressionNode(Left: left, Operator: symbol, Right: right, Offset: left.Offset, Length: (context.Scanner.Cursor.Offset - left.Offset), Line: left.Line, Column: left.Column);
+            ));
+            operators.Add(item: symbol);
+            ends.Add(item: context.Scanner.Cursor.Offset);
         }
+    }
+    // A gathered run as its node: the operand alone, two operands' operation, or the chain of three or more.
+    private static ExpressionNode Run(List<ExpressionNode> operands, List<string> operators, List<int> ends) {
+        var left = operands[0];
+
+        return operators.Count switch {
+            0 => left,
+            1 => new BinaryExpressionNode(Left: left, Operator: operators[0], Right: operands[1], Offset: left.Offset, Length: (ends[0] - left.Offset), Line: left.Line, Column: left.Column),
+            _ => new ChainExpressionNode(Column: left.Column, Ends: [.. ends], Length: (ends[^1] - left.Offset), Line: left.Line, Offset: left.Offset, Operands: [.. operands], Operators: [.. operators]),
+        };
     }
     private static string? MatchInfix(ParseContext context) {
         var buffer = context.Scanner.Buffer;
@@ -195,49 +223,21 @@ public static partial class PuckParser {
         var startOffset = cursor.Offset;
 
         var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
-        var parameters = new List<string>();
-
-        if (cursor.Current == '(') {
-            cursor.Advance();
-            SkipWhiteSpace(context: context);
-
-            while (!cursor.Eof && (cursor.Current != ')')) {
-                if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var parameter)) {
-                    cursor.ResetPosition(position: savedPosition);
-
-                    return null;
-                }
-
-                parameters.Add(item: parameter);
-                SkipWhiteSpace(context: context);
-
-                if (cursor.Current == ',') {
-                    cursor.Advance();
-                    SkipWhiteSpace(context: context);
-                }
-            }
-
-            if (!TryConsume(c: ')', context: context)) {
-                cursor.ResetPosition(position: savedPosition);
-
-                return null;
-            }
-        } else if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var single)) {
-            parameters.Add(item: single);
-        } else {
-            cursor.ResetPosition(position: savedPosition);
-
+        var tokens = Tokens(context);
+        var parenthesized = cursor.Current == '(';
+        var nameEnd = parenthesized
+            ? tokens.Close(startOffset) is var close && close >= 0 ? close + 1 : startOffset
+            : startOffset + IdentifierSpelling.ScanName(context.Scanner.Buffer, startOffset);
+        var arrow = tokens.SkipTrivia(nameEnd);
+        if (nameEnd == startOffset || !context.Scanner.Buffer.AsSpan(arrow).StartsWith("=>")) {
+            cursor.ResetPosition(savedPosition);
             return null;
         }
 
-        SkipWhiteSpace(context: context);
-
-        if ((cursor.Current != '=') || (cursor.PeekNext() != '>')) {
-            cursor.ResetPosition(position: savedPosition);
-
-            return null;
-        }
-
+        IReadOnlyList<string> parameters = parenthesized
+            ? ReadLambdaBinders(context)
+            : [ReadBinder(context, "lambda parameters", new Dictionary<string, SourceSpan>(StringComparer.Ordinal))];
+        SkipWhiteSpace(context);
         cursor.Advance(count: 2);
 
         var body = ParseExpression(context: context);
@@ -255,7 +255,7 @@ public static partial class PuckParser {
 
             cursor.Advance(count: 2);
             SkipWhiteSpace(context: context);
-            var right = ((cursor.Current is ')' or ',')
+            var right = ((cursor.Eof || cursor.Current is ')' or ']' or '}' or ',' or ';')
                 ? null
                 : ParseRangeEnd(context: context)
             );
@@ -270,7 +270,7 @@ public static partial class PuckParser {
         if ((context.Scanner.Cursor.Current == '.') && (context.Scanner.Cursor.PeekNext() == '.')) {
             context.Scanner.Cursor.Advance(count: 2);
             SkipWhiteSpace(context: context);
-            var right = ((context.Scanner.Cursor.Current is ')' or ',')
+            var right = ((cursor.Eof || cursor.Current is ')' or ']' or '}' or ',' or ';')
                 ? null
                 : ParseRangeEnd(context: context)
             );
@@ -290,8 +290,22 @@ public static partial class PuckParser {
     // the sign into the literal is what lets a unit suffix read against the value it signs; intercepting `-1.5m` here
     // would sign a unit-converted quantity instead. A bitwise complement `~` has no literal form, so it is read here in
     // front of anything.
-    private static ExpressionNode ParseUnaryExpression(ParseContext context, int depth = 0) {
-        if (depth >= 64) { throw CreateException(context: context, message: "Unary expressions nest at most 64 levels"); }
+    private static ExpressionNode ParseUnaryExpression(ParseContext context) {
+        var puck = (PuckParseContext)context;
+        if (puck.ExpressionDepth >= ExpressionSpelling.MaxNesting) {
+            var offset = context.Scanner.Cursor.Offset;
+            var (line, column) = GetLineAndColumn(context.Scanner.Buffer, offset);
+            throw ExpressionNestingLimit(offset, line, column);
+        }
+        puck.ExpressionDepth++;
+        try {
+            return ParseUnaryExpressionCore(context);
+        } finally {
+            puck.ExpressionDepth--;
+        }
+    }
+
+    private static ExpressionNode ParseUnaryExpressionCore(ParseContext context) {
         SkipWhiteSpace(context: context);
         var cursor = context.Scanner.Cursor;
 
@@ -299,9 +313,18 @@ public static partial class PuckParser {
 
         if (TryMatchKeyword(context: context, keyword: "not")) {
             var (notLine, notCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
+            // `not not … x` is one run: the operand of each `not` but the last is the next `not`, so the words are
+            // counted here and the last one's operand read once.
+            var nots = 1;
+
+            while (true) {
+                SkipWhiteSpace(context: context);
+                if (!TryMatchKeyword(context: context, keyword: "not")) { break; }
+                nots++;
+            }
             var negated = ParseInfixExpression(context: context, minimum: InfixLevel(symbol: "not"));
 
-            return new UnaryExpressionNode(Operator: "not", Operand: negated, Offset: startOffset, Length: (cursor.Offset - startOffset), Line: notLine, Column: notCol);
+            return Prefixed(column: notCol, count: nots, length: (cursor.Offset - startOffset), line: notLine, offset: startOffset, operand: negated, @operator: "not");
         }
         if (cursor.Current == '+') {
             throw CreateException(context: context, message: "'+' is not a prefix operator; a value is written without a sign");
@@ -317,12 +340,23 @@ public static partial class PuckParser {
         }
 
         var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
-        var op = cursor.Current.ToString();
+        var symbol = cursor.Current;
+        var count = 0;
 
-        cursor.Advance();
+        // A run of the same sign (`- -x`, `~~mask`) is counted here; a minus in front of a number ends the run, since
+        // the number reads it as its own sign.
+        do {
+            cursor.Advance();
+            count++;
+            SkipWhiteSpace(context: context);
+        } while ((cursor.Current == symbol) && ((symbol == '~') || !(char.IsDigit(c: cursor.PeekNext()) || (cursor.PeekNext() == '.'))));
 
-        var operand = ParseUnaryExpression(context: context, depth: (depth + 1));
+        var operand = ParseUnaryExpression(context: context);
 
-        return new UnaryExpressionNode(Operator: op, Operand: operand, Offset: startOffset, Length: (cursor.Offset - startOffset), Line: line, Column: col);
+        return Prefixed(column: col, count: count, length: (cursor.Offset - startOffset), line: line, offset: startOffset, operand: operand, @operator: symbol.ToString());
     }
+    // One prefix operator, or a run of the same one, over its operand.
+    private static ExpressionNode Prefixed(string @operator, int count, ExpressionNode operand, int offset, int length, int line, int column) => ((count == 1)
+        ? new UnaryExpressionNode(Column: column, Length: length, Line: line, Offset: offset, Operand: operand, Operator: @operator)
+        : new PrefixChainExpressionNode(Column: column, Count: count, Length: length, Line: line, Offset: offset, Operand: operand, Operator: @operator));
 }

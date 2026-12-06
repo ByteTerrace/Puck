@@ -865,7 +865,8 @@ public sealed partial class SdfMeshPathBake {
 
                 content = content.Add(element: element);
                 sketch.Add(element: element);
-                var isNear = (group.HasDemandBox && (Demand.Count > 0) && (MeasureDemand(group, priority: false) <= radius));
+                // A dormant form stands at its body but no view draws it, so it is not what the occupied area waits on.
+                var isNear = (group.HasDemandBox && (Demand.Count > 0) && !Dormant(group: group) && (MeasureDemand(group, priority: false) <= radius));
 
                 near += (isNear ? 1 : 0);
                 if (group.Mesh is { } tiered) { tierTriangles[(group.Replaces ?? group).Tier] += tiered.TriangleCount; }

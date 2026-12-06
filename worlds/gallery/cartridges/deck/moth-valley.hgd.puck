@@ -1054,28 +1054,37 @@ let wallTop = [
   12, 12, 10, 10, 12, 12, 14, 14, 12, 12, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 12, 12, 10, 10, 12, 12, 14, 14, 12,
   12, 10, 10
 ]
-let places = flatMap(range(0, 32), r => map(range(0, 32), c => r >= 30 ? 10 : r >= 21 ? 9 : r == 20 ? 8 : (r >= 12 and
-  r <= 15 and
-  c >= 10 and
-  c <= 19) ? 6 : (r >= 16 and c >= 14 and c <= 15) ? 7 : r > wallTop[c] ? 5 : r == wallTop[c] ? 4 : (r >= 2 and
-  r <= 3 and
-  c >= 4 and
-  c <= 5) ? 1 : (r >= 4 and r <= 5 and c >= 22 and c <= 23) ? 2 : (r < 9 and (r * 7 + c * 13) % 23 == 0) ? 3 : 0))
+let places = flatMap(
+  range(0, 32),
+  r => map(
+    range(0, 32),
+    c => r >= 30 ? 10 : r >= 21 ? 9 : r == 20 ? 8 : (r >= 12 and r <= 15 and c >= 10 and c <= 19) ? 6 : (r >= 16 and
+      c >= 14 and
+      c <= 15) ? 7 : r > wallTop[c] ? 5 : r == wallTop[c] ? 4 : (r >= 2 and r <= 3 and c >= 4 and c <= 5) ? 1 :
+      (r >= 4 and r <= 5 and c >= 22 and c <= 23) ? 2 :
+      (r < 9 and (r * 7 + c * 13) % 23 == 0) ? 3 :
+      0
+  )
+)
 
-let cells = map(places, (place, i) => let r = floor(i / 32) in
-let c = i % 32 in
-place == 1 ? indexOf(names, "moon-light-tl") + (r - 2) * 2 + (c - 4) : place == 2 ? indexOf(names, "moon-dark-tl") +
-  (r - 4) * 2 +
-  (c - 22) : place == 3 ? indexOf(names, "star") : place == 4 ? indexOf(names, "ledge") : place == 5 ? indexOf(
-  names,
-  r % 2 == 0 ? "strata-a" : "strata-b"
-) : place == 6 ? indexOf(
-  names,
-  r == 12 ? (c == 10 ? "canopy-top-l" : c == 19 ? "canopy-top-r" : "canopy-top") : r == 13 ? (c == 10 ? "canopy-l" :
-    c == 19 ? "canopy-r" :
-    (c % 2 == 0 ? "canopy-a" : "canopy-b")) : r == 15 ? "canopy-under" : (c % 2 == 1 ? "canopy-a" : "canopy-b")
-) : place == 7 ? indexOf(names, c == 14 ? "trunk-l" : "trunk-r") : place == 8 ? indexOf(names, "grass-edge") : place ==
-  9 ? indexOf(names, (r * 5 + c * 3) % 7 == 0 ? "tuft" : (r * 3 + c * 7) % 11 == 0 ? "pebble" : "grass") : 0)
+let cells = map(
+  places,
+  (place, i) => let r = floor(i / 32) in
+  let c = i % 32 in
+  place == 1 ? indexOf(names, "moon-light-tl") + (r - 2) * 2 + (c - 4) : place == 2 ? indexOf(names, "moon-dark-tl") +
+    (r - 4) * 2 +
+    (c - 22) : place == 3 ? indexOf(names, "star") : place == 4 ? indexOf(names, "ledge") : place == 5 ? indexOf(
+    names,
+    r % 2 == 0 ? "strata-a" : "strata-b"
+  ) : place == 6 ? indexOf(
+    names,
+    r == 12 ? (c == 10 ? "canopy-top-l" : c == 19 ? "canopy-top-r" : "canopy-top") : r == 13 ? (c == 10 ? "canopy-l" :
+      c == 19 ? "canopy-r" :
+      (c % 2 == 0 ? "canopy-a" : "canopy-b")) : r == 15 ? "canopy-under" : (c % 2 == 1 ? "canopy-a" : "canopy-b")
+  ) : place == 7 ? indexOf(names, c == 14 ? "trunk-l" : "trunk-r") : place == 8 ? indexOf(names, "grass-edge") :
+    place == 9 ? indexOf(names, (r * 5 + c * 3) % 7 == 0 ? "tuft" : (r * 3 + c * 7) % 11 == 0 ? "pebble" : "grass") :
+    0
+)
 
 map: cells
 
@@ -1092,11 +1101,14 @@ let boxTiles = concat(
   [indexOf(names, "box-tl")],
   map(range(0, 20), i => indexOf(names, "box-t")),
   [indexOf(names, "box-tr")],
-  flatMap(lines, line => concat(
-    [indexOf(names, "box-l")],
-    map(line, ch => ch == " " ? indexOf(names, "box-fill") : indexOf(names, $"glyph-{ch}")),
-    [indexOf(names, "box-r")]
-  )),
+  flatMap(
+    lines,
+    line => concat(
+      [indexOf(names, "box-l")],
+      map(line, ch => ch == " " ? indexOf(names, "box-fill") : indexOf(names, $"glyph-{ch}")),
+      [indexOf(names, "box-r")]
+    )
+  ),
   [indexOf(names, "box-bl")],
   map(range(0, 20), i => indexOf(names, "box-b")),
   [indexOf(names, "box-br")]

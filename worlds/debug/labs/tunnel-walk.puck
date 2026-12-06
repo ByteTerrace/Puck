@@ -121,17 +121,20 @@ function tunnelGo(w) = { $type: "go", point: w.point, pace: tunnelWalkPace, dire
 let tunnelWalkRoute = {
   name: "tunnel-walk"
   program: "walker"
-  chapters: map(range(0, length(tunnelWalkSections)), i => {
-    name: tunnelWalkSections[i].name
-    steps: concat(
-      ((i == 0) ? [
-        { $type: "pose", point: tunnelWalkWorld(tunnelWalkPadStart), yawDegrees: 90 }
-        { $type: "rest", seconds: 1 }
-      ] : []),
-      map(tunnelWalkSections[i].points, tunnelGo),
-      ((i == (length(tunnelWalkSections) - 1)) ? [{ $type: "rest", seconds: 6 }] : [])
-    )
-  })
+  chapters: map(
+    range(0, length(tunnelWalkSections)),
+    i => {
+      name: tunnelWalkSections[i].name
+      steps: concat(
+        ((i == 0) ? [
+          { $type: "pose", point: tunnelWalkWorld(tunnelWalkPadStart), yawDegrees: 90 }
+          { $type: "rest", seconds: 1 }
+        ] : []),
+        map(tunnelWalkSections[i].points, tunnelGo),
+        ((i == (length(tunnelWalkSections) - 1)) ? [{ $type: "rest", seconds: 6 }] : [])
+      )
+    }
+  )
 }
 let tunnelSlipRoute = {
   name: "tunnel-slip"

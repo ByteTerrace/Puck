@@ -116,20 +116,17 @@ public static partial class PuckLinter {
                 }
                 break;
 
-            case OperandExpressionNode operand:
-                if (operand.Syntax is { } syntax && CollectOperandReferences(syntax, references)) {
-                    diagnostics.ReportWarning(
-                        code: PuckDiagnosticCodes.EagerConditionalArithmetic,
-                        message: DiagnosticText.Compose(fix: "Guard the operation with an 'if'/'else' effect or a short-circuit gate ('and', 'or'), so the divisor is checked before it is used", problem: "A choice ('?:') evaluates both arms, so a division or remainder here can fault on a zero divisor even when its arm is not the one selected"),
-                        span: operand.Span
-                    );
-                }
+            case OperandExpressionNode { Syntax: { } syntax }:
+                CollectOperandReferences(node: syntax, references: references);
                 break;
 
             // A key is read as its text, which already holds every identifier an atom inside it names.
             case RowRefNode target:
+                if (!string.IsNullOrEmpty(value: target.Name)) {
+                    _ = references.Add(item: target.Name);
+                }
                 CollectKeyReferences(references: references, target: target);
-                return;
+                break;
 
             case ExportNode export:
                 references.UnionWith(other: export.Names);
@@ -160,7 +157,7 @@ public static partial class PuckLinter {
                 }
                 break;
 
-            case LiteralExpressionNode { Value: string strVal } lit when (!inLet && strVal.StartsWith(value: '#') && ((strVal.Length == 7) || (strVal.Length == 9))):
+            case LiteralExpressionNode { Value: string strVal } lit when (!inLet && IsHexColor(text: strVal)):
                 diagnostics.ReportInformation(
                     code: PuckDiagnosticCodes.LintInlineColor,
                     message: DiagnosticText.Compose(fix: "Declare it once as 'let name = ...' and use the name, so a colour is changed in one place", problem: $"The colour '{strVal}' is written inline"),
@@ -179,6 +176,19 @@ public static partial class PuckLinter {
                 references: references
             );
         }
+    }
+    private static bool IsHexColor(string text) {
+        if ((text.Length is not (7 or 9)) || (text[0] != '#')) {
+            return false;
+        }
+
+        for (var index = 1; (index < text.Length); index++) {
+            if (!char.IsAsciiHexDigit(c: text[index])) {
+                return false;
+            }
+        }
+
+        return true;
     }
     // An assignment target's key is held as source text, so every identifier in it is counted as a use; a key naming
     // a row or a local only keeps a same-named constant from being reported.

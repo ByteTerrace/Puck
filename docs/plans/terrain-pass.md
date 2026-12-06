@@ -134,18 +134,38 @@ lift it:
    closing face takes the palette slot of the first shape that adds solid to
    it. The tile's edge follows the relief's spacing
    (`WorldPlacementStamper.TileReliefCells`); a placement does not yet declare
-   it. Only a tile whose box can hold surface is emitted: the copy's drawn
-   field's enclosure over the box must admit a zero, tested down an octree of
-   cells so a box proved wholly solid or wholly air drops every tile under it
-   (`WorldPlacementStamper.SurfaceCells`). The tile size is not what a large
-   terrain's bake costs: on the moon (about 220 m tiles) a 64 m edge raised
-   the groups from under five hundred to about 2,600 and slowed a cold bake,
-   while the triangles stayed in the tens of millions, since the half-pixel
-   demand rule asks centimetre cells out to about 180 m whatever the tiling. A
-   cold bake there is bound by the CPU stages (collapse, crossings and contour
-   held several hundred worker-seconds against about twelve of GPU), which is
-   the bake's work to make cheaper, with the demand rule's error budget
-   ([virtual geometry](virtual-geometry.md)). What else remains: the overlap is a share of the tile
+   it. Only a tile whose own cell can hold surface is emitted, its box the
+   hull of the eighth-edge cells that can, grown by the overlap: the copy's
+   drawn field's affine enclosure over a box must admit a zero, tested down an
+   octree so a box proved wholly solid or wholly air drops every cell under it
+   (`WorldPlacementStamper.SurfaceOf`). The same descent certifies the copy's
+   solid core, the widest ball about its origin that reaches no cell left open
+   (`SdfSolidCore`), which the first tile carries
+   (`SdfInstanceRange.Core`): the bake's demand counts no demand point a core
+   hides a box from, so ground past a body's horizon bakes nothing finer than
+   what no view asks. A closed tile's planned box is its own box, not its
+   sphere's cube (`SdfMeshBakeGroup`), so its demand is measured to where it
+   is. Still open on the moon: a tile is about 240 m on a 600 m sphere, so
+   one near point sets a tier over a fifth of the horizon's arc, and a cold
+   bake (about 26 million triangles, near four minutes on a six-core machine,
+   the far product's derivation included) is bound by the bake's CPU stages
+   (collapse, crossings and contour), the bake's work to make cheaper. A
+   sampled profile of that bake puts the CPU at the collapse 18% (a quarter
+   of it the error measures, `SdfMeshCollapse`'s `Measure` and
+   `MeasureReverse`, which run about 28 times per collapse taken), the
+   lattice's surface rows 16% (mostly its fine-sample lookups, `FineValue`
+   and `FineSlot`), contour 10%, refinement planning 10% and the CPU mesh
+   irradiance 10%, which retraces the probes each landing changes. A
+   smaller fixed edge is no answer: at half the edge (about 120 m, about 620
+   tiles) a cold bake had landed fewer meshes after three and a half minutes
+   with more triangles, because a large tile's fine tier is held by one
+   lattice's fine-sample budget (`SdfSampledLattice.MaxFineSamples`) while a
+   tile small enough to escape it bakes the 4 mm its nearest point asks over
+   all of it. The answer is detail that varies within the ground: tiles at
+   several edges, a parent drawn in place of its children where its demand
+   allows and never beside them ([virtual geometry](virtual-geometry.md), the
+   parent/child alternatives), with no floor baked for a tile no cut selects
+   and the far product reading one level. What else remains: the overlap is a share of the tile
    (`WorldPlacementStamper.TileOverlapShare`) rather than the coarsest tier's
    measured error, and the seam is unread in motion. Before building terrain
    tiles at scale, a dedicated terrain research round settles the

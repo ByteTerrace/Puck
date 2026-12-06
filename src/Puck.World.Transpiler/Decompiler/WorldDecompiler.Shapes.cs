@@ -118,6 +118,7 @@ public static partial class WorldDecompiler {
                 (v is JsonValue numeric) &&
                 (UnitSuffixFor(
                 fieldKey: k,
+                holder: typeof(Puck.World.Authoring.ShapeDocument),
                 value: numeric
             ) is { } unit)
             ) {

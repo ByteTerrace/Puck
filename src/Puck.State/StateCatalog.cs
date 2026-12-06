@@ -1115,54 +1115,72 @@ public sealed class StateCatalog {
             allPoolOrdinals[section!.PairPools![index].Name.Value] = ((section.Pools?.Count ?? 0) + index);
         }
         foreach (var declaredPool in (section?.Pools ?? [])) {
-            var record = recordsByName[declaredPool.Record.Value];
+            if (!recordsByName.TryGetValue(key: declaredPool.Record.Value, value: out var record) ||
+                !ordinalsByName.TryGetValue(key: PoolRowName(pool: declaredPool, "live").Value, value: out var liveOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PoolRowName(pool: declaredPool, "generation").Value, value: out var generationOrdinal)) {
+                continue;
+            }
             var fields = new List<StatePoolFieldDescriptor>();
 
             for (var fieldOrdinal = 0; (fieldOrdinal < (record.Fields?.Count ?? 0)); fieldOrdinal++) {
                 var field = record.Fields![fieldOrdinal];
                 var rowName = PoolRowName(pool: declaredPool, "field", field.Name.Value);
 
+                if (!ordinalsByName.TryGetValue(key: rowName.Value, value: out var fieldRowOrdinal)) {
+                    continue;
+                }
+
                 fields.Add(item: new StatePoolFieldDescriptor(
                     Default: DefaultValue(field: field),
                     Kind: field.Kind,
                     Name: field.Name,
                     Ordinal: fieldOrdinal,
-                    RowOrdinal: ordinalsByName[rowName.Value],
+                    RowOrdinal: fieldRowOrdinal,
                     Declaration: field
                 ));
             }
 
             pools.Add(item: new StatePoolDescriptor(
                 Capacity: declaredPool.Capacity,
-                DomainRowOrdinal: ordinalsByName[PoolRowName(pool: declaredPool, "live").Value],
+                DomainRowOrdinal: liveOrdinal,
                 Fields: fields.AsReadOnly(),
-                GenerationRowOrdinal: ordinalsByName[PoolRowName(pool: declaredPool, "generation").Value],
+                GenerationRowOrdinal: generationOrdinal,
                 Name: declaredPool.Name,
                 Ordinal: pools.Count,
                 Record: declaredPool.Record
             ));
         }
         foreach (var declaredPool in (section?.PairPools ?? [])) {
-            var record = recordsByName[declaredPool.Record.Value];
-            var leftOrdinal = allPoolOrdinals[declaredPool.LeftPool.Value];
-            var rightOrdinal = allPoolOrdinals[declaredPool.RightPool.Value];
-            var capacity = (rows[ordinalsByName[PairPoolRowName(pool: declaredPool, "generation").Value]].Capacity ?? throw new InvalidOperationException(message: "Generated pair generation row has no capacity."));
+            if (!recordsByName.TryGetValue(key: declaredPool.Record.Value, value: out var record) ||
+                !allPoolOrdinals.TryGetValue(key: declaredPool.LeftPool.Value, value: out var leftOrdinal) ||
+                !allPoolOrdinals.TryGetValue(key: declaredPool.RightPool.Value, value: out var rightOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "live").Value, value: out var pairLiveOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "generation").Value, value: out var pairGenerationOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "left").Value, value: out var pairLeftOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "right").Value, value: out var pairRightOrdinal)) {
+                continue;
+            }
+            var capacity = (rows[pairGenerationOrdinal].Capacity ?? throw new InvalidOperationException(message: "Generated pair generation row has no capacity."));
             var fields = new List<StatePoolFieldDescriptor>();
 
             for (var fieldOrdinal = 0; (fieldOrdinal < (record.Fields?.Count ?? 0)); fieldOrdinal++) {
                 var field = record.Fields![fieldOrdinal];
 
+                if (!ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "field", field.Name.Value).Value, value: out var pairFieldRowOrdinal)) {
+                    continue;
+                }
+
                 fields.Add(item: new StatePoolFieldDescriptor(
                     Default: DefaultValue(field: field), Kind: field.Kind, Name: field.Name, Ordinal: fieldOrdinal,
-                    RowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "field", field.Name.Value).Value], Declaration: field));
+                    RowOrdinal: pairFieldRowOrdinal, Declaration: field));
             }
             pools.Add(item: new StatePoolDescriptor(
                 Ordinal: pools.Count, Name: declaredPool.Name, Record: declaredPool.Record, Capacity: capacity,
-                DomainRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "live").Value],
-                GenerationRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "generation").Value],
+                DomainRowOrdinal: pairLiveOrdinal,
+                GenerationRowOrdinal: pairGenerationOrdinal,
                 Fields: fields.AsReadOnly(), IsPair: true, LeftPoolOrdinal: leftOrdinal, RightPoolOrdinal: rightOrdinal,
                 MaxLive: declaredPool.MaxLive, Directed: declaredPool.Directed, AllowSelf: declaredPool.AllowSelf,
-                LeftRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "left").Value], RightRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "right").Value]));
+                LeftRowOrdinal: pairLeftOrdinal, RightRowOrdinal: pairRightOrdinal));
         }
 
         return new StateCatalog(

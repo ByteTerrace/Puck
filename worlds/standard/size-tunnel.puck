@@ -135,10 +135,7 @@ maximum(
 // mouth), and the first and last distances a section stands at (the chamber's wall, and a stride's share short of the
 // mouth). Every distance is along the rounded path from the junction.
 function sizeTunnelLay(t, b, index) = let to = sizeFieldValue(t.sizes, b.size) in
-let pieces = roundedPath(
-  b.points,
-  map(range(1, (length(b.points) - 1)), i => sizeTunnelRadius(t, b, i, to))
-) in
+let pieces = roundedPath(b.points, map(range(1, (length(b.points) - 1)), i => sizeTunnelRadius(t, b, i, to))) in
 let total = roundedPathLength(pieces) in
 let inset = ((t.reach.base + (t.reach.bySize * to)) + sizeTunnelInsetMargin) in
 b with {
@@ -250,18 +247,24 @@ function sizeTunnelUpright(sec, local) = (sec.at + rotatePoint(rotate([0, 1, 0],
 // The side a section's torch hangs on, alternating torch by torch, and whether it carries a light.
 function sizeTunnelTorchSide(sec, bore) = ((floorModulo((sec.k / bore.torchEvery), 2) == 0) ? -1 : 1)
 function sizeTunnelTorches(sections, bore) = filter(sections, sec => (floorModulo(sec.k, bore.torchEvery) == 0))
-function sizeTunnelFlameAt(sec, bore) = sizeTunnelUpright(sec, [
-  (sizeTunnelTorchSide(sec, bore) * (((bore.width / 2) - 0.1) * sec.s)),
-  ((bore.torchHeight + 0.08) * sec.s),
-  0
-])
+function sizeTunnelFlameAt(sec, bore) = sizeTunnelUpright(
+  sec,
+  [
+    (sizeTunnelTorchSide(sec, bore) * (((bore.width / 2) - 0.1) * sec.s)),
+    ((bore.torchHeight + 0.08) * sec.s),
+    0
+  ]
+)
 function sizeTunnelLit(sec, bore) = (floorModulo((sec.k / bore.torchEvery), bore.lightEvery) == 0)
 // The top of a section's railing post, `share` of the way up it.
-function sizeTunnelRailAt(sec, bore, share) = sizeTunnelUpright(sec, [
-  (bore.railSide * (((bore.width / 2) - bore.railInset) * sec.s)),
-  ((bore.railHeight * share) * sec.s),
-  0
-])
+function sizeTunnelRailAt(sec, bore, share) = sizeTunnelUpright(
+  sec,
+  [
+    (bore.railSide * (((bore.width / 2) - bore.railInset) * sec.s)),
+    ((bore.railHeight * share) * sec.s),
+    0
+  ]
+)
 
 // A mouth: its point, the unit direction out of it, its heading (a placement's front facing out), its size, its bore at
 // that size (the clear width and height, and the outer half width and height with its walls and crown), and the hole
@@ -318,11 +321,15 @@ template sizeTunnelSectionShapes(sec, bore) {
       shape Superellipsoid $"wall-{sec.k}-{side}-{n}" {
         material: ((jn > 0.62) ? sizeTunnelRockDeep : sizeTunnelRock)
         exponent: (2.8 + (1.4 * jn))
-        position: sizeTunnelAt(sec, [
-          (side * ((w + (wall / 2)) - (rough * jn))),
-          (h * stratum.at),
-          ((((jn - 0.5) * (0.3 * pitch)) * minimum(fore, aft)) + ((aft - fore) * ((pitch * (0.62 + (0.12 * jn))) / 2)))
-        ])
+        position: sizeTunnelAt(
+          sec,
+          [
+            (side * ((w + (wall / 2)) - (rough * jn))),
+            (h * stratum.at),
+            ((((jn - 0.5) * (0.3 * pitch)) * minimum(fore, aft)) +
+              ((aft - fore) * ((pitch * (0.62 + (0.12 * jn))) / 2)))
+          ]
+        )
         rotation: compose(sec.turn, rotate([0, 1, 0], (((jn - 0.5) * 10) * minimum(fore, aft))))
         scale [
           ((wall / 2) + rough),
@@ -590,7 +597,19 @@ template sizeTunnelLeaf(m, t, sign) {
   }
 }
 
-template sizeTunnel(name, junction, branches, sizes, body, look, parent, bore = sizeTunnelBoreDefault, door = sizeTunnelDoorDefault, ease = 1, frame = frameIdentity) {
+template sizeTunnel(
+  name,
+  junction,
+  branches,
+  sizes,
+  body,
+  look,
+  parent,
+  bore = sizeTunnelBoreDefault,
+  door = sizeTunnelDoorDefault,
+  ease = 1,
+  frame = frameIdentity
+) {
   let junctionSize = sizeFieldValue(sizes, junction.size)
   let reachOf = { base: sizeTunnelReachMargin, bySize: ((bore.width / 2) + bore.rough) }
   let t = {

@@ -3,9 +3,9 @@
 // (Space) with the boost (Left Shift) held. `puck test --reproduce` replays it to
 // show the tick a seat boards on re-drives as it ran (the routed input from the pilot to the ship).
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "moon-trip-tests"
 
+import "stage" defaults
 import "../gallery/set-controls"
 import "ship-rows"
 import "noclip"

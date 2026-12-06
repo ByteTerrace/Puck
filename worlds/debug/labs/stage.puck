@@ -9,7 +9,7 @@
 // Noclip (../../standard/noclip.puck) comes ahead of her: its kit selector must read before her suits' `form` selector,
 // which would otherwise give a suit's kit to a body that has switched noclip on.
 schema: "puck.world.definition.v1"
-basis: "../../gallery/set"
+import "../../gallery/set" defaults
 import "../../standard/noclip"
 import "../../gallery/player"
 import "../../standard/camera"

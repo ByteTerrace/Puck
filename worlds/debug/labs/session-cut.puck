@@ -7,9 +7,9 @@
 // Boot it with `--world worlds/debug/labs/session-cut.puck`; the seat boots inside, facing the screen.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-session-cut"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"
@@ -63,14 +63,7 @@ prototypes {
         { color: "#D9D4CA", roughness: 0.85, specular: 0.04 }
         { color: "#BDB7AC", roughness: 0.9, specular: 0.02 }
       ]
-      roomShell(
-        x0: cutRoom.x0,
-        x1: cutRoom.x1,
-        z0: cutRoom.z0,
-        z1: cutRoom.z1,
-        height: cutHeight,
-        wall: cutWall
-      )
+      roomShell(x0: cutRoom.x0, x1: cutRoom.x1, z0: cutRoom.z0, z1: cutRoom.z1, height: cutHeight, wall: cutWall)
     }
   }
 }

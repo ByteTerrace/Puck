@@ -24,8 +24,21 @@ public static partial class WorldDocumentEmitter {
             Syntax.SourceLet let => ExpandLet(let: let, operand: operand),
             Syntax.SourceCall call when (TryExpandFold(call: call, operand: operand) is { } unrolled) => unrolled,
             Syntax.SourceCall call when (TryExpandReduce(call: call, operand: operand) is { } reduced) => reduced,
+            Syntax.SourceLambda => ExpandLambda(lambda: node, operand: operand),
             _ => Syntax.MapSourceChildren(map: child => Expand(node: child, operand: operand), node: node),
         };
+        // How many lambdas the rule evaluates as it runs (a row fold's `c -> …`) enclose what is being expanded: a value
+        // read there may read their binders, so it is never hoisted to a rule local.
+        private int m_runtimeLambdas;
+
+        private Syntax.SyntaxNode ExpandLambda(Syntax.SyntaxNode lambda, OperandExpressionNode operand) {
+            m_runtimeLambdas++;
+            try {
+                return Syntax.MapSourceChildren(map: child => Expand(node: child, operand: operand), node: lambda);
+            } finally {
+                m_runtimeLambdas--;
+            }
+        }
 
         // `reduce(list, initial, (accumulator, item) => value)` over a list the compiler knows: the value with each element
         // in turn in place of its item and the value so far in place of its accumulator, as a chain of `let … in` is
@@ -37,6 +50,14 @@ public static partial class WorldDocumentEmitter {
             if ((call.Name != "reduce") ||
                 (call.Arguments is not [{ Name: null } list, { Name: null } initial, { Name: null, Value: Syntax.SourceLambda { AdditionalParameters: [var item] } step }])) {
                 return null;
+            }
+            // One name cannot stand for both the accumulator and the item, as a document value's reduce refuses.
+            if (item == step.Binder) {
+                Refuse(message: DiagnosticText.Compose(
+                    fix: "Give the accumulator and the item different names, as in reduce(list, 0, (total, item) => total + item)",
+                    problem: $"reduce's step names both its parameters '{item}'"
+                ), span: operand.Span);
+                return new Syntax.Literal(Value: 0m);
             }
             if (CompileTimeList(node: list.Value, operand: operand) is not { } items) {
                 Refuse(message: DiagnosticText.Compose(
@@ -98,18 +119,18 @@ public static partial class WorldDocumentEmitter {
                 return new Syntax.Literal(Value: 0m);
             }
             scope.Budget.Collection(count: items.Count, span: operand.Span);
-            var terms = new FoldTerm[items.Count];
-            var values = (first ? new FoldTerm[items.Count] : null);
 
-            for (var index = 0; (index < items.Count); index++) {
-                terms[index] = Term(written: Expand(node: BindName(name: term.Binder, node: term.Body, operand: operand, value: items[index]), operand: operand));
-                if (values is not null) {
-                    values[index] = Term(written: Expand(node: ((value is null) ? ElementSyntax(operand: operand, value: items[index]) : BindName(name: value.Binder, node: value.Body, operand: operand, value: items[index])), operand: operand));
-                }
-            }
-            var otherwise = (first ? Term(written: Expand(node: arguments[^1].Value, operand: operand)) : null);
-
-            if (ListFolds.Fold(name: call.Name, otherwise: otherwise, refusal: out var refusal, spelling: OperandFoldSpelling.Instance, terms: terms, values: values) is not { } unrolled) {
+            // Each term, value and the otherwise is written out only when the chain reaches it, so a condition constants
+            // decide drops the value it rules out unread, as the choice written out does.
+            if (ListFolds.Fold(
+                count: items.Count,
+                name: call.Name,
+                otherwise: (first ? () => Term(written: Expand(node: arguments[^1].Value, operand: operand)) : null),
+                refusal: out var refusal,
+                spelling: ResidualFoldSpelling.Instance,
+                term: index => Term(written: Expand(node: BindName(name: term.Binder, node: term.Body, operand: operand, value: items[index]), operand: operand)),
+                value: (first ? index => Term(written: Expand(node: ((value is null) ? ElementSyntax(operand: operand, value: items[index]) : BindName(name: value.Binder, node: value.Body, operand: operand, value: items[index])), operand: operand)) : null)
+            ) is not { } unrolled) {
                 Refuse(message: DiagnosticText.Compose(fix: "Fold a list with at least one element", problem: refusal!), span: operand.Span);
                 return new Syntax.Literal(Value: 0m);
             }
@@ -128,9 +149,8 @@ public static partial class WorldDocumentEmitter {
             return overflow;
 
             // A fold's term and value fold as the whole operand later folds (Fold, bottom-up), so each step of the chain
-            // folds as it is made and a run of constants never grows the chain. A call's arguments keep their
-            // spelling, which Fold never folds.
-            FoldTerm Term(Syntax.SyntaxNode written) => new(Instructions: 1, Node: ((call.Name is "minimum" or "maximum") ? written : Fold(node: written, operand: operand)), Written: written);
+            // folds as it is made and a run of constants never grows the chain.
+            ResidualTerm Term(Syntax.SyntaxNode written) => new(instructions: 1, node: Fold(node: written, operand: operand), written: written);
         }
 
         private Dictionary<Syntax.SyntaxNode, string>? m_overflows;
@@ -191,14 +211,65 @@ public static partial class WorldDocumentEmitter {
         }
 
         private Syntax.SyntaxNode? InlineBinding(string name, Syntax.SyntaxNode body, Syntax.SyntaxNode value, OperandExpressionNode operand) {
-            if (IsCompileTime(node: value)) {
+            if (IsCompileTime(node: value) && !ReadsLocalByComputedName(node: value, operand: operand)) {
                 return Expand(node: BindName(name: name, node: body, operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: value, operand: operand), scope)), operand: operand);
             }
 
-            body = Expand(node: body, operand: operand);
-            return ((Reads(name: name, node: body) > 1) && !IsPlainRead(node: value))
-                ? null
-                : Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [name] = value }, node: body);
+            // Reads are counted in the body as constants decide it, so an arm a constant rules out reads nothing; the
+            // name stands as a reserved read while the body folds, so no binding of the same name outside can answer it.
+            var held = $"$let:{name}";
+
+            body = Fold(node: Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [name] = new Syntax.SourceName(Name: held) }, node: Expand(node: body, operand: operand)), operand: operand);
+            if ((Reads(name: held, node: body) > 1) && !IsPlainRead(node: value)) {
+                // Read more than once: evaluated once, as a rule local the rule declares for it, where the rule takes one
+                // and evaluating the value ahead of everything else cannot fault where the author's spelling would not.
+                // A function's parameter that cannot be is written in at each read, as the call by name it stands for.
+                var onceBound = DocumentLowering.IsOnceBound(name: name, scope: scope);
+
+                if ((m_runtimeLambdas == 0) && (RuleLocalHoists.Of(scope: scope) is { } hoists) && CannotFault(node: value)) {
+                    // A parameter bound once is named for the parameter, without the suffix that kept it apart inside
+                    // the inlined body, so the local's name depends only on the document.
+                    var local = (onceBound ? name[..name.LastIndexOf(value: "__", comparisonType: StringComparison.Ordinal)] : name);
+
+                    value = new Syntax.SourceName(Name: $"{Puck.State.RuleFacts.LocalPrefix}{hoists.Declare(name: local, expression: DocumentExpression(text: Write(node: value, operand: operand)))}");
+                } else if (!onceBound) {
+                    return null;
+                }
+            }
+            return Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [held] = value }, node: body);
+        }
+        // Whether a computed name in a value (`$"along{e}"`) names one of the rule's locals, which the value then reads as
+        // the rule runs, as WriteValue spells it.
+        private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
+            Syntax.SourceAtom atom => ((Syntax.CurrentLocals is { } locals) &&
+                (DocumentLowering.LowerValue(AtomAt(index: atom.Index, operand: operand), scope) is JsonValue computed) &&
+                computed.TryGetValue<string>(value: out var text) && locals.Contains(item: text)),
+            _ => Syntax.SourceChildren(node: node).Any(predicate: child => ReadsLocalByComputedName(node: child, operand: operand)),
+        };
+        // Whether a value reads state without a step that can fault (a division, a remainder, a key the rule computes), so
+        // evaluating it ahead of the expression that held it reads the same and refuses nothing more.
+        private static bool CannotFault(Syntax.SyntaxNode node) => node switch {
+            Syntax.Literal or Syntax.SourceName or Syntax.SourceAtom or Syntax.SourceString => true,
+            Syntax.SourceGroup group => CannotFault(node: group.Value),
+            Syntax.Unary unary => CannotFault(node: unary.Operand),
+            Syntax.Binary binary => ((binary.Operator is not ("/" or "%")) && CannotFault(node: binary.Left) && CannotFault(node: binary.Right)),
+            Syntax.Ternary ternary => (CannotFault(node: ternary.Condition) && CannotFault(node: ternary.WhenTrue) && CannotFault(node: ternary.WhenFalse)),
+            Syntax.SourceAccess access => CannotFault(node: access.Target),
+            Syntax.SourceIndex index => (CannotFault(node: index.Target) && (index.Index is Syntax.Literal or Syntax.SourceString or Syntax.SourceAtom)),
+            Syntax.SourceCall { Name: "minimum" or "maximum" or "absolute" or "abs" or "clamp" or "floor" or "ceiling" or "round" or "sign" } call =>
+                call.Arguments.All(predicate: static argument => ((argument.Name is null) && CannotFault(node: argument.Value))),
+            // What is left of a call once functions are inlined and folds written out, beside the expression language's
+            // own functions, is a reserved channel's read (`channel(chair, board, near, forward)`), named by words and
+            // numbers.
+            Syntax.SourceCall call when !Puck.State.ExpressionVocabulary.Functions.ContainsKey(key: (Puck.State.ExpressionVocabulary.Aliases.GetValueOrDefault(key: call.Name) ?? call.Name)) =>
+                call.Arguments.All(predicate: static argument => (argument.Value is Syntax.Literal or Syntax.SourceName or Syntax.SourceString or Syntax.SourceAtom)),
+            _ => false,
+        };
+        // A value's program text, as an operand of its own holding it would write it.
+        private string Write(Syntax.SyntaxNode node, OperandExpressionNode operand) {
+            var binder = new OperandBinder(scope: scope);
+
+            return binder.BindFolded(operand: PuckParser.RebuildOperand(atoms: [.. operand.Atoms.Select(selector: static atom => atom.Value), .. m_inlinedAtoms], original: operand, syntax: Fold(node: node, operand: operand)));
         }
         // How many times the body reads the name where it is not shadowed.
         private static int Reads(string name, Syntax.SyntaxNode node) => node switch {
@@ -343,61 +414,5 @@ public static partial class WorldDocumentEmitter {
         // Whether an interpolated string's holes read the name.
         private static bool ReadsName(SyntaxNode expression, string name) => (((expression is IdentifierExpressionNode identifier) && (identifier.Name == name)) ||
             expression.Children().Any(predicate: child => ReadsName(expression: child, name: name)));
-
-        private sealed class FoldTerm(Syntax.SyntaxNode? Node, int Instructions, Syntax.SyntaxNode? Written = null) {
-            private readonly Syntax.SyntaxNode? m_node = Node;
-            public int Size => Instructions;
-            public Syntax.SyntaxNode? Original => Written;
-            public string? Operation { get; init; }
-            public List<Syntax.SyntaxNode>? Terms { get; init; }
-            public Syntax.SyntaxNode? Node => Terms is null ? m_node
-                : Operation == "+" ? new Syntax.SourceSum(Terms)
-                : new Syntax.SourceCall(Operation!, [.. Terms.Select(static term => new Syntax.SourceArgument(null, term))]);
-        }
-        // An arithmetic chain retains the order of the handwritten expression. Checked addition can fault
-        // on a prefix even if another grouping would fit, so every right operand follows that prefix.
-        private sealed class OperandFoldSpelling : ListFoldSpelling<FoldTerm> {
-            private const int NestedFoldBudget = Syntax.MaxNesting;
-            private static readonly FoldTerm Overflow = new(Instructions: (NestedFoldBudget + 1), Node: null);
-
-            public static OperandFoldSpelling Instance { get; } = new();
-
-            public override FoldTerm Number(decimal value) => new(Instructions: 1, Node: new Syntax.Literal(Value: value));
-            public override FoldTerm Binary(FoldTerm left, string symbol, FoldTerm right) {
-                if ((symbol == "+") && (left.Terms is not null)) { return Append(symbol, left, right); }
-                if ((left.Node is not { } leftNode) || (right.Node is not { } rightNode)) { return Overflow; }
-                if (FoldBinary(left: leftNode, operation: symbol, right: rightNode) is { } folded) {
-                    return new(Instructions: 1, Node: folded);
-                }
-                return symbol == "+"
-                    ? Append(symbol, left, right)
-                    : Step(instructions: (1 + left.Size + right.Size), node: new Syntax.Binary(Left: leftNode, Operator: symbol, Right: rightNode));
-            }
-            public override FoldTerm Call(string name, FoldTerm left, FoldTerm right) => Append(name, left, right);
-
-            private static FoldTerm Append(string operation, FoldTerm left, FoldTerm right) {
-                if (left.Operation == operation && left.Terms is { } terms) {
-                    terms.Add(right.Node!);
-                    return left;
-                }
-                return new(Node: null, Instructions: 1) { Operation = operation, Terms = [left.Node!, right.Node!] };
-            }
-            public override FoldTerm Choice(FoldTerm condition, FoldTerm whenTrue, FoldTerm whenFalse) {
-                if ((condition.Node is not { } test) || (whenTrue.Node is not { } chosen) || (whenFalse.Node is not { } otherwise)) {
-                    return Overflow;
-                }
-                var folded = FoldChoice(condition: test, whenFalse: otherwise, whenTrue: chosen);
-
-                return folded switch {
-                    Syntax.Literal => new(Instructions: 1, Node: folded),
-                    _ when ReferenceEquals(objA: folded, objB: chosen) => whenTrue,
-                    _ when ReferenceEquals(objA: folded, objB: otherwise) => whenFalse,
-                    _ => Step(instructions: (1 + condition.Size + whenTrue.Size + whenFalse.Size), node: folded),
-                };
-            }
-            public override bool IsTruth(FoldTerm term) => BooleanSyntax(node: (term.Original ?? term.Node)!);
-
-            private static FoldTerm Step(int instructions, Syntax.SyntaxNode node) => ((instructions > NestedFoldBudget) ? Overflow : new(Instructions: instructions, Node: node));
-        }
     }
 }

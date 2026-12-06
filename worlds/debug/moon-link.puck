@@ -76,14 +76,17 @@ rule "moon-beacon-switch" {
 }
 
 placements {
-  reach(id: "moon-beacon-reach", box: {
-    x0: (moonBeaconReachAt[0] - 0.7)
-    x1: (moonBeaconReachAt[0] + 0.7)
-    y0: -0.5
-    y1: 1
-    z0: (moonBeaconReachAt[2] - 0.7)
-    z1: (moonBeaconReachAt[2] + 0.7)
-  })
+  reach(
+    id: "moon-beacon-reach",
+    box: {
+      x0: (moonBeaconReachAt[0] - 0.7)
+      x1: (moonBeaconReachAt[0] + 0.7)
+      y0: -0.5
+      y1: 1
+      z0: (moonBeaconReachAt[2] - 0.7)
+      z1: (moonBeaconReachAt[2] + 0.7)
+    }
+  )
 
   placement "moon-beacon-switch" {
     prototype: "moon-beacon-switch-off"

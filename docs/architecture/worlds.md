@@ -164,7 +164,7 @@ to mutate another layer state.
 ## Paths a document names
 
 Every relative path a world document authors resolves beside that document,
-through one resolver (`WorldDocumentPaths`): a `basis` or `imports` entry, a
+through one resolver (`WorldDocumentPaths`): an `imports` entry, a
 `references` row, the music, table, tune and patch rows' `source`, an addon's
 `modulePath`, a `views.graphs` row's `source`, a probe's `track`, a machine's
 configured content, `host.icon`, and a `schedule` instance's `document`. An
@@ -186,7 +186,7 @@ re-drive. It is not document content, so it never enters a hash, a pin, or a
 compiled world's key. A document with no directory (standard input, an
 in-memory build, a hosted or peer-delivered document) resolves only absolute
 paths: validation refuses a relative asset row by name, and mounting refuses a
-relative addon module by name. When a basis or an import in another directory
+relative addon module by name. When an import in another directory
 is merged, its file paths are re-expressed relative to the document that merges
 it, so each path still names the file its author meant; that covers asset rows,
 addon modules, graph sources, probe tracks, text fonts, and the
@@ -227,7 +227,7 @@ The manifest (`puck.asset-package.v1`) holds exactly four strings:
 `entry` is a document name, never a file: in the source tree it resolves to the
 entry's `.puck` source beside the manifest, and in a compiled package to its
 `.world.json` document. The manifest lists no files; the folder is the payload,
-and a world's basis and imports are its source's own business.
+and a world's imports are its source's own business.
 `WorldPackageManifest` is the one reader, and it refuses an unknown member, a
 missing or non-string member, another schema, an entry spelled as a file or
 leaving the package, and an entry that names no document beside the manifest.
@@ -261,7 +261,7 @@ Its composition entry holds the merged JSON, the original chain bytes used for
 the source hash, and every file, absence and directory listing read through
 `CompileInputs` in `Puck.Assets`. The resolved path, catalog fingerprint, source
 kind and compiler identity identify the entry; every recorded input must still
-hold before it can answer. An edit to the source, a basis or an import causes a
+hold before it can answer. An edit to the source or an import causes a
 miss. The same cache holds `.puck` compilations, with distinct keys for document
 compilation and the test lowering requested by `puck test`. Boot compilation
 omits test lowering. Both entry kinds stream their bytes and checksum into the

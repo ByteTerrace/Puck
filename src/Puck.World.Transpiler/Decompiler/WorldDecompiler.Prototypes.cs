@@ -94,6 +94,7 @@ public static partial class WorldDecompiler {
                 continue;
             }
             EmitField(
+                holder: typeof(WorldPrototype),
                 indentLevel: inner,
                 key: k,
                 sb: sb,

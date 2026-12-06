@@ -80,17 +80,13 @@ public static class DecompileCommand {
         string puckSource;
 
         try {
-            puckSource = (DecompileCartridge.Handles(document: document)
-                ? DecompileCartridge.Run(document: document)
-                : WorldDecompiler.Decompile(embeddings: lockFile, jsonText: json)
-            );
-            var printed = Puck.Transpiler.Formatting.PuckPrinter.Format(
-                source: puckSource,
-                vocabulary: CliVocabularyResolver.Instance.Resolve(source: puckSource)
-            );
-
-            // Decompiled source that will not parse back is a defect in the decompiler, never something to write out.
-            puckSource = (printed.Value ?? throw new InvalidOperationException(message: $"the decompiled source does not parse: {printed.Diagnostics.First(predicate: static diagnostic => (diagnostic.Severity == Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error)).Message}"));
+            if (DecompileCartridge.Handles(document: document)) {
+                var source = DecompileCartridge.Run(document: document);
+                var printed = Puck.Transpiler.Formatting.PuckPrinter.Format(source: source, vocabulary: CliVocabularyResolver.Instance.Resolve(source: source));
+                puckSource = (printed.Value ?? throw new InvalidOperationException(message: $"the decompiled source does not parse: {printed.Diagnostics.First(predicate: static diagnostic => (diagnostic.Severity == Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error)).Message}"));
+            } else {
+                puckSource = WorldDecompiler.Decompile(embeddings: lockFile, root: document);
+            }
         } catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.Text.Json.JsonException or NotSupportedException) {
             return CliExit.Refuse(verb: "decompile", what: CliPaths.ToDisplay(fullPath: fullPath), why: $"could not be decompiled: {ex.Message}");
         }

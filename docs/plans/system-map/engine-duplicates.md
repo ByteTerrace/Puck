@@ -21,7 +21,6 @@ Entries are ranked by payoff: bugs closed, lines deleted, and what they unblock 
 | 5 | What does the uncommitted tree hold? | Duplicate with a disagreement, argued | Two `git status` readers; the World artifact key's exclusion of generated shader files is undone by the build stamp it also folds in. |
 | 6 | Which running World is this id? | Confirmed duplicate | The CLI and the MCP adapter each find Operator attachments with their own copy. About 40 lines. |
 | 7 | Fetch and verify a set of release objects | Duplicate with a disagreement, argued | Two parallel fetch loops, one retrying three times with no wait, one never retrying; a third fetch-and-verify in `PinnedReleaseSource`. Ship path, wave goal 1. |
-| 8 | What file does an import or basis name? | Disagreement, argued | The editor resolves `name.world.puck`, which the compiler never does. |
 | 9 | Empty a tally or window row | Confirmed duplicate, small | Two effect classes that differ only in a constant name, both equal to `RuleWorkBudget.DoorUnits`. |
 | 10 | Time left before a deadline; timestamps to engine ticks | Confirmed duplicates, small | `WaitDeadline` and `TextAnswerDeadline`; `TickClock` and `InputClock`. |
 
@@ -144,19 +143,6 @@ Evidence:
 - `src/Puck.Cli.Release/Automation/WorldCachesCommand.cs:36, 359-381` (attempt loop at line 370)
 - `src/Puck.Launcher/Release/PinnedReleaseSource.cs:28-35`
 - `src/Puck.Launcher/Release/ReleaseObjectFetch.cs:21-32`
-
-## 8. The editor resolves import names the compiler does not (disagreement, argued)
-
-The compiler resolves an `import` or `basis` name through `IDocumentVocabulary.TryResolveImport`, which uses `WorldDefinitionFileSource.TryResolveDocumentIn` and `WorldDocumentName`: a name maps to `name.puck` or `name.world.json` only. The editor's `PuckSymbolResolver.ResolveImportOrBasisFile` asks the vocabulary first, and when that gives no library it also probes `.puck`, `.world.puck` and `.world.json`, spelled as literals rather than through `WorldDocumentName.SourceSuffix` and `DocumentSuffix`.
-
-Failing case: a directory holding only `shard.world.puck`, and a document with `basis "shard"`. Go-to-definition opens `shard.world.puck`; the compiler refuses with "has neither a source nor a document".
-
-**Home:** the vocabulary. For a document import, the editor uses `TryResolveDocumentIn`'s `sourcePath` or `documentPath`, whichever exists. Delete the suffix loop.
-
-Evidence:
-- `src/Puck.World.Transpiler/Lsp/PuckSymbolResolver.cs:60-84`
-- `src/Puck.World.Transpiler/Lowering/WorldDocumentVocabulary.cs:241-283`
-- `src/Puck.World.Schema/WorldDocumentName.cs:32, 39, 141`
 
 ## 9. Two row-reset effects (confirmed duplicate, small)
 

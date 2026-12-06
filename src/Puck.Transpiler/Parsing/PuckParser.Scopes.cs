@@ -13,7 +13,7 @@ public static partial class PuckParser {
         var saved = cursor.Position;
 
         if (TryMatchKeyword(context: context, keyword: "rules") && SkipSpacesOnLine(context: context)) {
-            if (TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out _, text: out _)) {
+            if (TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out _, text: out _)) {
                 SkipSpacesOnLine(context: context);
 
                 if (!cursor.Eof && (cursor.Current != ':') && (cursor.Current != '[')) {
@@ -36,13 +36,17 @@ public static partial class PuckParser {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out _, text: out var name)) {
+        ExpressionNode? nameExpression = null;
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.String | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var name)) {
             var (nLine, nCol) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: cursor.Offset);
             diagnostics?.ReportError(
                 code: PuckDiagnosticCodes.RuleNameMissing,
                 message: DiagnosticText.Compose(example: "'rules \"doors\" { ... }'", fix: "Name the group with a name or a quoted string", problem: "A 'rules' group has no name"),
                 span: new SourceSpan(cursor.Offset, 1, nLine, nCol)
             );
+            name = string.Empty;
+        } else if (nameSpelling.Expression is InterpolatedStringNode interpolated) {
+            nameExpression = interpolated;
             name = string.Empty;
         }
 
@@ -79,6 +83,7 @@ public static partial class PuckParser {
             Length: len,
             Line: line,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset,
             Statements: statements
         );

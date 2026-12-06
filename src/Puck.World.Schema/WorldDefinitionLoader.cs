@@ -77,12 +77,6 @@ public static partial class WorldDefinitionLoader {
             return false;
         }
 
-        if (json.Span.IndexOf(value: "\"basis\""u8) >= 0) {
-            reason = $"{sourceName} names a '{WorldDocumentBasis.BasisMemberName}' — this entry loads only an already-composed document.";
-
-            return false;
-        }
-
         reason = string.Empty;
         return true;
     }
@@ -248,9 +242,8 @@ public static partial class WorldDefinitionLoader {
     }
     /// <summary>Loads and validates a world document from already-read, already-composed UTF-8 JSON bytes — the
     /// bytes-level twin of <see cref="TryLoadFile"/>, for a document that arrived from somewhere other than a local
-    /// file (a hosted world's blob-store read). The bytes must already be basis-free: an authored
-    /// <see cref="WorldDocumentBasis.BasisMemberName"/> member refuses by name, since this entry has no directory
-    /// to resolve a chain reference against.</summary>
+    /// file (a hosted world's blob-store read). The bytes must already be composed: validation refuses a surviving
+    /// <c>imports</c> member by name, since this entry has no directory to resolve an import against.</summary>
     /// <param name="utf8">The document's raw, already-composed UTF-8 JSON bytes.</param>
     /// <param name="sourceName">The bytes' own source name, echoed in every refusal.</param>
     /// <param name="definition">The loaded, draw-resolved definition on success; <see langword="null"/> on failure.</param>

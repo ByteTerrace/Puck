@@ -173,7 +173,7 @@ public abstract record WorldRouteStep {
     /// <param name="FaceDegrees">The heading faced, or <see langword="null"/>.</param>
     /// <param name="LookAt">The point looked toward, or <see langword="null"/>.</param>
     public sealed record Rest(
-        [property: JsonPropertyName("seconds")] float Seconds,
+        [property: DocumentUnit("s")] [property: JsonPropertyName("seconds")] float Seconds,
         [property: JsonPropertyName("faceDegrees"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FaceDegrees = null,
         [property: JsonPropertyName("lookAt"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? LookAt = null
     ) : WorldRouteStep;
@@ -190,7 +190,7 @@ public abstract record WorldRouteStep {
         [property: JsonPropertyName("action")] string Action,
         [property: DocumentText("a route place or corridor")]
         [property: JsonPropertyName("until"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Until = null,
-        [property: JsonPropertyName("seconds")] float Seconds = 1f,
+        [property: DocumentUnit("s")] [property: JsonPropertyName("seconds")] float Seconds = 1f,
         [property: DocumentText("a route world")]
         [property: JsonPropertyName("world"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? World = null
     ) : WorldRouteStep;

@@ -1,9 +1,9 @@
 // The standard's typing play (../standard/typing.puck) on its own, with no place around it: a bench at the spawn, two
 // tiers of two words and the debug world's score for its beat. `puck test worlds/debug/typing-tests.puck`.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "typing-tests"
 
+import "stage" defaults
 import "../standard/typing"
 import "score"
 

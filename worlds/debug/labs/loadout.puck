@@ -11,9 +11,9 @@
 // lists the verbs.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-loadout"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"
@@ -33,10 +33,7 @@ let values = [[0, 7, 6, 10], [0, 5, 9, 12], [0, 3, 7, 9], [0, 2, -3, 4, 4]]
 let required = ["Pack"]
 let groupCount = length(groups)
 // Each group's permitted items, as a mask whose bit n admits item n: all of them, but going without in a required group.
-let eligible = map(
-  range(0, groupCount),
-  g => (1 << length(weights[g])) - 1 - (contains(required, groups[g]) ? 1 : 0)
-)
+let eligible = map(range(0, groupCount), g => (1 << length(weights[g])) - 1 - (contains(required, groups[g]) ? 1 : 0))
 // The letter the report prints for each group.
 let initials = map(groups, name => scalars(name)[0])
 // The permitted items over all groups. A table fill costs (capacity + 1) times this many counted operations, and the

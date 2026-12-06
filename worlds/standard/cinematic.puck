@@ -44,14 +44,25 @@ import "paths"
 // level 3.
 function shotLevel(name, level, index) = (level == 3) ? name : $"{name}-{level}-{index}"
 
-template cinematicShot(name, command, keys, hold = 1, move = 2, settle = 2, stiffness = 0.25, fieldOfView = 0.96, near = 0, ease = null) {
+template cinematicShot(
+  name,
+  command,
+  keys,
+  hold = 1,
+  move = 2,
+  settle = 2,
+  stiffness = 0.25,
+  fieldOfView = 0.96,
+  near = 0,
+  ease = null
+) {
   let last = length(keys) - 1
   let eyes = map(keys, key => key.eye)
   let chords = map(range(0, last), i => vectorLength(eyes[i + 1] - eyes[i]))
   let along = scan(chords)
   let total = sum(chords)
   let middle = range(1, last)
-  let looked = filter(middle, i => keys[i].target != null)
+  let looked = filter(middle, i => not isAbsent(keys[i].target))
   let eyeCurve = cubicFit(eyes[0], eyes[last], map(middle, i => eyes[i]), map(middle, i => along[i] / total), stiffness)
   let lookCurve = cubicFit(
     keys[0].target,
@@ -113,25 +124,34 @@ template cinematicShot(name, command, keys, hold = 1, move = 2, settle = 2, stif
 
   views {
     programs: concat(
-      map(range(0, 4), k => {
-        name: shotLevel(name, 0, k)
-        version: "puck.camera.program.v1"
-        operations: concat(
-          [
-            anchor(subject: worldPoint(point: eyeCurve[k]))
-            lookAt(subject: worldPoint(point: lookCurve[k]), worldAxes: true)
-            fieldOfView(fieldOfViewRadians: fieldOfView)
-          ],
-          ((ease == null) ? [] : [dynamics(row: ease)])
+      map(
+        range(0, 4),
+        k => {
+          name: shotLevel(name, 0, k)
+          version: "puck.camera.program.v1"
+          operations: concat(
+            [
+              anchor(subject: worldPoint(point: eyeCurve[k]))
+              lookAt(subject: worldPoint(point: lookCurve[k]), worldAxes: true)
+              fieldOfView(fieldOfViewRadians: fieldOfView)
+            ],
+            ((ease == null) ? [] : [dynamics(row: ease)])
+          )
+        }
+      ),
+      flatMap(
+        range(1, 4),
+        level => map(
+          range(0, 4 - level),
+          k => {
+            name: shotLevel(name, level, k)
+            version: "puck.camera.program.v1"
+            operations [
+              blend(a: shotLevel(name, level - 1, k), b: shotLevel(name, level - 1, k + 1), weight: progress)
+            ]
+          }
         )
-      }),
-      flatMap(range(1, 4), level => map(range(0, 4 - level), k => {
-        name: shotLevel(name, level, k)
-        version: "puck.camera.program.v1"
-        operations [
-          blend(a: shotLevel(name, level - 1, k), b: shotLevel(name, level - 1, k + 1), weight: progress)
-        ]
-      }))
+      )
     )
     framings [
       { id: name, program: name, when: $"state.{name}Shown", near: near }

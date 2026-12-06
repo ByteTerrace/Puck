@@ -15,9 +15,9 @@
 // Boot it with `--world worlds/debug/labs/light.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-light"
 
+import "stage" defaults
 import "light-noon"
 // The gallery set's air: a clear day's density thinning with height, scattering the sun forward.
 import "../../gallery/air"

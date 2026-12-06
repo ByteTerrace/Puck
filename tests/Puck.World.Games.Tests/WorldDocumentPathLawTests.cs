@@ -63,7 +63,7 @@ public sealed class WorldDocumentPathLawTests {
 
         var path = directory.WriteText(
             name: "child/child.world.json",
-            text: """{ "schema": "puck.world.definition.v1", "basis": "../base/law", "documentId": "child" }"""
+            text: """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "../base/law", "defaults": true }], "documentId": "child" }"""
         );
 
         Assert.True(

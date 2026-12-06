@@ -13,8 +13,8 @@
 // still where they are put.
 
 schema: "puck.world.definition.v1"
-basis: "gallery"
 documentId: "gallery"
+import "gallery" defaults
 import "building/layout"
 import "gallery-world"
 

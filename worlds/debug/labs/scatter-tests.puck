@@ -12,8 +12,9 @@
 // replays, and that a keyed override is the proof once an id is reachable.
 
 schema: "puck.world.definition.v1"
-basis: "scatter"
 documentId: "scatter"
+
+import "scatter" defaults
 
 state {
   world {

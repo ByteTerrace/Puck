@@ -20,9 +20,9 @@
 // The `test` block at the end is its determinism proof: `puck test worlds/debug/labs/chance.puck --reproduce`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "chance"
 
+import "stage" defaults
 import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"
@@ -356,13 +356,16 @@ hud {
       rect { x: 0.02, y: 0.03, width: 0.32, height: 0.3 }
       layer: Over
       style: Panel
-      elements: map(range(0, length(chanceRows)), i => {
-        id: chanceRows[i].id
-        kind: Text
-        style: chanceRows[i].style
-        rect { x: 0.03, y: (0.04 + (i * chanceRowStep)), width: 0.94, height: chanceRowHeight }
-        template: chanceRows[i].text
-      })
+      elements: map(
+        range(0, length(chanceRows)),
+        i => {
+          id: chanceRows[i].id
+          kind: Text
+          style: chanceRows[i].style
+          rect { x: 0.03, y: (0.04 + (i * chanceRowStep)), width: 0.94, height: chanceRowHeight }
+          template: chanceRows[i].text
+        }
+      )
     }
   ]
 }

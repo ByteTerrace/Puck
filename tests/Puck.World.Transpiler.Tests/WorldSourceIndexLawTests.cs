@@ -22,7 +22,7 @@ public sealed class WorldSourceIndexLawTests {
             condition: WorldCompileSession.Shared.TryCompose(
                 composed: out var composed,
                 reason: out var reason,
-                rootBytes: Encoding.UTF8.GetBytes(s: $$"""{ "schema": "puck.world.definition.v1", "basis": "{{basis}}" }"""),
+                rootBytes: Encoding.UTF8.GetBytes(s: $$"""{ "schema": "puck.world.definition.v1", "imports": [{ "document": "{{basis}}", "defaults": true }] }"""),
                 rootResolvedPath: directory.PathOf(name: "root.world.json")
             ),
             userMessage: reason
@@ -168,7 +168,7 @@ public sealed class WorldSourceIndexLawTests {
     public void AHeldCompileStandsOnlyWhileTheIndexItResolvedThroughHolds() {
         using var directory = new TemporaryDirectory();
         var cache = new WorldCompileSession();
-        var child = directory.WriteText(name: "child.puck", text: (WorldSources.Header + "basis: \"foo\"\n"));
+        var child = directory.WriteText(name: "child.puck", text: (WorldSources.Header + "import \"foo\" defaults\n"));
 
         directory.WriteText(name: "foo.world.json", text: """{ "schema": "puck.world.definition.v1", "documentId": "foo" }""");
         directory.WriteText(name: "bar.puck", text: (Module + "world other = room(1)\n"));

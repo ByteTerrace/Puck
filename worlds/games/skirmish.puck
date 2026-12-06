@@ -46,18 +46,27 @@ let skirmishEnemies = [[], [4, 5, 6], [4, 5, 6], [4, 5, 6], [1, 2, 3], [1, 2, 3]
 
 // What a unit on cell `o` sees, bit `c` for cell `c`: the cells around it, and the cells up to three along its row or
 // column with no wall strictly between.
-let skirmishSightMasks = map(range(0, skirmishCells), o => reduce(range(0, skirmishCells), 0, (mask, c) => (mask |
-  (((absolute(floor(o / 6) - floor(c / 6)) <= 1 and absolute(o % 6 - c % 6) <= 1) or
-    (floor(o / 6) == floor(c / 6) and
-      absolute(o % 6 - c % 6) <= 3 and
-      length(
-        filter(skirmishWalls, w => floor(w / 6) == floor(o / 6) and (w % 6 - o % 6) * (w % 6 - c % 6) < 0)
-      ) == 0) or
-    (o % 6 == c % 6 and
-      absolute(floor(o / 6) - floor(c / 6)) <= 3 and
-      length(
-        filter(skirmishWalls, w => w % 6 == o % 6 and (floor(w / 6) - floor(o / 6)) * (floor(w / 6) - floor(c / 6)) < 0)
-      ) == 0)) ? 1 << c : 0))))
+let skirmishSightMasks = map(
+  range(0, skirmishCells),
+  o => reduce(
+    range(0, skirmishCells),
+    0,
+    (mask, c) => (mask |
+      (((absolute(floor(o / 6) - floor(c / 6)) <= 1 and absolute(o % 6 - c % 6) <= 1) or
+        (floor(o / 6) == floor(c / 6) and
+          absolute(o % 6 - c % 6) <= 3 and
+          length(filter(skirmishWalls, w => floor(w / 6) == floor(o / 6) and (w % 6 - o % 6) * (w % 6 - c % 6) < 0)) ==
+            0) or
+        (o % 6 == c % 6 and
+          absolute(floor(o / 6) - floor(c / 6)) <= 3 and
+          length(
+            filter(
+              skirmishWalls,
+              w => w % 6 == o % 6 and (floor(w / 6) - floor(o / 6)) * (floor(w / 6) - floor(c / 6)) < 0
+            )
+          ) == 0)) ? 1 << c : 0))
+  )
+)
 
 template skirmishState(origin, cellSize) {
   sealedInbox(name: "skirmishOrder", seats: 2, fields: ["unit", "to", "result"], empty: -1)
@@ -82,13 +91,16 @@ template skirmishState(origin, cellSize) {
     capacity: 6
     min: -1
     max: skirmishCells - 1
-    cells: map(range(1, 7), u => {
-      key: $"{u}"
-      value: skirmishStart[u - 1]
-      visibility {
-        readers [u <= 3 ? "seat1" : "seat2"]
+    cells: map(
+      range(1, 7),
+      u => {
+        key: $"{u}"
+        value: skirmishStart[u - 1]
+        visibility {
+          readers [u <= 3 ? "seat1" : "seat2"]
+        }
       }
-    })
+    )
     cellVisibility: true
   }
 
@@ -316,9 +328,9 @@ template skirmishRules() {
       local third = skirmishPos[$"{(s - 1) * 3 + 3}"]
       when search(ply) == 0 and skirmish.sighted <= skirmish.moves
       skirmishView[$"{s}"] = (
-        (first >= 0 ? skirmishSight[maximum(first, 0)] : 0) |
-        (second >= 0 ? skirmishSight[maximum(second, 0)] : 0) |
-        (third >= 0 ? skirmishSight[maximum(third, 0)] : 0)
+        (first >= 0 ? skirmishSight[first] : 0) |
+        (second >= 0 ? skirmishSight[second] : 0) |
+        (third >= 0 ? skirmishSight[third] : 0)
       )
       for c in range(0, skirmishCells) {
         $"skirmishSeen{s}"[$"{c}"] = (skirmishView[$"{s}"] >> c) & 1
@@ -397,9 +409,7 @@ template skirmishSearch() {
         ]
         score: 0 -
           (absolute(skirmishPos["4"] / 6 - skirmishPos["1"] / 6) +
-            absolute(
-              skirmishPos["4"] % 6 - skirmishPos["1"] % 6
-            ))
+            absolute(skirmishPos["4"] % 6 - skirmishPos["1"] % 6))
       }
       {
         name: "skirmishFair"
@@ -416,9 +426,7 @@ template skirmishSearch() {
         ]
         score: 0 -
           (absolute(skirmishFairPos["4"] / 6 - skirmishKnows2["1"] / 6) +
-            absolute(
-              skirmishFairPos["4"] % 6 - skirmishKnows2["1"] % 6
-            ))
+            absolute(skirmishFairPos["4"] % 6 - skirmishKnows2["1"] % 6))
       }
     ]
   }

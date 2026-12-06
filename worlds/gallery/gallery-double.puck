@@ -5,9 +5,9 @@
 // gallery-half.puck stands it at half its size. Boot it with `--world worlds/gallery/gallery-double.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "set"
 documentId: "gallery-double"
 
+import "set" defaults
 import "defaults"
 import "../standard/fir-fiber"
 import "shapes"

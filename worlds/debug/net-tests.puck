@@ -28,8 +28,8 @@
 // the state two runs agree on: a pushed, held and released net steps bit for bit alike.
 
 schema: "puck.world.definition.v1"
-basis: "labs/climbing"
 documentId: "lab-climbing"
+import "labs/climbing" defaults
 import "labs/climbing-plan"
 import "../standard/architecture"
 import "../standard/size"

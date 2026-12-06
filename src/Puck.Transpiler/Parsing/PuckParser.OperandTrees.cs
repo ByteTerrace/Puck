@@ -98,6 +98,24 @@ public static partial class PuckParser {
                     return new Syntax.Unary(unary.Operator, Convert(node: unary.Operand));
                 case BinaryExpressionNode binary:
                     return new Syntax.Binary(binary.Operator, Convert(node: binary.Left), Convert(node: binary.Right));
+                // The rule language's tree is binary: a run is the left-associated operations it stands for, its
+                // atoms numbered in written order.
+                case ChainExpressionNode chain: {
+                        var folded = Convert(node: chain.Operands[0]);
+
+                        for (var index = 0; (index < chain.Operators.Count); index++) {
+                            folded = new Syntax.Binary(chain.Operators[index], folded, Convert(node: chain.Operands[index + 1]));
+                        }
+                        return folded;
+                    }
+                case PrefixChainExpressionNode prefixes: {
+                        var nested = Convert(node: prefixes.Operand);
+
+                        for (var index = 0; (index < prefixes.Count); index++) {
+                            nested = new Syntax.Unary(prefixes.Operator, nested);
+                        }
+                        return nested;
+                    }
                 case ConditionalExpressionNode conditional:
                     return new Syntax.Ternary(Convert(node: conditional.Condition), Convert(node: conditional.WhenTrue), Convert(node: conditional.WhenFalse));
                 case CallExpressionNode call:

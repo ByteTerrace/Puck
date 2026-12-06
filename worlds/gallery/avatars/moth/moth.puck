@@ -267,9 +267,20 @@ curves [
 // Her stride's blend between forward, back and sidestepping cycles, and moth-sidestep, the factor her stride's
 // radians per metre take from her travel's angle: 1.3 − 0.3 cos 2θ, so a sidestep is 1.6 times quicker and shorter
 // than a stride forward or back at the same speed.
-curves: concat(travelCurves, [
-  sampledCurve("moth-sidestep", 0 - pi, pi, 17, x => 1.3 - (0.3 * cosine(2 * x)), x => 0.6 * sine(2 * x), x => 1.2 * cosine(2 * x))
-])
+curves: concat(
+  travelCurves,
+  [
+    sampledCurve(
+      "moth-sidestep",
+      0 - pi,
+      pi,
+      17,
+      x => 1.3 - (0.3 * cosine(2 * x)),
+      x => 0.6 * sine(2 * x),
+      x => 1.2 * cosine(2 * x)
+    )
+  ]
+)
 
 function mantleCurve(name, keys) = easedCurve(name, keys)
 curves [

@@ -6,9 +6,9 @@
 // `--world worlds/debug/labs/blends.puck`; `debug.go <row>` stands a body in the aisle beside a row.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-blends"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"

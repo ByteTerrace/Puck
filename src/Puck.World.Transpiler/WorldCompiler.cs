@@ -13,8 +13,8 @@ using Puck.World.Transpiler.Assets;
 namespace Puck.World.Transpiler;
 
 /// <summary>What a <c>.puck</c> world source's imports are worth to a compile. Every mode but
-/// <see cref="Ignore"/> also reads the enums the source's <c>basis</c> declares, so the source lowers an enum member
-/// it writes as the basis reads it.</summary>
+/// <see cref="Ignore"/> also reads the enums the source's imported documents declare, so the source lowers an enum
+/// member it writes as they read it.</summary>
 public enum ImportHandling {
     /// <summary>Walk the import graph, reporting a name that resolves to nothing or a cycle, bring every module
     /// library's declarations into the root, and lower it — <c>puck compile</c>'s own default.</summary>
@@ -132,8 +132,8 @@ public sealed record WorldCompilation(
 /// this assembly. This type owns the order they run in and the defaults they run under.</remarks>
 internal static class WorldCompiler {
     /// <summary>Compiles <paramref name="source"/> to its canonical world document.</summary>
-    /// <param name="session">The session whose parses the import walk reads and through which a basis or an import
-    /// is composed.</param>
+    /// <param name="session">The session whose parses the import walk reads and through which an import is
+    /// composed.</param>
     /// <param name="source">The <c>.puck</c> source text.</param>
     /// <param name="sourcePath">The file the text came from, when it came from one. It roots relative asset paths,
     /// the import walk, and the <c>.embeddings.json</c> lock beside it.</param>
@@ -266,18 +266,12 @@ internal static class WorldCompiler {
             }
         }
 
-        // Every source sees the enum vocabulary of its document imports. Only test lowering needs the other
-        // inherited state rows, for its given lines and verdict witnesses.
-        var hasTests = includeTests && document.Statements.Any(predicate: SyntaxWalk.Holds<TestDeclarationNode>);
-
         var (inheritedEnums, inheritedState) = ((effectiveImports == ImportHandling.Ignore)
             ? (Enums: [], State: null)
             : InheritedState(
-                basis: document.Basis,
                 imports: (walkedImports
                     ? [.. document.Statements.OfType<ImportNode>().Where(predicate: static import => !import.NamesFile)]
                     : []),
-                keepState: hasTests,
                 session: session,
                 sourcePath: sourcePath
             ));
@@ -290,6 +284,7 @@ internal static class WorldCompiler {
             : Path.GetDirectoryName(path: sourcePath)));
         var loweringResult = WorldDocumentEmitter.LowerWithDiagnostics(
             budget: budget,
+            declaration: declaration,
             includeTests: includeTests,
             basePath: documentDirectory,
             cancellationToken: cancellationToken,
@@ -359,7 +354,7 @@ internal static class WorldCompiler {
 
         foreach (var (name, world) in ((IEnumerable<(string, JsonObject)>)[(ownId, test.Json), .. test.Siblings.Select(selector: static sibling => (sibling.Name, sibling.Json))])) {
             var path = Path.Combine(path1: directory, path2: WorldDocumentName.DocumentFile(name: name));
-            var composed = (((world["basis"] is not null) || (world["imports"] is not null)) &&
+            var composed = ((world["imports"] is not null) &&
                 session.TryCompose(composed: out var layered, reason: out _, rootBytes: System.Text.Encoding.UTF8.GetBytes(s: world.ToJsonString()), rootResolvedPath: path) && (layered is not null))
                 ? layered
                 : world;
@@ -430,19 +425,16 @@ internal static class WorldCompiler {
         return result with { Inputs = reads.Inputs };
     }
 
-    // The enums a source's basis and document imports declare and, when `keepState` is set, their other state rows,
-    // read from their composed documents through the one composer, so the source lowers an enum
-    // member it writes and a test's given lines and witness rows as the composed world reads them. A basis or import
-    // that does not resolve or compose leaves the source to lower alone: the source's own composition reports why
-    // (PUCK035). A cycle stops at the source already being read, whose composition refuses the cycle by name.
+    // The state rows and enums a source's document imports declare, read through the composer. Module arguments and
+    // test programs see the same inherited state as the composed world. An import that does not resolve or compose
+    // leaves the source to lower alone: the source's own composition reports why (PUCK035). A cycle stops at the
+    // source already being read, whose composition refuses the cycle by name.
     private static (IReadOnlyList<WorldDocumentEmitter.EnumDefinition> Enums, JsonObject? State) InheritedState(
-        string? basis,
         IReadOnlyList<ImportNode> imports,
-        bool keepState,
         string? sourcePath,
         WorldCompileSession session
     ) {
-        if (((basis is null) && (imports.Count == 0)) || (sourcePath is null)) {
+        if ((imports.Count == 0) || (sourcePath is null)) {
             return ([], null);
         }
 
@@ -458,10 +450,8 @@ internal static class WorldCompiler {
         ReadingComposition.Value = reading.Add(item: referrer);
 
         try {
-            var basisState = ((basis is null) ? null : TryReadComposedState(name: basis, referrer: referrer, session: session));
-            var inherited = new JsonObject { ["state"] = (keepState ? basisState : null) };
+            var inherited = new JsonObject { ["state"] = null };
             var enums = new Dictionary<string, WorldDocumentEmitter.EnumDefinition>(StringComparer.Ordinal);
-            ReadEnums(basisState, import: null);
 
             foreach (var import in imports.OrderByDescending(static import => import.Defaults)) {
                 JsonObject? importedState;
@@ -482,10 +472,10 @@ internal static class WorldCompiler {
                 }
 
                 ReadEnums(importedState, import);
-                if (keepState) {
-                    if (inherited["state"] is null) {
-                        inherited["state"] = importedState;
-                    } else if (WorldDocumentBasis.TryMerge(
+                if (inherited["state"] is null) {
+                    inherited["state"] = importedState;
+                } else {
+                    if (WorldDocumentBasis.TryMerge(
                         basis: inherited,
                         composed: out var merged,
                         overlay: new JsonObject { ["state"] = importedState },
@@ -519,9 +509,9 @@ internal static class WorldCompiler {
         }
 
     }
-    // The composed bytes of the document a basis or import names, through the one composer; a held composition's
-    // image is shared and never written, and is sliced once (WorldDefinitionFileSource.MemberTree), so a
-    // language-server edit to a source over a large basis parses only that basis's state, never its whole image.
+    // The composed bytes of the document an import names, through the one composer; a held composition's image is
+    // shared and never written, and is sliced once (WorldDefinitionFileSource.MemberTree), so a language-server edit
+    // to a source over a large import parses only that import's state, never its whole image.
     private static byte[]? TryReadComposed(string name, string referrer, WorldCompileSession session) => (
         (
             session.TryRead(

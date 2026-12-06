@@ -25,8 +25,20 @@ public interface ISyntaxMap {
     /// <returns>The list the position holds afterwards; <paramref name="children"/> itself when no element
     /// changed.</returns>
     IReadOnlyList<TNode> Many<TNode>(SyntaxNode parent, IReadOnlyList<TNode> children) where TNode : SyntaxNode;
+
+    /// <summary>Answers a list written between braces, optionally after a header expression or a previous arm.</summary>
+    IReadOnlyList<TNode> Body<TNode>(SyntaxNode parent, IReadOnlyList<TNode> children, SyntaxNode? after, bool alternate)
+        where TNode : SyntaxNode => Many(parent, children);
 }
 /// <summary>Marks a property that holds syntax nodes written about a node rather than inside it, so the node's
 /// <see cref="SyntaxNode.Children"/> and <see cref="SyntaxNode.MapChildren"/> leave it out.</summary>
 [AttributeUsage(validOn: AttributeTargets.Property)]
 public sealed class SyntaxAnnotationAttribute : Attribute;
+/// <summary>Marks a list written between braces. The optional anchor identifies the last child of the header.</summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class SyntaxBodyAttribute(string? after = null, bool alternate = false) : Attribute {
+    /// <summary>The name of the header child after which the body starts.</summary>
+    public string? After { get; } = after;
+    /// <summary>Whether the braces follow the parent's first body.</summary>
+    public bool Alternate { get; } = alternate;
+}

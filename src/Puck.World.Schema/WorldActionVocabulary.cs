@@ -119,7 +119,7 @@ public static class WorldEffect {
     /// <summary>Starts a named timer slot with an authored duration.</summary>
     public sealed record StartTimer(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] string State,
-        float Seconds,
+        [property: DocumentUnit("s")] float Seconds,
         ActionTarget Target = ActionTarget.Self
     ) : ActionEffect;
     /// <summary>Designates a subject into a body's named target register, or clears the register. A kit's action
@@ -153,7 +153,7 @@ public static class WorldEffect {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateChannelRef? TargetKey = null,
         [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Placement = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Position = null,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Position = null,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? PointX = null,
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
@@ -354,7 +354,7 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
         [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Names)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SpawnPoint = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Position = null,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Position = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float YawDegrees = 0f,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float PitchDegrees = 0f,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RollDegrees = 0f

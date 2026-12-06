@@ -7,8 +7,9 @@
 // may run; any answer that differs between two variants is a verb that reads what seat2 cannot.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "verbs-disclosure"
+
+import "stage" defaults
 
 bodies {
   localSeats: 2

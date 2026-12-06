@@ -2,8 +2,9 @@
 // The guess itself is the seat's own client's: no scenario can read a pose. These fix the authority's half, so the
 // guess is judged against what it answers for.
 schema: "puck.world.definition.v1"
-basis: "lead-fixture"
 documentId: "lead-tests"
+
+import "lead-fixture" defaults
 simulation {
   rateHz: 30
 }

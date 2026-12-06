@@ -101,28 +101,41 @@ public static class CartridgeCost {
             return CostBound.Zero;
         }
 
-        var total = CostBound.Zero;
+        Span<CostBound> costs = new CostBound[expression.Instructions.Count];
+        var depth = 0;
 
         foreach (var token in expression.Instructions) {
-            total = CostBound.Add(
-                left: total,
-                right: token switch {
-                    { Payload: InstructionPayload.Constant } => CostBound.Zero,
-                    { Payload: InstructionPayload.State state } => Read(
-                        profile: profile,
-                        state: state
-                    ),
-                    _ => ((ExpressionVocabulary.Operation(instruction: token) is { } operation)
-                    ? Evaluate(
-                            operation: operation,
-                            profile: profile
-                        )
-                    : CostBound.Unmodeled(reason: $"'{CartridgeExpressions.Spell(token: token)}' is not an expression a cartridge evaluates.")),
+            if (token.Payload is InstructionPayload.Constant) {
+                costs[depth++] = CostBound.Zero;
+                continue;
+            }
+            if (token.Payload is InstructionPayload.State state) {
+                costs[depth++] = Read(profile: profile, state: state);
+                continue;
+            }
+            if (ExpressionVocabulary.Operation(instruction: token) is not { } operation) {
+                return CostBound.Unmodeled(reason: $"'{CartridgeExpressions.Spell(token: token)}' is not an expression a cartridge evaluates.");
+            }
+
+            var arity = CartridgeExpressions.Arity(token: token);
+            var cost = Evaluate(operation: operation, profile: profile);
+
+            if (depth < arity) {
+                return CostBound.Unmodeled(reason: $"'{CartridgeExpressions.Spell(token: token)}' has too few operands.");
+            }
+            depth -= arity;
+
+            if (operation == ExpressionOp.Select) {
+                cost = CostBound.Add(left: cost, right: CostBound.Add(left: costs[depth], right: CostBound.Max(left: costs[depth + 1], right: costs[depth + 2])));
+            } else {
+                for (var operand = 0; operand < arity; operand++) {
+                    cost = CostBound.Add(left: cost, right: costs[depth + operand]);
                 }
-            );
+            }
+            costs[depth++] = cost;
         }
 
-        return total;
+        return (depth == 1 ? costs[0] : CostBound.Unmodeled(reason: "An expression must leave exactly one value."));
     }
     // A key on a read is an element index, which is the one read that carries its own inner expression.
     private static CostBound Read(InstructionPayload.State state, CartridgeCostProfile profile) {

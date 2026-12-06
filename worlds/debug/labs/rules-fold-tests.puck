@@ -1,6 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "rules"
 documentId: "rules"
+
+import "rules" defaults
 
 let foldSize = 257
 let foldIndices = range(0, foldSize)

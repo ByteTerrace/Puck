@@ -132,7 +132,7 @@ charging the same budget, so `--measure` reports the whole compile's work.
 
 A world is more than one source. After its own compile, a root is
 **composed**: `WorldDefinitionFileSource.TryComposeChainWithImports` merges
-the root's `basis` chain and every imported document, each compiled in turn
+every document the root imports, each compiled in turn
 through the compile session (`WorldCompileSession`), into one JSON tree
 (`WorldDocumentBasis.TryMergeInto`). The composed tree is serialized, read
 into a `WorldDefinition`, **validated** whole
@@ -567,7 +567,7 @@ enforcement is aimed at it.
 
 **The problem.** Three forms describe a document change: the keyed JSON
 overlay `WorldDocumentBasis.Diff` produces (used by the reload's wire delta,
-by the save and by a JSON world that names a basis), the typed
+by the save and by a JSON world that imports defaults), the typed
 `WorldMutation`, and the pointer list `WorldSourceEdits` walks. A file edit
 is cut into the first between two source revisions, member by member, and
 applied as a rebuild.
@@ -642,7 +642,7 @@ session.
    replaces today's proof by recompiling the world with a proof that costs
    what the edit costs.
 4. **What cannot be placed** is refused by name with the generator's
-   location, as today. The JSON delta over the source as its basis stays the
+   location, as today. The JSON delta importing the source as its defaults stays the
    fallback the refusal offers, never the default
    ([the editor plan's decision](../editor.md)).
 5. **A new row** made by duplicating a generated one is written as its

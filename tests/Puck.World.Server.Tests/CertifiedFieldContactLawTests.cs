@@ -269,6 +269,8 @@ public sealed class CertifiedFieldContactLawTests {
 
     // One swept move a snap runs, through the static solver over fixed colliders.
     private readonly struct StaticStep(FixedStaticContactSolver solver, FixedStaticCollider[] colliders, FixedBodyColliderVolume[] volumes) : IFixedContactStep {
+        public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
+            FixedStepUp.TryAxisGround(field: new FixedStaticContactField(colliders: colliders, solver: solver), ground: out ground, reach: reach, start: in start, up: FixedVector3.UnitY);
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) =>
             solver.TrySupportDistance(colliders: new(colliders: colliders), descent: out descent, dynamicColliders: FixedStaticColliderSet.Empty,
                 orientation: FixedQuaternion.Identity, position: in start, reach: reach, up: FixedVector3.UnitY, volumes: volumes);

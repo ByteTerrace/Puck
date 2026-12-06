@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
@@ -420,6 +422,10 @@ public sealed partial class SdfWorldTables {
     // gate is held from the names to the records, so every record is packed from the plan its names made.
     private void StageMeshRegion(SdfFrame frame) {
         var draws = frame.DrawRows;
+        Span<long> marks = stackalloc long[MeshStagingSteps.Length + 1];
+        var changed = 0;
+
+        marks[0] = Stopwatch.GetTimestamp();
 
         // A pack runs on a worker of the residencies' fork (SdfWorldPasses.ReadsPrepared), so it serves nothing that polls
         // a retirement: a poll queues a device checkpoint, which only the submission thread may (GpuRetirementQueue), and
@@ -440,7 +446,9 @@ public sealed partial class SdfWorldTables {
             Array.Resize(array: ref m_stagedOccupancies, newSize: capacity);
             Array.Resize(array: ref m_stagedCasterState, newSize: capacity);
         }
+        marks[1] = Stopwatch.GetTimestamp();
         lock (m_meshStore.Gate) {
+            marks[2] = Stopwatch.GetTimestamp();
             m_currentDrawRows = draws;
             var whole = m_drawCursor.Collect(draws.Changes, draws.Serial, draws.Roster, draws.Count,
                 draws.Revision, m_owedDraws, force: !m_meshStaged);
@@ -468,17 +476,20 @@ public sealed partial class SdfWorldTables {
                     if (old is not null) { m_meshStore.Unname(client: this, mesh: old); m_meshClaims.Release(mesh: old); m_clusterCommands -= ClusterCommandsOf(mesh: old); }
                 }
             }
+            marks[3] = Stopwatch.GetTimestamp();
             m_meshStore.Plan(measures: true, planner: this);
             // The plan may replace the region's buffer, and the records below are packed from its placements: the sets
             // these records are read through bind the buffer the plan left, never the one before it.
             BindMeshStore();
+            marks[4] = Stopwatch.GetTimestamp();
             m_owedDraws.Append(source: m_landedRows);
             var words = (count * SdfMeshRecord.DrawWords);
 
             ArrayCapacity.EnsureLength(ref m_meshDrawWords, words);
             m_stagingCause = (((draws.Serial != m_meshSourceSerial) || !ReferenceEquals(objA: m_meshCauseSource, objB: draws.Roster))
                 ? draws.Cause : null);
-            _ = StageChangedDraws(candidates: m_owedDraws, count: count, draws: draws);
+            changed = StageChangedDraws(candidates: m_owedDraws, count: count, draws: draws);
+            marks[5] = Stopwatch.GetTimestamp();
             if (m_meshDrawCount != ((uint)count)) { m_meshRevision++; }
             m_meshDrawCount = ((uint)count);
             m_glassDrawCount = ((uint)m_glassIndices.Count);
@@ -487,11 +498,19 @@ public sealed partial class SdfWorldTables {
             EnsurePreviousMeshCapacity(count: count);
             m_meshSource = draws.Roster; m_meshCauseSource = draws.Roster; m_meshSourceRevision = draws.Revision; m_meshSourceSerial = draws.Serial; m_meshStaged = true;
             m_meshStore.RankLanding(client: this, sweep: true);
+            marks[6] = Stopwatch.GetTimestamp();
             EndMotionStaging();
             FinishMeshStaging(frame: frame);
+            marks[7] = Stopwatch.GetTimestamp();
             LayPosedVertices(frame: frame);
+            marks[8] = Stopwatch.GetTimestamp();
         }
+        LongSteps.Note(marks: marks, steps: MeshStagingSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long meshes", countName: "records-changed", count: changed);
     }
+    // The parts of a mesh staging its diagnostic line names, in the order StageMeshRegion runs them: before the store's
+    // gate, waiting for it, naming the changed rows, the store's plan, the changed records, ranking the landing, finishing
+    // and laying posed vertices.
+    private static readonly string[] MeshStagingSteps = ["prepare", "gate", "name", "plan", "records", "rank", "finish", "posed"];
     private void Unname(int row) {
         RowChanged(row: row);
         if (m_stagedDraws[row].IsStatic) { StaticCasterChanged(was: in m_stagedDraws[row], now: default); }

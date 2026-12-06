@@ -32,8 +32,8 @@ public sealed class ShippedWorldQuarantineLawTests {
             """);
         var derived = root.WriteText(name: "worlds/held/derived.puck", text: """
             schema: "puck.world.definition.v1"
-            basis: "held"
             documentId: "derived"
+            import "held" defaults
             """);
         var referrer = root.WriteText(name: "worlds/held/referrer.puck", text: """
             schema: "puck.world.definition.v1"

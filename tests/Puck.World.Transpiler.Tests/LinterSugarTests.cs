@@ -7,9 +7,9 @@ using Xunit;
 namespace Puck.World.Transpiler.Tests;
 
 /// <summary><see cref="PuckLinter.LintReferences"/> — the symbol-resolution pass over lowered JSON — exercised
-/// against every shipped world's decompiled form, plus a fixture per diagnostic code and per basis/module mode.</summary>
+/// against every shipped world's decompiled form, plus a fixture per diagnostic code and per root/module mode.</summary>
 public class LinterSugarTests {
-    // Leaves `document` basis-less, so it lints as a module (`resolveGlobalReferences: false`) — the sourcePath
+    // Leaves `document` without a schema, so it lints as a module (`resolveGlobalReferences: false`) — the sourcePath
     // is never touched, since a module composes nothing.
     private static DiagnosticBag LintReferencesAsModule(JsonObject document) {
         var diagnostics = new DiagnosticBag();
@@ -24,9 +24,9 @@ public class LinterSugarTests {
     }
     // ---- Fixtures: one deliberately-broken and one deliberately-valid case per new rule ------------------------
 
-    // Turns `document` into a root: gives it a `basis` naming a trivial, empty basis file in a scratch directory,
-    // so composed-catalog resolution runs (`resolveGlobalReferences: true`) without depending on any real shipped
-    // basis content.
+    // Turns `document` into a root: gives it the schema and a defaults import of a trivial, empty document in a
+    // scratch directory, so composed-catalog resolution runs (`resolveGlobalReferences: true`) without depending on
+    // any real shipped content.
     private static DiagnosticBag LintReferencesAsRoot(JsonObject document) {
         using var directory = new TemporaryDirectory(prefix: "puck-lint-refs-");
 
@@ -34,7 +34,8 @@ public class LinterSugarTests {
             name: "basis.world.json",
             text: "{}"
         );
-        document["basis"] = "basis";
+        document["schema"] = "puck.world.definition.v1";
+        document["imports"] = new JsonArray(new JsonObject { ["document"] = "basis", ["defaults"] = true });
         var diagnostics = new DiagnosticBag();
 
         PuckLinter.LintReferences(
@@ -77,7 +78,8 @@ public class LinterSugarTests {
             text: """{ "state": { "world": [ { "name": "transforms" } ] } }"""
         );
         var document = new JsonObject {
-            ["basis"] = "basis",
+            ["schema"] = "puck.world.definition.v1",
+            ["imports"] = new JsonArray(new JsonObject { ["document"] = "basis", ["defaults"] = true }),
             ["rules"] = new JsonArray(new JsonObject {
                 ["name"] = "r",
                 ["gate"] = new JsonObject { ["$type"] = "compareState", ["state"] = "transforms", ["comparison"] = "Equal", ["value"] = 1 },
@@ -97,7 +99,7 @@ public class LinterSugarTests {
     [Fact]
     public void ChannelPrefixTypoIsFlaggedAsInformation() {
         // The channel-prefix typo check is purely local (a fixed known-prefix list), so it runs whether or not the
-        // document declares a basis; this fixture stays a module.
+        // document is a root; this fixture stays a module.
         var document = new JsonObject {
             ["state"] = new JsonObject { ["world"] = new JsonArray() },
             ["rules"] = new JsonArray(new JsonObject {
@@ -235,7 +237,7 @@ public class LinterSugarTests {
     }
     [Fact]
     public void ModuleNeverReportsAnUnresolvedName() {
-        // No basis: the document is a module some unknown root may supply "whatever-undeclared" for, so a
+        // No schema: the document is a module some unknown root may supply "whatever-undeclared" for, so a
         // standalone pass over it alone must stay silent.
         Assert.Empty(collection: LintReferencesAsModule(document: new JsonObject {
             ["rules"] = new JsonArray(new JsonObject {
@@ -308,7 +310,7 @@ public class LinterSugarTests {
     [Fact]
     public void UnresolvedShapeParentIsFlaggedAsAWarning() {
         // Shape-parent resolution is scoped to sibling shapes in the same array — a purely local check that runs
-        // whether or not the document declares a basis, so this fixture stays a module.
+        // whether or not the document is a root, so this fixture stays a module.
         var document = new JsonObject {
             ["prototypes"] = new JsonArray(new JsonObject {
                 ["id"] = "chair",

@@ -1014,6 +1014,7 @@ public sealed class SdfMeshDemand {
         public PointLanes? Lanes;
         public SdfMeshDemand? Demand;
         public long Version;
+        public SdfSolidCore[]? Cores;
         public Vector3 Center;
         public Vector3 Half;
     }
@@ -1031,8 +1032,28 @@ public sealed class SdfMeshDemand {
 
         var read = reads[(int)(hash.Value & (KeptReads - 1))];
 
-        if (!ReferenceEquals(objA: read.Demand, objB: this) || (read.Version != m_version) || (read.Center != center) || (read.Half != half)) { ReadInto(center: center, half: half, read: read); }
+        if (!ReferenceEquals(objA: read.Demand, objB: this) || (read.Version != m_version) || !ReferenceEquals(objA: read.Cores, objB: Volatile.Read(location: ref m_cores)) || (read.Center != center) || (read.Half != half)) { ReadInto(center: center, half: half, read: read); }
         return read;
+    }
+    // The solid cores of the program the demand serves (Hide), each of which hides the boxes behind it from a framed point.
+    private SdfSolidCore[] m_cores = [];
+
+    /// <summary>Takes the solid cores a program's instances carry (<see cref="SdfInstanceRange.Core"/>): from then on a
+    /// framed demand point refuses a box a core hides from it as it refuses a box past its frustum, so the box's tier is
+    /// what no point demands, and its slack toward that point is how far the point may move with the box still
+    /// hidden.</summary>
+    /// <param name="instances">The program's instances.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="instances"/> is <see langword="null"/>.</exception>
+    public void Hide(IReadOnlyList<SdfInstanceRange> instances) {
+        ArgumentNullException.ThrowIfNull(argument: instances);
+
+        var cores = new List<SdfSolidCore>();
+
+        foreach (var instance in instances) {
+            if ((instance.Core is { } core) && !cores.Contains(item: core)) { cores.Add(item: core); }
+        }
+        if (System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: cores).SequenceEqual(other: Volatile.Read(location: ref m_cores))) { return; }
+        Volatile.Write(location: ref m_cores, value: [.. cores]);
     }
     // Reads a box against every point into a read, a vector of points at a time.
     private void ReadInto(BoxRead read, Vector3 center, Vector3 half) {
@@ -1092,7 +1113,26 @@ public sealed class SdfMeshDemand {
             refused.AsInt32().StoreUnsafe(destination: ref refusals, elementOffset: offset);
             (((at < framed) ? Vector256.ConditionalSelect(condition: refused, left: infinity, right: pixel) : pixel)).StoreUnsafe(destination: ref demanded, elementOffset: offset);
         }
-        (read.Lanes, read.Demand, read.Version, read.Center, read.Half) = (lanes, this, version, center, half);
+
+        var cores = Volatile.Read(location: ref m_cores);
+
+        // A framed point a solid core hides the box from refuses it: it stays refused while the point moves less than the
+        // larger of the frustum's slack and the core's, since either alone keeps it so.
+        for (var at = 0; ((cores.Length > 0) && (at < Math.Min(val1: framed, val2: stride))); at++) {
+            if (lanes.Points[at] < 0) { continue; }
+
+            var eye = new Vector3(x: lanes.X[at], y: lanes.Y[at], z: lanes.Z[at]);
+            var hidden = 0f;
+
+            foreach (var core in cores) {
+                if (core.Hides(center: center, eye: eye, half: half, slack: out var slack)) { hidden = MathF.Max(x: hidden, y: MathF.Max(x: slack, y: float.Epsilon)); }
+            }
+            if (hidden <= 0f) { continue; }
+            read.Slack[at] = ((read.Refused[at] != 0) ? MathF.Max(x: read.Slack[at], y: hidden) : hidden);
+            read.Refused[at] = -1;
+            read.Demanded[at] = float.PositiveInfinity;
+        }
+        (read.Lanes, read.Demand, read.Version, read.Cores, read.Center, read.Half) = (lanes, this, version, cores, center, half);
     }
     private static BoxRead[] NewReads() {
         var reads = new BoxRead[KeptReads];

@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
 
+[Collection(name: nameof(ComposedDocumentsCollection))]
 public sealed class WorldCompositionCacheLawTests {
     private static (string Json, string Hash, long Compositions) Compose(string root, string cache, string catalog = "") {
         WorldDefinitionFileSource.ForgetComposedDocuments();
@@ -51,7 +52,7 @@ public sealed class WorldCompositionCacheLawTests {
     [Theory]
     public void APersistedCompositionMissesEveryChangedInput(string changed) {
         using var files = new TemporaryDirectory();
-        var root = files.WriteText(name: "root.world.json", text: "{\"basis\":\"basis\",\"imports\":[{\"document\":\"module\"}],\"documentId\":\"first\"}");
+        var root = files.WriteText(name: "root.world.json", text: "{\"imports\":[{\"document\":\"basis\",\"defaults\":true},{\"document\":\"module\"}],\"documentId\":\"first\"}");
 
         files.WriteText(name: "basis.world.json", text: "{\"simulation\":{\"rateHz\":120}}");
         files.WriteText(name: "module.puck", text: "state { world { slot score = 1 } }");

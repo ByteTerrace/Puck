@@ -4,8 +4,8 @@
 // fifth columns and the wall on 21, so red's back two rows are fog to it.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "skirmish-tests"
+import "stage" defaults
 import "skirmish"
 
 bodies {

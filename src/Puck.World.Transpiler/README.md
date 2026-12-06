@@ -70,19 +70,19 @@ so staging preserves the runtime hash check. Same-drive references stay relative
 and fonts with an authored absolute path remain invalid. The staging directory
 owns the copied bytes along with its sibling world documents.
 The composer's optional `WorldDocumentOrigins` follows the winning source field
-through basis/import merges, aliases and tombstones, so staging checks the
+through import merges, aliases and tombstones, so staging checks the
 effective font's original spelling; an overridden or dropped font contributes
 neither an asset read nor a new refusal.
 
 A door that needs only a source's documents compiles through the session's `TryCompile` instead: the game's boot
-loader, the composition every basis and import reads through (and so `world.reload`), and `puck test`'s compile of
+loader, the composition every import reads through (and so `world.reload`), and `puck test`'s compile of
 the source its tests generate worlds from. Document compiles omit test lowering; `puck test` requests a distinct entry
 with tests included, and asks for it unheld (`hold: false`), so each source's generated worlds live only while it is
 staged. An editor buffer compiles through `CompileBuffer`, which holds the latest compile of each buffer by its path
 and text, so a diagnosis, a hover and a completion over one unchanged buffer compile it once. A compile reads the file system only through `Puck.Assets.CompileInputs`, which
 records every fact it learned — the bytes of the source, of each module the import walk read, of the embedding and
 asset locks and of every hashed asset, every path it only probed, absent or present, and every directory whose
-names it resolved a basis in — and a held compile is served again only while every one of those facts still holds,
+names it resolved an import in — and a held compile is served again only while every one of those facts still holds,
 so editing a module recompiles exactly the sources that import it and nothing is compiled twice unchanged.
 `WorldCompilation.Inputs` retains those facts even when an editor or CLI compiles the root directly.
 `WorldCompiledSource.From` snapshots its output and facts for a view of the session rooted at it
@@ -90,21 +90,21 @@ so editing a module recompiles exactly the sources that import it and nothing is
 original input fact. An unsaved buffer records its own text, so it cannot claim the different file on disk as its
 provenance. Supplying a completed root is not a compile-cache lookup and adds no cache-hit count.
 The same store holds composed images with the original source-chain bytes and the complete input facts, so an
-unchanged boot can skip the basis/import merge too. Its identity includes the resolved path, source kind and
+unchanged boot can skip the import merge too. Its identity includes the resolved path, source kind and
 catalog fingerprint; its persisted header includes the compiler identity and format shape. Both kinds stream
 through the atomic writer while computing the checksum, without staging the entry in a second byte buffer.
 
 A document name resolves through one index per directory,
 [`Composition/WorldSourceIndex`](Composition/WorldSourceIndex.cs): each `.world.json` document carries the name it
 spells and each `.puck` source exactly the names it emits (`WorldCompilation.EmittedNames`), whatever its stem, read
-from its parse alone (`WorldSourceDeclaration`) — never a compile, since a compile reads its own basis through the
-same index. A source emits nothing when it names no schema or basis, declares no world, and holds only `let`,
+from its parse alone (`WorldSourceDeclaration`) — never a compile, since a compile reads its own imports through the
+same index. A source emits nothing when it names no schema, declares no world, and holds only `let`,
 `template`/`module`, `import` and `test` blocks at its top level (a module library); each world it declares
 when it declares any; and its stem otherwise. The lowering admits a world only as the parse reads it, declared at the
 top level under a written name, so the index and every compile agree by construction, and a law holds them to agree
 over every tracked source. The composer, `puck compile --tree` and the official build all resolve names through it.
 Resolving a name reads the directory's listing and every source there through `CompileInputs`, so a compile that
-resolved its basis is served again only while no file there was added, removed or renamed in any letter case and no
+resolved an import is served again only while no file there was added, removed or renamed in any letter case and no
 source there changed its bytes; the index holds each parsed declaration by the digest of the bytes it came from. Held compiles live in memory and, once a host calls
 `Persist` (the game and the CLI name `compilations` in the per-user Puck directory), on disk under an identity of the
 compiler's own assembly closure, so a later process compiles nothing an earlier one compiled. That identity names the
@@ -124,7 +124,7 @@ only what read what the edit changed. A served compile is the compile a session 
 and work unit for work unit (`IncrementalCompositionLawTests`); `world.boot.kept-served` and `world.boot.kept-work`
 count what was served.
 
-A cold source compile composes its basis to read inherited enum declarations.
+A cold source compile composes its imports to read inherited enum declarations.
 The composer attributes that work to `world.boot.compile-documents-read`,
 `world.boot.compile-compositions` and `world.boot.compile-compositions-shared`.
 These counts have class `pacing`, since a held compile skips the work. The
@@ -150,11 +150,10 @@ one edit there; the sections below narrate what those rows mean.
 
 ```puck
 schema: "puck.world.definition.v1"
-basis: "worlds/base"
 
 let name = expression                 // compile-time constant
 template name(param, param2 = default) { ... }
-import "name" [as alias]                // a library's lets and templates, or a document composed in (never "name.puck")
+import "name" [as alias] [defaults]     // a library's lets and templates, or a document composed in (never "name.puck"); defaults: the document this one refines
 export read|action|binding name, name2       // names may wrap onto lines indented under the keyword;
                                              // a facet word alone on its line is an empty exported array
 
@@ -183,12 +182,12 @@ when the rows are all a section holds.
 Expressions: the rule language's infix operators, grouped by the binding the operator table
 (`Puck.State.ExpressionOperators`) gives them ([Comparisons are 1 or 0](../../docs/reference/dsl.md#comparisons-are-1-or-0)), `.` member access, `(...)` calls,
 `[a, b]` arrays, `{ k: v }` objects, `a..b` ranges, `#rrggbb[aa]` colors, and number literals with an optional unit
-suffix (`s ms hz rad deg m mm cm % pct`), every one of which is checked against the field-dimension table in
-`Lowering/WorldDocumentEmitterUnits` (which says which field is a length or a time; what the suffix is worth is
-the core's `UnitConversion`)—a unit on a field the table does not cover is PUCK024 and a unit the field's
-own dimension does not admit is PUCK025, so no suffix ever converts a value silently. A call argument classifies by
-its qualified `call.argument` key, an ordinary property by its bare name: `orbit(yaw: 45deg)` is radians-native and
-converts, a `yaw:` property on any other block is not in the table at all and is refused. A call `name(k: v, ...)` lowers to `{"$type":"name","k":v,...}`—the
+suffix (`s ms hz rad deg m mm cm % pct` and compounds such as `m/s`, `rad/s`), every one of which is checked against
+the target model member's `[DocumentUnit]` contract carried through lowering (`WorldDocumentVocabulary.ClassifyDestination`;
+what the suffix is worth is the core's `UnitConversion`)—a unit on a model member that admits none is PUCK024 and a
+unit the member's own dimension does not admit is PUCK025, so no suffix ever converts a value silently. Plain
+compile-time `let` objects carry no model destination, so units, `hash`, and `shade` lowering apply only once a value
+lands on a model member with that contract. A call `name(k: v, ...)` lowers to `{"$type":"name","k":v,...}`—the
 universal escape hatch for any `$type` object; positional args are special-cased only for `orbit`/`fov`.
 
 A member has one spelling, and the document model decides which. Lowering carries the model type each value
@@ -292,13 +291,13 @@ decompiles the same way a single branch does, with no separate case anywhere. A 
 `if`'s branch when the `if` is not itself already inside one (transactions still never nest—PUCK019); `repeat` and
 `break` still have nothing to lower onto in a straight-line rule body and stay refused as PUCK037.
 
-A compile-time `for` inside a rule or step body, or inside any effect list, is unrolled before the body lowers
-(`DocumentLowering.ExpandBody`): the rule carries the locals and effects each iteration produced, lowered under that
-iteration's bindings, so the rule compiler and the work sheet see only ordinary statements. Locals evaluate in
-declaration order before the gate and effects. A local after a gate or effect is refused; move the declaration
-before the first gate or effect. A local declared in a loop takes an interpolated name (`local $"fit{t}"`) and
-later statements read its resolved name. A
-`when`, a `decision` or a nested `rule` inside such a loop is PUCK114.
+A compile-time `for`, `if`, `let` or rule template inside a rule or step body, or inside any effect list, is
+expanded before the body lowers (`DocumentLowering.ExpandBody`): the rule carries the locals and effects each
+iteration produced, lowered under that iteration's bindings, so the rule compiler and the work sheet see only
+ordinary statements. Locals evaluate in declaration order before the gate and effects, so a gate or effect may stand
+anywhere; a local that reads a local declared after it, or itself, is PUCK146. A local declared in a loop takes an
+interpolated name (`local $"fit{t}"`) and later statements read its resolved name. A `when`, a `decision` or a
+nested `rule` inside such a loop is PUCK114.
 
 `row[key]` (a *row reference*) is read as one span—a name plus zero or more adjacent `[...]` groups—and
 resolved through `ExpressionSpelling` to exactly one state-read token; a literal key may equally be spelled
@@ -334,7 +333,7 @@ lowers it like any other block, so a `shape` statement inside it reaches `LowerS
 creation document's own root does, and `Decompiler/WorldDecompiler.DecompileNamedBlock` routes a nested `shapes`
 array back through the same shape sugar on the way out. A `prototypes` row's identity (`WorldPrototype.Id`) is the
 block's quoted name, the same way `WorldPlacement.Id` is a `placement` row's; a row with no `id`, or a
-`document.shapes` row with no `type` (a basis-merge patch that only names the facets it overrides on a base
+`document.shapes` row with no `type` (a defaults-merge patch that only names the facets it overrides on a base
 document's shape, by `id` alone), cannot round-trip through the block grammar and falls back to the generic value
 path for the whole `prototypes` array or the whole `shapes` array respectively, rather than guessing.
 
@@ -392,7 +391,7 @@ PUCK108. A type name other than a cell kind names the enum the row's cells are d
 field's type does (`slot left: Element = Air`): the row is `Int`, carries `enum`, and the enum reaches
 `state.enums` through the same `MaterializeRuntimeEnum` a record field and an explicit `row { enum: Element }`
 use, and a world document carries every enum it declares there (`MaterializeDeclaredEnums`). A document
-lowers against the enums from its basis and document imports (`WorldCompiler` reads them through the
+lowers against the enums from its document imports (`WorldCompiler` reads them through the
 session's composition, and the compile tracks the files it reads). Each defining fragment supplies its
 runtime enums. A name no enum it can see declares stays on the row
 or field, and the validation of the composed world refuses one the composed section does not hold as PUCK119 at the
@@ -410,7 +409,7 @@ A cell body admits `let`, `for` and `if` around its
 entries and a computed key (`$"{station.id}-card{k}" = k`, or `[expression] = value` by the one bracket rule), so
 `table pick { for s in stations { [s.id] = 0 } }` writes the cells a hand-built row's `cells: map(…)` wrote.
 `DocumentLowering.ResolveDeclarationName` settles a computed name and `DocumentLowering.ExpandCellBody` flattens a
-body, each the one door its section's expansion (`WorldDocumentEmitter.ExpandOne`) and the template renamer pass, so a
+body, each the one door its section's expansion (`DocumentLowering.ExpandBody`) and the template renamer pass, so a
 generated declaration lowers exactly as one written out. A table's `= value` is an array, keyed `0`, `1`, … in order,
 or an object, keyed by its members in order (`table prices = { apple: 2, pear: 3 }`, or any computed object); a
 pile's is an array of its starting token keys; any other value is PUCK053, never dropped. A key or name that
@@ -789,7 +788,7 @@ on `addState`/`push`, seconds on `push`), PUCK011 (`rule`
 missing its name), PUCK012 (a second `when` in one rule/option), PUCK013 (`option`/`decision` structure: a missing
 name or a missing `score`), PUCK014 (`onFailure` used more than once on one `transaction`), PUCK019 (nested
 `transaction`), PUCK026 (a rule with no effect statements), PUCK028 (a placement authoring both the bare `solid`
-flag and an explicit `solid { }`), PUCK029 (`decision` missing `periodSeconds`), PUCK035 (basis/import composition
+flag and an explicit `solid { }`), PUCK029 (`decision` missing `periodSeconds`), PUCK035 (import composition
 refused), PUCK036 (a statement inside `prototypes`/`placements` that the section's grammar cannot carry), PUCK037
 (`repeat`/`break`—not `if`, which lowers to the conditional effect above—has nothing to lower onto in this
 vocabulary's straight-line rule body), PUCK100 (a rule whose name position is a bound template parameter's own identifier, so
@@ -832,18 +831,18 @@ family (PUCK_LINT_005 onward) live in the lowering/lint stages, not the parser.
 ## Reference-resolution lint
 
 `Validation/PuckLinter.LintReferences` walks the LOWERED JSON (not the AST) for candidate reference sites, but a
-document declaring `basis` builds its name catalog from the WHOLE composed basis/import graph
+document naming `imports` builds its name catalog from the WHOLE composed import graph
 (the session's composition, rooted beside the `sourcePath` argument—the same composition
 `WorldSemanticValidator.ValidateComposedWorld` and the game boot path run) rather than from the document alone, so a
-name only a basis or import supplies resolves correctly. It still only ever WALKS the document's own tree, never
+name only an import supplies resolves correctly. It still only ever WALKS the document's own tree, never
 the composed one (whose merged array order no longer lines up with the caller's `SourceMap`), so a reported
 finding's JSON pointer always belongs to the document's own source. Whether an unresolvable name is REPORTED turns
-on `WorldSemanticValidator.IsRootDocument` instead: a ROOT declares `schema: "puck.world.definition.v1"`, a `basis`, or
-both, and every other document is a MODULE—a fragment some other, unknown root may import—so a name a module
+on `WorldSemanticValidator.IsRootDocument` instead: a ROOT declares `schema: "puck.world.definition.v1"`, and every other
+document is a MODULE—a fragment some other, unknown root may import—so a name a module
 cannot resolve standalone is never a finding; it may be a name that root supplies. (`imports` alone does not make a
 root: a module may import sibling modules.) `puck lint` and `compile --validate` apply the same test before
 composing and validating a document as a world. The one check that ignores this distinction entirely is shape-parent resolution: it is
-scoped to sibling shapes in the same `shapes` array, a purely local scope no basis or importer could change, so it
+scoped to sibling shapes in the same `shapes` array, a purely local scope no import or importer could change, so it
 always runs and always reports. Every other check is Information severity; the shape-parent check is Warning:
 
 - `PUCK_LINT_005`—a state row's name that resolves to no declared `state.*[].name` row, wherever the document
@@ -862,7 +861,7 @@ always runs and always reports. Every other check is Information severity; the s
 - `PUCK_LINT_009`—a `$`-prefixed operand name one edit apart from a `RuleFacts` channel prefix (`$tabl:` for
   `$table:`)—deliberately narrow: a real extension prefix (`$board`, `$physics`, ...) sits far from every
   `RuleFacts` name and is never flagged. Purely local (a fixed known-prefix list, never the document's own
-  catalog), so it runs for a module exactly as it does for a basis-declaring document.
+  catalog), so it runs for a module exactly as it does for a root.
 - `PUCK034` (Warning)—a `shape`'s `parent` that resolves to no sibling `name` in the SAME `shapes` array.
 
 `$`-prefixed and dotted (import-alias) names are never checked against a declared-row set.
@@ -883,7 +882,7 @@ with no positive length, is refused with `InvalidDataException`; the host treats
 
 A diagnosis runs in two tiers (`Validation/WorldSourceDiagnostics.cs`). The source tier (`DiagnoseSource`) is the
 compile: parse, import walk, lowering and lint, reading the source and the modules it imports. The semantic tier
-(`DiagnoseSemantic`) composes the world through its `basis` and runtime imports and runs the engine's validation and
+(`DiagnoseSemantic`) composes the world through its runtime imports and runs the engine's validation and
 the reference lint over the source tier's own compilation; it runs only when the source tier reported no error, and
 costs as much as the composed world is large. How deep a session goes is the client's choice, read from
 `initialize`'s `initializationOptions.diagnostics`: `"source"` runs the source tier alone, and anything else, or
@@ -907,7 +906,7 @@ The stdio host reads ahead of handling and handles each message as soon as it is
 read message waits, off its read loop, and cancels it through its `CancellationToken` the moment a message marks that
 document again; when the input ends, the pending work runs before the loop ends. The browser engine's worker cannot
 interrupt a running call, so it runs one unit per quiet turn (`LspIdle`) instead. Marking a document also marks
-every open document that read it through a `basis` or an import at its last diagnosis that parsed, directly or
+every open document that read it through an import at its last diagnosis that parsed, directly or
 through another open document, behind the edited one, so the edited document is diagnosed first.
 `SourceDiagnoses` and `SemanticDiagnoses` count the units run; `LspDiagnosticSchedulingTests` holds the policy to
 counts: a burst of edits then quiet is one source-tier unit (and one semantic-tier unit at full depth) at the last
@@ -948,17 +947,17 @@ The diagnostics the server publishes and the ones `puck lint` prints are both
 `Validation/WorldSourceDiagnostics`: a compile through `WorldCompiler.Compile` and the lint (the source tier), then
 the engine's validation of the composed world when the document is a root and the reference lint (the semantic
 tier). `puck lint` always runs both. A buffer with no file path
-cannot compose a `basis` or an import, so a document naming either is diagnosed no further than its lowering; a
-document naming neither is validated as it stands. A source in another vocabulary is parsed with that vocabulary and
+cannot compose an import, so a document naming one is diagnosed no further than its lowering; a
+document naming none is validated as it stands. A source in another vocabulary is parsed with that vocabulary and
 handed to the dispatcher the host supplied, which is how a cartridge is diagnosed.
 
 A finding raised after lowering carries a JSON pointer, which the source map turns into a line. The lowering
 registers every element an author writes at its own pointer — a `rule`, each object in an array written element by
 element (`rules [ { … } ]`, `patterns [ … ]`, `state { world [ … ] }`), the lattice a `grid` declares — so a finding about one element lands on the construct that wrote it. The validation of a composed world names paths into the composed document, where a
-basis's and an import's rows come ahead of the root's own, so `WorldSemanticValidator` traces each path back into
+import's rows come ahead of the root's own, so `WorldSemanticValidator` traces each path back into
 the root's own lowered document before reading the map (`WorldDocumentBasis.TraceToLayer`, following each list row
-by the key its merge used): a finding about the root's k-th row lands on that row whatever the basis contributes
-(`BasisCompositionLawTests`). A finding about a row only a `basis` or runtime import supplied traces to no node of
+by the key its merge used): a finding about the root's k-th row lands on that row whatever its imports contribute
+(`BasisCompositionLawTests`). A finding about a row only a runtime import supplied traces to no node of
 the root and reports without a span.
 
 `WorldSourceEdits` also uses these spans when a live edit is saved. It prints
@@ -971,7 +970,7 @@ Nested values keep their final array positions when repeated properties append
 rows. Structural edits fall back to the enclosing authored node, retaining text
 outside its span. `WorldSourceSave` composes the source tree with scalar origins
 (`WorldDocumentOrigins`), so each change is made in the document that authors
-it, a basis or an import as readily as the saved root, and a new row joins the
+it, an import as readily as the saved root, and a new row joins the
 document that authors the rest of its list, or the root. The simulation's
 `state` and a placement's response mask keep their authored values. The edited
 documents are composed in memory and proved against the snapshot before the
@@ -1033,7 +1032,7 @@ Unused-binding analysis follows references in loops, array indexing, lambda bodi
 without installing an arena. Contributor locations retain the defining file,
 line, and module instance from the compiler's source map. `Attach` applies that
 map to an existing report over the exact same expanded document without
-recompiling or changing its costs. Sources still naming a runtime basis or import
+recompiling or changing its costs. Sources still naming a runtime import
 need document composition before cost analysis; their partial contents cannot
 stand in for the composed world's budget.
 

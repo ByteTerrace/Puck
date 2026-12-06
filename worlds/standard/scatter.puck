@@ -25,18 +25,33 @@ function scatterRandom(stream = 0) = unit(hash(xor(sample.cellId, quantize([stre
 
 // Evaluates a `terrainBand` record (slope, periodic altitude, curvature, and breakup) as a spatial density mask in
 // [0, 1], matching `terrainMaterial` so placement and ground appearance share one authored rule.
-function terrainBandScatterDensity(band, breakup = terrainBreakup, slope = surface.slope, altitude = surface.altitude, curvature = surface.curvature, position = surface.position, footprint = surface.footprint) = terrainBandMask(
+function terrainBandScatterDensity(
   band,
-  slope,
-  altitude,
-  curvature,
-  position,
-  breakup,
-  footprint
-)
+  breakup = terrainBreakup,
+  slope = surface.slope,
+  altitude = surface.altitude,
+  curvature = surface.curvature,
+  position = surface.position,
+  footprint = surface.footprint
+) = terrainBandMask(band, slope, altitude, curvature, position, breakup, footprint)
 
 // Emits a planar surface- or slab-following procedural scatter block inside a placement.
-template groundScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], alignToSurface = 0.5, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+template groundScatter(
+  bounds,
+  minSpacing,
+  cellSize = 32,
+  streamRadius = 96,
+  program = { density: 1 },
+  variants = [],
+  alignToSurface = 0.5,
+  randomYaw = 360,
+  maxTiltDegrees = 0,
+  thinFrom = 0,
+  thinTo = 0,
+  seed = 0,
+  stateTable = "",
+  maxPerCell = 256
+) {
   scatter {
     domain: Planar
     bounds: bounds
@@ -65,9 +80,26 @@ template groundScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, pro
 }
 
 // Emits a spherical/radial procedural scatter block (for moons and round bodies) inside a placement.
-template radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, cellSize = 32, streamRadius = 96, program = {
-  density: 1
-}, variants = [], alignToSurface = 1, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+template radialScatter(
+  radius,
+  minSpacing,
+  altitudeMin = -4,
+  altitudeMax = 12,
+  cellSize = 32,
+  streamRadius = 96,
+  program = {
+    density: 1
+  },
+  variants = [],
+  alignToSurface = 1,
+  randomYaw = 360,
+  maxTiltDegrees = 0,
+  thinFrom = 0,
+  thinTo = 0,
+  seed = 0,
+  stateTable = "",
+  maxPerCell = 256
+) {
   scatter {
     domain: Radial
     radius: radius
@@ -98,7 +130,21 @@ template radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, c
 }
 
 // Emits a full 3D volumetric progressive blue-noise scatter block inside a placement.
-template volumeScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+template volumeScatter(
+  bounds,
+  minSpacing,
+  cellSize = 32,
+  streamRadius = 96,
+  program = { density: 1 },
+  variants = [],
+  randomYaw = 360,
+  maxTiltDegrees = 0,
+  thinFrom = 0,
+  thinTo = 0,
+  seed = 0,
+  stateTable = "",
+  maxPerCell = 256
+) {
   scatter {
     domain: Volumetric
     bounds: bounds

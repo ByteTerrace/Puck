@@ -20,15 +20,21 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         RuleScopeContext? parentContext = null
     ) {
+        var resolvedGroupName = DocumentLowering.ResolveName(
+            nameExpression: stabilizeNode.NameExpression,
+            scope: scope,
+            written: stabilizeNode.Name
+        );
+
         RefuseReservedScopedName(
-            name: stabilizeNode.Name,
+            name: resolvedGroupName,
             prefix: parentContext?.Prefix,
             scope: scope,
             span: stabilizeNode.Span
         );
 
         var groupName = PrefixedName(
-            name: stabilizeNode.Name,
+            name: resolvedGroupName,
             prefix: parentContext?.Prefix,
             scope: scope
         );
@@ -43,36 +49,63 @@ public static partial class WorldDocumentEmitter {
             return;
         }
 
-        var context = LowerGroupScope(
+        var expanded = DocumentLowering.ExpandBody(
+            statements: stabilizeNode.Statements,
+            scope: scope,
+            inRuleBody: false
+        ).ToList();
+
+        var context = LowerScopeHeader(
+            expanded: expanded,
             headerWhen: null,
             parentContext: parentContext,
             prefix: groupName,
-            scope: scope,
-            statements: stabilizeNode.Statements
+            scope: scope
         );
         var steps = new JsonArray();
 
-        foreach (var (member, memberScope) in GroupMembers(scope: scope, statements: stabilizeNode.Statements)) {
-            // A member's name is whatever the rule lowering resolves it to, so an interpolated name reaches the step
-            // rather than the empty string the header wrote.
-            var memberName = (DocumentLowering.ResolveRuleName(
-                rule: member,
-                scope: memberScope
-            ) ?? member.Name);
+        foreach (var (stmt, stmtScope) in expanded) {
+            using var origin = stmtScope.EnterOrigin();
 
-            LowerRuleBlock(
-                parent: parent,
-                rule: member,
-                scope: memberScope,
-                scopeContext: context
-            );
-            steps.AppendNode(item: new JsonObject {
-                ["rule"] = JsonValue.Create(value: PrefixedName(
-                    name: memberName,
-                    prefix: groupName,
-                    scope: scope
-                )),
-            });
+            switch (stmt) {
+                case WhenStatementNode:
+                case LocalStatementNode:
+                case PropertyNode:
+                    break;
+
+                case RuleBlockNode member: {
+                        // A member's name is whatever the rule lowering resolves it to, so an interpolated name reaches
+                        // the step rather than the empty string the header wrote.
+                        var memberName = (DocumentLowering.ResolveRuleName(
+                            rule: member,
+                            scope: stmtScope
+                        ) ?? member.Name);
+
+                        LowerRuleBlock(
+                            parent: parent,
+                            rule: member,
+                            scope: stmtScope,
+                            scopeContext: context
+                        );
+                        steps.AppendNode(item: new JsonObject {
+                            ["rule"] = JsonValue.Create(value: PrefixedName(
+                                name: memberName,
+                                prefix: groupName,
+                                scope: scope
+                            )),
+                        });
+                        break;
+                    }
+
+                default:
+                    ReportUnrecognizedSectionStatement(
+                        admitted: "'when', 'local', rule properties and 'rule' blocks",
+                        scope: stmtScope,
+                        section: "stabilize",
+                        stmt: stmt
+                    );
+                    break;
+            }
         }
 
         if (steps.Count == 0) {
@@ -124,119 +157,6 @@ public static partial class WorldDocumentEmitter {
             parent: parent,
             scope: scope,
             span: stabilizeNode.Span
-        );
-    }
-    // A group's members, in source order, each with the scope it lowers under: a `rule` block as written, and the
-    // rules a compile-time `for` or a template invocation in the body stamps, which lower under the loop's or the
-    // template's bindings exactly as the same statements would at a document's top level.
-    private static IEnumerable<(RuleBlockNode Member, DocumentScope Scope)> GroupMembers(IReadOnlyList<StatementNode> statements, DocumentScope scope) {
-        foreach (var statement in statements) {
-            switch (statement) {
-                case RuleBlockNode member:
-                    yield return (member, scope);
-                    break;
-                case ForStatementNode loop:
-                    foreach (var (expanded, iteration) in DocumentLowering.ExpandForStatements(loop: loop, scope: scope)) {
-                        foreach (var nested in GroupMembers(scope: iteration, statements: [expanded])) {
-                            yield return nested;
-                        }
-                    }
-                    break;
-                case ConditionalStatementNode branch:
-                    foreach (var (expanded, active) in DocumentLowering.ExpandConditionalStatements(branch: branch, scope: scope)) {
-                        foreach (var nested in GroupMembers(scope: active, statements: [expanded])) {
-                            yield return nested;
-                        }
-                    }
-                    break;
-                case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call } when (scope.Templates.TryGetValue(key: call.Name, value: out var template) && !template.IsModule): {
-                        foreach (var (body, invocation) in DocumentLowering.ExpandTemplateStatements(call, scope, initializeInvocation: null)) {
-                            foreach (var nested in GroupMembers(scope: invocation, statements: [body])) {
-                                yield return nested;
-                            }
-                        }
-                        break;
-                    }
-            }
-        }
-    }
-    /// <summary>Folds a group body's shared <c>when</c>, <c>local</c> and property statements into the scope context
-    /// its member rules lower under.</summary>
-    /// <param name="statements">The group body, in source order.</param>
-    /// <param name="prefix">The member rules' name prefix — the group's own name.</param>
-    /// <param name="headerWhen">A gate authored on the group's header, or <see langword="null"/>.</param>
-    /// <param name="scope">The document scope.</param>
-    /// <param name="parentContext">The enclosing rule scope, or <see langword="null"/>.</param>
-    /// <returns>The context every member rule lowers under.</returns>
-    private static RuleScopeContext LowerGroupScope(
-        IReadOnlyList<StatementNode> statements,
-        string prefix,
-        PredicateNode? headerWhen,
-        DocumentScope scope,
-        RuleScopeContext? parentContext
-    ) {
-        RefuseLateLocals(afterGate: (headerWhen is not null), scope: scope, statements: statements);
-        var locals = new List<JsonObject>();
-        var gate = (parentContext?.Gate?.DeepClone() as JsonObject);
-        var properties = new Dictionary<string, JsonNode?>(comparer: StringComparer.Ordinal);
-
-        if (parentContext?.Locals is { Count: > 0 } inherited) {
-            foreach (var local in inherited) {
-                locals.Add(item: ((JsonObject)local.DeepClone()));
-            }
-        }
-        if (parentContext?.Properties is { Count: > 0 } inheritedProperties) {
-            foreach (var (name, value) in inheritedProperties) {
-                properties[name] = value?.DeepClone();
-            }
-        }
-        if (headerWhen is not null) {
-            gate = CombineGates(
-                existing: gate,
-                newGate: LowerPredicate(
-                    node: headerWhen,
-                    scope: scope
-                )
-            );
-        }
-
-        foreach (var statement in statements) {
-            switch (statement) {
-                case WhenStatementNode when1:
-                    gate = CombineGates(
-                        existing: gate,
-                        newGate: LowerPredicate(
-                            node: when1.Predicate,
-                            scope: scope
-                        )
-                    );
-                    break;
-
-                case LocalStatementNode local:
-                    locals.Add(item: LowerLocal(local: local, scope: scope));
-                    break;
-
-                case PropertyNode property:
-                    var lowered = LowerExpression(
-                        expr: property.Value,
-                        fieldKey: property.Name,
-                        scope: scope
-                    );
-
-                    properties[property.Name] = lowered;
-                    break;
-            }
-        }
-
-        return new RuleScopeContext(
-            Locals: ((locals.Count > 0)
-                ? locals
-                : null),
-            Gate: gate,
-            Prefix: prefix,
-            Properties: ((properties.Count > 0)
-                ? properties
-                : null)
         );
     }
     /// <summary>Appends one lowered group to the document's <c>ruleGroups</c> array, creating it on first use, and

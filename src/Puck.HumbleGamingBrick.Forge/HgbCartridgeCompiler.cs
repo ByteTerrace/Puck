@@ -1585,39 +1585,22 @@ public sealed partial class HgbCartridgeCompiler : ICartridgeCompiler {
         // is what the validated depth bounds; B and C are scratch and carry nothing across a call. Inside a gate every
         // read of the declared scene answers from the frame's snapshot rather than live state, at any nesting.
         void Load(ExpressionProgram expression, bool guard = false) {
-            var depth = 0;
+            CartridgeExpressions.Emit(expression: expression, load: Operand, push: () => emitter.Push(pair: StackPair.Af),
+                unary: Unary, binary: Binary, clamp: Clamp, newLabel: emitter.NewLabel, branchIfZero: WhenZero,
+                jump: emitter.JumpAbsolute, mark: emitter.MarkLabel);
 
-            foreach (var token in expression.Instructions) {
-                if (token.Payload is InstructionPayload.Constant or InstructionPayload.State) {
-                    if (depth > 0) {
-                        emitter.Push(pair: StackPair.Af);
-                    }
-
-                    if (token.Payload is InstructionPayload.Constant constant) {
-                        emitter.LoadAImmediate(value: ((byte)((int)constant.Value)));
-                    } else {
-                        Read(
-                            guard: guard,
-                            state: ((InstructionPayload.State)token.Payload!)
-                        );
-                    }
-
-                    ++depth;
-
-                    continue;
+            void Operand(Instruction token) {
+                if (token.Payload is InstructionPayload.Constant constant) {
+                    emitter.LoadAImmediate(value: ((byte)((int)constant.Value)));
+                } else {
+                    Read(guard: guard, state: ((InstructionPayload.State)token.Payload!));
                 }
-
-                var operation = ExpressionVocabulary.Operation(instruction: token)!.Value;
-                var arity = ExpressionVocabulary.Arity(operation: operation);
-
-                switch (arity) {
-                    case 1: Unary(operation: operation); break;
-                    case 2: Binary(operation: operation); break;
-                    default: Ternary(operation: operation); break;
-                }
-
-                depth -= (arity - 1);
             }
+        }
+
+        void WhenZero(int label) {
+            emitter.Arithmetic(op: AluOp.Or, source: Reg8.A);
+            emitter.JumpAbsolute(condition: Condition.Zero, label: label);
         }
 
         void Read(InstructionPayload.State state, bool guard) {
@@ -1803,7 +1786,7 @@ public sealed partial class HgbCartridgeCompiler : ICartridgeCompiler {
         }
 
         // Three operands: the last is in the accumulator and the first two are on the stack, deepest first.
-        void Ternary(ExpressionOp operation) {
+        void Clamp() {
             emitter.Load(
                 destination: Reg8.C,
                 source: Reg8.A
@@ -1814,30 +1797,6 @@ public sealed partial class HgbCartridgeCompiler : ICartridgeCompiler {
                 source: Reg8.A
             );
             emitter.Pop(pair: StackPair.Af);
-            if (operation == ExpressionOp.Select) {
-                var done = emitter.NewLabel();
-
-                emitter.Arithmetic(
-                    op: AluOp.Or,
-                    source: Reg8.A
-                );
-                emitter.Load(
-                    destination: Reg8.A,
-                    source: Reg8.B
-                );
-                emitter.JumpRelative(
-                    condition: Condition.NotZero,
-                    label: done
-                );
-                emitter.Load(
-                    destination: Reg8.A,
-                    source: Reg8.C
-                );
-                emitter.MarkLabel(label: done);
-
-                return;
-            }
-
             var above = emitter.NewLabel();
             var below = emitter.NewLabel();
 

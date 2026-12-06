@@ -43,13 +43,34 @@ public static partial class ExpressionSpelling {
                     Write(unary.Operand, (depth + 1), ((unary.Operator == "not") ? Level(symbol: "not") : PrimaryLevel));
                     if (groupedNot) { into.Append(value: ')'); }
                     break;
-                case Binary binary:
-                    var binding = Level(symbol: binary.Operator);
-                    if (binding < parentLevel) { into.Append(value: '('); }
-                    Write(binary.Left, (depth + 1), binding); into.Append(value: ' ').Append(value: binary.Operator).Append(value: ' ');
-                    Write(binary.Right, (depth + 1), (binding + 1));
-                    if (binding < parentLevel) { into.Append(value: ')'); }
-                    break;
+                // The left spine of operations is walked in a loop, outermost first, so a run of operators is one level
+                // deep however long: each operation's left operand reads at the binding its parent gives it.
+                case Binary binary: {
+                        var spine = new List<(Binary Operation, int Parent)>();
+                        SyntaxNode first = binary;
+                        var parent = parentLevel;
+
+                        while (first is Binary link) {
+                            spine.Add(item: (link, parent));
+                            var level = Level(symbol: link.Operator);
+
+                            parent = ((link.Left is Binary left) && ExpressionOperators.IsComparisonChain(left.Operator, link.Operator)) ? (level + 1) : level;
+                            first = link.Left;
+                        }
+                        foreach (var (operation, outer) in spine) {
+                            if (Level(symbol: operation.Operator) < outer) { into.Append(value: '('); }
+                        }
+                        Write(first, (depth + 1), parent);
+                        for (var at = (spine.Count - 1); (at >= 0); at--) {
+                            var (operation, outer) = spine[at];
+                            var binding = Level(symbol: operation.Operator);
+
+                            into.Append(value: ' ').Append(value: operation.Operator).Append(value: ' ');
+                            Write(operation.Right, (depth + 1), (binding + 1));
+                            if (binding < outer) { into.Append(value: ')'); }
+                        }
+                        break;
+                    }
                 case Ternary ternary:
                     if (parentLevel > 0) { into.Append(value: '('); }
                     Write(ternary.Condition, (depth + 1), 1); into.Append(value: " ? "); Write(ternary.WhenTrue, (depth + 1));

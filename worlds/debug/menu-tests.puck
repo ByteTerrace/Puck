@@ -5,8 +5,9 @@
 // writes it, so a claim reads the row with its resting value (`?? 0`; the mark's is 1), as the menu's own rules do.
 
 schema: "puck.world.definition.v1"
-basis: "labs/menu"
 documentId: "menu"
+
+import "labs/menu" defaults
 
 test "she starts keeping Mintstitch and Tangerine, with Mintstitch active and worn by her companion" {
   when {

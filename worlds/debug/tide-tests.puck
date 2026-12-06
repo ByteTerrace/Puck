@@ -6,9 +6,9 @@
 // `puck test worlds/debug/tide-tests.puck --reproduce`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "tide-tests"
 
+import "stage" defaults
 import "../standard/place"
 import "../standard/kits"
 

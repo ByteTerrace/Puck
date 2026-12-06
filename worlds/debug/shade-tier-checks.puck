@@ -1,8 +1,8 @@
 // Tier equivalence witnesses: programs whose outputs sit exactly on a threshold, which the interpreter and a
 // specialized kernel must shade alike (world.shaders.tier interpreted|automatic). One panel a program, opaque and glass.
 schema: "puck.world.definition.v1"
-basis: "shade-checks"
 documentId: "shade-tier-checks"
+import "shade-checks" defaults
 import "../standard/water"
 
 function tierFrac(x) = x - floor(x)
