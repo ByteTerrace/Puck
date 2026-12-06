@@ -404,8 +404,7 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
             return null;
         }
         if (
-            (scope.Annotations.GetValueOrDefault(key: "WorldDocumentRoot") is System.Text.Json.Nodes.JsonObject root) &&
-            (root["timeline"] is System.Text.Json.Nodes.JsonObject timeline) &&
+            (WorldDocumentView.Member(name: "timeline", scope: scope) is System.Text.Json.Nodes.JsonObject timeline) &&
             (timeline["clocks"] is System.Text.Json.Nodes.JsonArray clocks)
         ) {
             foreach (var entry in clocks) {
