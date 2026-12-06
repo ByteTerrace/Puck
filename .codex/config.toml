@@ -1,11 +1,10 @@
 # The owner's ruling: Codex runs with the same rights as the Claude agents in this checkout, and its approval
 # requests go to the automatic reviewer rather than a person (Codex's counterpart of Claude Code's auto mode). A
 # permission profile carries it; a lane launched with `codex exec` (no --sandbox flag) runs under it. Under MXC
-# (prefer_mxc) the profile gives shell commands network access and makes the shared leases under .claude/leases/ and
-# the repository's .git writable, so a lane commits on its own branch directly. Codex takes absolute paths only, so
-# these name this machine's checkout. Shared git state is guarded twice: .claude/hooks/agent-policy.ps1 (registered
-# in hooks.json) refuses a lane's pushes and shared-state git, and .codex/rules/git.rules repeats what a prefix rule
-# can express.
+# (prefer_mxc on Windows) the profile gives shell commands network access and makes the shared leases under
+# .claude/leases/ and the repository's .git writable, so a lane commits on its own branch directly. Shared git state is
+# guarded twice: .claude/hooks/agent-policy.ps1 (registered in hooks.json) refuses a lane's pushes and shared-state
+# git, and .codex/rules/git.rules repeats what a prefix rule can express.
 default_permissions = "puck"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
@@ -27,10 +26,14 @@ set = { MSBUILDDISABLENODEREUSE = "1" }
 [permissions.puck]
 extends = ":workspace"
 
-[permissions.puck.filesystem]
-'D:\Source\ByteTerrace\Puck\.git' = "write"
-'D:/Source/ByteTerrace/Puck/.git/**' = "write"
-'D:\Source\ByteTerrace\Puck\.claude\leases' = "write"
+# Paths are named inside each workspace root, so the file holds on every machine and checkout. A lane in a linked
+# worktree (.claude/worktrees/<name>) has that worktree as its root, and its common Git directory and the shared leases
+# are the main checkout's, outside it: each machine grants those two absolute paths (`git rev-parse
+# --path-format=absolute --git-common-dir` and the main checkout's .claude/leases) in its own ~/.codex/config.toml
+# under [permissions.puck.filesystem], which layers onto this profile.
+[permissions.puck.filesystem.":workspace_roots"]
+".git" = "write"
+".claude/leases" = "write"
 
 [permissions.puck.network]
 enabled = true
