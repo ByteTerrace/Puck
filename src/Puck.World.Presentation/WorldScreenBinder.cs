@@ -291,6 +291,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         m_producers.Register(producer: new WorldTestPatternProducer());
         m_producers.Register(producer: new WorldQrProducer());
         m_producers.Register(producer: new WorldColorProducer());
+        m_producers.Register(producer: new WorldMapProducer(client: client));
         m_producers.Register(producer: new CameraProducer(binder: this));
         m_producers.Register(producer: new CaptureProducer(binder: this));
 

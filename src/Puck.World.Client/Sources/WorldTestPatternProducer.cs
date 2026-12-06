@@ -174,19 +174,6 @@ public sealed class WorldTestPatternProducer : IWorldImageProducer {
 
             return FrameRender.Rendered;
         }
-        public bool TryWriteReference(Span<byte> rgba, out ImageSourceStamp stamp) {
-            stamp = m_stamp;
-
-            if (m_stamp.Sequence == 0UL) {
-                return false;
-            }
-
-            ImageSourceConversion.BgraToRgba(
-                bgra: m_pixels,
-                rgba: rgba
-            );
-
-            return true;
-        }
+        public bool TryWriteReference(Span<byte> rgba, out ImageSourceStamp stamp) => ImageSourceConversion.TryWriteStampedBgra(bgra: m_pixels, rgba: rgba, stamp: out stamp, written: m_stamp);
     }
 }

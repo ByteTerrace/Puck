@@ -128,6 +128,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck lint`](#the-puck-dsl-verbs) |
 | [`puck locks`](#puck-locksrestore-lock-files) |
 | [`puck lsp`](#the-puck-dsl-verbs) |
+| [`puck map`](#puck-mapa-world-from-above) |
 | [`puck mcp`](../../src/Puck.Mcp/README.md) |
 | [`puck measure`](#puck-measurequeued-measurement-windows) |
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) |
@@ -2372,6 +2373,29 @@ exits 0 when every comparable count agrees, 1 on a difference, and 2 for a usage
 error or a file that is not a readable report.
 
 ---
+
+## `puck map`—a world from above
+
+`puck map <world>` draws a world from above as a PNG and prints one legend line for each mark, headless and
+deterministically from the world's own documents, so a person, a test or an agent can read what is where without a
+screenshot. A running World draws the same map with its live bodies (`world.map`), and the `worldMap` image producer
+shows it round a body on a screen.
+
+```sh
+puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --field moisture
+```
+
+- **The ground** is the world's presentation query field (the solid scene a camera, a probe and a pick ask), as its
+  ground query answers it, shaded by height with a light from the north-west and contour lines, and greyed where it
+  is too steep to walk.
+- **Over it** lie a field lattice row as a wash (`--field <row>`), every scatter copy the world's generator places at
+  the fields' authored values as a dot coloured by prototype (dense cover as a faint wash; `--no-scatter` leaves them
+  out), each other placement's origin, the routes' paths, the fixed cameras' view wedges and the spawn points.
+- **The rectangle** defaults to the spawn points and fixed cameras, padded 40 m; `--bounds minX,minZ,maxX,maxZ` names
+  one. `--pixels` sets the longer side (default 512). North (-Z) is up.
+
+The legend names each mark's world position, its pixel and its colour, and each scattered prototype's count. The
+highland basin at 512 pixels takes under a minute on the Steam Machine.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 

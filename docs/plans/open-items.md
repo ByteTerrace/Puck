@@ -1128,6 +1128,26 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
+**A HUD frame cannot show an uploaded image producer**, so the player's
+minimap (the `worldMap` producer, the one map product) shows only on a screen,
+such as the highland's survey screen on its outpost cabin. A HUD `Frame`
+element resolves camera, view, probe and capture sources
+(`WorldScreenBinder.TryAcquireFrame`); an uploaded producer (`testPattern`,
+`qr`, `color`, `worldMap`) becomes a render-graph source instance only when a
+screen shows it (`WorldSourceInstances.Of` over the screen rows), and nothing
+samples it for the overlay. The fix gives a retained HUD producer source its
+source instance (joined to `WorldScreenMappingSet.Sources` as routed sources
+are), schedules it as a root the overlay reads, and samples it by its instance
+name (`WorldViewNames.Source`) in `TryAcquireFrame`; then the standard gains a
+minimap panel over `worldMap`.
+
+**The map product is drawn every time it is asked for.** `puck map`, `world.map`
+and the `worldMap` producer each sample the ground a probe a pixel
+(`IWorldQuery.TryGroundHeight`), which the highland's relief makes about a
+millisecond a probe; a minimap waits minutes for its first image beside a
+running World. A derived product's cache (keyed by the field's inputs and the
+request) and starting each probe near its neighbour's height close it.
+
 **A creation the program builder refuses stops the whole World.** A jitter
 domain whose prototype's reach plus half its jitter passes half its spacing
 validates (`puck compile --validate`, whose `CreationCanonicalizer` checks only

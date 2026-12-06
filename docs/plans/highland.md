@@ -54,23 +54,18 @@ spirit of Mega Man Legends' bright ruins, Firefall's thumper drills and Horizon 
 | A sparse state table overriding single copies | Surveyed boulders carrying the survey's mark. |
 | Wind bending scattered copies | Grass, reeds and flowers swaying in gusts. |
 
-## Order of work
+## What remains
 
-1. This design, then the lab's terrain: the basin floor's relief, the layered cliff, the hollow and stream bed, the
-   outpost terrace and the far rim, under a painterly terrain material with the cel style.
-2. The ground-cover kit in `worlds/standard/` (grass, tall grass, flower drifts, reeds, slate rocks, scrub), each
-   template taking its colours and a style, scattered by programs that read bands, moisture, clumping noise and the
-   track's field.
-3. The outpost and the ruins, from the architecture kit and new tech pieces in `worlds/standard/`.
-4. Wind: an engine lane builds the bend in the mesh passes (`lane/scatter-wind`); the lab opts its plants in.
-5. One map of the world from above, read twice. A debug map (`puck map` offline, `world.map` in a running World)
-   draws height and slope from the contact field, every scatter copy by variant, field lattices, spawn points,
-   cameras with their view cones, paths and placements, and in a running World the bodies and their trails: what
-   is where, read headless and deterministically by a person, a test or an agent. The player's minimap is a HUD
-   element over the same map, baked once per world, with live markers, so it adds no second 3D view a frame.
-6. The determinism test (`highland-tests.puck`) carries the scatter lab's proofs: a walker crossing streamed rocks,
-   a field edited mid-run and the override table on the clock.
-7. Two look-critic rounds on settled captures from every side, then the scatter lab and its test are deleted.
+The terrain, the ground cover in the wind, the outpost and the ruins, the determinism test and the map product
+(`puck map`, `world.map`, and the `worldMap` producer on the outpost's survey screen) stand; the scatter lab is
+retired.
+
+1. The player's minimap as a HUD panel, which waits on HUD frames showing uploaded producers (the open items).
+2. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
+   of the lab's own.
+3. Two look-critic rounds on settled captures from every side, the far rim and the far meadow first: the cover
+   streams out at 30 to 52 m, so the ground's own paint must carry the meadow beyond it.
+4. A stream that runs: the stream bed holds no water yet (the standard's `riverChannel` is the candidate).
 
 ## Engine gaps it meets
 

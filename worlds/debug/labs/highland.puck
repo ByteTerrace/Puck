@@ -19,6 +19,7 @@ import "../../standard/scatter"
 import "../../standard/foliage"
 import "../../standard/architecture"
 import "../../standard/styles"
+import "../../standard/displays"
 import "lab-kit"
 
 metadata {
@@ -996,6 +997,7 @@ let highlandCameras = [
   { name: "highland-terrace", eye [60, 12, -20], target [36, 6, -52], fov: 0.9 }
   { name: "highland-rim", eye [-20, 4, 40], target [120, 20, 120], fov: 0.9 }
   { name: "highland-ruins", eye [54, 7, 6], target [74, 2.5, -16], fov: 0.9 }
+  { name: "highland-survey-screen", eye [35.4, 8, -41.6], target [34.9, 7.7, -44.7], fov: 0.8 }
 ]
 
 cameras: map(highlandCameras, camera => lookCamera(camera.name, camera.eye, camera.target, camera.fov))
@@ -1010,6 +1012,26 @@ commands [
   goCommand(
     help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace, ruins).",
     home: "hero"
+  )
+]
+
+// The survey's map screen on the cabin's front, beside its door: the basin from above round the body, 90 m across, north
+// up, the map `puck map` and `world.map` draw (the worldMap producer).
+let highlandCabinTurn = (8 * 1deg)
+let highlandMapScreenLocal = [-0.25, 1.7, 1.27]
+screens [
+  fixedDisplay(
+    index: 0,
+    origin: (highlandCabinAt + [
+      ((highlandMapScreenLocal[0] * cosine(highlandCabinTurn)) + (highlandMapScreenLocal[2] * sine(highlandCabinTurn))),
+      highlandMapScreenLocal[1],
+      ((highlandMapScreenLocal[2] * cosine(highlandCabinTurn)) - (highlandMapScreenLocal[0] * sine(highlandCabinTurn)))
+    ]),
+    half: [0.44, 0.33],
+    right: [cosine(highlandCabinTurn), 0, (0 - sine(highlandCabinTurn))],
+    source: producer(id: "worldMap", settings: { width: 256, height: 192, span: 90 }),
+    luminance: 150nit,
+    adaptation: displayAdaptation
   )
 ]
 
