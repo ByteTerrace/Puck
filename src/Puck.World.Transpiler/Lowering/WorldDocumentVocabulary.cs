@@ -403,11 +403,8 @@ public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = nu
         if (string.IsNullOrEmpty(value: clockName)) {
             return null;
         }
-        if (
-            (WorldDocumentView.Member(name: "timeline", scope: scope) is System.Text.Json.Nodes.JsonObject timeline) &&
-            (timeline["clocks"] is System.Text.Json.Nodes.JsonArray clocks)
-        ) {
-            foreach (var entry in clocks) {
+        {
+            foreach (var entry in WorldDocumentView.Member(name: "timeline", scope: scope).Rows(name: "clocks")) {
                 if ((entry is System.Text.Json.Nodes.JsonObject clock) && string.Equals(a: JsonNodeExtensions.StringValue(node: clock["name"]), b: clockName, comparisonType: StringComparison.Ordinal)) {
                     if (clock["spanSeconds"] is not null) { return FieldUnit.Seconds; }
                     if (clock["view"] is not null) { return FieldUnit.Meters; }

@@ -2145,7 +2145,7 @@ public static partial class WorldDocumentEmitter {
         string missingDeclContext,
         SourceSpan span,
         JsonObject rowObj,
-        JsonNode? state,
+        WorldDocumentLayers state,
         DocumentScope scope
     ) {
         if (kind != "Vector") {

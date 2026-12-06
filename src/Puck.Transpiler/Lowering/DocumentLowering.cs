@@ -1975,6 +1975,31 @@ public static partial class DocumentLowering {
             value: value
         );
 
+    /// <summary>Writes every member of <paramref name="incoming"/> into <paramref name="target"/> as each was written into
+    /// <paramref name="incoming"/>, composing with what <paramref name="target"/> already holds (<see cref="AssignMember(JsonObject, string, JsonNode?, DocumentScope, SourceSpan)"/>):
+    /// an array extends, an object merges member by member, and a member assigned twice is reported where it was
+    /// written. A member written in place rather than assigned replaces what it finds, unless both are collections.
+    /// <paramref name="incoming"/> is left empty.</summary>
+    /// <param name="target">The object the members land in.</param>
+    /// <param name="incoming">The object holding them, such as a template body's overlay.</param>
+    /// <param name="scope">The lowering scope.</param>
+    public static void AssignMembers(JsonObject target, JsonObject incoming, DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(incoming);
+        ArgumentNullException.ThrowIfNull(scope);
+        var incomingOrigins = MemberOrigins(scope: scope).GetValueOrDefault(key: incoming);
+
+        foreach (var (name, member) in incoming.ToList()) {
+            _ = incoming.Remove(propertyName: name);
+            if ((incomingOrigins is not null) && incomingOrigins.TryGetValue(key: name, value: out var recorded)) {
+                AssignMember(key: name, path: name, scope: scope, sourcePath: recorded.SourcePath, span: recorded.Span, target: target, value: member);
+            } else if ((target[name], member) is (JsonArray, JsonArray) or (JsonObject, JsonObject) || !target.ContainsKey(propertyName: name)) {
+                AssignMember(key: name, path: name, scope: scope, sourcePath: scope.SourcePath, span: SourceSpan.None, target: target, value: member);
+            } else {
+                target[name] = member;
+            }
+        }
+    }
     // Where each member an object holds was assigned, by the object's identity: state no fact can ask about.
     private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) =>
         DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance), name: MemberOriginsKey, scope: scope);

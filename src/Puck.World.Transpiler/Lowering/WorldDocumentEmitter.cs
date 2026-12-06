@@ -1095,13 +1095,93 @@ public static partial class WorldDocumentEmitter {
 
         return expanded;
     }
+    // A template call at a statement position: its body expands into an overlay, a fresh object with source-map entries
+    // of its own, standing for the root when the call does (WorldDocumentView.StandIn), and one merge lands it in the
+    // target (MergeOverlay). The overlay is the one thing the body writes into, so what the expansion wrote is the
+    // overlay and its entries.
     private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope) {
-        DocumentLowering.ExpandTemplate(
-            call: call,
-            scope: scope,
-            sink: ProcessStatement,
-            target: target
-        );
+        var overlay = new JsonObject();
+        var pointer = scope.CurrentPointer;
+
+        using (WorldDocumentView.StandIn(overlay: overlay, scope: scope, target: target)) {
+            var isolated = scope.SourceMap?.PushIsolatedEntries();
+
+            try {
+                DocumentLowering.ExpandTemplate(
+                    call: call,
+                    scope: scope,
+                    sink: ProcessStatement,
+                    target: overlay
+                );
+            } finally {
+                isolated?.Dispose();
+                MergeOverlay(entries: isolated?.Entries, overlay: overlay, pointer: pointer, scope: scope, target: target);
+            }
+        }
+    }
+    // Lands an overlay in its target as lowering its body in place would have left both: each member assigned as it was
+    // written (DocumentLowering.AssignMembers), and each source-map entry the body registered under the target's pointer
+    // registered again where its node lands, a row appended to an array the target held moved by that array's length.
+    private static void MergeOverlay(JsonObject target, JsonObject overlay, string pointer, IReadOnlyDictionary<string, SourceOrigin>? entries, DocumentScope scope) {
+        List<(string Landing, SourceOrigin Origin)>? landed = null;
+
+        // Where each entry's node lands is read before the merge moves anything, since a row's place depends on the rows
+        // the target held before it.
+        if ((entries is { Count: > 0 }) && (scope.SourceMap is not null)) {
+            landed = new(capacity: entries.Count);
+            foreach (var (source, origin) in entries) {
+                if (Landing(source: source) is { } landing) { landed.Add(item: (landing, origin)); }
+            }
+        }
+        DocumentLowering.AssignMembers(incoming: overlay, scope: scope, target: target);
+        if (landed is null) { return; }
+        foreach (var (landing, origin) in landed) {
+            scope.SourceMap!.Register(jsonPointer: landing, origin: origin);
+        }
+
+        // The pointer an entry's node lands at: each member under its own name, a row of an array the target already
+        // holds after that array's rows; null for an entry that names no node of the overlay. Only the first array the
+        // path passes that the target holds moves (a row appended there is new beneath it), so the pointer is the
+        // entry's own with that one index replaced.
+        string? Landing(string source) {
+            if (!source.StartsWith(value: pointer, comparisonType: StringComparison.Ordinal) || ((source.Length > pointer.Length) && (source[pointer.Length] != '/'))) {
+                return null;
+            }
+            JsonNode? node = overlay;
+            JsonNode? below = target;
+            var at = pointer.Length;
+            (int Start, int End, int Index)? moved = null;
+
+            while (at < source.Length) {
+                var end = source.IndexOf(value: '/', startIndex: (at + 1));
+
+                end = ((end < 0) ? source.Length : end);
+                var segment = source.AsSpan(start: (at + 1), length: (end - at - 1));
+
+                switch (node) {
+                    case JsonObject members: {
+                            var name = (segment.Contains(value: '~') ? DocumentJsonPointer.Unescape(value: segment.ToString()) : segment.ToString());
+
+                            if (!members.TryGetPropertyValue(jsonNode: out var member, propertyName: name)) { return null; }
+                            below = (below as JsonObject)?[name];
+                            node = member;
+                            break;
+                        }
+                    case JsonArray rows when int.TryParse(s: segment, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var index) && (index < rows.Count) && ((segment.Length == 1) || (segment[0] != '0')): {
+                            if ((below is JsonArray held) && (moved is null)) { moved = ((at + 1), end, (held.Count + index)); }
+                            below = null;
+                            node = rows[index];
+                            break;
+                        }
+                    default:
+                        return null;
+                }
+                at = end;
+            }
+            return ((moved is { } shift)
+                ? string.Concat(str0: source[..shift.Start], str1: shift.Index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), str2: source[shift.End..])
+                : source);
+        }
     }
     internal static bool ReadModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) {
         var expanded = new JsonObject();
@@ -1172,10 +1252,12 @@ public static partial class WorldDocumentEmitter {
 
         if (statement.UseAlias is { } alias) {
             var aliasesByTarget = ModuleAliases(scope: scope);
+            // Aliases are one namespace per object the uses land in, an overlay's being its target's.
+            var landing = WorldDocumentView.Landing(scope: scope, target: target);
 
-            if (!aliasesByTarget.TryGetValue(key: target, value: out var aliases)) {
+            if (!aliasesByTarget.TryGetValue(key: landing, value: out var aliases)) {
                 aliases = new HashSet<string>(comparer: StringComparer.Ordinal);
-                aliasesByTarget[target] = aliases;
+                aliasesByTarget[landing] = aliases;
             }
             if (!aliases.Add(item: alias)) {
                 scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module alias '{alias}' is used more than once.", span: statement.Span);
