@@ -4946,9 +4946,18 @@ owns the model.
 
 - [high] Touch on real hardware is unrun: the owner's touchscreen monitor
   (`WM_POINTER`, through `world.view.touch` and then a finger on a Simulation
-  screen) first; the Steam Deck's panel (Wayland `wl_touch` under Gamescope)
-  and an X11 touchscreen (XInput 2.2) have never met `WaylandNativeWindow` and
-  `XcbNativeWindow.Touch`.
+  screen) first; then the Steam Deck's panel under Gamescope and an X11
+  touchscreen (XInput 2.2, which has never met `XcbNativeWindow.Touch`).
+  `WaylandNativeWindow`'s keyboard, pointer, wheel, pointer lock, focus and
+  `wl_touch` run correctly under KDE Plasma's Wayland session, driven through
+  the kernel's `uinput` by a virtual keyboard, mouse and direct touchscreen;
+  typed text and key repeat are unrun there.
+- [medium] No tool drives the OS's own input at a running World's window, so a
+  window backend's input is proven only by hand or by an ad hoc `uinput`
+  script. Add one that sends keys, pointer motion, buttons, the wheel and
+  touch contacts through the platform's injection door (`uinput` on Linux,
+  `SendInput` and `InjectSyntheticPointerInput` on Windows) to the window it
+  focuses, so a window backend's input is a repeatable check.
 - [medium] A session screen forwards its seat's pointer ray
   (`WorldInstanceHost.TryMapForward`) but not its contacts: forward each
   contact's ray through the face and carry it in the destination's batch
