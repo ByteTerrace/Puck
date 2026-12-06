@@ -11,6 +11,20 @@ namespace Puck.State.Rules;
 [CollectionBuilder(builderType: typeof(CompiledGate), methodName: nameof(Create))]
 public sealed class CompiledGate : CompiledTokens<GateToken> {
     private ProgramNode? m_root;
+    private DeadlineAnalysis? m_deadline;
+
+    internal RuleDeadline? Deadline {
+        get {
+            var held = Volatile.Read(ref m_deadline);
+            if (held is null) {
+                var built = new DeadlineAnalysis(RuleDeadline.Find(Tokens));
+                held = Interlocked.CompareExchange(ref m_deadline, built, null) ?? built;
+            }
+            return held.Value;
+        }
+    }
+
+    private sealed record DeadlineAnalysis(RuleDeadline? Value);
 
     /// <summary>Initializes a new instance of the <see cref="CompiledGate"/> class.</summary>
     /// <param name="tokens">The postfix tokens; empty means "always".</param>

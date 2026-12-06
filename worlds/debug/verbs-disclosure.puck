@@ -19,11 +19,8 @@ bodies {
 
 state {
   world {
-    row {
-      name: "pile"
-      kind: "Int"
-      capacity: 8
-      cells [{ key: "top", value: 0 }]
+    table pile capacity(8) {
+      top = 0
     }
   }
 }

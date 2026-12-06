@@ -271,7 +271,7 @@ public class AuthoringSugarTests {
                 color: "#ffffff"
                 moveSpeedState: motion.move
                 turnSpeedState: motion.turn
-                travel [{ pool: identity.profile, class: Crossing }]
+                travel [{ pool: profile, class: Crossing }]
             }
             """);
 
@@ -279,7 +279,7 @@ public class AuthoringSugarTests {
 
         var entry = Assert.IsType<JsonObject>(@object: Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: json["identity"])["travel"])[0]);
 
-        Assert.Equal("identity.profile", entry["pool"]?.ToString());
+        Assert.Equal("profile", entry["pool"]?.ToString());
         Assert.Equal("Crossing", entry["class"]?.ToString());
     }
     [Fact]

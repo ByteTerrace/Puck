@@ -1,12 +1,14 @@
 using Puck.Maths;
 using System.Globalization;
 
+using Puck.Abstractions.Compilation;
+
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfShadeProgram {
     private sealed record Node(SdfShadeOp Op, SdfShadeType Type, Node[] Args, uint[] Bits, uint Immediate, UInt128 Key, SdfPaintShape? Shape = null);
     private sealed partial class Compiler(SdfShadeDefinition source) {
-        private readonly SdfInterner<Node> m_nodes = new();
+        private readonly StructuralInterner<Node> m_nodes = new();
         private readonly Dictionary<UInt128, SdfShadeShape> m_shapeDefinitions = [];
         private readonly Dictionary<SdfShadeExpression, Node>[] m_expressionCache = Enumerable.Range(count: PhaseCount, start: 0)
             .Select(selector: _ => new Dictionary<SdfShadeExpression, Node>(comparer: ReferenceEqualityComparer.Instance)).ToArray();
@@ -290,7 +292,7 @@ public sealed partial class SdfShadeProgram {
             // Rewritten keys name parameters by canonical slot, the lowered nodes' keys by declared slot, so the two
             // key spaces intern apart: one table would answer a rewritten parameter with the lowered node of another
             // parameter whose declared slot equals its canonical one.
-            var canonical = new SdfInterner<Node>();
+            var canonical = new StructuralInterner<Node>();
             Node Rewrite(Node node) {
                 if (rewritten.TryGetValue(node, out var found)) { return found; }
                 var args = node.Args.Select(Rewrite).ToArray();
@@ -302,9 +304,9 @@ public sealed partial class SdfShadeProgram {
             for (var i = 0; i < outputs.Count; i++) { var output = outputs[i]; outputs[i] = (output.Phase, output.Name, Rewrite(output.Value)); }
         }
 
-        // The node key: the structural key every SDF compiler graph interns by (SdfStructuralKey).
+        // The node key: the structural key every SDF compiler graph interns by (StructuralKey).
         private static UInt128 Key(SdfShadeOp op, SdfShadeType type, uint immediate, uint[] bits, UInt128[] args) =>
-            SdfStructuralKey.Of(immediate: immediate, kind: ((uint)op), operands: args, type: ((uint)type), words: bits);
+            StructuralKey.Of(immediate: immediate, kind: ((uint)op), operands: args, type: ((uint)type), words: bits);
         private static UInt128[] KeysOf(Node[] args) {
             var keys = ((args.Length == 0) ? [] : new UInt128[args.Length]);
 

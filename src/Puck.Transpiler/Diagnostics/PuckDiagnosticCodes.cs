@@ -365,6 +365,10 @@ public static class PuckDiagnosticCodes {
     /// <summary>PUCK146: a rule's <c>local</c> reads a local declared after it, or itself. Locals are evaluated in
     /// declared order, all before the gate and the effects, so only a local can read one that has no value yet.</summary>
     public const string LocalReadEarly = "PUCK146";
+    /// <summary>PUCK147: a rule-body-only declaration (<c>local</c>, <c>when</c>, <c>decision</c> or a rule property)
+    /// inside an <c>if</c> whose condition reads state. Only a compile-time <c>if</c> expands rule-body statements; a
+    /// runtime <c>if</c> holds effect statements only.</summary>
+    public const string RuntimeIfRuleMember = "PUCK147";
 
     private static readonly FrozenSet<string> DeclaredCodes = typeof(PuckDiagnosticCodes)
         .GetFields(bindingAttr: System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

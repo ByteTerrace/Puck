@@ -12,7 +12,7 @@ carries (`SdfIndirectTier`, `SdfIndirectSources`, `SdfIndirectGains`) and the
 octahedral direction mapping the sky environment map uses (`SdfOctahedral`).
 A program is a field joined to an appearance (`SdfProgram.Of`). Every field
 enters through one door, `SdfFieldGraph.Admit`, which keys the emission's rows
-(`SdfStructuralKey`), rewrites it to its canonical form and generates the
+(`StructuralKey`), rewrites it to its canonical form and generates the
 schedule the program packs, so equivalent spellings make one program. The field
 derivation validates and analyzes the stream from the field's inputs and the
 appearance's outline (`SdfAppearanceOutline`: the material count, the glass

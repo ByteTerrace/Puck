@@ -203,20 +203,9 @@ public static partial class WorldDocumentEmitter {
     // awaiting its answer, which the reconciliation refuses.
     internal const ulong MinimumSettleTicks = 6UL;
 
-    private static List<CollectedTest> GetOrCreateTests(DocumentScope scope) {
-        if (
-            !scope.Annotations.TryGetValue(
-            key: TestsAnnotation,
-            value: out var held
-        ) ||
-            (held is not List<CollectedTest> tests)
-        ) {
-            tests = [];
-            scope.Annotations[TestsAnnotation] = tests;
-        }
-
-        return tests;
-    }
+    // The tests collected against the scope, each holding the scope it was written in: state no fact can ask about.
+    private static List<CollectedTest> GetOrCreateTests(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new List<CollectedTest>(), name: TestsAnnotation, scope: scope);
 
     /// <summary>Collects a <c>test</c> block written at the root of the document or module body being lowered.</summary>
     /// <param name="scope">The scope the block was written in.</param>
@@ -603,7 +592,7 @@ public static partial class WorldDocumentEmitter {
         RerootSiblingReferences(targets: targets);
 
         return new WorldTestWorld(
-            Json: ((JsonObject)DocumentLowering.Canonicalize(node: targets[0].Json)!),
+            Json: targets[0].Json,
             Name: name,
             Subject: ((test.Declaration.Subject is { } written)
                 ? PuckPrinter.PrintExpression(expression: written)
@@ -613,7 +602,7 @@ public static partial class WorldDocumentEmitter {
             Foreign = foreign,
             Siblings = [
                 .. targets.Skip(count: 1).Select(selector: static target => new WorldTestSibling(
-                    Json: ((JsonObject)DocumentLowering.Canonicalize(node: target.Json)!),
+                    Json: target.Json,
                     Name: target.Document
                 )),
             ],

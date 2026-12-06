@@ -31,10 +31,17 @@ _ = WorldJsonContext.StartPreparing();
 // Under `dotnet watch`, each edit the runtime applies says what it changed; the caches it invalidated derive again on
 // their next read (CodeRevision). An edit the runtime refuses never reaches here: dotnet watch rebuilds and reboots.
 CodeRevision.Applied += static types => Console.Error.WriteLine(value: $"[world.hot-reload] applied revision {CodeRevision.Current}: {((types is null) ? "the runtime named no types" : string.Join(separator: ", ", values: types.Take(count: 8).Select(selector: static type => type.FullName)))}{(((types?.Length ?? 0) > 8) ? $" and {(types!.Length - 8)} more" : "")}; derived presentation and camera rigs rebuild on the next frame");
-if ((args.Length == 4) && (args[0] == "--devices") && (args[1] == "none") && (args[2] == "--test-batch")) {
+// A test worker runs one batch of scenarios (`--test-batch <legs.json>`), or serves batch after batch named on its
+// standard input (`--test-serve`), warm across them.
+if ((args.Length >= 3) && (args[0] == "--devices") && (args[1] == "none") && WorldTestWorker.IsWorkerFlag(argument: args[2])) {
     var batchHost = new WorldTestHost();
+    Task<int> Boot(string[] arguments, string? script) => RunWorldAsync(args: arguments, batchHost: batchHost, script: script);
 
-    return await WorldTestBatch.RunAsync(path: args[3], host: batchHost, boot: (arguments, script) => RunWorldAsync(args: arguments, batchHost: batchHost, script: script));
+    return ((args.Length, args[2]) switch {
+        (4, WorldTestWorker.BatchFlag) => await WorldTestBatch.RunAsync(path: args[3], host: batchHost, boot: Boot),
+        (3, WorldTestWorker.ServeFlag) => await WorldTestBatch.ServeAsync(requests: Console.In, host: batchHost, boot: Boot),
+        _ => 2,
+    });
 }
 return await RunWorldAsync(args: args, script: null);
 static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHost? batchHost = null) {

@@ -38,7 +38,7 @@
             }
           },
           "value": {
-            "$ref": "./common.schema.json#/$defs/ShapeNonNullable52"
+            "$ref": "./common.schema.json#/$defs/ShapeNonNullable54"
           },
           "cells": {
             "description": "The row\u0027s current cells (default empty). Refused past its effective capacity, and on a duplicate key, by name \u2014 unless Evicts is set, in which case a write that would grow past capacity evicts the oldest cell instead of refusing (see Evicts). A slot-shaped row (see IsSlot) holds exactly one cell keyed SlotKey; a keyed row may hold any author-chosen keys except SlotKey itself, which is reserved for the value sugar and refused as an authored cell key.",
@@ -50,7 +50,7 @@
                   "type": "string"
                 },
                 "value": {
-                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable52"
+                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable54"
                 },
                 "advance": {
                   "$ref": "./common.schema.json#/$defs/StateAdvance"
@@ -73,7 +73,7 @@
                   }
                 },
                 "clock": {
-                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable53"
+                  "$ref": "./common.schema.json#/$defs/ShapeNonNullable55"
                 },
                 "visibility": {
                   "$ref": "./common.schema.json#/$defs/StateVisibility"
@@ -500,7 +500,7 @@
             "$ref": "./common.schema.json#/$defs/StateCycle"
           },
           "clock": {
-            "$ref": "./common.schema.json#/$defs/ShapeNonNullable53"
+            "$ref": "./common.schema.json#/$defs/ShapeNonNullable55"
           },
           "space": {
             "description": "The vector space name.",
@@ -2595,7 +2595,7 @@
         ],
         "properties": {
           "name": {
-            "description": "The family\u0027s stable name; never a row name of its own.",
+            "description": "The family\u0027s stable name; never a row name of its own. It is a state name the document declares, so a module imported under an alias qualifies it with the member rows it names by convention (moved$bank and moved$bank0 together), and every read of the family follows.",
             "title": "CellName",
             "type": "string"
           },

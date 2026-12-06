@@ -93,6 +93,7 @@ public static class ChannelSpelling {
         ["curveDirection"] = 2,
         ["curvePoint"] = 2,
         ["expr"] = 0,
+        ["family"] = 1,
         ["history"] = 1,
         ["odds"] = 3,
     };

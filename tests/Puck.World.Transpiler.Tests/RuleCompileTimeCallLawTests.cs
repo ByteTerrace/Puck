@@ -20,11 +20,6 @@ public sealed class RuleCompileTimeCallLawTests {
             Code: PuckDiagnosticCodes.OperandParse,
             Needle: "a = reduce(hand"
         ) { Alone = true, Mentions = "reduce(sum, row)" },
-        ["a reduce whose state-reading accumulator its step reads twice"] = new(
-            Body: $"{Rows}rule \"r\" {{\n  when a < 10\n  a = reduce([1, 2], b, (acc, v) => acc * acc + v)\n}}\n",
-            Code: PuckDiagnosticCodes.OperandParse,
-            Needle: "a = reduce([1, 2], b"
-        ) { Alone = true, Mentions = "local part" },
     };
 
     public static TheoryData<string> RefusalNames() => new(values: Refusals.Keys);

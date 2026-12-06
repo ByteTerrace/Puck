@@ -129,7 +129,7 @@ public static partial class RuleCompiler {
 
     private static IRuleEffect ResolveClaim(ActionEffect.Claim effect, string ruleName, RuleCompileContext context) {
         if (!CellName.TryParse(candidate: effect.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null)) {
-            throw new RuleException(detail: $"'claim' names no declared pool '{effect.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"'claim' names no declared pool '{effect.Pool}'{PoolSuggestion(context: context, name: effect.Pool.Spelling, pairOnly: false)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
         if (effect.Effects is not { Count: > 0 }) {
             throw new RuleException(detail: "a claim must carry a non-empty effect list", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
@@ -177,7 +177,7 @@ public static partial class RuleCompiler {
     }
     private static IRuleEffect ResolveClaimPair(ActionEffect.ClaimPair effect, string ruleName, RuleCompileContext context) {
         if (!CellName.TryParse(candidate: effect.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null) || !pool.IsPair) {
-            throw new RuleException(detail: $"'claimPair' names no declared pair pool '{effect.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"'claimPair' names no declared pair pool '{effect.Pool}'{PoolSuggestion(context: context, name: effect.Pool.Spelling, pairOnly: true)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
         if (!context.TryInstanceBinding(name: effect.Left.Value, binding: out var left) || (left.Pool.Ordinal != pool.LeftPoolOrdinal)) {
             throw new RuleException(detail: $"'claimPair' left endpoint '{effect.Left}' is not bound to '{context.Catalog.Pools[pool.LeftPoolOrdinal].Name.Value}'", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
@@ -213,7 +213,7 @@ public static partial class RuleCompiler {
     }
     private static IRuleEffect ResolveForEachPool(ActionEffect.ForEachPool effect, string ruleName, RuleCompileContext context) {
         if (!CellName.TryParse(candidate: effect.Pool.Spelling, name: out var poolName, reason: out _) || !context.Catalog.TryGetPool(name: poolName, pool: out var pool) || (pool is null)) {
-            throw new RuleException(detail: $"'for each' names no declared pool '{effect.Pool}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"'for each' names no declared pool '{effect.Pool}'{PoolSuggestion(context: context, name: effect.Pool.Spelling)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
 
         if (effect.Effects is not { Count: > 0 }) {
@@ -364,7 +364,7 @@ public static partial class RuleCompiler {
         var rowName = generate.Row.Spelling;
         var row = (context.FindRow(name: rowName)
             ?? throw new RuleException(
-            detail: $"'generate' names no state row '{generate.Row}'",
+            detail: $"'generate' names no state row '{generate.Row}'{RowSuggestion(context: context, name: rowName)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -485,7 +485,7 @@ public static partial class RuleCompiler {
         } else {
             row = (context.FindRow(name: stateName)
                 ?? throw new RuleException(
-                detail: $"'pushState' names no state row '{push.State}'",
+                detail: $"'pushState' names no state row '{push.State}'{RowSuggestion(context: context, name: stateName)}",
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName
             ));
@@ -538,7 +538,7 @@ public static partial class RuleCompiler {
         var stateName = effect.State.Spelling;
         var row = (context.FindRow(name: stateName)
             ?? throw new RuleException(
-            detail: $"'removeStateCell' names no state row '{effect.State}'",
+            detail: $"'removeStateCell' names no state row '{effect.State}'{RowSuggestion(context: context, name: stateName)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -587,7 +587,7 @@ public static partial class RuleCompiler {
         var stateName = effect.State.Spelling;
         var row = (context.FindRow(name: stateName)
             ?? throw new RuleException(
-            detail: $"'scheduleState' names no state row '{effect.State}'",
+            detail: $"'scheduleState' names no state row '{effect.State}'{RowSuggestion(context: context, name: stateName)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -683,7 +683,7 @@ public static partial class RuleCompiler {
             } else if (fromState is not null) {
                 var sourceOperand = ResolveOperand(context: context, cell: fromKey, operand: fromState, site: new OperandSite(AllowText: (staticField.Kind == CellKind.Text), FieldLabel: "fromState", KeyFieldLabel: "fromKey", RuleName: ruleName, Verb: verb));
 
-                staticSource = ConvertOperand(sourceOperand.Operand, staticField.Kind, ruleName, verb);
+                staticSource = ConvertOperand(sourceOperand.Operand, staticField.Kind, ruleName, verb, context);
             }
             return new StaticInstanceFieldWriteEffect(describe: $"{verb} {rowName}", field: staticField, handle: staticHandle, pool: staticPool!, source: staticSource, text: text, write: write);
         }
@@ -715,7 +715,7 @@ public static partial class RuleCompiler {
             ))
             : (context.FindRow(name: rowName.Spelling)
             ?? throw new RuleException(
-            detail: $"'{verb}' names no state row '{rowName}'",
+            detail: $"'{verb}' names no state row '{rowName}'{RowSuggestion(context: context, name: rowName.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         )));
@@ -934,7 +934,7 @@ public static partial class RuleCompiler {
             // leaves — and lands as 0 for zero and 1 for anything else, which the row's own write door then admits.
             var bindingScope = context.BindingScope;
             context.BindingScope = [.. bindingScope ?? [], BoundKey.Write];
-            CompiledExpressionToken[] program;
+            CompiledProgram program;
             try {
                 program = CompileExpression(
                     context: context,
@@ -980,7 +980,7 @@ public static partial class RuleCompiler {
             keyFrom: destination.KeyFrom,
             rowFrom: liveRow,
             rowOrdinal: rowOrdinal,
-            source: ConvertOperand(source.Operand, row.Kind, ruleName, verb),
+            source: ConvertOperand(source.Operand, row.Kind, ruleName, verb, context),
             text: null,
             write: write
         );
@@ -1088,7 +1088,7 @@ public static partial class RuleCompiler {
         } else if (fromState is not null) {
             var operand = ResolveOperand(context: context, cell: fromKey, operand: fromState, site: new OperandSite(AllowText: (field.Kind == CellKind.Text), FieldLabel: "fromState", KeyFieldLabel: "fromKey", RuleName: ruleName, Verb: verb));
 
-            source = ConvertOperand(operand.Operand, field.Kind, ruleName, verb);
+            source = ConvertOperand(operand.Operand, field.Kind, ruleName, verb, context);
         } else {
             throw new RuleException(detail: $"'{verb}' valueSeconds is not admitted for pool field '{binding.Name}.{field.Name}'", refusal: RuleRefusal.EffectSourceAmbiguous, ruleName: ruleName);
         }

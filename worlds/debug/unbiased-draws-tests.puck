@@ -5,41 +5,32 @@ documentId: "unbiased-draws-tests"
 state {
   world {
     slot done = 0
-    row {
-      name: "die"
-      kind: Int
-      draw {
-        timing: Event
-        generator {
-          source: UniformRange
-          rangeMin: -1
-          rangeMax: 1
-          extended {
-            k: 8
-            script [-1, 1, -1]
-          }
+    slot die: Int draw(
+      timing: Event,
+      generator: {
+        source: UniformRange
+        rangeMin: -1
+        rangeMax: 1
+        extended {
+          k: 8
+          script [-1, 1, -1]
         }
       }
-    }
-    row {
-      name: "entropy"
-      kind: Int
-      draw {
-        timing: Event
-        generator {
-          source: StreamDraw
-          extended {
-            k: 16
-            script [123, 0, 0, 4294967295, 4294967295, 4294967295, 4294967295]
-          }
+    )
+    slot entropy: Int draw(
+      timing: Event,
+      generator: {
+        source: StreamDraw
+        extended {
+          k: 16
+          script [123, 0, 0, 4294967295, 4294967295, 4294967295, 4294967295]
         }
       }
-    }
-    row {
-      name: "tokens"
-      kind: Int
-      capacity: 3
-      cells [{ key: "a", value: 1 }, { key: "b", value: 2 }, { key: "c", value: 3 }]
+    )
+    table tokens capacity(3) {
+      a = 1
+      b = 2
+      c = 3
     }
     pile deck of tokens capacity(3) {
       a

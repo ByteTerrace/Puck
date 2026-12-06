@@ -13,7 +13,7 @@ namespace Puck.World;
 
 /// <summary>One validation finding returned by <see cref="WorldDefinitionValidator"/> with its document path separated
 /// from the human-readable message so callers locate findings from structured data rather than parsing text.</summary>
-/// <param name="Path">The dotted-and-bracketed document path (for example <c>prototypes[0].doc.shapes[1].blend</c>),
+/// <param name="Path">The dotted-and-bracketed document path (for example <c>prototypes[0].document.shapes[1].blend</c>),
 /// or empty when the finding applies to the whole document.</param>
 /// <param name="Message">The authored finding message.</param>
 public sealed record WorldValidationFinding(string Path, string Message) {
@@ -28,9 +28,9 @@ public sealed record WorldValidationFinding(string Path, string Message) {
         if ((colon > 0) && IsDocumentPath(span: raw.AsSpan(length: colon, start: 0))) {
             var path = raw[..colon].Trim();
             var body = raw[(colon + 1)..].TrimStart();
-            // Strip engine-internal `prototypes[i].doc.<path>: ` prefixes so authors read the finding itself;
-            // the path is carried as structured data in `Path`.
-            var message = (path.StartsWith(comparisonType: StringComparison.Ordinal, value: "prototypes[") && path.Contains(comparisonType: StringComparison.Ordinal, value: ".doc."))
+            // The structured path locates a creation finding, so its message can begin with the finding itself.
+            var message = (path.StartsWith(comparisonType: StringComparison.Ordinal, value: "prototypes[") &&
+                path.Contains(comparisonType: StringComparison.Ordinal, value: "]." + WorldPrototype.DocumentMember + "."))
                 ? body
                 : raw;
 
@@ -1781,6 +1781,7 @@ public static partial class WorldDefinitionValidator {
         (WorldRuleWorkBudget Budget, IReadOnlyList<Puck.State.Rules.RuleWorkContributor> Contributors) work;
 
         try {
+            // Rules, groups and interactions intern their typed programs in this catalog's shared context.
             WorldFactsCompileContext? context = null;
             rules = ValidateRules(definition.Rules, definition, errors, ref context);
             groups = ValidateRuleGroups(definition, rules, errors, ref context);

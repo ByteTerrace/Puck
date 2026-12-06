@@ -30,6 +30,7 @@ public sealed class DocumentBindings<TValue> {
 
     internal DocumentBindings<TValue> AsDocumentLevel() {
         IsDocumentLevel = true;
+        for (var frame = m_top; (frame is not null); frame = frame.Parent) { frame.Document = true; }
         return this;
     }
 
@@ -50,14 +51,18 @@ public sealed class DocumentBindings<TValue> {
     public bool TryGetValue(string key, out TValue value) => TryGetValue(key: key, serial: out _, value: out value);
     // The read every lookup makes: `serial` is the serial of the frame that answered, or of the oldest frame asked when
     // none did (long.MaxValue when there is no frame), so a kept evaluation can tell a binding it made from one it read.
+    // The lookup also tells a kept evaluation the oldest frame it asked outside the document's constants (`foreign`), so
+    // a record holds only reads the document's constants answer, which its proof asks again there.
     internal bool TryGetValue(string key, out TValue value, out long serial) {
         var oldest = long.MaxValue;
+        var foreign = long.MaxValue;
 
         for (var frame = m_top; (frame is not null); frame = frame.Parent) {
+            if (!frame.Document) { foreign = Math.Min(val1: foreign, val2: frame.Serial); }
             if (frame.TryGetValue(name: key, value: out value)) {
                 serial = frame.Serial;
                 if (DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
-                    DocumentKeptEvaluations.NoteBinding(found: true, name: key, role: Role, serial: serial, value: value);
+                    DocumentKeptEvaluations.NoteBinding(found: true, foreign: foreign, name: key, role: Role, serial: serial, value: value);
                 }
                 return true;
             }
@@ -66,7 +71,7 @@ public sealed class DocumentBindings<TValue> {
         serial = oldest;
         // Bindings with no frame asked nothing that could have answered.
         if ((m_top is not null) && DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
-            DocumentKeptEvaluations.NoteBinding(found: false, name: key, role: Role, serial: serial, value: null);
+            DocumentKeptEvaluations.NoteBinding(found: false, foreign: foreign, name: key, role: Role, serial: serial, value: null);
         }
         value = default!;
         return false;
@@ -152,7 +157,7 @@ public sealed class DocumentBindings<TValue> {
             throw new InvalidOperationException(message: "The empty bindings are shared and bind nothing.");
         }
         if ((m_top is null) || m_top.Frozen) {
-            m_top = new Frame(parent: (((m_top is not null) && (m_top.Depth >= FlattenDepth)) ? m_top.Flattened() : m_top));
+            m_top = new Frame(parent: (((m_top is not null) && (m_top.Depth >= FlattenDepth)) ? m_top.Flattened() : m_top)) { Document = IsDocumentLevel };
         }
         m_top.Set(name: name, value: value);
     }
@@ -177,6 +182,10 @@ public sealed class DocumentBindings<TValue> {
         public Frame? Parent { get; } = parent;
         public int Depth { get; } = ((parent?.Depth ?? 0) + 1);
         public bool Frozen { get; set; }
+        // Whether the frame holds only a document's own constants (DocumentBindings.IsDocumentLevel): a lookup it answers
+        // reads the one namespace every kept evaluation proves its reads in. A flattened frame is one only when every
+        // frame it copies is.
+        public bool Document { get; set; }
         // When the frame was made, on this thread's clock (DocumentBindingSerials). A flattened frame holds bindings
         // older frames made, so it takes the oldest serial among them: a binding it holds is never mistaken for one a
         // kept evaluation made itself.
@@ -202,11 +211,12 @@ public sealed class DocumentBindings<TValue> {
                 if ((floor is not null) && (floor.Depth >= (FlattenDepth / 2))) {
                     floor = floor.Flattened();
                 }
-                var flat = new Frame(parent: floor);
+                var flat = new Frame(parent: floor) { Document = true };
 
                 while (frames.TryPop(result: out var frame)) {
                     frame.CopyTo(into: flat);
                     flat.Serial = Math.Min(val1: flat.Serial, val2: frame.Serial);
+                    flat.Document &= frame.Document;
                 }
                 flat.Frozen = true;
                 m_flattened = flat;

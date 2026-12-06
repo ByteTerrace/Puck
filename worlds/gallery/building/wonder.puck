@@ -118,24 +118,20 @@ template galleryWonder(frame, seats, players, aisle = true) {
     }
 
     world {
-      row {
-        name: "wonderpass"
-        kind: Int
-        enum: "WonderSwitch"
-        capacity: players
-        cells: map(wonderAskBodies(seats), body => { key: body, value: 0 })
+      table wonderpass: WonderSwitch capacity(players) {
+        for body in wonderAskBodies(seats) {
+          [body] = 0
+        }
       }
-      row {
-        name: "wondersize"
-        kind: Fixed
-        capacity: players
-        cells: map(wonderAskBodies(seats), body => { key: body, value: "0" })
+      table wondersize: Fixed capacity(players) {
+        for body in wonderAskBodies(seats) {
+          [body] = 0
+        }
       }
-      row {
-        name: "wondersmall"
-        kind: Fixed
-        capacity: players
-        cells: map(wonderAskBodies(seats), body => { key: body, value: "0" })
+      table wondersmall: Fixed capacity(players) {
+        for body in wonderAskBodies(seats) {
+          [body] = 0
+        }
       }
     }
   }

@@ -65,26 +65,10 @@ bindingOverlays [{
 ]
 state {
   world {
-    row {
-      name: "firstPresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "middlePresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "lastPresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "releasedAtSwitch"
-      kind: Int
-      value: 0
-    }
+    slot firstPresses = 0
+    slot middlePresses = 0
+    slot lastPresses = 0
+    slot releasedAtSwitch = 0
   }
 }
 rule "first-press" {

@@ -561,7 +561,7 @@ public static partial class PuckParser {
             SkipWhiteSpace(context: context);
             if (cursor.Current != '(') {
                 if ((vocabulary is not null) && vocabulary.IsBareModifier(keyword: keyword, modifier: modifierName)) {
-                    modifiers.Add(item: new StateModifierNode(Arguments: [], Column: col, Length: (cursor.Offset - startOffset), Line: line, Name: modifierName, Offset: startOffset));
+                    modifiers.Add(item: new StateModifierNode(Arguments: [], Bare: true, Column: col, Length: (cursor.Offset - startOffset), Line: line, Name: modifierName, Offset: startOffset));
                     continue;
                 }
 

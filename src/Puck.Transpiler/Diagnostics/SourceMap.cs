@@ -39,13 +39,31 @@ public sealed class SourceMap {
         foreach (var entry in snapshot) { m_pathToOrigin[entry.Key] = entry.Value; }
     }
     /// <summary>Temporarily records registrations in a fresh pointer map, restoring the enclosing map in constant
-    /// time when the returned scope is disposed.</summary>
-    /// <returns>A token that restores the enclosing pointer map when disposed.</returns>
-    public IDisposable PushIsolatedEntries() {
+    /// time when the returned scope is disposed, which leaves the fresh map's entries to the caller.</summary>
+    /// <returns>The scope, whose <see cref="IsolatedEntries.Entries"/> are the registrations made inside it.</returns>
+    public IsolatedEntries PushIsolatedEntries() {
         var previous = m_pathToOrigin;
+        var own = new Dictionary<string, SourceOrigin>(comparer: StringComparer.Ordinal);
 
-        m_pathToOrigin = new(comparer: StringComparer.Ordinal);
-        return new EntryScope(owner: this, previous: previous);
+        m_pathToOrigin = own;
+        return new IsolatedEntries(entries: own, owner: this, previous: previous);
+    }
+    /// <summary>A fresh pointer map pushed by <see cref="PushIsolatedEntries"/>.</summary>
+    public sealed class IsolatedEntries : IDisposable {
+        private SourceMap? m_owner;
+        private readonly Dictionary<string, SourceOrigin> m_previous;
+
+        internal IsolatedEntries(SourceMap owner, Dictionary<string, SourceOrigin> entries, Dictionary<string, SourceOrigin> previous) =>
+            (m_owner, Entries, m_previous) = (owner, entries, previous);
+
+        /// <summary>Gets the registrations made while the scope stood, by normalized pointer, in the order they were
+        /// first made.</summary>
+        public IReadOnlyDictionary<string, SourceOrigin> Entries { get; }
+
+        /// <summary>Restores the enclosing pointer map.</summary>
+        public void Dispose() {
+            if (Interlocked.Exchange(location1: ref m_owner, value: null) is { } current) { current.m_pathToOrigin = m_previous; }
+        }
     }
     /// <summary>Temporarily supplies source provenance for registrations made inside a lowering scope.</summary>
     /// <param name="sourcePath">A defining source path, or <see langword="null"/> to inherit the current path.</param>
@@ -108,16 +126,19 @@ public sealed class SourceMap {
         return false;
     }
     /// <summary>Attempts to resolve a JSON pointer path to its originating span, source, and module instance.</summary>
-    public bool TryGetOrigin(string jsonPointer, out SourceOrigin origin) {
+    /// <param name="jsonPointer">The document location.</param>
+    /// <param name="origin">The nearest registered source origin.</param>
+    /// <param name="includeValues">Whether authored values can locate a finding without defining an editable node.</param>
+    /// <returns>True when an origin is registered at or above the pointer.</returns>
+    public bool TryGetOrigin(string jsonPointer, out SourceOrigin origin, bool includeValues = false) {
         var pointer = NormalizePointer(pointer: jsonPointer);
 
-        if (m_pathToOrigin.TryGetValue(key: pointer, value: out origin!) && origin.DefinesNode) { return true; }
         while (true) {
+            if (m_pathToOrigin.TryGetValue(key: pointer, value: out origin!) && (includeValues || origin.DefinesNode)) { return true; }
             var lastSlash = pointer.LastIndexOf(value: '/');
 
             if (lastSlash <= 0) { break; }
             pointer = pointer[..lastSlash];
-            if (m_pathToOrigin.TryGetValue(key: pointer, value: out origin!) && origin.DefinesNode) { return true; }
         }
         origin = new SourceOrigin(ModuleInstancePath: null, SourcePath: null, Span: SourceSpan.None);
         return false;
@@ -125,8 +146,10 @@ public sealed class SourceMap {
 
     /// <summary>Returns the origin of the nearest authored node at or above a JSON pointer.</summary>
     /// <param name="jsonPointer">The pointer; a node the map does not know takes its nearest registered ancestor.</param>
+    /// <param name="includeValues">Whether a value expression alone can supply the origin.</param>
     /// <returns>The origin, or <see langword="null"/> when no node at or above the pointer is registered.</returns>
-    public SourceOrigin? OriginOf(string jsonPointer) => (TryGetOrigin(jsonPointer: jsonPointer, origin: out var origin) ? origin : null);
+    public SourceOrigin? OriginOf(string jsonPointer, bool includeValues = false) =>
+        TryGetOrigin(jsonPointer: jsonPointer, origin: out var origin, includeValues: includeValues) ? origin : null;
     /// <summary>Places a finding about the node a JSON pointer names on the line that authored it, and attributes it to
     /// the source that authored it, an import's row against the import.</summary>
     /// <param name="diagnostic">The finding.</param>
@@ -147,13 +170,6 @@ public sealed class SourceMap {
             if (Interlocked.Exchange(location1: ref m_owner, value: null) is not { } current) { return; }
             current.m_sourcePath = sourcePath;
             current.m_moduleInstancePath = moduleInstancePath;
-        }
-    }
-    private sealed class EntryScope(SourceMap owner, Dictionary<string, SourceOrigin> previous) : IDisposable {
-        private SourceMap? m_owner = owner;
-
-        public void Dispose() {
-            if (Interlocked.Exchange(location1: ref m_owner, value: null) is { } current) { current.m_pathToOrigin = previous; }
         }
     }
 }

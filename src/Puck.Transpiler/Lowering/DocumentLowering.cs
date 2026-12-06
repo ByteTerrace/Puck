@@ -116,13 +116,13 @@ public static partial class DocumentLowering {
         string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal) &&
         (EvaluatedDestination == ((fieldKey is null) ? null : ActiveDestination))
     );
-    // The field being evaluated on this thread, for a kept evaluation's record of a read, and the scope that reads again
-    // as it was read.
-    internal static (bool Evaluating, string? Field, FieldUnit? Destination) FieldState => (EvaluatingField, EvaluatedField, EvaluatedDestination);
-    internal static FieldStateScope InFieldState((bool Evaluating, string? Field, FieldUnit? Destination) state) {
+    // The field being evaluated on this thread and the active destination (which a binding read is memoized under), for a
+    // kept evaluation's record of a read, and the scope that reads again as it was read.
+    internal static (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) FieldState => (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
+    internal static FieldStateScope InFieldState((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) state) {
         var outer = (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
 
-        (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = (state.Evaluating, state.Field, state.Destination, state.Destination);
+        (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = state;
         return new FieldStateScope(outer: outer);
     }
     internal readonly struct FieldStateScope((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) outer) : IDisposable {
@@ -195,28 +195,52 @@ public static partial class DocumentLowering {
                 return CallFunction(call: callback.Call, callee: callback.Callable, fieldKey: fieldKey, scope: scope);
             // An argument is read as if at the call that wrote it, so a call there of a function being expanded now is
             // the call it was, never a recursion.
+            // A value bound by need is evaluated only here, through the by-need door, so a kept evaluation knows whether it
+            // saw what the value read (DocumentKeptEvaluations.ByNeed); a read no binding read announced is judged here.
             case LazyArgument argument: {
+                    var announced = DocumentKeptEvaluations.TakeAnnounced(binding: argument.ByNeed);
+
+                    // A value bound by need starts at depth zero wherever it is first read (DocumentEvaluationBudget.Detach),
+                    // so whether it compiles never depends on where that read sits.
                     if (!argument.Value.Read) {
-                        argument.Value.Node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
-                            context: argument.Context,
-                            lower: static argument => EvaluateValue(expr: argument.Source, fieldKey: DocumentDimensions.ArgumentPosition, scope: argument.Scope),
-                            scope: argument.Scope,
-                            state: argument
-                        ), scope: argument.Scope);
+                        using (scope.Budget.Detach())
+                        using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
+                            argument.Value.Node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
+                                context: argument.Context,
+                                lower: static argument => EvaluateValue(expr: argument.Source, fieldKey: DocumentDimensions.ArgumentPosition, scope: argument.Scope),
+                                scope: argument.Scope,
+                                state: argument
+                            ), scope: argument.Scope);
+                        }
                         argument.Value.Read = true;
                     }
                     owned = false;
                     // An angle, held in radians, read by a field written in degrees is read as that field reads it.
-                    return (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)
-                        ? ExpandAsBound(atBinding: argument.Expanding, expand: () => EvaluateValue(expr: argument.Source, fieldKey: fieldKey, scope: argument.Scope), scope: argument.Scope)
-                        : argument.Value.Node);
+                    JsonNode? read;
+
+                    if (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)) {
+                        using (scope.Budget.Detach())
+                        using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
+                            read = ExpandAsBound(atBinding: argument.Expanding, expand: () => EvaluateValue(expr: argument.Source, fieldKey: fieldKey, scope: argument.Scope), scope: argument.Scope);
+                        }
+                    } else {
+                        read = argument.Value.Node;
+                    }
+                    if (!announced && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.ReadAtDoor(binding: argument.ByNeed); }
+                    return read;
                 }
             case LazyLet let: {
+                    var announced = DocumentKeptEvaluations.TakeAnnounced(binding: let.ByNeed);
+
                     if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value)) {
-                        value = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
+                        using (scope.Budget.Detach())
+                        using (DocumentKeptEvaluations.ByNeed(binding: let.ByNeed, budget: scope.Budget)) {
+                            value = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
+                        }
                         let.Values[fieldKey ?? ""] = value;
                     }
                     owned = false;
+                    if (!announced && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.ReadAtDoor(binding: let.ByNeed); }
                     return value;
                 }
 
@@ -876,24 +900,37 @@ public static partial class DocumentLowering {
     }
 
     // A call of a function at compile time: the body evaluated in its scope with each parameter bound to its argument
-    // (BodyScope), through the door that serves a call kept from an earlier evaluation with the same arguments.
-    // Each argument is bound by need (BodyScope), so an argument the body never reads is never evaluated. A lambda
-    // passed as an argument runs as if where it was written (DocumentCallable.Expanding).
+    // (BodyScope), through the door that serves a call kept from an earlier evaluation. The body scope is made before the
+    // door, so a kept call's proof reads the new call's parameters where its body would. Each argument is bound by need,
+    // so an argument the body never reads is never evaluated. A lambda passed as an argument runs as if where it was
+    // written (DocumentCallable.Expanding).
     private static JsonNode? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
-        if (BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
+        if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
+            (BodyScope(boundAt: out var boundAt, call: call, callee: callee, scope: scope) is not { } body)) {
             return RefusedRead();
         }
         return DocumentKeptEvaluations.Call(
             arguments: KeyArguments(bound: bound, call: call, callee: callee, scope: scope),
+            body: body,
+            boundAt: boundAt,
             callee: callee,
             caller: scope,
-            evaluate: () => ((BodyScope(call: call, callee: callee, scope: scope) is { } body)
-                ? ((callee.Expanding is { } atBinding)
-                    ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()), scope: scope)
-                    : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()))
-                : RefusedRead()),
-            fieldKey: fieldKey
+            evaluate: () => ((callee.Expanding is { } atBinding)
+                ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()), scope: scope)
+                : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead())),
+            fieldKey: fieldKey,
+            written: WrittenArguments(bound: bound, call: call, callee: callee)
         );
+    }
+    // The expression each parameter of a call is bound to, as written at the call or as the parameter's default, and
+    // which: a default's names resolve in the call's own invocation, an argument's where the call stands.
+    private static (ExpressionNode Expression, bool IsDefault)[] WrittenArguments(CallExpressionNode call, DocumentCallable callee, int[] bound) {
+        var written = new (ExpressionNode Expression, bool IsDefault)[bound.Length];
+
+        for (var at = 0; (at < bound.Length); at++) {
+            written[at] = ((bound[at] < 0) ? (callee.Parameters[at].DefaultValue!, true) : (call.Arguments[bound[at]].Value, false));
+        }
+        return written;
     }
     // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
     internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>
@@ -1264,7 +1301,8 @@ public static partial class DocumentLowering {
     /// <param name="leftNode">The evaluated left operand.</param>
     /// <param name="rightNode">The evaluated right operand.</param>
     /// <param name="scope">The lowering scope.</param>
-    /// <returns>The folded value, or <see langword="null"/> after a refusal reported into the scope.</returns>
+    /// <returns>The folded value, or a refusal's placeholder (<see cref="IsRefusedRead"/>) after a refusal reported
+    /// into the scope.</returns>
     internal static JsonNode? ApplyBinary(BinaryExpressionNode bin, JsonNode? leftNode, JsonNode? rightNode, DocumentScope scope) {
         // A refused operand was reported where it was read; the operation stands for the same refusal.
         if (FirstRefused(first: leftNode, second: rightNode) is { } refused) { return refused; }
@@ -1938,13 +1976,34 @@ public static partial class DocumentLowering {
             value: value
         );
 
-    private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
-        if (scope.Annotations.GetValueOrDefault(key: MemberOriginsKey) is not Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> table) {
-            table = new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance);
-            scope.Annotations[MemberOriginsKey] = table;
+    /// <summary>Writes every member of <paramref name="incoming"/> into <paramref name="target"/> as each was written into
+    /// <paramref name="incoming"/>, composing with what <paramref name="target"/> already holds (<see cref="AssignMember(JsonObject, string, JsonNode?, DocumentScope, SourceSpan)"/>):
+    /// an array extends, an object merges member by member, and a member assigned twice is reported where it was
+    /// written. A member written in place rather than assigned replaces what it finds, unless both are collections.
+    /// <paramref name="incoming"/> is left empty.</summary>
+    /// <param name="target">The object the members land in.</param>
+    /// <param name="incoming">The object holding them, such as a template body's overlay.</param>
+    /// <param name="scope">The lowering scope.</param>
+    public static void AssignMembers(JsonObject target, JsonObject incoming, DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(incoming);
+        ArgumentNullException.ThrowIfNull(scope);
+        var incomingOrigins = MemberOrigins(scope: scope).GetValueOrDefault(key: incoming);
+
+        foreach (var (name, member) in incoming.ToList()) {
+            _ = incoming.Remove(propertyName: name);
+            if ((incomingOrigins is not null) && incomingOrigins.TryGetValue(key: name, value: out var recorded)) {
+                AssignMember(key: name, path: name, scope: scope, sourcePath: recorded.SourcePath, span: recorded.Span, target: target, value: member);
+            } else if ((target[name], member) is (JsonArray, JsonArray) or (JsonObject, JsonObject) || !target.ContainsKey(propertyName: name)) {
+                AssignMember(key: name, path: name, scope: scope, sourcePath: scope.SourcePath, span: SourceSpan.None, target: target, value: member);
+            } else {
+                target[name] = member;
+            }
         }
-        return table;
     }
+    // Where each member an object holds was assigned, by the object's identity: state no fact can ask about.
+    private static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>(comparer: ReferenceEqualityComparer.Instance), name: MemberOriginsKey, scope: scope);
 
     private static void AssignMember(JsonObject target, string key, string path, JsonNode? value, DocumentScope scope, SourceSpan span, string? sourcePath) {
         ArgumentNullException.ThrowIfNull(target);
@@ -2024,8 +2083,9 @@ public static partial class DocumentLowering {
         }
     }
 
-    /// <summary>Canonicalizes a JSON node in place by sorting every object's properties ordinally and writing every
-    /// number in its one spelling (<see cref="DocumentNumberSpelling.Canonical"/>).</summary>
+    /// <summary>Canonicalizes a JSON node in place. Every object puts its <c>$type</c> discriminator first and sorts
+    /// its other properties ordinally. Arrays keep their order and numbers take their canonical spelling
+    /// (<see cref="DocumentNumberSpelling.Canonical"/>).</summary>
     /// <param name="node">The node to canonicalize; the caller owns it, and it is reordered where it stands.</param>
     /// <returns><paramref name="node"/> itself, its canonical number when it is a bare number, or
     /// <see langword="null"/> when the input was null.</returns>
@@ -2035,7 +2095,7 @@ public static partial class DocumentLowering {
     public static JsonNode? Canonicalize(JsonNode? node) {
         switch (node) {
             case JsonObject obj:
-                if (!IsOrdinallySorted(obj: obj)) {
+                if (!IsSorted(obj: obj)) {
                     var entries = new KeyValuePair<string, JsonNode?>[obj.Count];
 
                     for (var index = 0; (index < entries.Length); index++) {
@@ -2043,7 +2103,7 @@ public static partial class DocumentLowering {
                     }
                     Array.Sort(
                         array: entries,
-                        comparison: static (left, right) => string.CompareOrdinal(strA: left.Key, strB: right.Key)
+                        comparison: static (left, right) => CompareMembers(left: left.Key, right: right.Key)
                     );
                     obj.Clear();
                     foreach (var entry in entries) {
@@ -2075,14 +2135,19 @@ public static partial class DocumentLowering {
                 return DocumentNumberSpelling.Canonical(node: node);
         }
 
-        static bool IsOrdinallySorted(JsonObject obj) {
+        static bool IsSorted(JsonObject obj) {
             for (var index = 1; (index < obj.Count); index++) {
-                if (string.CompareOrdinal(strA: obj.GetAt(index: (index - 1)).Key, strB: obj.GetAt(index: index).Key) > 0) {
+                if (CompareMembers(left: obj.GetAt(index: (index - 1)).Key, right: obj.GetAt(index: index).Key) > 0) {
                     return false;
                 }
             }
 
             return true;
+        }
+
+        static int CompareMembers(string left, string right) {
+            var metadataOrder = (right == "$type").CompareTo(left == "$type");
+            return ((metadataOrder != 0) ? metadataOrder : string.CompareOrdinal(strA: left, strB: right));
         }
     }
     /// <summary>Expands a <c>for</c> block, emitting its body once per element of the sequence.</summary>
@@ -2204,7 +2269,12 @@ public static partial class DocumentLowering {
 
     // The one iteration walk shared by statement `for` (`ExpandForStatements`) and list `for` (`AppendForExpression`).
     private static IEnumerable<DocumentScope> IterateForSequence(ExpressionNode sequenceExpr, string itemName, string? indexName, SourceSpan span, DocumentScope scope) {
-        var value = EvaluateValue(expr: sequenceExpr, scope: scope);
+        // A bare name no binding holds (a row, a rule local, a word) is no text to walk, even though it evaluates as
+        // its own spelling where a word is a value: only a written string, or a binding holding one, is walked.
+        var unbound = (sequenceExpr is IdentifierExpressionNode { Name: var name } &&
+            !QualifiedName.Parse(text: name).IsQualified && !scope.TryGetRefusedBinding(name: name, refusal: out _) &&
+            !scope.TryEvaluateBinding(name, null, out _, out var noValue) && (noValue is null));
+        var value = (unbound ? null : EvaluateValue(expr: sequenceExpr, scope: scope));
 
         if (DocumentBuiltins.AsSequence(value: value, scope: scope, span: sequenceExpr.Span) is not { } sequence) {
             scope.Diagnostics.ReportError(
@@ -2269,7 +2339,7 @@ public static partial class DocumentLowering {
         }
         var bound = scope.WithConstants(invocationConstants: scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
 
-        bound.BindArgument(caller: scope, expression: new LazyLet(Scope: scope, Source: value), name: name);
+        bound.BindArgument(caller: scope, expression: new LazyLet(ByNeed: new DocumentByNeed(boundAt: DocumentBindingSerials.Next()), Scope: scope, Source: value), name: name);
         return bound;
     }
 
@@ -2350,16 +2420,81 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(sink);
-        foreach (var (statement, invocation) in TemplateStatements(annotations: annotations, bindArgument: bindArgument, call: call, inRuleBody: inRuleBody, initializeInvocation: initializeInvocation, scope: scope)) {
+        using var invocation = BindTemplate(annotations: annotations, bindArgument: bindArgument, call: call, inRuleBody: inRuleBody, initializeInvocation: initializeInvocation, scope: scope);
+
+        if (invocation is null) { return; }
+        ExpandInvocation(invocation: invocation, scope: scope, sink: sink, target: target);
+    }
+    // Feeds each statement of a bound invocation's body to the vocabulary's sink, under the invocation's scope.
+    private static void ExpandInvocation(TemplateInvocation invocation, JsonObject target, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink) {
+        foreach (var statement in invocation.Body) {
+            scope.Budget.Spend(count: 1, span: statement.Span);
             try {
-                sink(statement, target, invocation);
+                sink(statement, target, invocation.Scope);
             } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                 throw scope.Diagnostics.Attribute(error: error);
             }
         }
     }
 
+    /// <summary>A template invocation bound before any statement of its body expands: its arguments validated and
+    /// bound, its body's declarations indexed and its body renamed, under the expansion level, the defining source's
+    /// origin and the diagnostics' source it holds until it is disposed. A kept expansion's record begins after the
+    /// invocation is bound (<see cref="BoundAt"/>), so its parameters are bindings the expansion made, never reads of a
+    /// scope older than it, as a kept call's are (<see cref="DocumentKeptEvaluations"/>).</summary>
+    internal sealed class TemplateInvocation : IDisposable {
+        private readonly DocumentEvaluationBudget.DepthScope m_expansion;
+        private IDisposable? m_definitionOrigin;
+        private IDisposable? m_templateSource;
+        private bool m_disposed;
+
+        internal TemplateInvocation(TemplateNode template, string name, DocumentEvaluationBudget.DepthScope expansion, long boundAt) =>
+            (Template, Name, m_expansion, BoundAt) = (template, name, expansion, boundAt);
+
+        /// <summary>Gets the template invoked.</summary>
+        public TemplateNode Template { get; }
+        /// <summary>Gets the name the template was found under (the call's, or the name a binding of it held).</summary>
+        public string Name { get; }
+        /// <summary>Gets the serial taken before the invocation's scope was made, on this thread's clock
+        /// (<see cref="DocumentBindingSerials"/>): every binding the invocation made is at or after it.</summary>
+        public long BoundAt { get; }
+        /// <summary>Gets the scope the body's statements lower in, its parameters bound as constants.</summary>
+        public DocumentScope Scope { get; internal set; } = null!;
+        /// <summary>Gets the body's statements, renamed as the invocation names them.</summary>
+        public List<StatementNode> Body { get; } = [];
+
+        internal void Hold(IDisposable? definitionOrigin) => m_definitionOrigin = definitionOrigin;
+        internal void HoldSource(IDisposable? templateSource) => m_templateSource = templateSource;
+
+        /// <summary>Releases what the invocation holds, the innermost first.</summary>
+        public void Dispose() {
+            if (m_disposed) { return; }
+            m_disposed = true;
+            m_templateSource?.Dispose();
+            m_definitionOrigin?.Dispose();
+            m_expansion.Dispose();
+        }
+    }
+
     private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> TemplateStatements(
+        CallExpressionNode call,
+        DocumentScope scope,
+        Dictionary<string, object?>? annotations,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
+        bool inRuleBody
+    ) {
+        using var invocation = BindTemplate(annotations: annotations, bindArgument: bindArgument, call: call, inRuleBody: inRuleBody, initializeInvocation: initializeInvocation, scope: scope);
+
+        if (invocation is null) { yield break; }
+        foreach (var statement in invocation.Body) {
+            scope.Budget.Spend(count: 1, span: statement.Span);
+            yield return (statement, invocation.Scope);
+        }
+    }
+
+    // Binds a template invocation (TemplateInvocation): null after a refusal, which is reported at the call.
+    private static TemplateInvocation? BindTemplate(
         CallExpressionNode call,
         DocumentScope scope,
         Dictionary<string, object?>? annotations,
@@ -2375,11 +2510,30 @@ public static partial class DocumentLowering {
                 scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.TemplateArgument,
                     message: "A positional argument cannot follow a named argument. Put positional arguments first or name this argument.",
                     span: argument.Span);
-                yield break;
+                return null;
             }
         }
-        using var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+        var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+        TemplateInvocation? bound = null;
 
+        try {
+            bound = BindTemplate(call: call, scope: scope, annotations: annotations, bindArgument: bindArgument, initializeInvocation: initializeInvocation, inRuleBody: inRuleBody, expansion: expansion);
+        } finally {
+            if (bound is null) { expansion.Dispose(); }
+        }
+        return bound;
+    }
+    // BindTemplate under the expansion level it took: the invocation owns the level from when it is made, and a refusal
+    // before then leaves the caller to release it.
+    private static TemplateInvocation? BindTemplate(
+        CallExpressionNode call,
+        DocumentScope scope,
+        Dictionary<string, object?>? annotations,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
+        bool inRuleBody,
+        DocumentEvaluationBudget.DepthScope expansion
+    ) {
         var templateName = call.Name;
 
         if (scope.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
@@ -2390,7 +2544,7 @@ public static partial class DocumentLowering {
             key: templateName,
             value: out var template
         )) {
-            if (scope.Diagnostics.MayComeFromFailedImport(name: templateName)) { yield break; }
+            if (scope.Diagnostics.MayComeFromFailedImport(name: templateName)) { return null; }
             var suggestion = DocumentNearestNames.Suggestion(
                 candidates: scope.Templates.Keys,
                 name: call.Name
@@ -2401,7 +2555,7 @@ public static partial class DocumentLowering {
                 message: $"{DiagnosticText.Compose(problem: $"'{call.Name}' is not a template or module in scope")}{suggestion} {DiagnosticText.Compose(problem: "Declare it with 'template', or add the 'import' that provides it")}",
                 span: call.Span
             );
-            yield break;
+            return null;
         }
         if (template.IsRuleBody != inRuleBody) {
             scope.Diagnostics.ReportError(
@@ -2415,19 +2569,52 @@ public static partial class DocumentLowering {
                         problem: $"'{templateName}' is a document template, and a rule body can only call a rule template")),
                 span: call.Span
             );
-            yield break;
+            return null;
         }
-        using var definitionOrigin = scope.SourceMap?.PushOrigin(sourcePath: template.DefinitionPath);
+        var definitionOrigin = scope.SourceMap?.PushOrigin(sourcePath: template.DefinitionPath);
+        IDisposable? templateSourceGuard = null;
+        TemplateInvocation? invocation = null;
 
+        try {
+            invocation = BindTemplateBody(call: call, scope: scope, annotations: annotations, bindArgument: bindArgument, initializeInvocation: initializeInvocation, template: template, templateName: templateName, expansion: expansion, templateSourceGuard: out templateSourceGuard);
+        } finally {
+            if (invocation is null) {
+                templateSourceGuard?.Dispose();
+                definitionOrigin?.Dispose();
+            } else {
+                invocation.Hold(definitionOrigin: definitionOrigin);
+                invocation.HoldSource(templateSource: templateSourceGuard);
+            }
+        }
+        return invocation;
+    }
+    // BindTemplate once the template is found, under its defining source's origin: null after a refusal. The source the
+    // diagnostics read the body against (`templateSourceGuard`) is pushed once the arguments are bound.
+    private static TemplateInvocation? BindTemplateBody(
+        CallExpressionNode call,
+        DocumentScope scope,
+        Dictionary<string, object?>? annotations,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
+        Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
+        TemplateNode template,
+        string templateName,
+        DocumentEvaluationBudget.DepthScope expansion,
+        out IDisposable? templateSourceGuard
+    ) {
+        templateSourceGuard = null;
         var definitionScope = scope.TemplateDefinitionScope(name: templateName);
 
         if (template.DefinitionPath is not null) { definitionScope = definitionScope.WithBasePath(basePath: Path.GetDirectoryName(path: template.DefinitionPath)); }
+        // Every binding the invocation makes (its parameters, its body's declarations) is at or after this serial.
+        var boundAt = DocumentBindingSerials.Next();
         var invocationScope = definitionScope.WithConstants(
             annotations: (annotations ?? scope.Annotations),
             invocationConstants: definitionScope.Constants.Derive(),
             diagnostics: scope.Diagnostics,
             sourcePath: template.DefinitionPath
         ).WithActiveTemplateParameters(names: template.Parameters.Select(selector: static parameter => parameter.Name));
+        // A template writes into the caller's document position. A module builds its own document before merging.
+        invocationScope.CurrentPointer = template.IsModule ? string.Empty : scope.CurrentPointer;
         var consumed = new HashSet<int>();
         var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");
@@ -2497,7 +2684,7 @@ public static partial class DocumentLowering {
 
                 try {
                     if (!ValidateModuleArgument(lowered: out var typed, parameter: param, scope: argScope, value: boundValue)) {
-                        yield break;
+                        return null;
                     }
                     // A Point or an Angle is converted where it is passed (metres, degrees), so the module reads a plain
                     // number wherever it uses the parameter, as a field of that kind would have read the argument.
@@ -2591,7 +2778,7 @@ public static partial class DocumentLowering {
         }
 
         if (argumentError) {
-            yield break;
+            return null;
         }
 
         var useSite = ((template.DefinitionPath is not null)
@@ -2600,11 +2787,13 @@ public static partial class DocumentLowering {
 
         invocationScope = invocationScope.WithOriginRelated(related: useSite);
 
-        using var templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
+        templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 
         // The body renamed before the vocabulary indexes it, so a row a parameter names registers under the name it takes.
-        var body = new List<StatementNode>(capacity: template.Body.Statements.Count);
+        var invocation = new TemplateInvocation(boundAt: boundAt, expansion: expansion, name: templateName, template: template) { Scope = invocationScope };
+        var body = invocation.Body;
 
+        body.Capacity = template.Body.Statements.Count;
         try {
             invocationScope.IndexDeclarations(statements: template.Body.Statements);
             var names = RenamingNames(template: template);
@@ -2616,29 +2805,25 @@ public static partial class DocumentLowering {
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
             throw scope.Diagnostics.Attribute(error: error);
         }
-
-        foreach (var stmt in body) {
-            scope.Budget.Spend(
-                count: 1,
-                span: stmt.Span
-            );
-
-            yield return (stmt, invocationScope);
-        }
+        return invocation;
     }
     private static bool ValidateModuleArgument(TemplateParameterNode parameter, ExpressionNode value, DocumentScope scope, out JsonNode? lowered) {
         lowered = null;
         if (parameter.Kind is null) {
             return true;
         }
-        lowered = EvaluateValue(value, scope, parameter.Kind switch { "Point" => "position", "Angle" => "yawDegrees", _ => null });
+        // A Point reads in metres and an Angle in degrees, as the field of that kind it stands in for converts it.
+        lowered = AtDestination(
+            destination: parameter.Kind switch { "Point" => FieldUnit.Meters, "Angle" => FieldUnit.DegreesAngle, _ => ActiveDestination },
+            lower: () => EvaluateValue(value, scope, parameter.Kind switch { "Point" => "position", "Angle" => "yawDegrees", _ => null })
+        );
         var valid = parameter.Kind switch {
             "Point" => ((lowered is JsonArray point) && (point.Count is 2 or 3) && point.All(predicate: IsNumber)),
             "Angle" => ((lowered is JsonValue angle) && (angle.TryGetValue<long>(value: out _) || angle.TryGetValue<double>(value: out _) || angle.TryGetValue<decimal>(value: out _))),
             "Asset" => ((lowered is JsonValue asset) && asset.TryGetValue<string>(value: out var assetPath) && (assetPath.Length > 0)),
-            "Pool" => IsDeclaredReference(catalogName: "DeclaredPools", lowered: lowered, scope: scope),
-            "Row" => IsDeclaredReference(catalogName: "DeclaredRows", lowered: lowered, scope: scope),
-            "Gate" => (((lowered is JsonValue gate) && gate.TryGetValue<bool>(value: out _)) || IsDeclaredReference(catalogName: "DeclaredGates", lowered: lowered, scope: scope)),
+            "Pool" => IsDeclaredReference(catalog: scope.DeclaredPools, lowered: lowered),
+            "Row" => IsDeclaredReference(catalog: scope.DeclaredRows, lowered: lowered),
+            "Gate" => (((lowered is JsonValue gate) && gate.TryGetValue<bool>(value: out _)) || IsDeclaredReference(catalog: scope.DeclaredGates, lowered: lowered)),
             "Module" => ValidateModuleSurface(lowered: lowered, parameter: parameter, scope: scope),
             _ => false,
         };
@@ -2658,9 +2843,8 @@ public static partial class DocumentLowering {
         static bool IsNumber(JsonNode? node) => ((node is JsonValue number) &&
             (number.TryGetValue<long>(value: out _) || number.TryGetValue<double>(value: out _) || number.TryGetValue<decimal>(value: out _)));
     }
-    private static bool IsDeclaredReference(JsonNode? lowered, DocumentScope scope, string catalogName) =>
-        ((lowered is JsonValue value) && value.TryGetValue<string>(value: out var name) &&
-        scope.Annotations.TryGetValue(key: catalogName, value: out var catalog) && ((ImmutableHashSet<string>.Builder)catalog!).Contains(item: name));
+    private static bool IsDeclaredReference(JsonNode? lowered, DocumentCatalogView<bool> catalog) =>
+        ((lowered is JsonValue value) && value.TryGetValue<string>(value: out var name) && catalog.ContainsKey(key: name));
     private static bool ValidateModuleSurface(TemplateParameterNode parameter, JsonNode? lowered, DocumentScope scope) =>
         lowered is JsonValue value && value.TryGetValue<string>(value: out var name) &&
         scope.Templates.TryGetValue(key: name, value: out var module) && module.IsModule &&
@@ -2829,13 +3013,18 @@ public static partial class DocumentLowering {
     /// <param name="initializeInvocation">An optional vocabulary initializer run on each template invocation.</param>
     /// <param name="indexedTopLevel">Whether top-level <c>let</c> declarations in <paramref name="statements"/> were
     /// already indexed lazily into <paramref name="scope"/>'s constants (as at document root or a template body).</param>
+    /// <param name="foldIf">Optional fold of a rule-body <see cref="IfStatementNode"/>'s condition, run once per
+    /// <c>if</c>: when it answers a choice, the chosen branch expands in place; otherwise the node is yielded for runtime
+    /// lowering with its condition replaced by the fold's residual and marked
+    /// <see cref="IfStatementNode.ConditionFolded"/>, so nothing folds it a second time.</param>
     /// <returns>The statements in order, compile-time constructs expanded recursively.</returns>
     public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandBody(
         IReadOnlyList<StatementNode> statements,
         DocumentScope scope,
         bool inRuleBody = true,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation = null,
-        bool indexedTopLevel = false
+        bool indexedTopLevel = false,
+        Func<PredicateNode, DocumentScope, (bool? Chosen, PredicateNode? Residual)>? foldIf = null
     ) {
         ArgumentNullException.ThrowIfNull(statements);
         ArgumentNullException.ThrowIfNull(scope);
@@ -2860,12 +3049,35 @@ public static partial class DocumentLowering {
                             statements: [produced],
                             scope: chosen,
                             inRuleBody: inRuleBody,
-                            initializeInvocation: initializeInvocation
+                            initializeInvocation: initializeInvocation,
+                            foldIf: foldIf
                         )) {
                             yield return flattened;
                         }
                     }
                     continue;
+
+                case IfStatementNode { ConditionFolded: false } branch when (foldIf is not null): {
+                        var (decided, residual) = foldIf(branch.Condition, active);
+
+                        if (decided is { } chosen) {
+                            using var expansion = active.Budget.Expand(label: "Expanded 'if' branch here.", sourcePath: active.SourcePath, span: branch.Span);
+
+                            foreach (var flattened in ExpandBody(
+                                statements: (chosen ? branch.Then : (branch.Else ?? [])),
+                                scope: active,
+                                inRuleBody: inRuleBody,
+                                initializeInvocation: initializeInvocation,
+                                foldIf: foldIf
+                            )) {
+                                yield return flattened;
+                            }
+                            continue;
+                        }
+
+                        yield return ((residual is null) ? branch : (branch with { Condition = residual, ConditionFolded = true }), active);
+                        continue;
+                    }
 
                 case ExpressionStatementNode { IsUse: false, Expression: CallExpressionNode call }: {
                         var resolvedName = call.Name;
@@ -2893,7 +3105,8 @@ public static partial class DocumentLowering {
                                     scope: invocation.WithRuleBinders(names: binders),
                                     inRuleBody: true,
                                     initializeInvocation: initializeInvocation,
-                                    indexedTopLevel: false
+                                    indexedTopLevel: false,
+                                    foldIf: foldIf
                                 )) {
                                     yield return flattened;
                                 }
@@ -2910,7 +3123,8 @@ public static partial class DocumentLowering {
                                 scope: invocation,
                                 inRuleBody: false,
                                 initializeInvocation: initializeInvocation,
-                                indexedTopLevel: false
+                                indexedTopLevel: false,
+                                foldIf: foldIf
                             )) {
                                 yield return flattened;
                             }
@@ -2951,7 +3165,8 @@ public static partial class DocumentLowering {
                                 statements: [produced],
                                 scope: (inRuleBody ? iteration.WithRuleBinders(names: loopBinders) : iteration),
                                 inRuleBody: inRuleBody,
-                                initializeInvocation: initializeInvocation
+                                initializeInvocation: initializeInvocation,
+                                foldIf: foldIf
                             )) {
                                 yield return flattened;
                             }

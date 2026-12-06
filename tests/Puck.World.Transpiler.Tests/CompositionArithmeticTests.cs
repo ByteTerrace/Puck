@@ -60,8 +60,7 @@ public sealed class CompositionArithmeticTests {
             collection: compilation.Diagnostics,
             filter: static diagnostic => (
                 (diagnostic.Severity == DiagnosticSeverity.Error) &&
-                (diagnostic.Message.Contains(comparisonType: StringComparison.Ordinal, value: "needs numbers") ||
-                    diagnostic.Message.Contains(comparisonType: StringComparison.Ordinal, value: "is not a Point"))
+                diagnostic.Message.Contains(comparisonType: StringComparison.Ordinal, value: "Give both arrays the same number of elements")
             )
         );
         Assert.False(condition: compilation.Success);

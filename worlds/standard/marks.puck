@@ -73,7 +73,7 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
     when channel(each, ping) >= 1
     mode: Edge
     forEach: $players
-    for joins in ((members == null) ? [1] : []) {
+    if members == null {
       pingGroup[$each] = 1
     }
     pingOn[$each] = 1
@@ -106,7 +106,7 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
         { field: "z", expression: pz }
       ]
     )
-    for joins in ((members == null) ? [1] : []) {
+    if members == null {
       pingGroup[$each] = 1
     }
     pingOn[$each] = 1

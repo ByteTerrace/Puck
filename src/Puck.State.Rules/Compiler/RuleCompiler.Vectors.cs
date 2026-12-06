@@ -188,7 +188,7 @@ public static partial class RuleCompiler {
     private static CompiledVector ResolveVectorCellOperand(StateChannelRef rowName, StateChannelRef? key, RuleCompileContext context, string ruleName, string where, StateSpace? expectedSpace) {
         var row = (context.FindRow(name: rowName.Spelling)
             ?? throw new RuleException(
-            detail: $"{where} addresses unknown row '{rowName}'",
+            detail: $"{where} addresses unknown row '{rowName}'{RowSuggestion(context: context, name: rowName.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -334,7 +334,7 @@ public static partial class RuleCompiler {
     }
     private static (StateRowDeclaration Row, StateSpace Space) ResolveVectorTable(string spelling, RuleCompileContext context, string ruleName, string where) {
         if (VectorOperand.CellOf(spelling) is not { Key: null } cell || context.FindRow(cell.Name.Spelling) is not { } row) {
-            throw new RuleException(detail: $"{where} addresses unknown table '{spelling}'", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+            throw new RuleException(detail: $"{where} addresses unknown table '{spelling}'{RowSuggestion(context: context, name: spelling)}", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
         }
         if (row.Kind != CellKind.Vector || !row.IsKeyed) {
             throw new RuleException(detail: $"{where} row '{spelling}' must be a keyed Vector table", refusal: RuleRefusal.VectorOperandNotVector, ruleName: ruleName);
@@ -399,7 +399,7 @@ public static partial class RuleCompiler {
         var components = new CompiledProgram[point.From!.Count];
 
         for (var index = 0; (index < components.Length); index++) {
-            components[index] = new CompiledProgram(tokens: CompileExpression(
+            components[index] = CompileExpression(
                 context: context,
                 expression: point.From[index],
                 kind: CellKind.Fixed,
@@ -407,7 +407,7 @@ public static partial class RuleCompiler {
                 resultKind: CellKind.Fixed,
                 ruleName: ruleName,
                 verb: $"point component {index.ToString(provider: CultureInfo.InvariantCulture)}"
-            ));
+            );
         }
 
         return new VectorPointEffect(
@@ -480,7 +480,7 @@ public static partial class RuleCompiler {
         );
         var intoRow = (context.FindRow(name: nearest.Into.Spelling)
             ?? throw new RuleException(
-            detail: $"nearest into row '{nearest.Into}' is unknown",
+            detail: $"nearest into row '{nearest.Into}' is unknown{RowSuggestion(context: context, name: nearest.Into.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -636,7 +636,7 @@ public static partial class RuleCompiler {
     private static VectorRememberEffect ResolveVectorRememberTransform(StateTransform.Remember remember, string ruleName, RuleCompileContext context) {
         var intoRow = (context.FindRow(name: remember.Into.Spelling)
             ?? throw new RuleException(
-            detail: $"remember into row '{remember.Into}' is unknown",
+            detail: $"remember into row '{remember.Into}' is unknown{RowSuggestion(context: context, name: remember.Into.Spelling)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -733,7 +733,7 @@ public static partial class RuleCompiler {
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"{verb} where row '{name}' is unknown",
+            detail: $"{verb} where row '{name}' is unknown{RowSuggestion(context: context, name: name)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));

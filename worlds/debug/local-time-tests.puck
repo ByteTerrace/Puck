@@ -12,11 +12,7 @@ bodies {
 state {
   body [{ name: "pace", kind: Counter, initial: 1 }]
   world {
-    row {
-      name: "panelRate"
-      kind: Fixed
-      value: 0.5
-    }
+    slot panelRate: Fixed = 0.5
   }
 }
 

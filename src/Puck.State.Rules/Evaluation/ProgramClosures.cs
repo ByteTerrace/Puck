@@ -32,7 +32,21 @@ internal struct ProgramContext {
     public int ArgumentCount;
     public long Member;
     public bool HasMember;
-    public Halt Halt;
+    private Halt m_halt;
+    public bool IsUnheldCell { readonly get; private set; }
+    public Halt Halt {
+        readonly get => m_halt;
+        set => SetHalt(value, isUnheldCell: false);
+    }
+
+    public void SetHalt(Halt halt, bool isUnheldCell) {
+        m_halt = halt;
+        IsUnheldCell = isUnheldCell;
+    }
+
+    public void ApplyAbsencePolicy(bool preservesAbsence) {
+        if (IsUnheldCell && !preservesAbsence) { Halt = Halt.None; }
+    }
 
     public static ProgramContext Start() {
         Unsafe.SkipInit(value: out ProgramContext context);
@@ -126,17 +140,12 @@ internal abstract class ProgramNode {
 /// <summary>Builds the closure tree of a compiled program or gate. A program's tokens and a gate's tokens lower to
 /// one family of nodes over one context, so a gate is a program whose leaves are comparisons.</summary>
 internal static class ProgramClosures {
-    /// <summary>Builds the tree a token program evaluates as in one kind.</summary>
-    /// <param name="tokens">The postfix tokens.</param>
-    /// <param name="kind">The kind the program evaluates in.</param>
-    /// <param name="persistent">Whether bodies resolve through their own programs' kept trees; a tree built for one
-    /// evaluation of tokens a caller rewrites builds its bodies alongside it.</param>
-    /// <returns>The root node.</returns>
-    internal static ProgramNode Build(ReadOnlySpan<CompiledExpressionToken> tokens, CellKind kind, bool persistent) => new Builder(persistent: persistent).Program(kind: kind, tokens: tokens);
+    internal static ProgramNode Build(ProgramGraph.Node[] nodes, CellKind kind, ProgramReuse reuse) =>
+        new Builder().Program(nodes, kind, reuse);
     /// <summary>Builds the tree a gate decides as.</summary>
     /// <param name="gate">The postfix gate.</param>
     /// <returns>The root node, answering one for open and zero for closed, and stopping on a faulted conjunct.</returns>
-    internal static ProgramNode BuildGate(ReadOnlySpan<GateToken> gate) => new Builder(persistent: true).Gate(gate: gate);
+    internal static ProgramNode BuildGate(ReadOnlySpan<GateToken> gate) => new Builder().Gate(gate: gate);
 
     /// <summary>The deepest a program's tree may recurse, through every call and fold body it reaches: a node is one
     /// frame of machine stack (a call's frame carries its arguments), so this bounds an evaluation's stack well inside
@@ -144,9 +153,7 @@ internal static class ProgramClosures {
     /// (<see cref="ExpressionFault.Domain"/>) wherever and on whichever thread it is evaluated.</summary>
     internal const int MaxDepth = 2048;
 
-    private sealed class Builder(bool persistent) {
-        private readonly Dictionary<(CompiledExpressionToken[], CellKind), ProgramNode>? m_bodies = (persistent ? null : []);
-
+    private sealed class Builder {
         // Pushes a node built over its operands (and the body it runs), recording how deep it recurses.
         private static void Add(List<ProgramNode> stack, ProgramNode node, ReadOnlySpan<ProgramNode> operands = default, ProgramNode? body = null, ProgramNode? alternative = null) {
             var deepest = Math.Max(body?.Depth ?? 0, alternative?.Depth ?? 0);
@@ -172,60 +179,86 @@ internal static class ProgramClosures {
             or BodyTruthNode or ShortCircuitNode or ChainNode or IBinaryNode or UnaryNode or ClampNode or BitFieldNode
             or BitInsertNode or BoardNode or BoardSlideNode or FunctionNode;
 
-        public ProgramNode Program(ReadOnlySpan<CompiledExpressionToken> tokens, CellKind kind) {
-            var root = Unbounded(kind: kind, tokens: tokens);
+        public ProgramNode Program(ProgramGraph.Node[] nodes, CellKind kind, ProgramReuse reuse) {
+            var stack = new List<ProgramNode>();
+            var slotDepths = new int[reuse.Count];
 
-            return ((root.Depth > MaxDepth)
-                ? new FaultNode(children: [])
-                : root);
-        }
+            foreach (var (node, store, load) in reuse.Emit(nodes)) {
+                if (load >= 0) {
+                    stack.Add(new RecallNode(load) { ReadsOnlyMember = true, Depth = slotDepths[load] });
+                    continue;
+                }
+                Emit(node.Token);
+                if (store >= 0) {
+                    var body = stack[^1];
+                    slotDepths[store] = body.Depth;
+                    stack[^1] = new RememberNode(body, store) { Depth = body.Depth, ReadsOnlyMember = body.ReadsOnlyMember };
+                }
+            }
 
-        private ProgramNode Unbounded(ReadOnlySpan<CompiledExpressionToken> tokens, CellKind kind) {
-            var stack = new List<ProgramNode>(capacity: tokens.Length);
+            var root = stack.Count == 1 ? stack[0] : new FaultNode([.. stack]) {
+                Depth = 1 + (stack.Count == 0 ? 0 : stack.Max(static node => node.Depth)),
+            };
+            if (root.Depth > MaxDepth) { return new FaultNode([]); }
+            return reuse.Count == 0 ? root : new ReuseRegionNode(root, reuse.Count) {
+                Depth = root.Depth, ReadsOnlyMember = root.ReadsOnlyMember,
+            };
 
-            foreach (ref readonly var token in tokens) {
+            void Emit(in CompiledExpressionToken token) {
                 var carrier = (token.CarrierKind ?? kind);
 
                 switch (token.Step) {
                     case ExpressionStep.Constant:
                         Add(node: new ConstantNode(value: token.Constant), stack: stack);
 
-                        continue;
+                        return;
                     case ExpressionStep.Argument:
                         Add(node: ((((ulong)token.Constant) < RuleExpressions.MaxArguments)
                             ? new ArgumentNode(slot: ((int)token.Constant))
                             : new FaultNode(children: [])), stack: stack);
 
-                        continue;
+                        return;
                     case ExpressionStep.Member:
                         Add(node: new MemberNode(), stack: stack);
 
-                        continue;
+                        return;
+                    case ExpressionStep.Let: {
+                            var let = (CompiledLet)token.Call!;
+                            var body = Body(let.Body, kind);
+                            Add(stack, new LetNode(token.Constant, body, token.PreservesAbsence,
+                                let.Slots.Length, let.Slots.Any(static slot => slot.Kind == CellKind.Int)), body: body);
+                        }
+                        return;
+                    case ExpressionStep.LetRead: {
+                            var initializer = Body(token.Call!.Body, kind);
+                            Add(stack, new LetReadNode(token.Constant, carrier, initializer, token.PreservesAbsence), body: initializer);
+                        }
+                        return;
                     case ExpressionStep.Read:
                         Add(node: new ReadNode(carrier: carrier, operand: token.Operand!), stack: stack);
 
-                        continue;
+                        return;
                     case ExpressionStep.ReadAddressed: {
                             var feeds = Pop(count: token.Consumes, stack: stack);
 
                             Add(node: new ReadAddressedNode(carrier: carrier, feeds: feeds, operand: token.Operand!), operands: feeds, stack: stack);
                         }
 
-                        continue;
+                        return;
                     case ExpressionStep.IsAbsent: {
                             var value = Pop(stack: stack);
 
                             Add(node: new IsAbsentNode(value: value), operands: [value], stack: stack);
                         }
 
-                        continue;
+                        return;
                     case ExpressionStep.NotBody: {
                             var body = Body(body: token.Call!.Body, kind: kind);
 
                             Add(body: body, node: new BodyTruthNode(body: body, negated: true), stack: stack);
                         }
 
-                        continue;
+                        return;
                     case ExpressionStep.Not: {
                             var value = Pop(stack: stack);
 
@@ -236,7 +269,7 @@ internal static class ProgramClosures {
                                 Add(node: new NotNode(value: value), operands: [value], stack: stack);
                             }
 
-                            continue;
+                            return;
                         }
                     case ExpressionStep.And:
                     case ExpressionStep.Or:
@@ -244,7 +277,7 @@ internal static class ProgramClosures {
                     case ExpressionStep.Coalesce: {
                             if (token.Call is not { } call || (token.Step == ExpressionStep.Select && call.Alternative is null)) {
                                 Add(node: new FaultNode(children: []), stack: stack);
-                                continue;
+                                return;
                             }
                             var body = Body(body: call.Body, kind: kind);
                             var alternative = ((call.Alternative is { } other) ? Body(body: other, kind: kind) : null);
@@ -252,7 +285,7 @@ internal static class ProgramClosures {
 
                             Add(alternative: alternative, body: body, node: new ShortCircuitNode(left: left, body: body, alternative: alternative, step: token.Step), operands: [left], stack: stack);
 
-                            continue;
+                            return;
                         }
                     case ExpressionStep.Fold: {
                             var body = Body(body: token.Fold!.Body, kind: token.Fold.MemberKind);
@@ -260,7 +293,7 @@ internal static class ProgramClosures {
                             Add(body: body, node: new FoldNode(body: body, fold: token.Fold), stack: stack);
                         }
 
-                        continue;
+                        return;
                     case ExpressionStep.Call: {
                             var call = token.Call!;
                             var arguments = Pop(count: call.Arity, stack: stack);
@@ -273,7 +306,7 @@ internal static class ProgramClosures {
                                 Add(body: body, node: new CallNode(arguments: arguments, body: body), operands: arguments, stack: stack);
                             }
 
-                            continue;
+                            return;
                         }
                 }
 
@@ -281,16 +314,6 @@ internal static class ProgramClosures {
 
                 Add(node: Operator(carrier: carrier, operands: operands, token: in token), operands: operands, stack: stack);
             }
-
-            if (stack.Count == 1) {
-                return stack[0];
-            }
-
-            var leftover = new FaultNode(children: [.. stack]);
-
-            Add(node: leftover, operands: stack.ToArray(), stack: []);
-
-            return leftover;
         }
 
         public ProgramNode Gate(ReadOnlySpan<GateToken> gate) {
@@ -351,17 +374,7 @@ internal static class ProgramClosures {
         // A call's subprogram, a fold's member body or a short-circuit operand: a kept tree of the body's own program,
         // or one built beside a tree that is not kept, shared by every site that reaches it so a chain of calls that
         // reaches one body twice at each level builds it once.
-        private ProgramNode Body(CompiledProgram body, CellKind kind) {
-            if (m_bodies is null) {
-                return body.Root(kind: kind);
-            }
-            if (!m_bodies.TryGetValue(key: (body.Tokens, kind), value: out var node)) {
-                node = Program(kind: kind, tokens: body.Tokens);
-                m_bodies[(body.Tokens, kind)] = node;
-            }
-
-            return node;
-        }
+        private static ProgramNode Body(CompiledProgram body, CellKind kind) => body.Root(kind);
 
         private ProgramNode Compare(in GateToken token) {
             if (token.ValueKind == CellKind.Text) {
@@ -385,7 +398,10 @@ internal static class ProgramClosures {
                 };
             }
 
-            return new GateCompareNode(left: left, right: right, token: token);
+            var shared = ProgramReuse.SameStableSource(token.LeftSource.Expression,
+                RuleEvaluation.ComputedKind(token.LeftSource, token.ValueKind), token.RightSource.Expression,
+                RuleEvaluation.ComputedKind(token.RightSource, token.ValueKind));
+            return new GateCompareNode(left: left, right: right, token: token, shared: shared);
         }
         private static ValueSourceNode Source(in CompiledValueSource source, CellKind kind) {
             if (source.Operand is { } operand) {
@@ -519,6 +535,99 @@ internal sealed class ArgumentNode(int slot) : ProgramNode {
         ? context.Arguments[slot]
         : Stop(context: ref context, halt: Halt.Domain));
 }
+internal struct LetAnswer {
+    public long Value;
+    public Halt Halt;
+    public bool IsUnheldCell;
+    public bool Ready;
+}
+
+internal unsafe struct LetActivation {
+    public LetActivation* Outer;
+    public long Index;
+    public ProgramContext DeclaringContext;
+    public LetAnswer* Answers;
+    public bool HasInt;
+}
+
+internal sealed class LetNode(long index, ProgramNode body, bool preservesAbsence, int count, bool hasInt) : ProgramNode {
+    internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
+        Span<LetAnswer> answers = stackalloc LetAnswer[count];
+        answers.Clear();
+        fixed (LetAnswer* slots = answers) {
+            var scope = new LetActivation {
+                Outer = frame.LetScope, Index = index, DeclaringContext = context, Answers = slots, HasInt = hasInt,
+            };
+            frame.LetScope = &scope;
+            try {
+                var value = body.Run(ref frame, ref context);
+                context.ApplyAbsencePolicy(preservesAbsence);
+                return value;
+            } finally {
+                frame.LetScope = scope.Outer;
+            }
+        }
+    }
+}
+
+internal sealed class LetReadNode(long index, CellKind kind, ProgramNode initializer, bool preservesAbsence) : ProgramNode {
+    internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
+        var active = frame.LetScope;
+        var scope = active;
+        while (scope is not null && scope->Index != index) { scope = scope->Outer; }
+        if (scope is null) { throw new InvalidOperationException("A compiled lexical read has no active declaration."); }
+
+        ref var answer = ref scope->Answers[kind == CellKind.Fixed && scope->HasInt ? 1 : 0];
+        if (!answer.Ready) {
+            var declaring = scope->DeclaringContext;
+            declaring.Halt = Halt.None;
+            frame.LetScope = scope->Outer;
+            try {
+                answer.Value = initializer.Run(ref frame, ref declaring);
+                answer.Halt = declaring.Halt;
+                answer.IsUnheldCell = declaring.IsUnheldCell;
+                answer.Ready = true;
+            } finally {
+                frame.LetScope = active;
+            }
+        }
+        context.SetHalt(answer.Halt, answer.IsUnheldCell);
+        context.ApplyAbsencePolicy(preservesAbsence);
+        return answer.Value;
+    }
+}
+
+internal sealed class ReuseRegionNode(ProgramNode body, int count) : ProgramNode {
+    internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
+        var previous = frame.ReusedAnswers;
+        var answers = stackalloc LetAnswer[count];
+        frame.ReusedAnswers = answers;
+        try {
+            return body.Run(ref frame, ref context);
+        } finally {
+            frame.ReusedAnswers = previous;
+        }
+    }
+}
+
+internal sealed class RememberNode(ProgramNode body, int slot) : ProgramNode {
+    internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
+        var value = body.Run(ref frame, ref context);
+        frame.ReusedAnswers[slot] = new LetAnswer {
+            Value = value, Halt = context.Halt, IsUnheldCell = context.IsUnheldCell,
+        };
+        return value;
+    }
+}
+
+internal sealed class RecallNode(int slot) : ProgramNode {
+    internal override unsafe long Run(ref EvaluationFrame frame, ref ProgramContext context) {
+        var answer = frame.ReusedAnswers[slot];
+        context.SetHalt(answer.Halt, answer.IsUnheldCell);
+        return answer.Value;
+    }
+}
+
 internal sealed class MemberNode : ProgramNode {
     internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) => (context.HasMember
         ? context.Member
@@ -547,7 +656,7 @@ internal static class FactHalts {
             case FaultCase.Finite:
                 return fact.ToRaw(kind: carrier);
             case FaultCase.Absent:
-                context.Halt = Halt.Marked;
+                context.SetHalt(Halt.Marked, fact.IsUnheldCell);
 
                 return 0L;
             case FaultCase.Forever:
@@ -1196,12 +1305,12 @@ internal sealed class ExpressionSource(CompiledProgram program, CellKind compute
 }
 // One comparison of a gate. Both sides are read, so an absence on one side never hides a fault on the other; an
 // absent side holds no comparison; a faulted side stops the gate undecided once the conjunct is narrated.
-internal sealed class GateCompareNode(GateToken token, ValueSourceNode left, ValueSourceNode right) : ProgramNode {
+internal sealed class GateCompareNode(GateToken token, ValueSourceNode left, ValueSourceNode right, bool shared = false) : ProgramNode {
     private readonly ExpressionOp m_comparison = token.Comparison;
 
     internal override long Run(ref EvaluationFrame frame, ref ProgramContext context) {
         var leftFact = left.Read(frame: ref frame);
-        var rightFact = right.Read(frame: ref frame);
+        var rightFact = shared ? leftFact : right.Read(frame: ref frame);
         var leftCase = leftFact.Outcome.Case;
         var rightCase = rightFact.Outcome.Case;
 

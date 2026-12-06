@@ -1,5 +1,4 @@
 using Puck.Assets.Documents;
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Puck.Transpiler.Ast;
@@ -20,14 +19,22 @@ public static partial class WorldDocumentEmitter {
     [SideTable(reason: "records the enum declaration each bound member constant came from")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ExpressionNode, EnumDeclarationNode> EnumMemberConstants = new();
 
-    internal static Dictionary<string, EnumDefinition> GetOrCreateEnums(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<EnumDefinition>(key: "WorldEnums", scope: scope);
-    internal static Dictionary<string, RecordDefinition> GetOrCreateRecords(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<RecordDefinition>(key: "WorldRecords", scope: scope);
-    internal static Dictionary<string, OperandExpressionNode> GetOrCreateDerivedState(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<OperandExpressionNode>(key: "WorldDerivedState", scope: scope);
-    internal static Dictionary<string, string> GetOrCreateRecordPools(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<string>(key: "WorldRecordPools", scope: scope);
+    // The enums, records, derived state and record pools the scope's document declares. An enum's and a record pool's
+    // value a kept evaluation may ask about; a record's and a derived row's hold syntax no fact asks about.
+    internal static DocumentCatalogView<EnumDefinition> GetOrCreateEnums(DocumentScope scope) =>
+        DocumentCatalog<EnumDefinition>.Of(digest: static definition => DocumentCatalogDigests.Texts(texts: [
+            definition.Name,
+            (definition.Inherited ? "inherited" : "declared"),
+            definition.Import?.Path,
+            definition.Import?.Alias,
+            .. definition.Members,
+        ]), name: "WorldEnums", scope: scope);
+    internal static DocumentCatalogView<RecordDefinition> GetOrCreateRecords(DocumentScope scope) =>
+        DocumentCatalog<RecordDefinition>.Of(name: "WorldRecords", scope: scope);
+    internal static DocumentCatalogView<OperandExpressionNode> GetOrCreateDerivedState(DocumentScope scope) =>
+        DocumentCatalog<OperandExpressionNode>.Of(name: "WorldDerivedState", scope: scope);
+    internal static DocumentCatalogView<string> GetOrCreateRecordPools(DocumentScope scope) =>
+        DocumentCatalog<string>.Of(digest: DocumentCatalogDigests.Text, name: "WorldRecordPools", scope: scope);
     private const string ExpandedBlocksCacheKey = "WorldExpandedBlocks";
 
     private sealed class ReferencePairComparer : IEqualityComparer<(BlockNode Block, DocumentScope Scope)> {
@@ -95,18 +102,16 @@ public static partial class WorldDocumentEmitter {
         var name = DocumentLowering.ResolveName(nameExpression: poolNode.NameExpression, scope: scope, written: poolNode.Name);
 
         GetOrCreateRecordPools(scope: scope)[name] = poolNode.RecordName;
-        RecordCatalogName(catalogName: "DeclaredPools", name: name, scope: scope);
-        RecordCatalogName(catalogName: "DeclaredRows", name: name, scope: scope);
+        RecordCatalogName(catalogName: DocumentScope.DeclaredPoolsName, name: name, scope: scope);
+        RecordCatalogName(catalogName: DocumentScope.DeclaredRowsName, name: name, scope: scope);
     }
 
     private static void RecordCatalogName(string catalogName, string name, DocumentScope scope) {
-        if (string.IsNullOrEmpty(value: name)) {
-            return;
-        }
-        if (scope.Annotations.TryGetValue(key: catalogName, value: out var obj) && (obj is ImmutableHashSet<string>.Builder builder)) {
-            builder.Add(item: name);
-        }
+        if (!string.IsNullOrEmpty(value: name)) { _ = DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: catalogName, scope: scope).Add(item: name); }
     }
+    // The unit each clock the document's timeline declares reads its keys' `at` in, known before the timeline lowers.
+    internal static DocumentCatalogView<Puck.Transpiler.Units.FieldUnit> DeclaredClockUnits(DocumentScope scope) =>
+        DocumentCatalog<Puck.Transpiler.Units.FieldUnit>.Of(digest: static unit => DocumentCatalogDigests.Text(text: unit.ToString()), name: "DeclaredClockUnits", scope: scope);
 
     // Indexes all declarations (enums, records, pools, pairPools, derived state, state.world rows & families,
     // timeline clocks, and inherited state) AFTER expansion, so declarations inside `if`, `for`, or templates and
@@ -263,10 +268,7 @@ public static partial class WorldDocumentEmitter {
     }
 
     private static void IndexTimelineClocks(BlockNode timelineBlock, DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: "DeclaredClockUnits", value: out var existing) || (existing is not Dictionary<string, Puck.Transpiler.Units.FieldUnit> clockUnits)) {
-            clockUnits = new Dictionary<string, Puck.Transpiler.Units.FieldUnit>(comparer: StringComparer.Ordinal);
-            scope.Annotations["DeclaredClockUnits"] = clockUnits;
-        }
+        var clockUnits = DeclaredClockUnits(scope: scope);
 
         foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(statements: timelineBlock.Statements, scope: scope, inRuleBody: false)) {
             if ((stmt is PropertyNode { Name: "clocks", Value: ArrayExpressionNode array })) {

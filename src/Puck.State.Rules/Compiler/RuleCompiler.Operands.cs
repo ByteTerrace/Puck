@@ -122,14 +122,22 @@ public static partial class RuleCompiler {
     private static bool TrySlotMember(string name, StateChannelRef? cell, string ruleName, string where, RuleCompileContext context, out LiveRow? live, bool whole = false) {
         live = null;
 
-        return ((cell is not null) &&
+        if (!((cell is not null) &&
             (context.FindRow(name: name) is null) &&
             CellName.TryParse(candidate: name, name: out var familyName, reason: out _) &&
             context.Catalog.TryGetFamily(family: out var family, name: familyName) &&
             family.TryFirstOrdinal(ordinal: out var first) &&
             (context.FindRowAt(rowOrdinal: first) is { } member) &&
-            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))) &&
-            TryResolveLiveRow(context: context, name: $"{name}[{cell.Spelling}]", row: out live, ruleName: ruleName, where: where));
+            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))))) {
+            return false;
+        }
+        var spelling = $"{name}[{cell.Spelling}]";
+        if (cell.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression expression] }) {
+            live = LiveRow.OverFamily(family, CompileKeyExpression(expression.Program, ruleName, context, where),
+                spelling, sweepsFamily: context.ForEachFamily is not null);
+            return true;
+        }
+        return TryResolveLiveRow(context: context, name: spelling, row: out live, ruleName: ruleName, where: where);
     }
     /// <summary>Returns whether a name argument spells the binding's own member of a declared row family,
     /// <c>&lt;family&gt;[$member]</c>, inside a rule that sweeps a row family, so a channel or effect naming it is compiled
@@ -302,7 +310,7 @@ public static partial class RuleCompiler {
         }
         if (operand.PoolField is { Pool: { } poolName, Slot: { } slot } poolField) {
             if (!context.Catalog.TryGetPool(name: CellName.Parse(candidate: poolName), pool: out var declaredPool) || (declaredPool is null)) {
-                throw new RuleException(detail: $"'{poolName}' names no declared pool", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
+                throw new RuleException(detail: $"'{poolName}' names no declared pool{PoolSuggestion(context: context, name: poolName)}", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
             }
             throw new RuleException(
                 detail: ((((uint)slot) >= ((uint)declaredPool.Capacity))
@@ -444,6 +452,13 @@ public static partial class RuleCompiler {
                 site: in site
             );
         }
+        if (call is { Channel: "family", Arguments: [ChannelArgument.Word familyName, ChannelArgument.Expression selector] } &&
+            CellName.TryParse(familyName.Text, out var familyCellName, out _) &&
+            context.Catalog.TryGetFamily(familyCellName, out var selectedFamily)) {
+            var index = CompileKeyExpression(selector.Program, ruleName, context, $"'{site.Verb}' {site.FieldLabel}");
+            return ResolveLiveRowCell(LiveRow.OverFamily(selectedFamily, index, name, context.ForEachFamily is not null),
+                cell, in site, context, describe);
+        }
         if (TryResolveLiveRow(
             context: context,
             name: name,
@@ -464,7 +479,7 @@ public static partial class RuleCompiler {
             value: StateRow.ReservedNamePrefix
         )) {
             throw new RuleException(
-                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names none of the reserved channels ({ReservedChannels(context: context)})",
+                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names no known reserved channel",
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName
             );
@@ -495,7 +510,7 @@ public static partial class RuleCompiler {
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"'{name}' names no state row, and is not a reserved channel ({ReservedChannels(context: context)})",
+            detail: $"'{name}' names no declared state row{RowSuggestion(context: context, name: name)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -675,7 +690,7 @@ public static partial class RuleCompiler {
             throw Invalid(detail: $"age must be 0..{(history.Capacity - 1)} on '{tokens[1]}'");
         }
 
-        CompiledExpressionToken[]? ageProgram = null;
+        CompiledProgram? ageProgram = null;
 
         if (!literal) {
             if (!ExpressionSpelling.TryParse(
@@ -703,7 +718,7 @@ public static partial class RuleCompiler {
             describe: name,
             operand: new HistoryOperand(
                 age: age,
-                ageProgram: (CompiledProgram?)ageProgram,
+                ageProgram: ageProgram,
                 ring: history,
                 rowOrdinal: ResolveRowOrdinal(
                     context: context,
@@ -766,7 +781,7 @@ public static partial class RuleCompiler {
             into: context.Needs,
             tokens: compiled
         );
-        targetProgram = ((CompiledProgram)compiled);
+        targetProgram = compiled;
     }
     private static ResolvedOperand ResolveOddsOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
         RefuseKeyOnReservedChannel(
@@ -1528,7 +1543,7 @@ public static partial class RuleCompiler {
         )) {
             throw new RuleException(
                 detail: ((ordinal < 0)
-                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare"
+                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare{TableSuggestion(context: context, name: tokens[0])}"
                 : $"'{name}': table '{tokens[0]}' cannot load — {error}"),
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName

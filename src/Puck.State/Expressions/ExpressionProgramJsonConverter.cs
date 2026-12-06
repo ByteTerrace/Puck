@@ -21,6 +21,14 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
             case InstructionPayload.Argument argument:
                 result["index"] = argument.Index;
                 break;
+            case InstructionPayload.Let let:
+                result["index"] = let.Index;
+                result["initializer"] = let.Value;
+                result["body"] = let.Body;
+                break;
+            case InstructionPayload.LetRead read:
+                result["index"] = read.Index;
+                break;
             case InstructionPayload.Board board:
                 result["topology"] = board.Topology;
                 result["index"] = board.Index;
@@ -95,6 +103,11 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
         return new Instruction(
             Operation: operation,
             Payload: (ExpressionOperators.PayloadOf(operation: operation) switch {
+                PayloadShape.Let => new InstructionPayload.Let(
+                    Index: Number(obj["index"], "index"),
+                    Value: Number(obj["initializer"], "initializer"),
+                    Body: Number(obj["body"], "body")),
+                PayloadShape.LetRead => new InstructionPayload.LetRead(Number(obj["index"], "index")),
                 PayloadShape.Argument => new InstructionPayload.Argument(Index: Number(
                 node: obj["index"],
                 member: "index"
@@ -155,7 +168,8 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
     /// <param name="shape">The payload shape.</param>
     /// <returns>The member names.</returns>
     public static string[] PayloadMembers(PayloadShape shape) => shape switch {
-        PayloadShape.Argument => ["index"],
+        PayloadShape.Argument or PayloadShape.LetRead => ["index"],
+        PayloadShape.Let => ["index", "initializer", "body"],
         PayloadShape.Board => ["topology", "index"],
         PayloadShape.Call => ["subprogram"],
         PayloadShape.Constant => ["value"],
@@ -167,7 +181,7 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
 
     // 'index' is an int for Argument and a direction name for Board, so a member's type is answered per shape.
     private static JsonNode MemberSchema(PayloadShape shape, string member, Func<Type, JsonNode> exportType) => ((shape, member) switch {
-        (PayloadShape.Argument, "index") => new JsonObject { ["type"] = "integer" },
+        (PayloadShape.Argument or PayloadShape.LetRead, "index") or (PayloadShape.Let, _) => new JsonObject { ["type"] = "integer" },
         (PayloadShape.State, "name" or "key") => exportType(arg: typeof(StateChannelRef)),
         (_, "subprogram") => new JsonObject { ["type"] = "integer" },
         (_, "value") => new JsonObject { ["type"] = "number" },

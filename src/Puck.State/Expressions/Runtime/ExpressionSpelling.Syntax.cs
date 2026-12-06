@@ -149,6 +149,7 @@ public static partial class ExpressionSpelling {
             SourceLambda lambda => [lambda.Body],
             SourceList list => list.Items,
             SourceLet let => [let.Value, let.Body],
+            BoundLet let => [let.Value, let.Body],
             Unary unary => [unary.Operand],
             Binary binary => [binary.Left, binary.Right],
             Ternary ternary => [ternary.Condition, ternary.WhenTrue, ternary.WhenFalse],
@@ -226,6 +227,12 @@ public static partial class ExpressionSpelling {
                     var body = map(arg: let.Body);
 
                     return ((ReferenceEquals(objA: value, objB: let.Value) && ReferenceEquals(objA: body, objB: let.Body)) ? let : (let with { Value = value, Body = body }));
+                }
+            case BoundLet let: {
+                    var value = map(let.Value);
+                    var body = map(let.Body);
+                    return ReferenceEquals(value, let.Value) && ReferenceEquals(body, let.Body)
+                        ? let : let with { Value = value, Body = body };
                 }
             case Unary unary: {
                     var operand = map(arg: unary.Operand);
