@@ -279,7 +279,7 @@ public static partial class PuckPrinter {
                         Operand(
                             level: level,
                             operand: binary.Left,
-                            parenthesize: (Precedence(@operator: binary.Left) < Precedence(@operator: binary))
+                            parenthesize: GroupsOnLeft(binary.Left, binary.Operator)
                         );
                         InlineGap(binary.Trivia.BeforeToken, level);
                         m_builder.Append(' ').Append(binary.Operator);

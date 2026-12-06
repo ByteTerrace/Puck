@@ -45,8 +45,11 @@ public static partial class ExpressionSpelling {
                     break;
                 case Binary binary:
                     var binding = Level(symbol: binary.Operator);
+                    var leftBinding = binary.Left is Binary left && ExpressionOperators.IsComparisonChain(left.Operator, binary.Operator)
+                        ? binding + 1
+                        : binding;
                     if (binding < parentLevel) { into.Append(value: '('); }
-                    Write(binary.Left, (depth + 1), binding); into.Append(value: ' ').Append(value: binary.Operator).Append(value: ' ');
+                    Write(binary.Left, (depth + 1), leftBinding); into.Append(value: ' ').Append(value: binary.Operator).Append(value: ' ');
                     Write(binary.Right, (depth + 1), (binding + 1));
                     if (binding < parentLevel) { into.Append(value: ')'); }
                     break;

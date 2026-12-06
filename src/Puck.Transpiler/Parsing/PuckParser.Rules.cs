@@ -88,25 +88,12 @@ public static partial class PuckParser {
 
         ExpressionNode? nameExpression = null;
         var nameQuoted = false;
-        var name = string.Empty;
 
         // `rule $"flip-{i}" { }`: the name is not known until lowering, so it rides the node as an expression
         // instead of a string, exactly as a block header's interpolated name does.
-        if (
-            (cursor.Current == '$') &&
-            (cursor.PeekNext() == '"')
-        ) {
-            if (!TryReadName(
-                admitted: NameForms.Interpolated | NameForms.String,
-                context: context,
-                spelling: out var ruleName,
-                text: out _
-            ) || (ruleName.Expression is null)) {
-                throw CreateException(context: context, message: "Expected an interpolated name after 'rule'");
-            }
-            nameExpression = ruleName.Expression;
-        } else if (TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out var nameSpelling, text: out name)) {
-            nameQuoted = nameSpelling.Quoted;
+        if (TryReadName(context, NameForms.Identifier | NameForms.String | NameForms.Interpolated, out var name, out var spelling)) {
+            nameExpression = spelling.Expression as InterpolatedStringNode;
+            nameQuoted = spelling.Quoted && nameExpression is null;
         } else {
             var (nLine, nCol) = GetLineAndColumn(
                 buffer: context.Scanner.Buffer,
@@ -122,7 +109,6 @@ public static partial class PuckParser {
                     nCol
                 )
             );
-            name = string.Empty;
         }
 
         WhenStatementNode? headerWhen = null;
@@ -483,20 +469,11 @@ public static partial class PuckParser {
         ExpressionNode? nameExpression = null;
         string name;
 
-        // `local $"fit{t}"` inside a compile-time `for`: the name is not known until lowering, exactly as an
-        // interpolated rule name.
-        if ((cursor.Current == '$') && (cursor.PeekNext() == '"')) {
-            if (!TryReadName(admitted: NameForms.Interpolated | NameForms.String, context: context, spelling: out var localName, text: out _) || (localName.Expression is null)) {
-                throw CreateException(context: context, message: "Expected an interpolated name after 'local'");
+        if (!TryReadBackquotedName(context: context, name: out name)) {
+            if (!TryReadName(context, NameForms.Identifier | NameForms.Interpolated, out name, out var spelling)) {
+                throw CreateException(context: context, message: "Expected a name after 'local'");
             }
-            nameExpression = localName.Expression;
-            name = string.Empty;
-        } else if (!TryReadBackquotedName(context: context, name: out name) &&
-            !TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out name)) {
-            throw CreateException(
-                context: context,
-                message: "Expected a name after 'local'"
-            );
+            nameExpression = spelling.Expression;
         }
 
         SkipWhiteSpace(context: context);

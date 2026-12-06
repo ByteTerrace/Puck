@@ -144,8 +144,9 @@ public static partial class PuckParser {
                 return left;
             }
             if (left is BinaryExpressionNode { Parenthesized: false } previous &&
-                ExpressionOperators.ComparisonChain(previous.Operator, symbol) is { } comparisonError) {
-                throw Tokens(context).Fault(context.Scanner.Cursor.Offset, comparisonError, length: symbol.Length);
+                ExpressionOperators.IsComparisonChain(previous.Operator, symbol)) {
+                throw Tokens(context).Fault(context.Scanner.Cursor.Offset,
+                    ExpressionOperators.ComparisonChainDiagnostic(previous.Operator, symbol), length: symbol.Length);
             }
 
             context.Scanner.Cursor.Advance(count: symbol.Length);

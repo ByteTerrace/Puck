@@ -139,13 +139,18 @@ public static partial class PuckPrinter {
             array.Elements.All(predicate: static element => (IsNumber(element: element) && (element.Trivia.Leading.Count == 0) && (element.Trivia.Trailing is null))) &&
             array.Elements.Skip(count: 1).All(predicate: static element => element.Trivia.OnNewLine)
         );
+        private static bool GroupsOnLeft(ExpressionNode left, string operation) =>
+            Precedence(left) < PuckParser.InfixLevel(operation) ||
+            (left is BinaryExpressionNode binary && ExpressionOperators.IsComparisonChain(binary.Operator, operation));
+
         private static (List<ExpressionNode> Operands, List<string> Operators) FlattenChain(BinaryExpressionNode binary) {
             var precedence = Precedence(@operator: binary);
             var operands = new List<ExpressionNode> { binary.Right };
             var operators = new List<string> { binary.Operator };
             var current = binary.Left;
 
-            while ((current is BinaryExpressionNode link) && !link.Parenthesized && (Precedence(@operator: link) == precedence)) {
+            while (current is BinaryExpressionNode link && !link.Parenthesized && Precedence(link) == precedence &&
+                !ExpressionOperators.IsComparisonChain(link.Operator, operators[^1])) {
                 operands.Add(item: link.Right);
                 operators.Add(item: link.Operator);
                 current = link.Left;
@@ -164,7 +169,7 @@ public static partial class PuckPrinter {
             Operand(
                 level: level,
                 operand: operands[0],
-                parenthesize: (Precedence(@operator: operands[0]) < precedence)
+                parenthesize: GroupsOnLeft(operands[0], operators[0])
             );
             for (var index = 1; (index < operands.Count); index++) {
                 m_builder.Append(value: ' ').Append(value: operators[(index - 1)]);
