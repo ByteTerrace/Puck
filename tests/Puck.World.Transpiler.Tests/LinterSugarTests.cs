@@ -71,13 +71,15 @@ public class LinterSugarTests {
     }
     [Fact]
     public void BasisSuppliedStateRowResolvesAndIsNotFlagged() {
-        // The basis declares the row the root's own rule reads; the root never repeats it. Composed resolution
-        // must see it, so this is the negative half of RootOwnMisspelledNameIsFlagged below.
+        // The basis is a world (it writes a documentId) and declares the row the root's own rule reads; the root,
+        // writing no documentId of its own, is that world, so its defaults import lends it every name and the root
+        // never repeats the row. Composed resolution must see it, so this is the negative half of
+        // RootOwnMisspelledNameIsFlagged below.
         using var directory = new TemporaryDirectory(prefix: "puck-lint-refs-");
 
         _ = directory.WriteText(
             name: "basis.world.json",
-            text: """{ "state": { "world": [ { "name": "transforms" } ] } }"""
+            text: """{ "documentId": "basis", "state": { "world": [ { "name": "transforms" } ] } }"""
         );
         var document = new JsonObject {
             ["schema"] = "puck.world.definition.v1",

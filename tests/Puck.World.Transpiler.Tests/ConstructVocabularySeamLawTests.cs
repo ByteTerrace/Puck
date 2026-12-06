@@ -114,7 +114,7 @@ public class ConstructVocabularySeamLawTests {
         Assert.Contains(
             actualString: shipped.Diagnostics.FormatReport(""),
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: $"'{Added}' is not a modifier 'hp' admits"
+            expectedSubstring: $"'{Added}' is not a modifier '{Slot} hp' admits"
         );
 
         var described = WorldCompileSession.Shared.Compile(

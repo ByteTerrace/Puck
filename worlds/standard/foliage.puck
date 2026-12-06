@@ -728,14 +728,26 @@ template scrubClump(id, size = 1, crowns = 3, colors = ["#2D4A3B", "#3A5D47", "#
 
 // A clump of flowers as painted masses: a low leafy mound carrying grouped round heads in two colours. It has no thin
 // stems or blades, whose millimetre depth would set the bake's cell for the whole clump.
-template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35", count = 6, wind = null, bendDistance = 0.08) {
+template flowerCluster(
+  id,
+  head = "#F0CF45",
+  accent = "#E8A93A",
+  stem = "#5A7A35",
+  count = 6,
+  wind = null,
+  bendDistance = 0.08
+) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
       name: "flower-cluster"
       if wind != null {
         behavior {
-          flowBend { slot: 0, height: 0.2, distance: bendDistance }
+          flowBend {
+            slot: 0
+            height: 0.2
+            distance: bendDistance
+          }
         }
       }
       palette [
@@ -775,27 +787,48 @@ template flowerCluster(id, head = "#F0CF45", accent = "#E8A93A", stem = "#5A7A35
 // and the bend's reach of full weight, `spread` how far from the root they rise, and `lean` how far each tilts out, so
 // one template is a short sward tuft, tall grass or a stand of reeds. `wind`, a world-space flow, bends the tuft and
 // tints it in the same gusts; `shadows: false` keeps a dense sward from casting into every shadow layer.
-template grassTuft(id, wind = null, bendDistance = 0.18, colors = ["#526F35", "#8CA454"], height = 1, spread = 1, lean = 1, blades = 7, shadows = true) {
+template grassTuft(
+  id,
+  wind = null,
+  bendDistance = 0.18,
+  colors = ["#526F35", "#8CA454"],
+  height = 1,
+  spread = 1,
+  lean = 1,
+  blades = 7,
+  shadows = true
+) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
       name: id
       if wind != null {
         behavior {
-          flowBend { slot: 0, height: 0.33 * height, distance: bendDistance }
+          flowBend {
+            slot: 0
+            height: 0.33 * height
+            distance: bendDistance
+          }
         }
       }
-      palette: map(colors, color => {
-        color: color
-        roughness: 0.97
-        specular: 0.01
-        flow: wind
-        castsShadow: shadows
-      })
+      palette: map(
+        colors,
+        color => {
+          color: color
+          roughness: 0.97
+          specular: 0.01
+          flow: wind
+          castsShadow: shadows
+        }
+      )
       for i in range(0, blades) {
         let tilt = (0.15 + i % 3 * 0.12) * lean
         shape Prism $"blade-{i}" {
-          position [-0.08 * spread * cosine(i * 2.39996323), (0.12 + i % 3 * 0.03) * height, -0.08 * spread * sine(i * 2.39996323)]
+          position [
+            -0.08 * spread * cosine(i * 2.39996323)
+            (0.12 + i % 3 * 0.03) * height
+            -0.08 * spread * sine(i * 2.39996323)
+          ]
           scale [0.024, (0.14 + i % 3 * 0.035) * height, 0.009]
           taper: 0
           rotation [(0 - (cosine(i * 2.39996323 / 2) * sine(tilt / 2)))

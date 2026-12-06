@@ -95,9 +95,13 @@ public sealed class ModuleExpansionTests {
     [Fact]
     public void DeepAcyclicReExportContractsRespectTheExpansionDepthLimit() {
         var source = new System.Text.StringBuilder(value: "module m0() { state { world { slot score = 0 } } export read score }\n");
+        var path = "score";
 
+        // Each level re-exports the row through every alias it nests under (`child.child.score` at the second),
+        // the name its instance declares it by.
         for (var index = 1; (index <= 70); index++) {
-            source.Append(value: "module m").Append(value: index).Append(value: "() {\n  use m").Append(value: (index - 1)).Append(value: " as child()\n  export child.score\n}\n");
+            path = $"child.{path}";
+            source.Append(value: "module m").Append(value: index).Append(value: "() {\n  use m").Append(value: (index - 1)).Append(value: " as child()\n  export ").Append(value: path).Append(value: "\n}\n");
         }
         source.Append(value: "module consumer(part: Module exporting score) { state { world { slot accepted = 1 } } }\nuse consumer(part: m70)");
 

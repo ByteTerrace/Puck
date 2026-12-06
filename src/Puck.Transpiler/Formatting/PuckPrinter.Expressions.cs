@@ -151,7 +151,7 @@ public static partial class PuckPrinter {
                 (!@object.Trivia.MultiLine && !FitsOnOneLine(print: () => Object(level: level, @object: @object)));
 
             WriteCollection(@object.Properties, @object.Trivia, level, '{', '}', everyLine,
-                (property, indent) => Property(property, indent, objectMember: true));
+                Property);
         }
 
         private void WriteCollection<TNode>(IReadOnlyList<TNode> items, SyntaxTrivia trivia, int level, char open, char close, bool everyLine,

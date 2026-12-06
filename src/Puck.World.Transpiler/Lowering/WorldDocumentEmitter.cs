@@ -1114,6 +1114,12 @@ public static partial class WorldDocumentEmitter {
         using var entries = scope.SourceMap?.PushIsolatedEntries();
         ExpandModuleUse(new ExpressionStatementNode(call, span.Offset, span.Length, span.Line, span.Column) { IsUse = true },
             call, expanded, probe, out var invocation, required);
+        // A probe that ran out of evaluation budget cannot say what the module exports: the limit is the author's
+        // refusal, never a claim that the argument breaks the contract.
+        if (probe.Diagnostics.FirstOrDefault(predicate: static diagnostic => (diagnostic.Code == PuckDiagnosticCodes.EvaluationLimit)) is { } limit) {
+            scope.Diagnostics.Report(diagnostic: limit);
+            return true;
+        }
         return invocation is not null && !probe.Diagnostics.HasErrors;
     }
 
@@ -1144,6 +1150,10 @@ public static partial class WorldDocumentEmitter {
                 }
             );
             if (expansionScope is not null) {
+                // The template's own expansion level ended when its statements were collected; the body's statements,
+                // a nested `use` among them, lower inside this one, so a chain of modules nests against the same
+                // DepthLimit a chain of templates does.
+                using var nesting = scope.Budget.Expand(label: $"Expanded module '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
                 using var moduleOrigin = expansionScope.EnterOrigin();
                 var expandedModuleStatements = ExpandRootStatements(
                     statements: [.. collected.Select(selector: static pair => pair.Statement)],

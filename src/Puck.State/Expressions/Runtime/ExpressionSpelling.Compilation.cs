@@ -190,15 +190,32 @@ public static partial class ExpressionSpelling {
         }
         var resolved = ResolveSyntax(syntax, binder);
         if (resolved is Member) { return StateChannelRef.Parse(RuleFacts.FoldMemberKey); }
-        if (resolved is StateRead { ReferenceKey: null } read && read.Reference.Call is { } channel &&
-            (channel.Channel == "local" || syntax is SourceCall)) {
-            return read.Reference;
+        if (resolved is StateRead { ReferenceKey: null } read && read.Reference.Call is { } channel) {
+            if (channel is { Channel: "expr", Arguments: [ChannelArgument.Expression computed] }) {
+                return ComputedKey(computed.Program);
+            }
+            if (channel.Channel == "local" || syntax is SourceCall) {
+                return read.Reference;
+            }
         }
         var program = EmitProgram(resolved);
         if (program.Instructions.Any(static instruction => instruction.Operation == ExpressionOp.Member)) {
             throw new SyntaxException($"a key computes from the fold member '{binder}'; a key reads the member only bare, as [{binder}]");
         }
-        return StateChannelRef.OfCall(new ChannelCall("expr", [ChannelSpelling.ExpressionArgument(program)]));
+        return ComputedKey(program);
+    }
+
+    /// <summary>Returns the key a computed program names: the rule local the program reads, when it is one bare read
+    /// of a local, and otherwise the <c>expr</c> channel over the program, so <c>expr(card)</c> and <c>[card]</c>
+    /// over a local <c>card</c> name one key.</summary>
+    /// <param name="program">The key's emitted program.</param>
+    /// <returns>The key.</returns>
+    public static StateChannelRef ComputedKey(ExpressionProgram program) {
+        ArgumentNullException.ThrowIfNull(program);
+
+        return program is { Instructions: [{ Payload: InstructionPayload.State { Name.Call.Channel: "local", Key: null } local }], Subprograms.Count: 0 }
+            ? local.Name
+            : StateChannelRef.OfCall(new ChannelCall("expr", [ChannelSpelling.ExpressionArgument(program)]));
     }
 
     private static IEnumerable<ChannelArgument> KeyWords(StateChannelRef key) {
