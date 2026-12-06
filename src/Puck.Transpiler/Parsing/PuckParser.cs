@@ -235,7 +235,7 @@ public static partial class PuckParser {
         if (!context.Scanner.Cursor.Eof) {
             throw CreateException(context: context, message: DiagnosticText.Compose(
                 fix: "Separate statements with a newline or ';', or remove the extra text",
-                problem: $"Unexpected token '{context.Scanner.Cursor.Current}' after a complete expression"
+                problem: $"Unexpected token {DescribeTokenAt(context: context)} after a complete expression"
             ));
         }
 
@@ -341,7 +341,20 @@ public static partial class PuckParser {
     // assuming it sits at the block it started in, so a fault surfacing there from one level inside a rule body
     // leaves the rule's own closing '}' unconsumed for the document loop to mis-report as a second, spurious
     // "unexpected closing brace" (ParseFaultReportLawTests). Defined in PuckParser.Rules.cs: ParseRuleBodyStatementCore.
-    private static StatementNode ParseRuleBodyStatement(ParseContext context, DiagnosticBag? diagnostics) {
+    private static StatementNode ParseRuleBodyStatement(ParseContext context, DiagnosticBag? diagnostics) =>
+        RecoverBodyStatement(
+            context: context,
+            diagnostics: diagnostics,
+            parse: static (bodyContext, bodyDiagnostics, startOffset, line, col) =>
+                ParseRuleBodyStatementCore(col: col, context: bodyContext, diagnostics: bodyDiagnostics, line: line, startOffset: startOffset)
+        )!;
+    // Recovers one statement inside a braced body (`rule`, `if`, `for`, `transaction`, `claim`, `repeat`, `decision`),
+    // keeping brace balance intact so a failed inner statement never causes an outer block to exit early.
+    private static StatementNode? RecoverBodyStatement(
+        ParseContext context,
+        DiagnosticBag? diagnostics,
+        Func<ParseContext, DiagnosticBag?, int, int, int, StatementNode?> parse
+    ) {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
@@ -350,7 +363,7 @@ public static partial class PuckParser {
         var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
 
         try {
-            return ParseRuleBodyStatementCore(col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset);
+            return parse(context, diagnostics, startOffset, line, col);
         } catch (Exception ex) when ((diagnostics is not null)) {
             var (code, offset, faultLine, faultCol, message) = (((ex as PuckParseException) is { } pex)
                 ? (pex.Code, pex.Offset, pex.Line, pex.Column, ReasonOf(buffer: context.Scanner.Buffer, fault: pex))
@@ -833,7 +846,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out var firstSpelling, text: out var firstId)) {
             throw CreateException(context: context, message: DiagnosticText.Compose(
                 fix: "A statement starts with a keyword, a name or a block; check for a missing '}' above or a stray character",
-                problem: $"Unexpected token '{cursor.Current}' where a statement begins"
+                problem: $"Unexpected token {DescribeTokenAt(context: context)} where a statement begins"
             ));
         }
 
@@ -990,7 +1003,11 @@ public static partial class PuckParser {
 
         SkipWhiteSpace(context: context);
         while (!cursor.Eof && (cursor.Current != '}')) {
-            if (((body is null) ? ParseStatement(context: context, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary) : body(arg1: context, arg2: diagnostics)) is { } statement) {
+            var statement = ((body is null)
+                ? ParseStatement(context: context, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary)
+                : RecoverBodyStatement(context: context, diagnostics: diagnostics, parse: (input, bag, _, _, _) => body(arg1: input, arg2: bag)));
+
+            if (statement is not null) {
                 statements.Add(item: statement);
             }
             ConsumeSeparator(context: context);
@@ -1274,7 +1291,7 @@ public static partial class PuckParser {
 
         throw CreateException(context: context, message: DiagnosticText.Compose(
                 fix: "An expression is a number, a string, a name, a call, a list '[...]', an object '{...}' or an operator between them",
-                problem: $"Unexpected token '{cursor.Current}' where an expression begins"
+                problem: $"Unexpected token {DescribeTokenAt(context: context)} where an expression begins"
             ));
     }
     private static LiteralExpressionNode ParseNumberWithOptionalUnit(ParseContext context) {
@@ -1566,7 +1583,7 @@ public static partial class PuckParser {
             var property = cursor.Offset;
             var (propertyLine, propertyColumn) = GetLineAndColumn(context.Scanner.Buffer, property);
             if (!TryReadName(context, NameForms.Identifier | NameForms.String, out var key, out _)) {
-                throw CreateException(context, $"Expected property key inside object, got '{cursor.Current}'");
+                throw CreateException(context, $"Expected property key inside object, got {DescribeTokenAt(context: context)}");
             }
 
             SkipWhiteSpace(context);
@@ -2070,23 +2087,35 @@ public static partial class PuckParser {
             return reason;
         }
 
-        var index = fault.Offset;
-
-        while ((index < buffer.Length) && char.IsWhiteSpace(c: buffer[index])) { index++; }
-        if (index >= buffer.Length) {
-            return $"{reason}, but the file ends here";
-        }
-
-        var end = index;
-
-        if (char.IsLetterOrDigit(c: buffer[index]) || (buffer[index] == '_')) {
-            while ((end < buffer.Length) && (char.IsLetterOrDigit(c: buffer[end]) || (buffer[end] == '_'))) { end++; }
-        } else {
-            end = (index + 1);
-        }
-
-        return $"{reason}, but found '{buffer.AsSpan(start: index, length: Math.Min(val1: (end - index), val2: 24))}'";
+        return (TokenAt(buffer: buffer, offset: fault.Offset) is { } token
+            ? $"{reason}, but found '{token}'"
+            : $"{reason}, but the file ends here");
     }
+    // The whole token starting at `offset` (skipping leading whitespace), capped at 24 characters; null at end of file.
+    private static string? TokenAt(string buffer, int offset) {
+        while ((offset < buffer.Length) && char.IsWhiteSpace(c: buffer[offset])) { offset++; }
+        if (offset >= buffer.Length) {
+            return null;
+        }
+
+        var lexeme = SourceLexemes.End(offset: offset, source: buffer);
+        int end;
+
+        if (lexeme > offset) {
+            end = lexeme;
+        } else if (IdentifierSpelling.IsPart(character: buffer[offset]) || (buffer[offset] == IdentifierSpelling.Sigil)) {
+            end = (offset + 1);
+            while ((end < buffer.Length) && IdentifierSpelling.IsPart(character: buffer[end])) { end++; }
+        } else {
+            end = (offset + 1);
+        }
+
+        return buffer.Substring(length: Math.Min(val1: (end - offset), val2: 24), startIndex: offset);
+    }
+    private static string DescribeTokenAt(ParseContext context) =>
+        (TokenAt(buffer: context.Scanner.Buffer, offset: context.Scanner.Cursor.Offset) is { } token
+            ? $"'{token}'"
+            : "end of file");
     // The text for a statement the parser stopped on without a syntax fault of its own: the exception says what it
     // hit, since the author can only act on the statement by simplifying it and reporting the defect.
     private static string UnreadableStatementReason(Exception fault) => DiagnosticText.Compose(
