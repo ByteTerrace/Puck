@@ -18,7 +18,8 @@ namespace Puck.Maths;
 /// magnitude narrower than the Q32 rounding grid (the same remarks), not because the point is the algebraic root
 /// itself: <c>SinCosExact</c> and <c>ExactSqrt</c> are themselves guard-precision roundings of transcendental and
 /// irrational values, so no step in this pipeline is exact in the sense of carrying an unrounded real number
-/// end to end.
+/// end to end. <see cref="CurvatureSpline.CompileThroughPoints"/>'s Catmull-Rom segments skip the solve and share the
+/// rest: the three-dimensional speed floor, arc table and single rounding of <c>FinishSegment</c>.
 /// </summary>
 internal static class CurvatureSplineExactMath {
     // The number of EXTRA bisections IsolateRoots' own GuardWidth (2^-96) isolation may be refined by when a
@@ -174,40 +175,23 @@ internal static class CurvatureSplineExactMath {
         var gap01 = ExactQ16(value: t01);
         var gap12 = ExactQ16(value: t12);
         var gap23 = ExactQ16(value: t23);
+        var q0 = Rational3.Of(value: p0);
+        var q1 = Rational3.Of(value: p1);
+        var q2 = Rational3.Of(value: p2);
+        var q3 = Rational3.Of(value: p3);
         // m1 = (p2 − p1) + t12·((p1 − p0)/t01 − (p2 − p0)/(t01 + t12)), and m2 symmetrically; the Bézier handles are
         // a third of each, every term exact.
-        Rational Start(FixedQ4816 a0, FixedQ4816 a1, FixedQ4816 a2) {
-            var q0 = ExactQ16(value: a0);
-            var q1 = ExactQ16(value: a1);
-            var q2 = ExactQ16(value: a2);
-
-            return ((q2 - q1) + (gap12 * (((q1 - q0) / gap01) - ((q2 - q0) / (gap01 + gap12)))));
-        }
-        Rational End(FixedQ4816 a1, FixedQ4816 a2, FixedQ4816 a3) {
-            var q1 = ExactQ16(value: a1);
-            var q2 = ExactQ16(value: a2);
-            var q3 = ExactQ16(value: a3);
-
-            return ((q2 - q1) + (gap12 * (((q3 - q2) / gap23) - ((q3 - q1) / (gap12 + gap23)))));
-        }
-
-        var m1X = Start(a0: p0.X, a1: p1.X, a2: p2.X);
-        var m1Y = Start(a0: p0.Y, a1: p1.Y, a2: p2.Y);
-        var m1Z = Start(a0: p0.Z, a1: p1.Z, a2: p2.Z);
-        var m2X = End(a1: p1.X, a2: p2.X, a3: p3.X);
-        var m2Y = End(a1: p1.Y, a2: p2.Y, a3: p3.Y);
-        var m2Z = End(a1: p1.Z, a2: p2.Z, a3: p3.Z);
-        var start = new Rational3(X: ExactQ16(value: p1.X), Y: ExactQ16(value: p1.Y), Z: ExactQ16(value: p1.Z));
-        var end = new Rational3(X: ExactQ16(value: p2.X), Y: ExactQ16(value: p2.Y), Z: ExactQ16(value: p2.Z));
+        var m1 = ((q2 - q1) + ((((q1 - q0) * (Rational.One / gap01)) - ((q2 - q0) * (Rational.One / (gap01 + gap12)))) * gap12));
+        var m2 = ((q2 - q1) + ((((q3 - q2) * (Rational.One / gap23)) - ((q3 - q1) * (Rational.One / (gap12 + gap23)))) * gap12));
 
         return FinishSegment(
-            p0: start,
-            p1: new Rational3(X: (start.X + (m1X * OneThird)), Y: (start.Y + (m1Y * OneThird)), Z: (start.Z + (m1Z * OneThird))),
-            p2: new Rational3(X: (end.X - (m2X * OneThird)), Y: (end.Y - (m2Y * OneThird)), Z: (end.Z - (m2Z * OneThird))),
-            p3: end,
+            p0: q1,
+            p1: (q1 + (m1 * OneThird)),
+            p2: (q2 - (m2 * OneThird)),
+            p3: q2,
             segmentIndex: segmentIndex,
-            tangent0: (ExactSqrt(value: ((m1X * m1X) + (m1Z * m1Z))) * OneThird),
-            tangent1: (ExactSqrt(value: ((m2X * m2X) + (m2Z * m2Z))) * OneThird)
+            tangent0: (ExactSqrt(value: ((m1.X * m1.X) + (m1.Z * m1.Z))) * OneThird),
+            tangent1: (ExactSqrt(value: ((m2.X * m2.X) + (m2.Z * m2.Z))) * OneThird)
         );
     }
     /// <summary>Compiles one cubic-Bézier segment between two authored knots: solves the curvature-first system for
@@ -396,6 +380,7 @@ internal static class CurvatureSplineExactMath {
     }
     // An exact three-dimensional point or vector of the compile chain.
     private readonly record struct Rational3(Rational X, Rational Y, Rational Z) {
+        public static Rational3 Of(FixedVector3 value) => new(X: ExactQ16(value: value.X), Y: ExactQ16(value: value.Y), Z: ExactQ16(value: value.Z));
         public static Rational3 operator +(Rational3 left, Rational3 right) => new(X: (left.X + right.X), Y: (left.Y + right.Y), Z: (left.Z + right.Z));
         public static Rational3 operator -(Rational3 left, Rational3 right) => new(X: (left.X - right.X), Y: (left.Y - right.Y), Z: (left.Z - right.Z));
         public static Rational3 operator *(Rational3 vector, Rational scalar) => new(X: (vector.X * scalar), Y: (vector.Y * scalar), Z: (vector.Z * scalar));
