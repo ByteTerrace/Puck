@@ -1057,7 +1057,7 @@ public class RulePlacementLawTests {
     }
 
     [Fact]
-    public void APlannedReadPricesAndAnswersTheMissAfterEviction() {
+    public void APlannedReadPlansItsMissAndAnswersItAfterEviction() {
         var (arena, rules) = Fire(Header + """
             state { world {
               table src capacity(1) evicts { a = 7 }
@@ -1067,7 +1067,7 @@ public class RulePlacementLawTests {
             rule read { result = src.a }
             """);
         var read = Assert.IsType<StateCellOperand>(Operand(rules[1]));
-        Assert.Equal(2, read.AddressLookups);
+        Assert.Equal(0, read.AddressLookups);
         Assert.Equal(0L, Read(arena, "result"));
     }
 
