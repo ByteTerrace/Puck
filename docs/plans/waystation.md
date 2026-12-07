@@ -211,11 +211,17 @@ parameters. A program needs to know how wet the region is and whether its surfac
   lane.
 - Cover is `surface.overhead`.
 - The standard's `wetted` shade template follows a row's own program in its `shade` list, so it reads what that
-  program wrote (`material.*`) and the cel treatment after it lights the result. It darkens the colour, sets the
-  gloss between the row's dry values and a wet film's, and pools on level ground: a pool lies flat, mirrors, and
-  carries rings from a cell pattern on the shading clock. `rainWetted(base)` wraps a row.
+  program wrote (`material.*`) and the cel treatment after it lights the result. It darkens the colour and sets the
+  gloss between the row's dry values and a wet film's. `pooled` follows it on a row whose look has pools: a pool
+  lies flat, mirrors, and carries rings from a cell pattern on the shading clock. `rainWetted(base)` wraps a row
+  with both, or with the film alone where `pools` is 0.
+- A pixel pays for a term only where it shows. A conditional in a shade phase computes its costly side under a
+  branch in the specialized program (`SdfShadeHlsl.LazySides`), so `pooled` puts the patch noise behind wet level
+  open ground and the rings behind a pool while it rains, and a `shade` list takes `condition ? program : null` so
+  a row that sheds its water carries no pool program at all.
 
-**Neutral default.** A row without the template is unchanged. A lane no world declares reads zero, which is dry.
+**Neutral default.** A row without the template is unchanged. A lane no world declares reads zero, which is dry. A
+select whose sides cost little stays a ternary; the interpreter computes both sides and gives the same values.
 
 **Authored surface.** `rainWet`, the record of the wet look (`roughness`, `specular`, `darken`, `pools`, `poolSize`,
 `poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `cover`, `sides`, `seed`), overridden per row with `with`; and
@@ -257,25 +263,56 @@ each a train of short pulses rung through a band-pass, at rates that wander apar
 
 ## Steps
 
-The place stands. Streaks fall across the yard, take the lanterns' light, land and splash; nothing falls under the
-roofs; the open surfaces are dark, glossy and pooled, and dry under cover; the eaves drip; the porch's glass beads;
-the mist gathers with the rain; the rain hisses everywhere and drums under the porch. Each step below is built
-through to working before the next.
+The place stands and each mechanism runs. Streaks fall across the yard, take the lanterns' light, land and splash;
+nothing falls under the roofs; the open surfaces are wetted and pooled, and dry under cover; the eaves drip; the
+porch's glass beads; the mist gathers with the rain; the rain hisses everywhere and drums under the porch. Several
+of them do not yet read to a viewer (step 8). Each step below is built through to working before the next.
 
 3. The drainage lattice read by shade programs: the gutter runs and the pools stand where water gathers.
 4. Particles composed by depth with glass: a streak behind a pane refracted with what else shows through it.
 7. The motes become a birth kind of the particle kernel, and the mote pass is deleted.
-8. The place's look: the hillside's form, far ridges, the gutter and its drain, and splashes bright enough to read.
-9. The lab's test world, its benchmark route, the frame bar read under the quiet lease, and the look critic.
+8. The place's look. The first look-critic round, on captures none of which was stamped settled (so an opinion,
+   not a verdict), failed every heading of the visual bar. What a viewer sees, most severe first:
+   - It reads as an overcast dusk, not a night: a bright lavender sky over large, warm, evenly lit masses (the hut,
+     the wall, the yard), where the place asks for cool masses with small warm accents. The lanterns throw no pool
+     of light on the cobbles at their feet.
+   - The rain falls and never lands: splashes, rings, drips and separate pools do not read, so the yard looks glossy
+     rather than rained on. Wet ground is not darker than dry, and the dry ground under the porch cannot be told
+     from the wet yard.
+   - The glass's beads read as dark spots, like grime or holes, and the slate eave seen from below shows faceted
+     planes and a spike. The fog meets the far ground in a hard horizontal edge.
+   - The masonry, the trough and the hillside are single flat values with no joints, wear or contact darkening, and
+     only the hero carries the toon treatment.
+   Streaks, the mist and the lanterns' long reflections read. One round is left before the approach changes.
+9. The frame bar. The lab's route (`waystation-walk`) runs about 21 to 27 ms a frame on the Steam Machine against a
+   16.7 ms bar; see the first gap below.
 
 ## Engine gaps it meets
 
-- **The base frame is over the bar before any rain.** At the lab's overview on the Steam Machine (RADV, 1920×1080,
-  highest quality, in-process authority) the queue is busy about 20.5 ms a frame (shared machine, no verdict):
-  `views` 6.8, `resolve` 3.0, `surface` 2.5, `views-filter` 2.2, `views-reflections` 1.9, `composite` 1.3,
-  `views-probes` 1.0. This is the per-pixel pipeline [the frame budget](frame-budget.md) works on; the lab adds a
-  night with five point lights, a glass roof and a wet yard that mirrors to its cases. The rain's own share is small:
-  61,440 particles add about 0.5 ms to `composite`.
+- **The base frame is over the bar before any rain.** On the Steam Machine (RADV, Vulkan, 1920×1080, highest
+  quality, in-process authority, quiet lease) the route's chapters run at a median of 27.1, 26.1, 25.1 and 21.0 ms
+  a frame, stamped PARTIAL with no verdict: the lighting worker is still owed traces at the window's close
+  (`moving-geometry-behind`), which the walk keeps true on this device. By pass, a frame in the first chapter is
+  `views` 11.5, `surface` 3.0, `views-filter` 2.5, `views-reflections` 2.1, `resolve` 2.1, `composite` 1.6,
+  `views-probes` 1.1. With every wet program removed `views` is still about 8.8 ms and the queue busy 23.4 ms at
+  the hero's spawn, so the wetting costs about 1.7 ms and the particles about 0.5 ms; the rest is the per-pixel
+  pipeline [the frame budget](frame-budget.md) works on, here with a night of six lights, a glass roof and a yard
+  that mirrors.
+- **The lighting never reads settled while a medium rides an animated shape.** The camera sample
+  (`SdfMeshIrradiance.CameraSample.cs`) compares each bounded medium's posed centre exactly, so the hero's four suit
+  volumes, which ride her idle motion, re-ask a sample about six times a second with no trace, relight or
+  publication owed, and `ReadinessOf` classes that neither moving nor at rest: the stamp reads
+  `partial(lighting: camera-sample)` for as long as she stands in the world. A capture is then never stamped
+  settled, and `puck benchmark` refuses to open when a sample is in flight at the window's opening
+  (`the route never started: the World was partial(lighting: camera-sample)`), which it was in one run of two here.
+- **A bounded medium takes one light sample, at its centre.** A cloud volume about a lamp draws as a uniformly lit
+  ball with a hard rim, since nothing in the medium falls off from a light inside it. The mist's glow about a
+  lantern has no surface to be authored on.
+- **A cloud layer lights nothing.** The sky's clouds are drawn for the camera only, so under a full deck the yard
+  takes the gradient's light behind it and the exposure sits at its floor; the lab raises the night gradient and
+  darkens the deck's colour by the same factor to stand in for the deck's light.
+- **A streak takes a directional light at full strength.** Every streak in the cell returns its `scatter` of a
+  moon's light, whatever its coverage of the pixel, so a moon bright enough to model the ground whitens the rain.
 - **A shade program reads a world lane by its number.** `shadeLane(4)` is the first lane the composed world declares,
   so the standard's `wetted` and `beaded` read the right lanes only where `rainfall`'s two are the first two.
   Failing case: a world that imports two modules which each declare a lane and each read `lanes.world0`. A program
