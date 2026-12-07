@@ -8,6 +8,7 @@ namespace Puck.World.Client;
 public sealed class WorldFieldCells : IGpuFloatRows {
     private readonly float[] m_values;
     private readonly Lock m_gate;
+
     private Dictionary<int, long>? m_exact;
     private GpuChangedRows? m_changes;
     private ulong m_delivery;
@@ -15,7 +16,7 @@ public sealed class WorldFieldCells : IGpuFloatRows {
     internal WorldFieldCells(WorldFieldLatticeDefinition lattice, Lock gate) {
         Lattice = lattice;
         m_gate = gate;
-        m_values = new float[checked(lattice.Width * lattice.Layers * lattice.Depth)];
+        m_values = new float[checked(((lattice.Width * lattice.Layers) * lattice.Depth))];
     }
 
     /// <summary>Gets the lattice that gives the row its shape.</summary>
@@ -24,8 +25,10 @@ public sealed class WorldFieldCells : IGpuFloatRows {
     public int Count => m_values.Length;
     /// <summary>Gets the revision of the exact delivered values under the read scope.</summary>
     public ulong Version { get; private set; }
+
     /// <inheritdoc/>
     public Lock.Scope EnterRead() => m_gate.EnterScope();
+
     /// <inheritdoc/>
     public ReadOnlySpan<float> Values => m_values;
     /// <inheritdoc/>
@@ -49,19 +52,18 @@ public sealed class WorldFieldCells : IGpuFloatRows {
     /// <summary>Reads a cell's exact Q48.16 bits under the read scope.</summary>
     /// <param name="cell">The lattice cell index.</param>
     /// <returns>The delivered fixed-point bits.</returns>
-    public long ReadRaw(int cell) => (m_exact is not null && m_exact.TryGetValue(key: cell, value: out var raw))
-        ? raw : RoundedRaw(value: m_values[cell]);
+    public long ReadRaw(int cell) => (((m_exact is not null) && m_exact.TryGetValue(key: cell, value: out var raw))
+        ? raw : RoundedRaw(value: m_values[cell]));
 
     // The common exactly representable range takes a multiply by a power of two and an integer conversion.
     // The greatest Q48.16 values can round up to 2^47 in float.
-    private static long RoundedRaw(float value) => long.CreateSaturating((double)value * FixedQ4816.One.Value);
+    private static long RoundedRaw(float value) => long.CreateSaturating(value: (((double)value) * FixedQ4816.One.Value));
 
     internal bool Write(int cell, long raw, ulong delivery) {
-        if ((uint)cell >= (uint)Count || ReadRaw(cell: cell) == raw) { return false; }
-        var value = (float)FixedQ4816.FromRawBits(value: raw);
+        if ((((uint)cell) >= ((uint)Count)) || (ReadRaw(cell: cell) == raw)) { return false; }
+        var value = ((float)FixedQ4816.FromRawBits(value: raw));
 
-        if (RoundedRaw(value: value) == raw) { m_exact?.Remove(key: cell); }
-        else { (m_exact ??= [])[cell] = raw; }
+        if (RoundedRaw(value: value) == raw) { m_exact?.Remove(key: cell); } else { (m_exact ??= [])[cell] = raw; }
         Version++;
         if (value == m_values[cell]) { return true; }
 

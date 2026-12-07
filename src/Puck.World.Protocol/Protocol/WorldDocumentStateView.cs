@@ -1,4 +1,5 @@
 using System.Globalization;
+using Puck.Abstractions.Collections;
 using Puck.Maths;
 using Puck.Physics.Motion;
 using Puck.World.Protocol;
@@ -29,7 +30,9 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     private ulong m_sectionMoves;
 
     private readonly Func<WorldDefinition> m_definition;
+
     private readonly Lock m_gate = new();
+
     // The store a delivered document's values are bound to, and the document Adopt last bound to it; both null for a
     // view over a document its caller owns.
     private readonly WorldLiveValues? m_values;
@@ -108,9 +111,13 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
         return adopted;
     }
+
     // The delivered field cells, indexed both by named address and by document ordinal.
     private WorldFieldCells[] m_cells = [];
+
     private ulong m_fieldDelivery;
+
+    private readonly MarkedIndexSet m_movedCellRows = new();
     private int[] m_fieldOfOrdinal = [];
     private readonly Dictionary<(string Region, string Field), int> m_fieldAddresses = [];
     private int[] m_ordinalOfField = [];
@@ -138,9 +145,11 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     /// <inheritdoc/>
     public WorldFieldCells? FieldCells(string region, string row) {
         using var scope = m_gate.EnterScope();
+
         _ = Shape();
-        return m_fieldAddresses.TryGetValue(key: (region, row), value: out var field) ? m_cells[field] : null;
+        return (m_fieldAddresses.TryGetValue(key: (region, row), value: out var field) ? m_cells[field] : null);
     }
+
     /// <summary>Gets the most body-state rows one <see cref="TakeMovedBodyState"/> names.</summary>
     public static int MaxMovedBodyState => StateCapacity.MaxBodySlots;
 
@@ -388,8 +397,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     /// other row from, clocks included. A row replacement rewrites only the cells it changes. It names each row a write
     /// moved, so the owner refreshes the mirror slots bound to it in the image's refresh
     /// (<see cref="WorldStateMirror.Advance"/>). A write naming a field or
-    /// a cell the delivered lattice does not hold is ignored. It allocates nothing unless the delivered lattice changed
-    /// shape, which starts every field's cells at zero until the next full snapshot writes them.</summary>
+    /// a cell the delivered lattice does not hold is ignored. A reshaped field starts at zero until the next full
+    /// snapshot writes it.</summary>
     /// <param name="deltas">The snapshot's cell writes.</param>
     /// <param name="moved">Receives the catalog ordinal of each row a write changed, each once; at least
     /// <see cref="StateCapacity.MaxRows"/> long.</param>
@@ -400,10 +409,10 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         }
 
         using var scope = m_gate.EnterScope();
+
         _ = Shape();
 
-        Span<bool> valueChanged = stackalloc bool[StateCapacity.MaxRows];
-        valueChanged.Clear();
+        m_movedCellRows.Clear();
         var delivery = ++m_fieldDelivery;
         var count = 0;
 
@@ -429,7 +438,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
                     }
                     index += replaced;
                 }
-                if (!valueChanged[delta.Row]) { moved[count++] = delta.Row; valueChanged[delta.Row] = true; }
+                if (m_movedCellRows.Add(index: delta.Row)) { moved[count++] = delta.Row; }
                 continue;
             }
             // Recipient disclosure can remove preceding fields; the authority's local ordinal then differs from
@@ -439,9 +448,9 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             }
 
             var ordinal = m_ordinalOfField[field];
-            if (m_cells[field].Write(cell: delta.Cell, raw: delta.Raw, delivery: delivery) && ordinal >= 0 && !valueChanged[ordinal]) {
+
+            if (m_cells[field].Write(cell: delta.Cell, raw: delta.Raw, delivery: delivery) && (ordinal >= 0) && m_movedCellRows.Add(index: ordinal)) {
                 moved[count++] = ordinal;
-                valueChanged[ordinal] = true;
             }
         }
 

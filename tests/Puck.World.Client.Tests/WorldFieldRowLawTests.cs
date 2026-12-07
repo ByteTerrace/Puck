@@ -114,8 +114,8 @@ public sealed class WorldFieldRowLawTests {
         var mirror = new WorldStateMirror(view: view);
 
         mirror.Install(engineTick: 0UL, tick: 0UL);
-        var firstCells = Assert.IsType<WorldFieldCells>(view.FieldCells(region: "first", row: "first-level"));
-        var secondCells = Assert.IsType<WorldFieldCells>(view.FieldCells(region: "second", row: "second-level"));
+        var firstCells = Assert.IsType<WorldFieldCells>(@object: view.FieldCells(region: "first", row: "first-level"));
+        var secondCells = Assert.IsType<WorldFieldCells>(@object: view.FieldCells(region: "second", row: "second-level"));
         var writes = new[] {
             new FieldCellDelta(Region: "first", FieldName: "first-level", Cell: 1, Field: 0, Raw: One),
             new FieldCellDelta(Region: "second", FieldName: "second-level", Cell: 5, Field: 0, Raw: (One / 2)),

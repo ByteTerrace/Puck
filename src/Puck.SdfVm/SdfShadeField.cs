@@ -30,8 +30,9 @@ public sealed class SdfShadeField {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: columns, other: 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(value: layers, other: 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(value: rows, other: 1);
-        CellCount = checked(columns * layers * rows);
+        CellCount = checked(((columns * layers) * rows));
         using var read = values.EnterRead();
+
         if (values.Values.Length != CellCount) { throw new ArgumentException(message: "A shade field holds one value a cell.", paramName: nameof(values)); }
         Name = name;
         Key = SdfShadeOps.NameKey(name: name);

@@ -187,7 +187,6 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     /// <param name="row">The field row's name.</param>
     /// <returns>The delivered cells, or null when the view carries no such field.</returns>
     public WorldFieldCells? FieldCells(string region, string row) => m_view.FieldCells(region: region, row: row);
-
     /// <summary>Marks that the world this mirror reads has been replaced by another, so nothing a holder learned about the
     /// previous world's values carries over: its next <see cref="Install"/> installs a different world's document, not the
     /// next document of the same one.</summary>

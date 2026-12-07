@@ -189,7 +189,7 @@ public sealed record WorldFieldsSection(
             (a.Width == b.Width) &&
             (a.Falloff == b.Falloff) &&
             a.Points.SequenceEqual(second: b.Points) &&
-            ((a.Values is null) ? (b.Values is null) : (b.Values is not null && a.Values.SequenceEqual(second: b.Values)))
+            ((a.Values is null) ? (b.Values is null) : ((b.Values is not null) && a.Values.SequenceEqual(second: b.Values)))
         ),
         _ => false,
     };

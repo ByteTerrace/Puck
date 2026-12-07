@@ -32,7 +32,7 @@ public sealed class GpuChangedRows {
         m_serials = new long[history];
         m_rows = new int[history];
         if (reserveRuns) {
-            for (var slot = 0; slot < history; slot++) { m_frames[slot] = new GpuUploadRuns(capacity: capacity); }
+            for (var slot = 0; (slot < history); slot++) { m_frames[slot] = new GpuUploadRuns(capacity: capacity); }
         }
         Reader = new(owner: this);
     }

@@ -80,37 +80,33 @@ public sealed class WorldFieldEmitter : ISdfSceneEmitter {
         for (var field = 0; (field < m_heightFields.Length); field++) {
             var (document, row) = m_heightFields[field];
             var lattice = document.Lattice;
-            if (mirror.FieldCells(region: document.Name, row: row.Name) is not { } cells) { continue; }
-            using var read = cells.EnterRead();
-            var version = (Cells: cells, Version: cells.Version);
-            if ((m_uploaded[field] == version) && (m_uploadedScales[field] == row.HeightScale)) {
-                continue;
-            }
-            var values = cells.Values;
 
+            if ((mirror.FieldCells(region: document.Name, row: row.Name) is not { } cells) || (cells.Lattice != lattice)) { continue; }
             var heightCellCount = (lattice.Width * lattice.Depth);
 
-            if (m_heights.Length < heightCellCount) { m_heights = new float[heightCellCount]; }
+            using (cells.EnterRead()) {
+                var version = (Cells: cells, Version: cells.Version);
 
-            // A column's height is its layers' values times the row's height scale, unquantized: the drawn surface follows
-            // it at draw time. Simulation and medium queries keep their full fixed-point values. A row slot's element i is
-            // lattice cell i: z, then layer, then x.
-            for (var z = 0; (z < lattice.Depth); z++) {
-                for (var x = 0; (x < lattice.Width); x++) {
-                    var raised = 0f;
+                if ((m_uploaded[field] == version) && (m_uploadedScales[field] == row.HeightScale)) { continue; }
+                if (m_heights.Length < heightCellCount) { m_heights = new float[heightCellCount]; }
+                var values = cells.Values;
 
-                    for (var y = 0; (y < lattice.Layers); y++) {
-                        raised += (values[((((z * lattice.Layers) + y) * lattice.Width) + x)] * row.HeightScale);
+                // A drawn column's height is its layers' values times the row's height scale.
+                for (var z = 0; (z < lattice.Depth); z++) {
+                    for (var x = 0; (x < lattice.Width); x++) {
+                        var raised = 0f;
+
+                        for (var y = 0; (y < lattice.Layers); y++) {
+                            raised += (values[((((z * lattice.Layers) + y) * lattice.Width) + x)] * row.HeightScale);
+                        }
+                        m_heights[((z * lattice.Width) + x)] = raised;
                     }
-
-                    m_heights[((z * lattice.Width) + x)] = raised;
                 }
+                m_uploaded[field] = version;
+                m_uploadedScales[field] = row.HeightScale;
             }
 
-            m_uploaded[field] = version;
-            m_uploadedScales[field] = row.HeightScale;
-
-            var heights = m_heights.AsSpan(start: 0, length: heightCellCount);
+            var heights = m_heights.AsSpan(length: heightCellCount, start: 0);
 
             if (m_surfaces[field] is { } surface) {
                 _ = surface.Publish(heights: heights);

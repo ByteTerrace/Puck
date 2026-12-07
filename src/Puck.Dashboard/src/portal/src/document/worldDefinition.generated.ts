@@ -11251,13 +11251,13 @@ export type WorldLatticeFillScatter = {
 export type WorldLatticeFillStroke = {
   $type?: "stroke";
   /**
-   * The value written along the stroke's core.
-   */
-  value: number;
-  /**
    * The core's whole width, in world units; positive.
    */
   width: number;
+  /**
+   * The constant value along the stroke's core when no point values are supplied.
+   */
+  value?: number | null;
   /**
    * The soft edge's width beyond each side of the core, in world units; zero for a hard edge.
    */
@@ -11266,6 +11266,10 @@ export type WorldLatticeFillStroke = {
    * Gets the path's points in world units, only X and Z read.
    */
   points: [number, number, number][];
+  /**
+   * Gets the optional values at the path's points.
+   */
+  values?: number[] | null;
   /**
    * Gets the filled row's name -- compile-stamped, never authored inside a trait.
    */

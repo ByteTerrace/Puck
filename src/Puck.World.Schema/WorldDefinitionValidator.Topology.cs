@@ -1188,14 +1188,14 @@ public static partial class WorldDefinitionValidator {
 
                     break;
                 case WorldLatticeFill.Stroke stroke:
-                    if (stroke.Value is { } value && !TopologyCompilation.FitsFixed(value: value)) {
+                    if ((stroke.Value is { } value) && !TopologyCompilation.FitsFixed(value: value)) {
                         errors.Add(item: $"{path}.value must be finite and fit fixed point.");
                     }
                     if (stroke.Values is { } values) {
                         if (values.Count != stroke.Points.Count) {
                             errors.Add(item: $"{path}.values needs one value per point (was {values.Count} for {stroke.Points.Count} points).");
                         }
-                        if (values.Any(static pointValue => !TopologyCompilation.FitsFixed(value: pointValue))) {
+                        if (values.Any(predicate: static pointValue => !TopologyCompilation.FitsFixed(value: pointValue))) {
                             errors.Add(item: $"{path}.values must be finite and fit fixed point.");
                         }
                     } else if (stroke.Value is null) {

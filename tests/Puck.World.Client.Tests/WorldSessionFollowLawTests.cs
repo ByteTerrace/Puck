@@ -73,7 +73,8 @@ public sealed class WorldSessionFollowLawTests {
     [Fact]
     public void ASnapshotsFieldCellsReachAFollowedSessionsFieldRows() {
         var session = Session(definition: Document());
-        var cells = Assert.IsType<WorldFieldCells>(session.FollowState().FieldCells(region: "world", row: "bump"));
+        var cells = Assert.IsType<WorldFieldCells>(@object: session.FollowState().FieldCells(region: "world", row: "bump"));
+
         using (cells.EnterRead()) { Assert.Equal(expected: new float[(Width * Depth)], actual: cells.Values.ToArray()); }
 
         session.DeliverSnapshot(snapshot: new WorldSnapshot(

@@ -308,7 +308,7 @@ public sealed class FieldLattice {
                 }
             }
         }
-        return (long)m_width * m_depth * fill.Octaves;
+        return ((((long)m_width) * m_depth) * fill.Octaves);
     }
     private void ApplyPaintFill(int field, FieldFillInput fill, bool trackDeltas, ulong worldSeed) {
         var work = fill switch {
@@ -318,6 +318,7 @@ public sealed class FieldLattice {
             FieldFillInput.Stroke stroke => ApplyStrokeFill(field: field, fill: stroke, trackDeltas: trackDeltas),
             _ => 0L,
         };
+
         ProcessWork.Add(amount: work, kind: PaintWork);
     }
     // Each cell centre's distance to the polyline is its least over the segments, exact in Q48.16: the projection's
@@ -330,6 +331,7 @@ public sealed class FieldLattice {
         );
         var reach = (fill.HalfWidth + fill.Falloff);
         var half = (m_cellSize / FixedQ4816.FromInteger(value: 2));
+
         var (minX, minZ, maxX, maxZ) = (fill.Points[0].X, fill.Points[0].Y, fill.Points[0].X, fill.Points[0].Y);
         var columns = 0;
 
@@ -355,6 +357,7 @@ public sealed class FieldLattice {
                 var distance = FixedQ4816.MaxValue;
                 var closestSegment = 1;
                 var closestAmount = FixedQ4816.Zero;
+
                 columns++;
 
                 for (var segment = 1; (segment < fill.Points.Length); segment++) {
@@ -377,9 +380,9 @@ public sealed class FieldLattice {
                 var share = ((distance <= fill.HalfWidth)
                     ? FixedQ4816.One
                     : (FixedQ4816.One - ((distance - fill.HalfWidth) / fill.Falloff)));
-                var value = fill.Values is { } values
-                    ? Clamp(field: field, value: FixedQ4816.Lerp(amount: closestAmount, from: values[closestSegment - 1], to: values[closestSegment]))
-                    : constant;
+                var value = ((fill.Values is { } values)
+                    ? Clamp(field: field, value: FixedQ4816.Lerp(amount: closestAmount, from: values[(closestSegment - 1)], to: values[closestSegment]))
+                    : constant);
 
                 for (var y = 0; (y < m_layers); y++) {
                     var cell = CellIndex(
@@ -397,7 +400,7 @@ public sealed class FieldLattice {
                 }
             }
         }
-        return (long)columns * (fill.Points.Length - 1);
+        return (((long)columns) * (fill.Points.Length - 1));
     }
     private long ApplyRectFill(int field, FieldFillInput.Rect fill, bool trackDeltas) {
         var value = Clamp(

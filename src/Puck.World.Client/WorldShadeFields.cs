@@ -44,9 +44,10 @@ public sealed class WorldShadeFields {
         if (!ReferenceEquals(objA: definition, objB: m_definition) || !ReferenceEquals(objA: mirror, objB: m_mirror)) {
             var shades = definition.ShadesRaw;
             var regions = definition.FieldRegions;
+
             if (!ReferenceEquals(objA: shades, objB: m_shades) || !ReferenceEquals(objA: regions, objB: m_regions) ||
                 !ReferenceEquals(objA: mirror, objB: m_mirror)) {
-                m_published = Shape(shades: shades, regions: regions, mirror: mirror);
+                m_published = Shape(mirror: mirror, regions: regions, shades: shades);
                 m_shades = shades;
                 m_regions = regions;
                 m_mirror = mirror;
@@ -58,7 +59,7 @@ public sealed class WorldShadeFields {
 
     private static IReadOnlyList<SdfShadeField> Shape(IReadOnlyDictionary<string, SdfShadeDefinition>? shades,
         IReadOnlyList<WorldFieldsSection> regions, WorldStateMirror mirror) {
-        if (shades is null || regions.Count == 0) { return []; }
+        if ((shades is null) || (regions.Count == 0)) { return []; }
         var fields = new List<SdfShadeField>();
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 
@@ -69,9 +70,10 @@ public sealed class WorldShadeFields {
                 var region = regions.FirstOrDefault(predicate: region =>
                     (((regionName is null) || (region.Name == regionName)) && region.Fields.Any(predicate: field => (field.Name == row))));
 
-                if (region is null || mirror.FieldCells(region: region.Name, row: row) is not { } cells) { continue; }
+                if ((region is null) || (mirror.FieldCells(region: region.Name, row: row) is not { } cells)) { continue; }
                 var lattice = cells.Lattice;
-                fields.Add(new SdfShadeField(cell: lattice.CellSize, columns: lattice.Width, layers: lattice.Layers,
+
+                fields.Add(item: new SdfShadeField(cell: lattice.CellSize, columns: lattice.Width, layers: lattice.Layers,
                     name: name, origin: lattice.Origin.Value, rows: lattice.Depth, values: cells));
                 if (fields.Count == SdfFrameSampled.MaxFields) { return fields; }
             }

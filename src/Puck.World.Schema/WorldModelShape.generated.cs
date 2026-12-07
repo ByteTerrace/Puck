@@ -5171,10 +5171,11 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.World.WorldLatticeFill.Stroke), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("value", typeof(global::System.Single), typeof(global::Puck.World.WorldLatticeFill.Stroke), "Value", Read | Write | Required, static value => ((global::Puck.World.WorldLatticeFill.Stroke)value).Value),
                 M("width", typeof(global::System.Single), typeof(global::Puck.World.WorldLatticeFill.Stroke), "Width", Read | Write | Required, static value => ((global::Puck.World.WorldLatticeFill.Stroke)value).Width),
+                M("value", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldLatticeFill.Stroke), "Value", Read | Write, static value => ((global::Puck.World.WorldLatticeFill.Stroke)value).Value),
                 M("falloff", typeof(global::System.Single), typeof(global::Puck.World.WorldLatticeFill.Stroke), "Falloff", Read | Write, static value => ((global::Puck.World.WorldLatticeFill.Stroke)value).Falloff),
                 M("points", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Numerics.Vector3>), typeof(global::Puck.World.WorldLatticeFill.Stroke), "Points", Read | Write | Required, static value => ((global::Puck.World.WorldLatticeFill.Stroke)value).Points),
+                M("values", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Single>), typeof(global::Puck.World.WorldLatticeFill.Stroke), "Values", Read | Write, static value => ((global::Puck.World.WorldLatticeFill.Stroke)value).Values),
                 M("field", typeof(global::System.String), typeof(global::Puck.World.WorldLatticeFill), "Field", Read | Write, static value => ((global::Puck.World.WorldLatticeFill)value).Field, text: "compile-stamped from the carrying row, never authored"),
             ],
             []),

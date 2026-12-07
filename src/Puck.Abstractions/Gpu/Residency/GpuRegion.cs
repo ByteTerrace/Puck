@@ -2055,8 +2055,7 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> is negative, the span runs past
     /// <see cref="ShadowBytes"/>, or it lands past an external destination's end.</exception>
     /// <exception cref="ObjectDisposedException">The region has been disposed.</exception>
-    public bool Write(long offset, ReadOnlySpan<byte> bytes) => WriteCount(offset: offset, bytes: bytes) != 0;
-
+    public bool Write(long offset, ReadOnlySpan<byte> bytes) => (WriteCount(bytes: bytes, offset: offset) != 0);
     /// <summary>Writes a span as <see cref="Write"/> does and reports how many words changed or were unknown.</summary>
     /// <param name="offset">The byte offset where the span starts.</param>
     /// <param name="bytes">The new contents of the span.</param>
@@ -2112,7 +2111,7 @@ public sealed unsafe class GpuRegion : IDisposable {
                 length: (bytes.Length - known),
                 offset: knownEnd
             ));
-            moved += endWord - (int)(knownEnd / sizeof(uint));
+            moved += (endWord - ((int)(knownEnd / sizeof(uint))));
         }
 
         if ((offset / sizeof(uint)) <= m_knownWords) {
@@ -2293,11 +2292,12 @@ public sealed unsafe class GpuRegion : IDisposable {
                 index = next;
             }
 
-            var endWord = (int)(offset + index).CeilingDivide(divisor: sizeof(uint));
-            var startWord = (int)((offset + start) / sizeof(uint));
+            var endWord = ((int)(offset + index).CeilingDivide(divisor: sizeof(uint)));
+            var startWord = ((int)((offset + start) / sizeof(uint)));
+
             Owe(endWord: endWord, startWord: startWord);
             bytes[start..index].CopyTo(destination: contents[start..index]);
-            moved += endWord - startWord;
+            moved += (endWord - startWord);
         }
 
         return moved;

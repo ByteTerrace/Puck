@@ -5,6 +5,7 @@ public interface IGpuFloatRows {
     /// <summary>Enters the scope that keeps values and their journal endpoint stable while a reader copies them.</summary>
     /// <returns>The scope to dispose after reading.</returns>
     Lock.Scope EnterRead();
+
     /// <summary>Gets one float per row under the read scope.</summary>
     ReadOnlySpan<float> Values { get; }
     /// <summary>Gets the latest revision under the read scope.</summary>

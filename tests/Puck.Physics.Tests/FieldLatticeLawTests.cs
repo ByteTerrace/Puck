@@ -59,6 +59,7 @@ public sealed class FieldLatticeLawTests {
         Reactions: [],
         Paint: [fill]
     );
+
     [Fact]
     public void AStrokeInterpolatesTheNearestSegmentsEndpointValuesExactly() {
         static FixedVector2 At(int x) => new(X: FixedQ4816.FromInteger(value: x), Y: FixedQ4816.FromRawBits(value: 32_768));
@@ -68,8 +69,9 @@ public sealed class FieldLatticeLawTests {
             Values: [FixedQ4816.Zero, FixedQ4816.One, FixedQ4816.FromRawBits(value: 32_768)])));
 
         Assert.Equal(expected: [16_384L, 49_152L, 57_344L, 40_960L, 0L],
-            actual: Enumerable.Range(start: 0, count: lattice.CellCount).Select(cell => lattice.Value(cell: cell, field: 0).Value).ToArray());
+            actual: Enumerable.Range(start: 0, count: lattice.CellCount).Select(selector: cell => lattice.Value(cell: cell, field: 0).Value).ToArray());
     }
+
     private static FieldLatticeInput MediumFields(FixedQ4816 initial, FixedQ4816 heightScale, int width = 4, int depth = 4) => new(
         Lattice: new FieldLatticeTopology(
             Origin: FixedVector3.Zero,

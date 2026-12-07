@@ -48,7 +48,7 @@ public sealed class WorldScatterView {
             Restored = new (WorldFieldCells?, ulong)[lattice.FieldCount];
             Raw = new long[lattice.FieldCount][];
             foreach (var row in region.Fields) {
-                if ((reads.Contains((region.Name, row.Name)) || reads.Contains((null, row.Name))) &&
+                if ((reads.Contains(item: (region.Name, row.Name)) || reads.Contains(item: (null, row.Name))) &&
                     lattice.TryFieldIndex(field: out var field, name: row.Name)) { Rows[field] = row.Name; }
             }
             for (var field = 0; (field < Raw.Length); field++) {
@@ -198,9 +198,10 @@ public sealed class WorldScatterView {
         var generator = store.Generator;
         var lattices = WorldScatterFields.Lattices(definition: definition);
         var reads = new HashSet<(string? Region, string Row)>();
+
         foreach (var placement in generator.Placements) {
             if (generator.Placement(placement: placement).Scatter?.Program is not { } program) { continue; }
-            foreach (var field in SdfSpatialProgram.Of(definition: program).Fields) { reads.Add(SdfSpatialProgram.SplitField(field: field)); }
+            foreach (var field in SdfSpatialProgram.Of(definition: program).Fields) { reads.Add(item: SdfSpatialProgram.SplitField(field: field)); }
         }
 
         m_store = store;
@@ -236,10 +237,11 @@ public sealed class WorldScatterView {
             var restore = false;
 
             for (var field = 0; (field < delivered.Rows.Length); field++) {
-                if (delivered.Rows[field] is not { } row ||
-                    mirror.FieldCells(region: delivered.Region, row: row) is not { } cells || cells.Count != lattice.CellCount) { continue; }
+                if ((delivered.Rows[field] is not { } row) ||
+                    (mirror.FieldCells(region: delivered.Region, row: row) is not { } cells) || (cells.Count != lattice.CellCount)) { continue; }
                 using var read = cells.EnterRead();
                 var version = (Cells: cells, Version: cells.Version);
+
                 if (version == delivered.Restored[field]) { continue; }
                 var raw = delivered.Raw[field];
 
