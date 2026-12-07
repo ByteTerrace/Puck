@@ -13946,6 +13946,10 @@ export type WorldRenderDefaults = {
    */
   particles?: (WorldRenderParticles | null)[] | null;
   /**
+   * The window of the world's ground lattice the renderer follows (WorldRenderGround), which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader finds nothing over any point.
+   */
+  ground?: WorldRenderGround | null;
+  /**
    * The default shading program inherited by materials without their own.
    */
   shade?: ShadeReference;
@@ -14094,6 +14098,21 @@ export type WorldRenderFog = {
    * The Henyey-Greenstein anisotropy of the light of the bodies that cast light (every directional light) which the fog scatters toward the eye, in [0, 0.9]: the fog glows about them, brightest toward a low sun, the more sharply the higher it is. Absent or zero scatters none, so the fog is its colour alone.
    */
   anisotropy?: BindableScalar;
+};
+
+export type WorldRenderGround = {
+  /**
+   * How far the window reaches each way from the eye, positive. The window is derived a few metres wider, and one round the eye takes its place as the eye moves.
+   */
+  reach: number;
+  /**
+   * The edge of one column, in [0.05, 4]: finer follows smaller covers and costs more to derive and carry. Absent is a quarter of a metre.
+   */
+  cell?: number;
+  /**
+   * The height a column's search starts from: a column holds the highest surface below it. Absent is 300.
+   */
+  top?: number;
 };
 
 export type WorldRenderHaze = {
@@ -14627,6 +14646,29 @@ export type WorldRenderMedium = {
   radiance?: DocumentVector3;
 };
 
+export type WorldRenderParticleBurst = {
+  /**
+   * The particles one landing throws, 1 to MaxCount.
+   */
+  count: number;
+  /**
+   * The seconds each thrown particle flies, in (0, 4].
+   */
+  life: number;
+  /**
+   * The speed the fastest leaves at; each leaves at between half of it and all of it.
+   */
+  speed: number;
+  /**
+   * The share of a thrown particle's speed that is upward, in [0, 1]; the rest is outward. Absent is a half.
+   */
+  lift?: number;
+  /**
+   * The acceleration that pulls each down. Absent is standard gravity.
+   */
+  gravity?: number;
+};
+
 export type WorldRenderParticles = {
   /**
    * The emitter's name, unique among the composed document's emitters. Rows merge across imports by name.
@@ -14680,6 +14722,14 @@ export type WorldRenderParticles = {
    * The seed every particle's place is hashed with. Absent is zero.
    */
   seed?: number;
+  /**
+   * Whether a particle lands on the world's ground window (WorldRenderGround): one below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no ground window nothing stands over any particle.
+   */
+  lands?: boolean;
+  /**
+   * What a particle throws where it lands (WorldRenderParticleBurst). Absent throws nothing. Read only while Lands.
+   */
+  burst?: WorldRenderParticleBurst | null;
 };
 
 /**

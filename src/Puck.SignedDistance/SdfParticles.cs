@@ -5,4 +5,6 @@ namespace Puck.SignedDistance;
 public static class SdfParticles {
     /// <summary>The most particle emitters one frame draws.</summary>
     public const int MaxEmitters = 8;
+    /// <summary>The most particles one particle throws where it lands.</summary>
+    public const int MaxBurst = 8;
 }

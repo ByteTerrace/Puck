@@ -80,6 +80,9 @@ struct SdfParticle {
     float3 velocity;
     // Its light's share at its place in the cell: one inside, falling to none at the cell's faces.
     float fade;
+    // Which crossing of the cell along the emitter's fastest axis this copy is on, modulo the speed steps: one number
+    // all along one path, so what a particle does once a crossing is hashed with it.
+    uint crossing;
 };
 
 // Particle `particle` of the emitter at `word`, the table's emitter `emitter`, as the copy nearest `about`.
@@ -127,6 +130,7 @@ SdfParticle sdfParticleAt(uint emitter, uint word, uint particle, float3 about) 
     result.offset = offset;
     result.velocity = (velocity.xyz * (1.0 + (float(step) / float(SDF_PARTICLE_SPEED_STEPS))));
     result.fade = ((inside.x * inside.y) * inside.z);
+    result.crossing = crossing;
     return result;
 }
 

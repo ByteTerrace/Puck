@@ -543,7 +543,11 @@ prior-art debug world's [water](../../experimental/debug-world/debug.md#water) i
 
 `rainfall.puck` is a library: `rainfall(...)` authors how hard it rains as one state row, `rainfall`, from 0 (dry) to 1
 (a downpour), the `rainfall.set` command that writes it, and the falling streaks as a `render.particles` emitter whose
-density a rule derives from the row. A world imports it and calls it once; the
+density a rule derives from the row. The streaks land on the render's ground window (`render.ground`), which the
+template asks for, and throw a splash where they do. `rainfallWet` is how wet the open surfaces are, eased toward the
+rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
+shade program, which darkens it, glosses it and pools it where it is wet and leaves it dry under cover, and `rainWet`
+is the record of that look a row overrides. A world imports it and calls it once; the
 [waystation lab](../debug/labs/README.md#waystation) is the worked example.
 
 `camera.puck` is a library. `cameraFeel()` authors the shared input feel (pointer, stick and gyro), the `camera-boom`

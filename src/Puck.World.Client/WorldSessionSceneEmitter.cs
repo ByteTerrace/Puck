@@ -53,6 +53,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public void Dispose() {
         m_shadowObservation.Dispose();
         m_environment.Dispose();
+        m_ground.Dispose();
         m_frameWriter.Release();
     }
     /// <summary>Reads the last presented slot census of this session when it presents the queried authority, matched by
@@ -138,6 +139,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     // the residency holds keeps its environment through the next dress, as the boot presentation's does.
     private readonly WorldValueDomainGuard m_domains;
     private readonly WorldEnvironmentResolve m_environment;
+    // The ground window the destination's frames carry (its render.ground), round this scene's camera.
+    private readonly WorldFrameGround m_ground = new();
     private readonly Func<WorldShadowSettings>? m_shadowSettings;
 
     /// <inheritdoc/>
@@ -452,6 +455,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 Clock = m_mirror.FollowState().Presented,
                 WorldLanes = environment.Lanes,
                 Particles = environment.Particles,
+                // The destination's render.ground round this scene's camera; its field is asked for only where the
+                // destination authors a window.
+                Ground = m_ground.Follow(eye: camera.Position, field: ((m_mirror.Definition.Render.Ground is null) ? null : QueryField()), ground: m_mirror.Definition.Render.Ground),
                 DynamicTransforms = transforms,
                 MovedTransforms = moved,
                 Lights = environment.Lights,

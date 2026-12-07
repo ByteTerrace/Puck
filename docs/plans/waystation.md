@@ -45,7 +45,7 @@ and rings on standing water.
 | Generated particles, lit by the sky and by local lights, drawn after the opaque image | Streaks across the yard, brightest round the lanterns. |
 | Particles born where others land | Crown splashes on the cobbles, the roof and the trough. |
 | Particles born in authored shapes | Drips off the eaves and the porch's edge. |
-| A shelter map built from the baked meshes | No streak, splash or wetness under the roof, the porch and the overhanging rock. |
+| The ground's heights, read by particles and shading programs | No streak, splash or wetness under the roof and the porch. |
 | A field lattice read by a material's shading program | Puddles standing in the yard's low cells, the gutter running. |
 | Regional state coating materials before lighting | Darker, glossier stone where it is wet; dry stone under cover. |
 | Screen-space and environment reflections on a coated surface | Lantern and window reflections on the yard. |
@@ -116,12 +116,14 @@ is a closed form of the emitter's seed, the particle's index and the presented t
 kernels already share. Three kinds of birth:
 
 - **A fill** tiles a world-anchored periodic lattice with particles moving at the emitter's velocity. Each view draws
-  the lattice's image nearest its camera, so two views see the same particle in the same place. A particle stops
-  where the emitter's shelter map says the way is blocked.
-- **An impact** is born where a fill's particle meets the shelter map, at the moment it does, and flies ballistically
-  for its life.
-- **A source** is born inside an authored box at a steady rate and falls under its gravity until its life ends or the
-  shelter map stops it.
+  the lattice's image nearest its camera, so two views see the same particle in the same place. An emitter that
+  `lands` stops each particle at the surface under it and draws none whose path back to the sky is covered
+  ([the ground window](#the-ground-window)).
+- **A burst** is thrown where a landing particle met the surface: `count` pieces, each a ballistic arc for `life`
+  seconds, placed by the time since the landing, which is the depth the particle's closed form has fallen below the
+  surface divided by its fall speed. Nothing is stored and no event is raised.
+- **A source** is born inside an authored box at a steady rate and falls under its gravity until its life ends or it
+  lands (step 3).
 
 Particles are drawn by a compute kernel (`passes/sdf-particles.comp.hlsl`), one invocation a particle, which the
 composite's recorder dispatches beside the form bands' motes. A particle is a streak along the path it covers in the
@@ -148,9 +150,9 @@ as [the weather decision](../decisions/engine-design.md#weather-is-a-regions-com
 
 **Authored surface.** `render.particles[]` (`WorldRenderParticles`) carries `name`, `extent`, `velocity`, `density`
 (bindable to state), `speedSpread`, `exposure`, `width`, `scatter`, `phase`, `emission` and `luminance`, `fade` and
-`seed`. The other births add `birth`, `rate`, `gravity`, `life` and `shelter`. A frame draws at most
-`SdfParticleEmitter.MaxParticles` particles a view; an emitter past its share keeps its density in a smaller cell.
-The quality tiers do not set that budget yet.
+`seed`, `lands` (false) and `burst { count, life, speed, lift, gravity }` (none). The source birth adds `birth`,
+`rate`, `gravity` and `life`. A frame draws at most `SdfParticleEmitter.MaxParticles` particles a view; an emitter
+past its share keeps its density in a smaller cell. The quality tiers do not set that budget yet.
 
 **Reuses.** The form bands' motes are the same idea for a surface dissolving: this kernel writes their light buffer
 and takes their place in the composite's recorder, and they become a birth kind of it (step 7). The frame's sampled
@@ -163,46 +165,62 @@ refused, and neither backend's pipeline description carries a blend). The motes 
 fixed-point buffer with `InterlockedAdd`, so a second route to the same sum would be a second system. The price is
 the buffer's grid: half the output's, so a streak is at least two output pixels wide and soft.
 
-### The shelter map
+### The ground window
 
-**Problem.** Nothing answers "is this point open along a direction", which particles, coatings and sound all ask.
+**Problem.** Particles, coatings and sound all ask what stands over a point: where a falling thing lands, and whether
+a surface is open to the sky.
 
-**Proposal.** `render.shelters` is a list of named maps. A map is an orthographic depth image of the baked meshes
-over a world box, seen along its direction, drawn by the shadow machinery's pipelines and redrawn when the geometry in
-its box changes. Readers: a particle emitter names the map its particles stop at; a shading program reads
-`shelter("name", position, radius)`, the share of the disc about the point that is open; the audio director reads the
-same answer at the listener from the presentation's query field.
+**Proposal.** The answer already exists on the CPU: `WorldGroundHeights` derives the highest static surface over each
+column of a lattice, for the map. `render.ground` asks the renderer to keep that product in a window about the eye
+and carry it in the frame's sampled table, where every kernel reads it (`frame/sdf-ground-lattice.hlsli`):
 
-**Neutral default.** No maps; `shelter(...)` reads one (open) for a name the world does not declare.
+- `WorldGroundWindow` follows a focus for both readers. It derives again when the focus has moved half a tile or the
+  field changed, on a worker, and hands over each tile as it lands.
+- A particle emitter that `lands` stops at the height under it, and walks its path back toward the sky through the
+  window (at most eight columns), so a slanted fall is shadowed by what stands upwind of it.
+- A shade program reads `surface.overhead`: the metres of anything standing over the point, sampled a cell out along
+  the surface's facing so a wall reads the cover over the air beside it. A frame none of whose programs reads it
+  looks nothing up.
 
-**Authored surface.** `render.shelters[]`: `name`, `direction`, `center`, `halfExtents`, `texels`.
+**Neutral default.** No window: nothing is derived, a particle lands on nothing and `surface.overhead` reads zero
+(open).
 
-**Reuses.** The cascades' depth pipelines and vertex stage, their caster selection, and the mesh landing's change
-notice. It is not a light's cascade: no light owns it, and it follows no camera.
+**Authored surface.** `render.ground { reach, cell, top }`: the half-span about the eye, the column pitch and the
+height the search starts from.
+
+**Reuses.** `WorldGroundHeights` and its content-keyed tiles; the frame's sampled table; the map producer, which now
+follows its focus through the same `WorldGroundWindow`.
+
+**Why a height lattice and not a depth image along the fall.** One product answers the map, the landing, the cover
+over a surface and (step 6) the listener's shelter, on any backend, with no pass of its own. Its limits are stated
+under [the gaps](#engine-gaps-it-meets).
 
 ### Coatings
 
-**Problem.** The weather decision routes wetness and puddles into a material's shading program through lanes,
-parameters and fields. A presentation shade program cannot read a field today (`field(...)` is refused there), and
-the screen-space reflections decide which surfaces reflect from the palette row, not from what the program wrote.
+**Problem.** The weather decision routes wetness and puddles into a material's shading program through lanes and
+parameters. A program needs to know how wet the region is and whether its surface is under cover.
 
-**Proposal.**
+**Proposal.** Both are stamp inputs, and the recipe is `.puck`:
 
-- A shading program reads a state lattice row at a world position: `field("row", position)` works in presentation as
-  it does in scatter's spatial programs. The frame's sampled table carries the rows a program names.
-- The reflection pass reads the gloss the surface phase wrote, so a coated surface reflects.
-- The recipe is `.puck`: the standard's `wet` shade template composes over any material. It darkens the albedo by an
-  authored porosity, lowers the roughness, raises the specular toward water's, and where the puddle field stands above
-  the surface it levels the normal and draws hashed rings.
+- How wet the surfaces are is a state row a rule eases toward the rainfall, carried to the programs by a named render
+  lane.
+- Cover is `surface.overhead`.
+- The standard's `wetted` shade template follows a row's own program in its `shade` list, so it reads what that
+  program wrote (`material.*`) and the cel treatment after it lights the result. It darkens the colour, sets the
+  gloss between the row's dry values and a wet film's, and pools on level ground: a pool lies flat, mirrors, and
+  carries rings from a cell pattern on the shading clock. `rainWetted(base)` wraps a row.
 
-**Neutral default.** A program that reads no field and no shelter is unchanged. `field(...)` of an undeclared row
-reads zero.
+**Neutral default.** A row without the template is unchanged. A lane no world declares reads zero, which is dry.
 
-**Authored surface.** The shade template's parameters (`wetness`, `porosity`, `darkening`, `gloss`, `puddle`,
-`rings`), each a lane, a field or a literal.
+**Authored surface.** `rainWet`, the record of the wet look (`roughness`, `specular`, `darken`, `pools`, `poolSize`,
+`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `cover`, `sides`, `seed`), overridden per row with `with`; and
+`rainfall`'s `wetSeconds` and `drySeconds`.
 
-**Reuses.** The shade program compiler and its composition (`SdfShadeComposition`), the frame's sampled table, the
-world lanes, the hydrology lattice's `flow` reaction for where water stands.
+**Reuses.** The shade program compiler and its composition, the world lanes, `cells` and `lattice`, `gradient` and
+`tilt`.
+
+**Pools from the drainage lattice.** The pools are a noise patch today. Step 3 replaces the patch with the standing
+water of the hydrology lattice, read through a field input the shade programs do not have yet.
 
 ### Sound
 
@@ -211,7 +229,7 @@ document cannot set the filter. No verb renders the world's mix to a file, and L
 can be heard or checked on this machine.
 
 **Proposal.** A patch document sets its filter (mode, cutoff, resonance). `audio.render` renders the world's mix for
-a span of ticks to a WAV file. A speaker's gain binds to state and to a shelter map's open share at the listener. The
+a span of ticks to a WAV file. A speaker's gain binds to state and to the cover over the listener, read from the ground window. The
 recipe (a hiss bed, a drumming layer near glass, a drip layer) is the standard's.
 
 **Neutral default.** A patch with no filter is bypassed, as today.
@@ -220,29 +238,43 @@ recipe (a hiss bed, a drumming layer near glass, a drip layer) is the standard's
 
 ## Steps
 
-The place stands and the fill birth draws: streaks fall across the yard and take the lanterns' light. Each step
-below is built through to working before the next. Until the first, rain falls through the roof and the porch.
+The place stands. Streaks fall across the yard, take the lanterns' light, land and splash; nothing falls under the
+roofs; the open surfaces are dark, glossy and pooled, and dry under cover. Each step below is built through to
+working before the next.
 
-1. The shelter map; fills stop at it; the impact birth. Splashes land, and nothing falls under the roof.
-2. Fields in shading programs, the shelter read, the reflection gate, and the `wet` template. The yard is wet and
-   puddled, and dry under cover.
-3. The source birth, and the drainage lattice. Eaves drip and the gutter runs.
+3. The source birth, and the drainage lattice read by shade programs. Eaves drip, the gutter runs and the pools stand
+   where water gathers.
 4. The glass layer for beads and runs; particles through glass.
 5. The atmosphere bound to the rain's intensity.
 6. Sound: the patch filter, the mix's render verb, the recipe.
 7. The motes become a birth kind of the particle kernel, and the mote pass is deleted.
-8. The place's look: the hillside's form, far ridges, the gutter and its drain.
+8. The place's look: the hillside's form, far ridges, the gutter and its drain, and splashes bright enough to read.
 9. The lab's test world, its benchmark route, the frame bar read under the quiet lease, and the look critic.
 
 ## Engine gaps it meets
 
 - **The base frame is over the bar before any rain.** At the lab's overview on the Steam Machine (RADV, 1920×1080,
-  highest quality, in-process authority) the queue is busy about 20 ms a frame (partial, shared machine, no verdict):
-  `views` 7.0, `surface` 3.2, `resolve` 2.9, `views-filter` 2.3, `composite` 1.3, `views-probes` 1.0. This is the
-  per-pixel pipeline [the frame budget](frame-budget.md) works on; the lab adds a night with five point lights and a
-  glass roof to its cases. The rain's own share is small: 61,440 particles add about 0.5 ms to `composite`.
-- **Particles are not shadowed.** A lantern behind the hut still lights the rain in front of it, and the moon lights
-  rain under cover. The sky interface binds no shadow cascades.
+  highest quality, in-process authority) the queue is busy about 20.5 ms a frame (shared machine, no verdict):
+  `views` 6.8, `resolve` 3.0, `surface` 2.5, `views-filter` 2.2, `views-reflections` 1.9, `composite` 1.3,
+  `views-probes` 1.0. This is the per-pixel pipeline [the frame budget](frame-budget.md) works on; the lab adds a
+  night with five point lights, a glass roof and a wet yard that mirrors to its cases. The rain's own share is small:
+  61,440 particles add about 0.5 ms to `composite`.
+- **A shade program reads a world lane by its number.** `shadeLane(4)` is the first lane the composed world declares,
+  so the standard's `wetted` reads the right lane only where `rainfall`'s is the first. Failing case: a world that
+  imports two modules which each declare a lane and each read `lanes.world0`. A program needs to name its lane, as a
+  creation's lane members do (`WorldRenderLaneNames`).
+- **The reflection pass decides which surfaces mirror the screen from the palette row**
+  (`sdfReflectSurfaceAt` in `passes/sdf-world-views-reflections.comp.hlsl`), not from what the surface phase wrote.
+  Failing case: a row of roughness 0.9 whose program writes 0.1 traces no mirror ray. `rainWetted` therefore puts the
+  wet film's gloss on the row and has the program restore the dry values. The pass needs the glossiest values a
+  row's program can write, which the shade compiler can bound.
+- **The ground window holds one height a column.** Nothing blows in under an overhang from its open side, and a
+  floor under a roof is never rained on however the wind leans. It holds the static field only, so a body or a
+  moving platform shelters nothing, and it follows the first view's eye, so a second view far from it reads open
+  ground. A landing particle's path back is walked for eight columns, so thin cover farther upwind is missed. A
+  burst is thrown as if the surface faced up.
+- **Particles are not shadowed.** A lantern behind the hut still lights the rain in front of it. The sky interface
+  binds no shadow cascades.
 - **The particle light's grid is half the output's.** A streak thinner than two output pixels draws two wide.
 - **The quality tiers set no particle budget.**
 

@@ -86,6 +86,11 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// producer publishes a new list whenever an emitter changes and never rewrites one it published. Empty draws
     /// none.</summary>
     public IReadOnlyList<SdfParticleEmitter> Particles { get; init; } = [];
+    /// <summary>Gets the window of the world's ground lattice this frame carries (<see cref="SdfGroundLattice"/>), which
+    /// a residency's tables pack into the frame's sampled table, or <see langword="null"/>, the default, for none: every
+    /// reader then finds nothing over any point. The producer publishes a new instance whenever a height or the window
+    /// changes.</summary>
+    public SdfGroundLattice? Ground { get; init; }
     /// <summary>The lit path's lights table, its shadow slots and its curvature shading, or <see langword="null"/>, the
     /// default, for the pinned sun an unauthored world renders (<see cref="SdfFrame.Lights"/>).</summary>
     public SdfLights? Lights { get; init; }

@@ -878,6 +878,13 @@ render {
 palette [{ color: "#E8F0F4", emissive: 40, emissiveLane: "fallsFlow" }]
 ```
 
+A shade program reads a world lane by its number (`lanes.world0` is render lane 4, the first the composed world
+declares), so a standard shade template takes the number as a structural parameter.
+
+`render.ground { reach, cell, top }` keeps the highest surface over each column within `reach` metres of the eye in
+the frame. A particle emitter that `lands` stops on it, and a shade program reads `surface.overhead`, the metres of
+anything standing over its point (zero in the open, and everywhere in a world with no `render.ground`).
+
 Imports compose at load, so no single file knows the whole lane list. Each document declares the lanes it uses, the
 rows merge across imports by name, and the load (`WorldRenderLaneNames`) numbers the composed list from render lane 4
 in its order and replaces every name a creation's lane member writes with that index before the document is read. A

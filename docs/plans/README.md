@@ -152,7 +152,7 @@ Decisions: [rendering](../decisions/rendering.md),
   cutter, the particle pool), the hydrology lab, its definition of done and
   its lanes.
 - [The waystation lab](waystation.md): rain over a small place at night
-  (generated particles, a shelter map, coatings, sound), its steps and the
+  (generated particles, the ground window, coatings, sound), its steps and the
   engine gaps it meets.
 
 ## Runtime, delivery and machines

@@ -38,23 +38,28 @@ let waystationStyle = celStyle with {
   form: 0.25
 }
 
-// The yard's stone, the hut's masonry, its slate, its timber and its iron, each a plain dielectric.
-let waystationCobble = celPaint({ color: "#6A6F78", roughness: 0.82, specular: 0.04 }, waystationStyle)
-let waystationMasonry = celPaint({ color: "#8A8378", roughness: 0.9, specular: 0.03 }, waystationStyle)
-let waystationSlate = celPaint({ color: "#3E4854", roughness: 0.6, specular: 0.05 }, waystationStyle)
-let waystationTimber = celPaint({ color: "#5A4636", roughness: 0.85, specular: 0.03 }, waystationStyle)
-let waystationIron = celPaint({ color: "#23282E", roughness: 0.5, specular: 0.06 }, waystationStyle)
-// The hillside's paint by slope: turf on what lies near level, bare rock on what stands steep.
+// The yard's stone, the hut's masonry, its slate, its timber and its iron, each a plain dielectric the rain wets: dark
+// and glossy in the open, pooled on the level, dry under the roofs.
+let waystationCobble = celPaint(rainWetted({ color: "#6A6F78", roughness: 0.82, specular: 0.04 }), waystationStyle)
+let waystationMasonry = celPaint(rainWetted({ color: "#8A8378", roughness: 0.9, specular: 0.03 }), waystationStyle)
+let waystationSlate = celPaint(rainWetted({ color: "#3E4854", roughness: 0.6, specular: 0.05 }), waystationStyle)
+let waystationTimber = celPaint(rainWetted({ color: "#5A4636", roughness: 0.85, specular: 0.03 }), waystationStyle)
+let waystationIron = celPaint(rainWetted({ color: "#23282E", roughness: 0.5, specular: 0.06 }), waystationStyle)
+// The hillside's paint by slope: turf on what lies near level, bare rock on what stands steep. Turf soaks without
+// pooling.
 let waystationTurf = "#46584A"
 let waystationHillRow = celPaint(
-  terrainMaterial(
-    { color: waystationTurf, roughness: 0.95, specular: 0.02 },
-    [
-      terrainBand("#5A5F66", amount: 0.9, slope: [30, 42], slopeWidth: 5)
-      terrainBand("#4C5158", amount: 1, slope: [42, terrainOpen], slopeWidth: 4)
-    ],
-    breakup: { scale: 0.05, jitter [3, 0.5, 0.02], variation: 0.18, seed: 4107 },
-    world: 1
+  rainWetted(
+    terrainMaterial(
+      { color: waystationTurf, roughness: 0.95, specular: 0.02 },
+      [
+        terrainBand("#5A5F66", amount: 0.9, slope: [30, 42], slopeWidth: 5)
+        terrainBand("#4C5158", amount: 1, slope: [42, terrainOpen], slopeWidth: 4)
+      ],
+      breakup: { scale: 0.05, jitter [3, 0.5, 0.02], variation: 0.18, seed: 4107 },
+      world: 1
+    ),
+    rainWet with { roughness: 0.5, pools: 0 }
   ),
   waystationStyle
 )

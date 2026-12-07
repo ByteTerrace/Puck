@@ -645,7 +645,15 @@ but a disc.
   streak a texel at a time, drops the steps behind the composed surface, and
   adds the rest to the particle light: a fixed-point buffer at half the
   output's size, which the composite adds before the exposure. The form
-  bands' motes write the same buffer.
+  bands' motes write the same buffer. An emitter that lands reads the frame's
+  ground window (`frame/sdf-ground-lattice.hlsli`, `SdfGroundLattice`): the
+  highest surface over each column about the eye, which the host derives
+  (`render.ground`, `WorldFrameGround`) and the frame's sampled table carries.
+  Its particle stops at that height, is dropped when the walk back along its
+  path meets a higher column, and throws its emitter's burst, each piece an
+  arc placed by the time since the landing. The light and glass stages read
+  the same window for a shade program's `surface.overhead`, and only for a
+  program that reads it.
 
 With no authored sky layers, the sky supplies zero radiance. Import
 `worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.

@@ -11,9 +11,10 @@ namespace Puck.World.Transpiler.Lowering;
 public static partial class WorldDocumentEmitter {
     // Called by LowerBlock before the ordinary root-arm table. These are composition-source conveniences whose
     // runtime output is ordinary creation/placement/spawn data; only the ground descriptor survives until link
-    // lowering derives its sides, then WorldCompositionLinks removes it.
+    // lowering derives its sides, then WorldCompositionLinks removes it. They are root constructs: a block of either
+    // name nested in a section is that section's own member (render.ground) and takes the generic path.
     private static bool TryLowerCompositionEndpointBlock(BlockNode block, JsonObject parent, DocumentScope scope) {
-        if (block.Identifier is not ("ground" or "spawn")) {
+        if ((block.Identifier is not ("ground" or "spawn")) || !WorldDocumentView.IsRoot(scope: scope, target: parent)) {
             return false;
         }
         var name = DocumentLowering.ResolveBlockName(block: block, scope: scope);

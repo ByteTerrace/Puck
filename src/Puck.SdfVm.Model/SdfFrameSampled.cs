@@ -36,7 +36,29 @@ public static class SdfFrameSampled {
     /// (<see cref="SdfHeightField.ReferenceCells"/>).</summary>
     public const int ReferenceCells = SdfHeightField.ReferenceCells;
     /// <summary>The words the table opens with, before its handle words.</summary>
-    public const int TableHeaderWords = 7;
+    public const int TableHeaderWords = 8;
+    /// <summary>The header word holding the word the frame's ground window starts at, or zero for a frame that carries
+    /// none.</summary>
+    public const int TableGroundBaseWord = 7;
+    /// <summary>The words a ground window opens with, before its heights: its west and north edges and its column edge,
+    /// three floats of metres, its columns east and south, then the height of its highest surface.</summary>
+    public const int GroundHeaderWords = 6;
+    /// <summary>The height of a ground window's highest surface, a float of metres; <see cref="GroundNone"/> where no
+    /// column holds one.</summary>
+    public const int GroundHighestWord = 5;
+    /// <summary>A ground window's west edge, a float of metres.</summary>
+    public const int GroundMinXWord = 0;
+    /// <summary>A ground window's north edge, a float of metres.</summary>
+    public const int GroundMinZWord = 1;
+    /// <summary>A ground window's column edge, a float of metres.</summary>
+    public const int GroundCellWord = 2;
+    /// <summary>A ground window's columns east.</summary>
+    public const int GroundColumnsWord = 3;
+    /// <summary>A ground window's columns south.</summary>
+    public const int GroundRowsWord = 4;
+    /// <summary>The height a ground window's column holds where no surface stands in it, and the height a reader takes
+    /// outside the window: below every surface.</summary>
+    public const float GroundNone = -3.0e38f;
     /// <summary>The header word holding the frame's particle emitter count (<see cref="MaxEmitters"/> at most).</summary>
     public const int TableEmitterCountWord = 4;
     /// <summary>The header word holding the word the first particle emitter starts at.</summary>
@@ -61,6 +83,20 @@ public static class SdfFrameSampled {
     /// <summary>The steps of <see cref="EmitterSpeedSteps"/> an emitter's particles' speeds spread either side of
     /// one.</summary>
     public const int EmitterSpreadWord = 4;
+    /// <summary>An emitter's flags (<see cref="EmitterLandsFlag"/>).</summary>
+    public const int EmitterFlagsWord = 5;
+    /// <summary>The particles an emitter's particle throws where it lands, <see cref="MaxBurst"/> at most; zero throws
+    /// none.</summary>
+    public const int EmitterBurstCountWord = 6;
+    /// <summary>The flag of an emitter whose particles land on the frame's ground window: one below the highest surface
+    /// over it is not drawn.</summary>
+    public const uint EmitterLandsFlag = 1u;
+    /// <summary>The most particles one landing throws.</summary>
+    public const int MaxBurst = SdfParticles.MaxBurst;
+    /// <summary>What a landing throws, four floats: the seconds each thrown particle flies, the speed it leaves at in
+    /// metres a second, the share of that speed that is upward, and the acceleration that pulls it down in metres a
+    /// second squared.</summary>
+    public const int EmitterBurstWord = 24;
     /// <summary>The half extents of an emitter's cell, three floats of metres, then the seconds a particle's streak
     /// covers.</summary>
     public const int EmitterExtentWord = 8;

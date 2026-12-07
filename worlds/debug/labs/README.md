@@ -889,7 +889,11 @@ yard lies on a shelf cut into a hillside, with a stone hut, a glass-roofed porch
 
 - The rain is the standard's `rainfall` (`../../standard/rainfall.puck`): one state row, `rainfall`, from 0 (dry) to 1
   (a downpour), and a particle emitter (`render.particles`) whose density a rule derives from it. `rainfall.set <0..1>`
-  sets it. The streaks are generated, never stored, and take the sky's and the lanterns' light.
+  sets it. The streaks are generated, never stored, and take the sky's and the lanterns' light. They land on the
+  ground window (`render.ground`) and splash, and none falls under the hut's roof or the porch's glass.
+- Every row of the place is `rainWetted`: dark and glossy in the open, pooled on the level with rings where drops
+  fall, and dry under cover (`surface.overhead`). The surfaces soak in seconds and dry in minutes after
+  `rainfall.set 0` (`rainfallWet`).
 - The sky is the standard's day cycle held in the first hour of the night under a full cloud deck
   (`waystation-sky.puck`); `lab.sky.active` lets it run.
 

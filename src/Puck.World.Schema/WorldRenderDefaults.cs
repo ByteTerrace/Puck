@@ -194,6 +194,12 @@ public sealed record WorldRenderLane(
 /// <param name="Fade">The share of the cell's half extent a particle's light fades to nothing over at the cell's faces,
 /// in <c>(0, 1]</c>, so none appears at full strength where the field repeats. Absent is a quarter.</param>
 /// <param name="Seed">The seed every particle's place is hashed with. Absent is zero.</param>
+/// <param name="Lands">Whether a particle lands on the world's ground window (<see cref="WorldRenderGround"/>): one
+/// below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the
+/// ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no
+/// ground window nothing stands over any particle.</param>
+/// <param name="Burst">What a particle throws where it lands (<see cref="WorldRenderParticleBurst"/>). Absent throws
+/// nothing. Read only while <paramref name="Lands"/>.</param>
 public sealed record WorldRenderParticles(
     [property: DocumentText("a particle emitter's name")] string Name,
     [property: DocumentUnit("m")] DocumentVector3 Extent,
@@ -207,10 +213,54 @@ public sealed record WorldRenderParticles(
     [property: DocumentUnit("nit")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null,
     float Fade = 0.25f,
     float Phase = 0f,
-    uint Seed = 0u
+    uint Seed = 0u,
+    bool Lands = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderParticleBurst? Burst = null
 ) {
     /// <summary>The most emitters the composed document holds (<see cref="SdfParticles.MaxEmitters"/>).</summary>
     public const int MaxEmitters = SdfParticles.MaxEmitters;
+}
+/// <summary>What a landing particle throws (<see cref="WorldRenderParticles.Burst"/>): particles that leave the place it
+/// met the surface, each in its own direction about the world's up, and fall back. Each is drawn as its emitter's
+/// particles are, a streak over the emitter's exposure, fading to nothing over <paramref name="Life"/>; none is stored,
+/// its arc a closed form of how long ago its particle landed.</summary>
+/// <param name="Count">The particles one landing throws, 1 to <see cref="MaxCount"/>.</param>
+/// <param name="Life">The seconds each thrown particle flies, in <c>(0, 4]</c>.</param>
+/// <param name="Speed">The speed the fastest leaves at; each leaves at between half of it and all of it.</param>
+/// <param name="Lift">The share of a thrown particle's speed that is upward, in <c>[0, 1]</c>; the rest is outward.
+/// Absent is a half.</param>
+/// <param name="Gravity">The acceleration that pulls each down. Absent is standard gravity.</param>
+public sealed record WorldRenderParticleBurst(
+    int Count,
+    [property: DocumentUnit("s")] float Life,
+    [property: DocumentUnit("m/s")] float Speed,
+    [property: DocumentUnit("%")] float Lift = 0.5f,
+    [property: DocumentUnit("m/s^2")] float Gravity = 9.81f
+) {
+    /// <summary>The most particles one landing throws (<see cref="SdfParticles.MaxBurst"/>).</summary>
+    public const int MaxCount = SdfParticles.MaxBurst;
+}
+/// <summary>The window of the world's ground lattice the renderer follows each frame: the height of the highest
+/// surface of the world's solid field over every column of a square round the first view's eye, derived beside the
+/// frame, cached by content and shared with the world's maps. The render passes read it to tell what stands over a
+/// point: a particle that lands (<see cref="WorldRenderParticles.Lands"/>) and a shading program's
+/// <c>surface.overhead</c>. Presentation only. Bodies and other moving things are no part of the solid field, so they
+/// shelter nothing, and a view far from the first reads nothing over any point.</summary>
+/// <param name="Reach">How far the window reaches each way from the eye, positive. The window is derived a few metres
+/// wider, and one round the eye takes its place as the eye moves.</param>
+/// <param name="Cell">The edge of one column, in <c>[0.05, 4]</c>: finer follows smaller covers and costs more to
+/// derive and carry. Absent is a quarter of a metre.</param>
+/// <param name="Top">The height a column's search starts from: a column holds the highest surface below it. Absent is
+/// 300.</param>
+public sealed record WorldRenderGround(
+    [property: DocumentUnit("m")] float Reach,
+    [property: DocumentUnit("m")] float Cell = 0.25f,
+    [property: DocumentUnit("m")] float Top = 300f
+) {
+    /// <summary>The most columns along a window's side: a reach and cell that ask more are refused.</summary>
+    public const int MaxColumns = 512;
+    /// <summary>The height below which no column's search looks for a surface, in metres.</summary>
+    public const float Bottom = -100f;
 }
 
 /// <summary>The world's render-lever defaults — the boot values <c>Puck.World.WorldRenderSettings</c> wakes on and the
@@ -274,6 +324,9 @@ public sealed record WorldRenderParticles(
 /// <param name="Particles">The world's particle emitters (<see cref="WorldRenderParticles"/>), at most
 /// <see cref="WorldRenderParticles.MaxEmitters"/>, each a field of generated particles drawn about every view. Rows merge
 /// across imports by name. Absent draws none.</param>
+/// <param name="Ground">The window of the world's ground lattice the renderer follows (<see cref="WorldRenderGround"/>),
+/// which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader
+/// finds nothing over any point.</param>
 /// <param name="Nested">What a nested view gives up at each presented size (<see cref="WorldNestedViewQuality"/>). Absent
 /// gives up nothing.</param>
 /// <param name="RayQueries">Whether the indirect volume's background rays (its probe trace, the relight's shadow rays
@@ -333,6 +386,7 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderShadowCoverage? ShadowCoverage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLane>? Lanes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderParticles>? Particles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderGround? Ground = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.World.Authoring.ShadeReference? Shade = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldDeviceProfile>? Devices = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldNestedViewQuality>? Nested = null,

@@ -2449,8 +2449,8 @@ puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --fi
 - **The rectangle** defaults to the spawn points and fixed cameras, padded 40 m; `--bounds minX,minZ,maxX,maxZ` names
   one. `--pixels` sets the longer side (default 512). North (-Z) is up.
 
-The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map` and the `worldMap`
-producer share.
+The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map`, the `worldMap`
+producer and the renderer's ground window (`render.ground`) share.
 
 - **Tiles:** the ground is the world's own lattice, anchored at its origin, so maps of one cell share their tiles. Each
   tile of 32 columns is derived from the part of the solid field that can hold a surface over it

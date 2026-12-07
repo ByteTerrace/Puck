@@ -5,6 +5,21 @@ using Puck.Hosting;
 namespace Puck.SdfVm;
 
 /// <summary>
+/// What a particle throws where it lands (<see cref="SdfParticleEmitter.Burst"/>): particles that leave the place at one
+/// speed, each in a hashed direction about the world's up, and fall back under one acceleration.
+/// </summary>
+/// <param name="Count">The particles one landing throws, at most <see cref="SdfFrameSampled.MaxBurst"/>; zero throws
+/// none.</param>
+/// <param name="Life">The seconds each thrown particle flies before it is gone.</param>
+/// <param name="Speed">The speed each leaves at, metres a second.</param>
+/// <param name="Lift">The share of that speed that is upward, in <c>[0, 1]</c>; the rest is outward.</param>
+/// <param name="Gravity">The acceleration that pulls each down, metres a second squared.</param>
+[StructLayout(LayoutKind.Auto)]
+public readonly record struct SdfParticleBurst(int Count, float Life, float Speed, float Lift, float Gravity) {
+    /// <summary>Gets whether a landing throws anything: at least one particle, for a time above zero.</summary>
+    public bool IsLive => ((Count > 0) && (Life > 0f) && float.IsFinite(f: Life));
+}
+/// <summary>
 /// A particle emitter: a field of particles that fills a cell about each view and drifts through it at one velocity,
 /// each particle drawn as a streak the length it travels in <see cref="Exposure"/>. Presentation only: a producer hands
 /// the frame its emitters (<see cref="SdfFrameContent.Particles"/>), and the renderer reads them from the frame's
@@ -17,6 +32,13 @@ namespace Puck.SdfVm;
 /// steps either side of the emitter's by <see cref="SpeedSpread"/>; the steps make its place an exact closed form of
 /// the drift however long the world has run. Each time a particle crosses the cell along the axis the emitter crosses
 /// it fastest (<see cref="FastestAxis"/>) it takes a new place on the other two, so no two crossings follow one path.
+/// </para>
+/// <para>
+/// A particle that lands (<see cref="Lands"/>) is not drawn once it is below the highest surface over it, which it reads
+/// from the frame's ground window (<see cref="SdfFrameContent.Ground"/>) along the way it came. Where it lands it may
+/// throw a burst (<see cref="Burst"/>): for the burst's life the same particle draws as that many particles leaving the
+/// place it met the surface, each on an arc that is a closed form of its age, which is how far below the surface the
+/// landed particle has gone at its own speed.
 /// </para>
 /// </summary>
 [StructLayout(LayoutKind.Auto)]
@@ -57,6 +79,12 @@ public readonly record struct SdfParticleEmitter {
     /// <summary>Gets the share of the cell's half extent a particle's light fades to nothing over at the cell's faces,
     /// in <c>(0, 1]</c>, so no particle appears or leaves at full strength where the field repeats.</summary>
     public float Fade { get; init; }
+    /// <summary>Gets whether a particle lands on the frame's ground window: one below the highest surface over it, along
+    /// the way it came, is not drawn. Without a window nothing stands over any particle.</summary>
+    public bool Lands { get; init; }
+    /// <summary>Gets what a particle throws where it lands; <see langword="default"/> throws nothing. Read only while
+    /// <see cref="Lands"/>.</summary>
+    public SdfParticleBurst Burst { get; init; }
 
     /// <summary>Gets whether the emitter draws anything: it holds a particle, its cell has a volume, and its particles
     /// return or emit light.</summary>
@@ -119,6 +147,14 @@ public readonly record struct SdfParticleEmitter {
         Vector3.Max(value1: Scatter, value2: Vector3.Zero).CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterScatterWord, length: 3));
         floats[(SdfFrameSampled.EmitterScatterWord + 3)] = Math.Clamp(value: Fade, min: 1e-3f, max: 1f);
         Vector3.Max(value1: Emission, value2: Vector3.Zero).CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterEmissionWord, length: 3));
+        words[SdfFrameSampled.EmitterFlagsWord] = (Lands ? SdfFrameSampled.EmitterLandsFlag : 0u);
+        if (Lands && Burst.IsLive) {
+            words[SdfFrameSampled.EmitterBurstCountWord] = (uint)Math.Min(val1: Burst.Count, val2: SdfFrameSampled.MaxBurst);
+            floats[SdfFrameSampled.EmitterBurstWord] = Burst.Life;
+            floats[(SdfFrameSampled.EmitterBurstWord + 1)] = Math.Max(val1: Burst.Speed, val2: 0f);
+            floats[(SdfFrameSampled.EmitterBurstWord + 2)] = Math.Clamp(value: Burst.Lift, min: 0f, max: 1f);
+            floats[(SdfFrameSampled.EmitterBurstWord + 3)] = Math.Max(val1: Burst.Gravity, val2: 0f);
+        }
         floats[(SdfFrameSampled.EmitterEmissionWord + 3)] = (float.IsFinite(f: Phase) ? Math.Clamp(value: Phase, min: -MaxPhase, max: MaxPhase) : 0f);
     }
 }
