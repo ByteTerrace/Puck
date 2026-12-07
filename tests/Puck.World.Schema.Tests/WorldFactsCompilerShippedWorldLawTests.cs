@@ -120,35 +120,12 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
         return data;
     }
 
-    // Loading and compiling are deterministic and every law only reads what they return, so each document is
-    // loaded once, and each loaded definition compiled once, for the whole class.
+    // Admission compiles the rules. All laws inspect that same compilation.
     private static readonly ConcurrentDictionary<string, Lazy<LoadOutcome>> Loads = new(comparer: StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<WorldDefinition, Lazy<CompileOutcome>> Compiles = new(comparer: ReferenceEqualityComparer.Instance);
     private static readonly Lazy<Dictionary<string, string>> FixtureHostsOnce = new(valueFactory: FixtureHosts);
     private static readonly Lazy<HashSet<string>> ImportTargetsOnce = new(valueFactory: ImportTargets);
 
-    private static CompileOutcome Compile(WorldDefinition definition) =>
-        Compiles.GetOrAdd(
-            key: definition,
-            valueFactory: static key => new Lazy<CompileOutcome>(valueFactory: () => CompileUncached(definition: key))
-        ).Value;
-    private static CompileOutcome CompileUncached(WorldDefinition definition) {
-        try {
-            return new CompileOutcome(
-                Refusal: null,
-                RefusedRule: null,
-                Rules: WorldFactsCompiler.CompileAll(definition: definition)
-            );
-        } catch (RuleException failure) {
-            return new CompileOutcome(
-                Refusal: failure.Refusal.ToString(),
-                RefusedRule: RefusedRuleOf(failure: failure),
-                Rules: []
-            );
-        }
-    }
-    private static WorldDefinition? Load(string path) =>
-        LoadOnce(path: path).Definition;
+    private static WorldRuleCompilation? Load(string path) => LoadOnce(path: path).Compilation;
     private static LoadOutcome LoadOnce(string path) =>
         Loads.GetOrAdd(
             key: path,
@@ -166,22 +143,8 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
         );
 
         return new LoadOutcome(
-            Definition: (loaded ? admission!.Definition : null),
+            Compilation: (loaded ? admission!.Compilation : null),
             Reason: reason
-        );
-    }
-    // A refusal names its rule first: "rule '<name>' refused <category>: <detail>".
-    private static string RefusedRuleOf(RuleException failure) {
-        var message = failure.Message;
-        var open = message.IndexOf(value: '\'');
-        var close = message.IndexOf(
-            startIndex: (open + 1),
-            value: '\''
-        );
-
-        return (((open >= 0) && (close > open))
-            ? message[(open + 1)..close]
-            : message
         );
     }
 
@@ -194,9 +157,9 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
         var unaccounted = new List<string>();
 
         foreach (var path in ShippedWorlds()) {
-            if (Load(path: path) is { } definition) {
+            if (Load(path: path) is { } compilation) {
                 loaded.Add(item: path);
-                rules += Compile(definition: definition).Rules.Length;
+                rules += compilation.Rules.Length;
 
                 continue;
             }
@@ -205,7 +168,7 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
                 value: out var host
             ) && (Load(path: host) is { } hosted)) {
                 loaded.Add(item: host);
-                rules += Compile(definition: hosted).Rules.Length;
+                rules += hosted.Rules.Length;
 
                 continue;
             }
@@ -213,7 +176,7 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
                 imported: imported,
                 path: path
             ) is null) {
-                unaccounted.Add(item: path);
+                unaccounted.Add(item: LoadOnce(path: path).Reason);
             }
         }
 
@@ -227,7 +190,7 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
     [MemberData(memberName: nameof(Worlds))]
     [Theory]
     public void AShippedWorldCompilesWithoutARefusal(string path) {
-        if (Load(path: path) is not { } definition) {
+        if (Load(path: path) is null) {
             // A fragment a fixture hosts is PROVED through that host, not excused: the host composes it and the
             // compiler runs over the composition.
             if (FixtureHostsOnce.Value.TryGetValue(
@@ -238,10 +201,7 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
 
                 Assert.NotNull(@object: hosted);
 
-                var hostedArena = Compile(definition: hosted!);
-
-                Assert.Null(@object: hostedArena.Refusal);
-                Assert.NotEmpty(collection: hostedArena.Rules);
+                Assert.NotEmpty(collection: hosted.Rules);
 
                 return;
             }
@@ -253,36 +213,21 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
                 ) is not null),
                 userMessage: $"{path}: {LoadOnce(path: path).Reason}"
             );
-
-            return;
         }
-
-        var arena = Compile(definition: definition);
-
-        Assert.Null(@object: arena.Refusal);
-        Assert.Null(@object: arena.RefusedRule);
     }
     [MemberData(memberName: nameof(Worlds))]
     [Theory]
     public void AShippedWorldsDecisionRulesCompileEveryDeclaredOption(string path) {
-        if (Load(path: path) is not { } definition) {
+        if (Load(path: path) is not { } compilation) {
             return;
         }
 
-        var arena = Compile(definition: definition);
-
-        if (arena.Refusal is not null) {
-            return;
-        }
-
-        var options = 0;
-
-        foreach (var rule in arena.Rules) {
+        foreach (var rule in compilation.Rules) {
             if (rule is not CompiledWorldFactsRule { Decision: { } decision }) {
                 continue;
             }
 
-            var declared = (definition.Rules ?? []).FirstOrDefault(predicate: candidate => string.Equals(
+            var declared = (compilation.Definition.Rules ?? []).FirstOrDefault(predicate: candidate => string.Equals(
                 a: candidate.Name.Value,
                 b: rule.Name,
                 comparisonType: StringComparison.Ordinal
@@ -298,26 +243,17 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
                     actual: decision.Options[option].Name,
                     expected: declared.Options[option].Name.Value
                 );
-                options++;
             }
         }
-
-        Assert.True(condition: (options >= 0));
     }
     [MemberData(memberName: nameof(Worlds))]
     [Theory]
     public void AShippedWorldsRuleNeedsNameTheFacetEveryArmItCanFireDeclares(string path) {
-        if (Load(path: path) is not { } definition) {
+        if (Load(path: path) is not { } compilation) {
             return;
         }
 
-        var outcome = Compile(definition: definition);
-
-        if (outcome.Refusal is not null) {
-            return;
-        }
-
-        foreach (var rule in outcome.Rules) {
+        foreach (var rule in compilation.Rules) {
             foreach (var effect in Arms(rule: rule)) {
                 if (effect.RequiredFacet is not { } facet) {
                     continue;
@@ -362,19 +298,13 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
     [MemberData(memberName: nameof(Worlds))]
     [Theory]
     public void AShippedWorldsCompiledProgramCarriesOnlyOrdinalAddresses(string path) {
-        if (Load(path: path) is not { } definition) {
+        if (Load(path: path) is not { } compilation) {
             return;
         }
 
-        var outcome = Compile(definition: definition);
+        var catalog = compilation.Definition.StateCatalog;
 
-        if (outcome.Refusal is not null) {
-            return;
-        }
-
-        var catalog = definition.StateCatalog;
-
-        foreach (var rule in outcome.Rules) {
+        foreach (var rule in compilation.Rules) {
             foreach (var access in Puck.State.Rules.RuleDataflow.Reads(rule: rule).Concat(second: Puck.State.Rules.RuleDataflow.Writes(rule: rule))) {
                 Assert.InRange(
                     actual: access.RowOrdinal,
@@ -387,24 +317,22 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
     [MemberData(memberName: nameof(Worlds))]
     [Theory]
     public void AShippedWorldsInteractionsCompileToOneRuleEach(string path) {
-        if (Load(path: path) is not { } definition) {
+        if (Load(path: path) is not { } compilation) {
             return;
         }
 
-        var compiled = WorldFactsCompiler.CompileAllInteractions(definition: definition);
-
         Assert.Equal(
-            actual: compiled.Length,
-            expected: (definition.Interactions?.Interactions.Count ?? 0)
+            actual: compilation.Interactions.Length,
+            expected: (compilation.Definition.Interactions?.Interactions.Count ?? 0)
         );
-        foreach (var rule in compiled) {
+        foreach (var rule in compilation.Interactions) {
             Assert.NotNull(@object: ((CompiledWorldFactsRule)rule).Interaction);
         }
     }
     [MemberData(memberName: nameof(Worlds))]
     [Theory]
     public void AShippedWorldsFieldRowIsHostOwnedAndTheArenaStoresNoCellOfIt(string path) {
-        if (Load(path: path) is not { } definition) {
+        if (Load(path: path)?.Definition is not { } definition) {
             return;
         }
 
@@ -444,12 +372,7 @@ public sealed class WorldFactsCompilerShippedWorldLawTests {
     }
 }
 
-/// <summary>What one compile of a shipped world left under the arena-addressed compiler.</summary>
-/// <param name="Rules">The compiled rules, empty on a refusal.</param>
-/// <param name="Refusal">The refusal's own name, or <see langword="null"/>.</param>
-/// <param name="RefusedRule">The refusing rule's name, or <see langword="null"/>.</param>
-internal readonly record struct CompileOutcome(Puck.State.Rules.CompiledRule[] Rules, string? Refusal, string? RefusedRule);
 /// <summary>What one load of a shipped world through the game's door returned.</summary>
-/// <param name="Definition">The loaded definition, or <see langword="null"/> when the door refused it.</param>
+/// <param name="Compilation">The admitted definition and programs, or <see langword="null"/> on refusal.</param>
 /// <param name="Reason">The door's reason for a refusal.</param>
-internal readonly record struct LoadOutcome(WorldDefinition? Definition, string Reason);
+internal readonly record struct LoadOutcome(WorldRuleCompilation? Compilation, string Reason);

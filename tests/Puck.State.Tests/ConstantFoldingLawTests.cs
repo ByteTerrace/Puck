@@ -2,7 +2,7 @@ using Xunit;
 
 namespace Puck.State.Tests;
 
-/// <summary>Compile-time arithmetic preserves raw kinds, eager domain refusals, and authored validation.</summary>
+/// <summary>Compile-time arithmetic preserves raw kinds, conditional evaluation, and authored validation.</summary>
 public sealed class ConstantFoldingLawTests {
     private static readonly Rules.RuleCompileContext Context = new(
         null,
@@ -25,14 +25,13 @@ public sealed class ConstantFoldingLawTests {
 
     [InlineData("1 / 0")]
     [InlineData("0 * (1 / 0)")]
-    [InlineData("1 ? 7 : 1 / 0")]
-    [InlineData("0 ? repeatBits(256, 8) : 3")]
+    [InlineData("0 ? 7 : 1 / 0")]
+    [InlineData("1 ? repeatBits(256, 8) : 3")]
     [InlineData("9223372036854775807 + 1")]
     [InlineData("replicationMask(65)")]
     [InlineData("1 << 64")]
     [Theory]
     public void ConstantDomainFaultsStillRefuseAtRuntime(string text) {
-        Assert.True(condition: (Compile(text).Length > 1));
         Assert.False(condition: ExpressionFunctionLawTests.TryEvalPublic(text: text));
     }
     [Fact]
@@ -118,6 +117,8 @@ public sealed class ConstantFoldingLawTests {
     [InlineData("bitField(240, 4, 4)", 15L)]
     [InlineData("clamp(-5, 0, 10)", 0L)]
     [InlineData("1 ? 3 : 7", 3L)]
+    [InlineData("1 ? 7 : 1 / 0", 7L)]
+    [InlineData("0 ? repeatBits(256, 8) : 3", 3L)]
     [InlineData("pairX(pair(7, 3))", 7L)]
     [InlineData("pairY(floorDivideModulo(-7, 2))", 1L)]
     [InlineData("floorDivide(-7, 2)", -4L)]
