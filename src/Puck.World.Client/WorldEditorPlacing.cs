@@ -72,6 +72,113 @@ public static class WorldEditorPlacing {
         return reach;
     }
 
+    // How far inside the surface an aim met the point that names its placement lies, and how far outside a box's faces
+    // a point still counts as inside, in world units: a hit lies on a face to within the field's march tolerance.
+    private const float AimedInset = 0.01f;
+    private const float AimedSlack = 0.005f;
+
+    // One placement's material in world space (WorldSocketMount.AddMaterial), with the box that bounds it.
+    private sealed record PlacedMaterial(WorldPlacement Row, Vector3 Min, Vector3 Max, (Vector3 Center, Vector3 AxisX, Vector3 AxisY, Vector3 AxisZ, Vector3 Half)[] Boxes);
+
+    // Every statically framed placement's material, derived once a document.
+    private static readonly WorldDocumentDerivedTable<PlacedMaterial[]> Placed = new();
+
+    private static PlacedMaterial[] IndexPlaced(WorldDefinition definition) {
+        var placed = new List<PlacedMaterial>();
+        var boxes = new List<FixedOrientedBox>();
+
+        foreach (var row in definition.Placements) {
+            if ((row is null) || !row.HasStaticFrame || (row.Distribution is not null)) { continue; }
+
+            boxes.Clear();
+            WorldSocketMount.AddMaterial(boxes: boxes, definition: definition, row: row);
+            if (boxes.Count == 0) { continue; }
+
+            var min = new Vector3(value: float.PositiveInfinity);
+            var max = new Vector3(value: float.NegativeInfinity);
+            var held = new (Vector3 Center, Vector3 AxisX, Vector3 AxisY, Vector3 AxisZ, Vector3 Half)[boxes.Count];
+
+            for (var index = 0; (index < boxes.Count); index++) {
+                var box = boxes[index];
+                var centre = box.Center.ToVector3();
+                var extent = box.WorldExtent.ToVector3();
+
+                held[index] = (centre, box.AxisX.ToVector3(), box.AxisY.ToVector3(), box.AxisZ.ToVector3(), box.HalfExtents.ToVector3());
+                min = Vector3.Min(value1: min, value2: (centre - extent));
+                max = Vector3.Max(value1: max, value2: (centre + extent));
+            }
+            placed.Add(item: new PlacedMaterial(Boxes: held, Max: max, Min: min, Row: row));
+        }
+        return [.. placed];
+    }
+    // The first placement of a creation in the document's order, or null when it places none.
+    private static WorldPlacement? FirstOf(WorldDefinition definition, string prototype) {
+        foreach (var placement in definition.Placements) {
+            if (string.Equals(a: placement?.PrototypeId, b: prototype, comparisonType: StringComparison.Ordinal)) { return placement; }
+        }
+        return null;
+    }
+
+    /// <summary>Returns the placement whose material holds a point: of the statically framed placements whose material
+    /// boxes (<see cref="WorldSocketMount.AddMaterial"/>) hold it, the one whose holding box is smallest, so a post
+    /// standing on a plate is found before the plate. A rounded creation is judged by its boxes.</summary>
+    /// <param name="definition">The document.</param>
+    /// <param name="point">The point, in the document's world space.</param>
+    /// <param name="min">The least corner of the box bounding the placement's material, in world space.</param>
+    /// <param name="max">The greatest corner of that box.</param>
+    /// <returns>The placement, or <see langword="null"/> when no placement's material holds the point.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static WorldPlacement? PlacementAt(WorldDefinition definition, Vector3 point, out Vector3 min, out Vector3 max) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        var slack = new Vector3(value: AimedSlack);
+        var smallest = float.PositiveInfinity;
+        PlacedMaterial? found = null;
+
+        foreach (var placed in Placed.GetValue(definition: definition, derive: IndexPlaced)) {
+            if (Vector3.Clamp(value1: point, min: (placed.Min - slack), max: (placed.Max + slack)) != point) { continue; }
+
+            foreach (var box in placed.Boxes) {
+                var local = (point - box.Center);
+                var within = Vector3.Abs(value: new Vector3(x: Vector3.Dot(vector1: local, vector2: box.AxisX), y: Vector3.Dot(vector1: local, vector2: box.AxisY), z: Vector3.Dot(vector1: local, vector2: box.AxisZ)));
+                var volume = ((box.Half.X * box.Half.Y) * box.Half.Z);
+
+                if ((volume < smallest) && (Vector3.Min(value1: within, value2: (box.Half + slack)) == within)) {
+                    smallest = volume;
+                    found = placed;
+                }
+            }
+        }
+
+        min = (found?.Min ?? default);
+        max = (found?.Max ?? default);
+        return found?.Row;
+    }
+    /// <summary>Returns the placement a seat aims at: the one whose material holds the point just inside the first
+    /// solid surface the seat's aim meets (<see cref="PlacementAt"/>).</summary>
+    /// <param name="seats">The seats' editor state, whose probes answer the aim.</param>
+    /// <param name="definition">The document.</param>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="min">The least corner of the box bounding the placement's material, in world space.</param>
+    /// <param name="max">The greatest corner of that box.</param>
+    /// <returns>The placement, or <see langword="null"/> when the seat presents no view, its aim meets no surface, or
+    /// the surface it meets is no placement's material.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="seats"/> or <paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static WorldPlacement? Aimed(WorldEditorSeats seats, WorldDefinition definition, int slot, out Vector3 min, out Vector3 max) {
+        ArgumentNullException.ThrowIfNull(argument: seats);
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        min = default;
+        max = default;
+        if ((seats.AimProbe?.Invoke(arg: slot) is not { } aim) ||
+            (seats.SurfaceProbe?.Invoke(arg1: slot, arg2: aim, arg3: WorldRenderFarDistance.Resolve(defaults: definition.Render)) is not { } hit)) {
+            return null;
+        }
+
+        var inward = ((hit.Normal.LengthSquared() > 0f) ? -Vector3.Normalize(value: hit.Normal) : Vector3.Normalize(value: aim.Direction));
+
+        return PlacementAt(definition: definition, max: out max, min: out min, point: (hit.Point + (inward * AimedInset)));
+    }
     /// <summary>Returns the snap reference a seat captured in a world, as a lattice of the seat's pitch.</summary>
     /// <param name="seats">The seats' editor state.</param>
     /// <param name="definition">The document.</param>
@@ -193,13 +300,15 @@ public static class WorldEditorPlacing {
             return false;
         }
 
-        var template = (((current is not null) && string.Equals(a: current.PrototypeId, b: prototype, comparisonType: StringComparison.Ordinal))
-            ? current
-            : definition.Placements.FirstOrDefault(predicate: placement => string.Equals(a: placement?.PrototypeId, b: prototype, comparisonType: StringComparison.Ordinal)));
+        var holds = string.Equals(a: held, b: prototype, comparisonType: StringComparison.Ordinal);
+        var template = ((holds ? seats.HeldLikeOf(slot: slot) : null) ??
+            (((current is not null) && string.Equals(a: current.PrototypeId, b: prototype, comparisonType: StringComparison.Ordinal))
+                ? current
+                : FirstOf(definition: definition, prototype: prototype)));
         float scale = (template?.Scale ?? 1f);
         var pitch = seats.GridOf(document: editor, slot: slot).Pitch.Value;
         var snap = seats.SnapOf(document: editor, slot: slot);
-        var turned = ((template?.YawDegrees ?? 0f) + (string.Equals(a: held, b: prototype, comparisonType: StringComparison.Ordinal) ? seats.HeldYawOf(slot: slot) : 0f));
+        var turned = ((template?.YawDegrees ?? 0f) + (holds ? seats.HeldYawOf(slot: slot) : 0f));
         var yaw = ((snap.Enabled ? GridSnap.SnapYawDegrees(stepDegrees: snap.AngleStepDegrees, yawDegrees: turned) : turned) % 360f);
 
         landing = new WorldEditorLanding(

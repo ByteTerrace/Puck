@@ -27,6 +27,46 @@ namespace Puck.World;
 public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient client, WorldPointer? pointer = null, Func<WorldFramePresenter>? presenter = null, WorldContinuum? continuum = null) {
     private static readonly Vector2 Middle = new(value: 0.5f);
 
+    // How many of a seat's latest casts are remembered: a landing takes two a frame (its aim and the drop beneath its
+    // column, WorldEditorPlacing.Land) and a following grid's pointer one more.
+    private const int RememberedCasts = 4;
+
+    // Each seat's latest casts through a static field and what they met. A published field never changes
+    // (WorldClient.PublishStaticField replaces it), so the same ray through the same field meets the same surface: a
+    // seat that holds its view still marches no ray, and its preview costs the frame nothing.
+    private readonly (WorldQueryField? Field, Vector3 Origin, Vector3 Direction, float MaxDistance, WorldEditorPointerHit? Hit)[] m_casts =
+        new (WorldQueryField?, Vector3, Vector3, float, WorldEditorPointerHit?)[PlayerRoster.MaxSlots * RememberedCasts];
+    private readonly int[] m_castNext = new int[PlayerRoster.MaxSlots];
+
+    // A ray's hit in a field, from the seat's remembered casts or marched and remembered. Guarded: the presentation
+    // and a placement verb's admission both ask.
+    private WorldEditorPointerHit? Remembered(int slot, WorldQueryField field, WorldEditorRay ray, float maxDistance) {
+        if ((uint)slot >= (uint)m_castNext.Length) {
+            return Cast(direction: ray.Direction, field: field, maxDistance: maxDistance, origin: ray.Origin);
+        }
+
+        var first = (slot * RememberedCasts);
+
+        lock (m_casts) {
+            for (var index = first; (index < (first + RememberedCasts)); index++) {
+                ref readonly var cast = ref m_casts[index];
+
+                if (ReferenceEquals(objA: cast.Field, objB: field) && (cast.Origin == ray.Origin) && (cast.Direction == ray.Direction) && (cast.MaxDistance == maxDistance)) {
+                    return cast.Hit;
+                }
+            }
+        }
+
+        var hit = Cast(direction: ray.Direction, field: field, maxDistance: maxDistance, origin: ray.Origin);
+
+        lock (m_casts) {
+            m_casts[first + m_castNext[slot]] = (field, ray.Origin, ray.Direction, maxDistance, hit);
+            m_castNext[slot] = ((m_castNext[slot] + 1) % RememberedCasts);
+        }
+
+        return hit;
+    }
+
     private WorldEditorRay? Through(int slot, bool pointerOnly) {
         var view = viewports.Seat(slot: slot);
 
@@ -87,11 +127,11 @@ public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient
         }
 
         return ((client.StaticField is { } field)
-            ? Cast(
-                direction: ray.Direction,
+            ? Remembered(
                 field: field,
                 maxDistance: maxDistance,
-                origin: ray.Origin
+                ray: ray,
+                slot: slot
             )
             : null);
     }

@@ -27,8 +27,15 @@ public sealed partial class WorldRigidAssets {
         public WorldPreviewCopy Wanted;
         public StaticAsset? Asset;
         public WorldPickTarget? Target;
-        // The copy's motion history: a new one whenever the preview lands somewhere else, since it jumps there.
-        public object Motion = new();
+        // The copy's motion history: another one whenever the preview lands somewhere else, since it jumps there. Two
+        // identities taken in turn do that without allocating a frame the preview moves.
+        private readonly object m_motionA = new();
+        private readonly object m_motionB = new();
+        public object Motion;
+
+        public PreviewCopy() => Motion = m_motionA;
+
+        public void Jump() => Motion = (ReferenceEquals(objA: Motion, objB: m_motionA) ? m_motionB : m_motionA);
     }
 
     private readonly List<WorldPreviewCopy> m_previewsWanted = [];
@@ -49,7 +56,8 @@ public sealed partial class WorldRigidAssets {
         m_previewsWanted.Clear();
         foreach (var preview in previews) {
             m_previewsWanted.Add(item: preview);
-            if (m_previewCreations.Add(item: preview.PrototypeId)) { PreviewAssetsVersion++; }
+            // A creation whose template already stands (a placement shows it) needs no reconcile to be previewed.
+            if (m_previewCreations.Add(item: preview.PrototypeId) && !m_staticVariants.ContainsKey(key: preview.PrototypeId)) { PreviewAssetsVersion++; }
         }
     }
     /// <summary>Returns the root transform slot of the preview a seat's view shows, as the composition last seated it.</summary>
@@ -74,7 +82,7 @@ public sealed partial class WorldRigidAssets {
 
                 var preview = m_previews[count++];
 
-                if (preview.Wanted != wanted) { preview.Motion = new object(); }
+                if (preview.Wanted != wanted) { preview.Jump(); }
                 if (!ReferenceEquals(objA: preview.Asset, objB: asset)) { preview.Target = new WorldPickTarget(BodyIndex: null, Placement: null) { Prototype = asset.Creation.Id }; }
                 preview.Wanted = wanted;
                 preview.Asset = asset;

@@ -136,16 +136,24 @@ public sealed class WorldEditorSeats {
     /// <param name="slot">The seat, zero-based.</param>
     /// <returns>The creation id.</returns>
     public string? HeldOf(int slot) => At(slot: slot).Held;
-    /// <summary>Makes a building seat hold a creation to place, or nothing; holding another starts it unturned.</summary>
+    /// <summary>Makes a building seat hold a creation to place, or nothing; holding another, or one picked from a
+    /// placement, starts it unturned.</summary>
     /// <param name="slot">The seat, zero-based.</param>
     /// <param name="creation">The creation id, or <see langword="null"/> to hold nothing.</param>
-    public void Hold(int slot, string? creation) {
+    /// <param name="like">The placement the creation was picked from, whose scale, yaw and solidity what the seat
+    /// places takes, or <see langword="null"/> to place it as the document's placements of it stand.</param>
+    public void Hold(int slot, string? creation, WorldPlacement? like = null) {
         var seat = At(slot: slot);
 
-        if (!string.Equals(a: seat.Held, b: creation, comparisonType: StringComparison.Ordinal)) { seat.HeldYawDegrees = 0f; }
+        if ((like is not null) || !string.Equals(a: seat.Held, b: creation, comparisonType: StringComparison.Ordinal)) { seat.HeldYawDegrees = 0f; }
         seat.Held = creation;
+        seat.HeldLike = like;
         Moved();
     }
+    /// <summary>Returns the placement the creation a seat holds was picked from.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <returns>The placement as it stood when picked, or <see langword="null"/> when the hold was not picked from one.</returns>
+    public WorldPlacement? HeldLikeOf(int slot) => At(slot: slot).HeldLike;
     /// <summary>Returns the yaw a building seat holds its creation at, in degrees, added to the yaw the placed row
     /// would otherwise take.</summary>
     /// <param name="slot">The seat, zero-based.</param>
@@ -367,6 +375,7 @@ public sealed class WorldEditorSeats {
         public int HeldTurn;
         // Build mode: the creation held to place and its yaw, and whether snapping is inverted for now.
         public string? Held;
+        public WorldPlacement? HeldLike;
         public float HeldYawDegrees;
         public bool SnapInverted;
 

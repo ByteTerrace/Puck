@@ -654,10 +654,14 @@ the build page by id like any other.
 
 While a seat builds, its binding bar shows the build page: the world's own bar
 when it places a bank for a page the section's `bar` shows, otherwise that
-`bar` (the standard's: one row of keyboard plates above one of pad plates). A
+`bar` (the standard's: the keys that set the grid, snapping and history above
+the keys that act on placements, above the pad's). Each plate shows its
+control's cap and a mark for what the control does, named by the bar's
+`iconRow` (the standard's `state.buildIcons`, keyed by the page's entry ids). A
 seat whose principal may not mutate placements still builds; its bar reads the
 section's `readOnlyLabel` (`Build (read-only)`), and its edits are refused by
-name at the tick boundary as they are from the console.
+name at the tick boundary as they are from the console. The standard starts a
+building seat with its grid shown and snapping on.
 
 | Verb | Build page | What it does |
 |---|---|---|
@@ -668,8 +672,10 @@ name at the tick boundary as they are from the console.
 | `world.snap reference [<placement>]\|clear` | C | Aligns to a placement's own lattice, drawn as the orange object grid. |
 | `world.snap.invert [on\|off]` | Left Alt, left stick press (held) | Snaps the opposite way while held: free placement with snapping on, the grid with it off. |
 | `world.undo`, `world.redo` | Z, Y, right stick press (undo) | Takes back the seat's last edit, or puts it back: the keys the construction tool uses. |
-| `world.hold [<creation>\|next\|prev\|none]` | X, V, East | Sets the creation the seat holds; its view previews it where `world.place` would put it. |
+| `world.hold [<creation>\|next\|prev\|none\|aimed]` | X, V, East; B picks | Sets the creation the seat holds; its view previews it where `world.place` would put it. `aimed` picks the creation of the placement the seat aims at, to be placed as that placement stands. |
 | `world.place [<creation>] [<id>]` | Enter, South | Puts down what the seat holds, where its preview stands. |
+| `world.remove [<placement>\|aimed] [hold]` | Backspace, Start; T takes | Removes a placement, the aimed one when none is named. With `hold` the seat then holds what it removed, so placing it again moves it. |
+| `world.select [<placement>\|aimed\|none]` | Tab | Makes a placement the seat's current one, which `world.nudge`, `world.turn` and `world.snap reference` act on. |
 | `world.aim [<creation>]` | | Echoes what `world.place` would put down now, and submits nothing. |
 | `world.nudge [<placement>] x\|y\|z <steps>` | WASD, R, F, d-pad | Moves a placement by whole grid steps. |
 | `world.turn [<placement>] <steps>` | Q, E, shoulders | Turns what the seat holds, else a placement, by whole angle steps. |
@@ -721,7 +727,21 @@ The preview follows the seat's aim, grid, snapping and the yaw `world.turn`
 gives the hold, and `world.snap.invert`, held, flips snapping for as long as it
 is held. No other view and no authority sees the preview: it is one rigid copy
 of the creation's own template in the seat's presentation, which casts no
-shadow. `world.aim` echoes the same landing as text.
+shadow. `world.aim` echoes the same landing as text. A seat that holds its view
+still marches no ray: the pointer remembers each seat's latest casts through a
+published static field (`WorldEditorPointer`), and a field is replaced, never
+changed, when the world changes.
+
+The placement a seat aims at is the one whose material holds the point just
+inside the first surface its aim meets, the smallest box when several hold it
+(`WorldEditorPlacing.Aimed`, over the same material boxes), so a post on a
+plate is found before the plate. While a building seat holds nothing, its
+cursor rings that placement's footprint: it is what `world.remove`,
+`world.select aimed` and `world.hold aimed` act on. `world.hold aimed` keeps
+the picked placement's scale, yaw and solidity for what the seat places next;
+`world.remove` submits one `placements` removal through the same queue, guard
+and journal as the upserts, so `world.undo` puts the placement back, and the
+world refuses a removal that would leave a mounted row without its parent.
 
 The grid's lines, the cursor and the preview's tint are the world's:
 `editor.grid.look` (the line and reference colours and opacities, how often a
@@ -735,7 +755,7 @@ the grid per output pixel over the finished picture, so its lines stay one
 width at any render scale and hold still under the temporal resolve.
 
 `world.nudge` and `world.turn` act on the named placement or the seat's current
-one (the one it last placed or moved). A nudge moves along the world axes by
+one (the one it last placed or moved, or chose with `world.select`). A nudge moves along the world axes by
 the grid pitch, or along the captured reference's axes by its lattice; with
 snapping on, the moved axis lands on the lattice. A placement whose position is
 resolved through another row (a parent, an attachment, a board) is refused by

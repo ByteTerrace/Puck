@@ -117,6 +117,12 @@ public sealed partial class WorldFramePresenter {
                 scale: landing.Scale,
                 slot: slot);
             state = (state with { Cursor = new Vector4(value: landing.Position, w: (0.5f * landing.Scale)) });
+        } else if ((path is null) && (Editor.HeldOf(slot: slot) is null) &&
+            (WorldEditorPlacing.Aimed(definition: definition, max: out var max, min: out var min, seats: Editor, slot: slot) is not null)) {
+            // A seat holding nothing marks the placement it aims at, which world.remove, world.select and world.hold
+            // aimed act on: the cursor rings its footprint at its base, through the footprint's corners so the
+            // placement does not hide it.
+            state = (state with { Cursor = new Vector4(x: (0.5f * (min.X + max.X)), y: min.Y, z: (0.5f * (min.Z + max.Z)), w: (0.5f * MathF.Sqrt(x: (((max.X - min.X) * (max.X - min.X)) + ((max.Z - min.Z) * (max.Z - min.Z)))))) });
         }
         return new SeatEditing(Grid: WorldEditorGeometry.InViewFrame(grid: (state with { Look = LookOf(editor: editor) }), path: path), Preview: preview);
     }

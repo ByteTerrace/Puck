@@ -71,6 +71,7 @@ icons {
     // Key caps.
     { name: "key.w", label: "W" }
     { name: "key.a", label: "A" }
+    { name: "key.b", label: "B" }
     { name: "key.s", label: "S" }
     { name: "key.d", label: "D" }
     { name: "key.c", label: "C" }
@@ -81,6 +82,7 @@ icons {
     { name: "key.n", label: "N" }
     { name: "key.q", label: "Q" }
     { name: "key.r", label: "R" }
+    { name: "key.t", label: "T" }
     { name: "key.v", label: "V" }
     { name: "key.x", label: "X" }
     { name: "key.y", label: "Y" }
@@ -89,6 +91,8 @@ icons {
     { name: "key.equals", label: "=" }
     { name: "key.alt", label: "AL" }
     { name: "key.enter", label: "EN" }
+    { name: "key.backspace", label: "BS" }
+    { name: "key.tab", label: "TB" }
     { name: "key.space", glyph { font: mono, glyph: "U+2423" } }
     { name: "mouse.left", label: "LM" }
     { name: "mouse.right", label: "RM" }
@@ -112,6 +116,8 @@ icons {
     { name: "pad.r3", label: "R3" }
     { name: "pad.back", label: "BK" }
     { name: "pad.minus", label: "-" }
+    { name: "pad.start", label: "ST" }
+    { name: "pad.plus", label: "+" }
     { name: "pad.lt", label: "LT" }
     { name: "pad.l2", label: "L2" }
     { name: "pad.zl", label: "ZL" }
@@ -151,6 +157,7 @@ icons {
   badges [
     { source: "keyboard.w", icon: "key.w" }
     { source: "keyboard.a", icon: "key.a" }
+    { source: "keyboard.b", icon: "key.b" }
     { source: "keyboard.s", icon: "key.s" }
     { source: "keyboard.d", icon: "key.d" }
     { source: "keyboard.c", icon: "key.c" }
@@ -161,6 +168,7 @@ icons {
     { source: "keyboard.n", icon: "key.n" }
     { source: "keyboard.q", icon: "key.q" }
     { source: "keyboard.r", icon: "key.r" }
+    { source: "keyboard.t", icon: "key.t" }
     { source: "keyboard.v", icon: "key.v" }
     { source: "keyboard.x", icon: "key.x" }
     { source: "keyboard.y", icon: "key.y" }
@@ -169,6 +177,8 @@ icons {
     { source: "keyboard.equals", icon: "key.equals" }
     { source: "keyboard.altLeft", icon: "key.alt" }
     { source: "keyboard.enter", icon: "key.enter" }
+    { source: "keyboard.backspace", icon: "key.backspace" }
+    { source: "keyboard.tab", icon: "key.tab" }
     { source: "keyboard.space", icon: "key.space" }
     {
       source: "gamepad.leftTrigger"
@@ -218,6 +228,11 @@ icons {
       source: "gamepad.back"
       icon: "pad.back"
       overrides [{ family: "SwitchPro", icon: "pad.minus" }]
+    }
+    {
+      source: "gamepad.start"
+      icon: "pad.start"
+      overrides [{ family: "SwitchPro", icon: "pad.plus" }]
     }
     { source: "gamepad.dpadUp", icon: "arrow.up" }
     { source: "gamepad.dpadDown", icon: "arrow.down" }

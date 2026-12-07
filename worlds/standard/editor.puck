@@ -4,30 +4,93 @@
 // `editor` overlay's context row selects while the seat builds, and the bar that shows the page. `standard.puck`
 // imports it; a world refines any row by id (`editor { snap { angleStepDegrees: 45 } }`) or replaces the page.
 
-// The build page's sources in page order, one row of plates per device family on the bar: the keyboard's above the
-// gamepad's, each row centred on the bar's anchor. The keyboard's are the movement keys, which nudge the placement.
-// The left mouse button scrubs the history row and has no plate.
-let buildKeys = [
-  "keyboard.w", "keyboard.a", "keyboard.s", "keyboard.d", "keyboard.r", "keyboard.f", "keyboard.q", "keyboard.e",
+// The build page's sources, three rows of plates on the bar, each centred on the bar's anchor: the keys that set the
+// grid, snapping and history on top, the keys that act on placements beneath them (the movement keys nudge), and the
+// gamepad's at the bottom. The left mouse button scrubs the history row and has no plate.
+let gridKeys = [
   "keyboard.g", "keyboard.h", "keyboard.minus", "keyboard.equals", "keyboard.n", "keyboard.c", "keyboard.altLeft",
-  "keyboard.x", "keyboard.v", "keyboard.enter", "keyboard.z"
+  "keyboard.z", "keyboard.y"
+]
+let placementKeys = [
+  "keyboard.w", "keyboard.a", "keyboard.s", "keyboard.d", "keyboard.r", "keyboard.f", "keyboard.q", "keyboard.e",
+  "keyboard.x", "keyboard.v", "keyboard.b", "keyboard.enter", "keyboard.backspace", "keyboard.t", "keyboard.tab"
 ]
 let buildPads = [
   "gamepad.back", "gamepad.buttonNorth", "gamepad.buttonWest", "gamepad.buttonSouth", "gamepad.buttonEast",
   "gamepad.dpadLeft", "gamepad.dpadRight", "gamepad.dpadDown", "gamepad.dpadUp", "gamepad.leftShoulder",
-  "gamepad.rightShoulder", "gamepad.leftStickPress"
+  "gamepad.rightShoulder", "gamepad.leftStickPress", "gamepad.rightStickPress", "gamepad.start"
 ]
 let toggleSources = ["gamepad.back"]
 
 seatModes [{ name: "editor", defaultState: "play", states [{ name: "play" }, { name: "build" }] }]
+
+let mono = "jetbrains-mono-regular"
+
+// What each build-page plate shows under its control's cap: a mark for the tool the control works.
+icons [
+  { name: "edit.grid", label: "#" }
+  { name: "edit.gridMode", label: "GM" }
+  { name: "edit.finer", label: "#-" }
+  { name: "edit.coarser", label: "#+" }
+  { name: "edit.snap", label: "SN" }
+  { name: "edit.align", label: "RF" }
+  { name: "edit.free", label: "FR" }
+  { name: "edit.next", glyph { font: mono, glyph: "U+00BB" } }
+  { name: "edit.previous", glyph { font: mono, glyph: "U+00AB" } }
+  { name: "edit.pick", label: "PK" }
+  { name: "edit.place", label: "+" }
+  { name: "edit.remove", glyph { font: mono, glyph: "U+2715" } }
+  { name: "edit.take", label: "TK" }
+  { name: "edit.select", glyph { font: mono, glyph: "U+25C7" } }
+  { name: "edit.undo", label: "UN" }
+  { name: "edit.redo", label: "RE" }
+  { name: "edit.up", glyph { font: mono, glyph: "U+25B2" } }
+  { name: "edit.down", glyph { font: mono, glyph: "U+25BC" } }
+  { name: "edit.turnLeft", label: "TL" }
+  { name: "edit.turnRight", label: "TR" }
+]
+
+state {
+  world {
+    // The mark each build-page plate shows, by its binding entry's id.
+    table buildIcons {
+      build = "act.build"
+      editGrid = "edit.grid"
+      editGridMode = "edit.gridMode"
+      editGridFiner = "edit.finer"
+      editGridCoarser = "edit.coarser"
+      editSnap = "edit.snap"
+      editSnapReference = "edit.align"
+      editSnapFree = "edit.free"
+      editHoldNext = "edit.next"
+      editHoldPrevious = "edit.previous"
+      editPick = "edit.pick"
+      editPlace = "edit.place"
+      editRemove = "edit.remove"
+      editTake = "edit.take"
+      editSelect = "edit.select"
+      editUndo = "edit.undo"
+      editRedo = "edit.redo"
+      editNudgeUp = "edit.up"
+      editNudgeDown = "edit.down"
+      editNudgeLeft = "arrow.left"
+      editNudgeRight = "arrow.right"
+      editNudgeForward = "arrow.up"
+      editNudgeBack = "arrow.down"
+      editTurnLeft = "edit.turnLeft"
+      editTurnRight = "edit.turnRight"
+    }
+  }
+}
 
 editor {
   mode {
     family: "editor"
     activeState: "build"
   }
+  // A seat that starts building sees the grid and places on it; G and N turn either off.
   grid {
-    visible: false
+    visible: true
     mode: Surface
     pitch [0.5, 0.5, 0.5]
     planeY: 0
@@ -47,7 +110,7 @@ editor {
     }
   }
   snap {
-    enabled: false
+    enabled: true
     angleStepDegrees: 15
     surface: true
     objectPatchRadius: 2.5
@@ -80,18 +143,25 @@ editor {
   }
   readOnlyLabel: "Build (read-only)"
   bar {
-    slotSet: concat(buildKeys, buildPads, ["mouse.button1"])
+    slotSet: concat(gridKeys, placementKeys, buildPads, ["mouse.button1"])
     banks [{ alpha: 1, id: "build", pageId: "build" }]
+    iconRow: "state.buildIcons"
+    // The build page holds no page behind a modifier, so the bar draws no modifier row under its plates.
+    modifiers: false
     layout: "build"
     layouts {
       build {
         banks {
           build {
-            pieces [{ table: "keyboard" }, { table: "gamepad" }]
+            pieces [{ table: "grid" }, { table: "placement" }, { table: "gamepad" }]
           }
         }
         tables {
-          keyboard: map(buildKeys, (source, i) => { source: source, x: i - 0.5 * (length(buildKeys) - 1), y: 1 })
+          grid: map(gridKeys, (source, i) => { source: source, x: i - 0.5 * (length(gridKeys) - 1), y: 2 })
+          placement: map(
+            placementKeys,
+            (source, i) => { source: source, x: i - 0.5 * (length(placementKeys) - 1), y: 1 }
+          )
           gamepad: map(buildPads, (source, i) => { source: source, x: i - 0.5 * (length(buildPads) - 1), y: 0 })
         }
       }
@@ -101,10 +171,12 @@ editor {
 
 // The build page: the toggle back to play, the grid (shown, its mode, its pitch) and snapping (on, aligned to a
 // reference), stepping through the creations the seat can hold, placing what it holds where its preview stands, a
-// modifier that snaps the opposite way while held, nudging the seat's current placement by whole grid steps, turning
-// what it holds (else its current placement) by whole angle steps, and a left-button drag along the history scrubber
-// row. Stepping the history, resuming and keeping the future as the `kept` branch are reached through the console
-// (`world.history`).
+// modifier that snaps the opposite way while held, and the tools that act on the placement the seat aims at, which
+// its cursor rings while it holds nothing: pick it (hold its creation as it stands), remove it, take it (remove it
+// and hold it, so placing moves it) and select it as the seat's current placement. Nudging moves the current
+// placement by whole grid steps, turning turns what the seat holds (else its current placement) by whole angle
+// steps, undo and redo step the world's edits, and a left-button drag scrubs the history row. Stepping the history,
+// resuming and keeping the future as the `kept` branch are reached through the console (`world.history`).
 bindingOverlays [
   {
     id: "editor"
@@ -125,131 +197,157 @@ bindingOverlays [
               { command: "player.build", id: "build", label: "Play", sources: toggleSources }
               {
                 command: "world.grid"
-                id: "editor.grid"
+                id: "editGrid"
                 label: "Grid"
                 text: "toggle"
                 sources ["keyboard.g", "gamepad.buttonNorth"]
               }
               {
                 command: "world.grid"
-                id: "editor.grid.next"
+                id: "editGridMode"
                 label: "Grid mode"
                 text: "next"
                 sources ["keyboard.h"]
               }
               {
                 command: "world.grid"
-                id: "editor.grid.finer"
+                id: "editGridFiner"
                 label: "Finer"
                 text: "pitch down"
                 sources ["keyboard.minus"]
               }
               {
                 command: "world.grid"
-                id: "editor.grid.coarser"
+                id: "editGridCoarser"
                 label: "Coarser"
                 text: "pitch up"
                 sources ["keyboard.equals"]
               }
               {
                 command: "world.snap"
-                id: "editor.snap.reference"
+                id: "editSnapReference"
                 label: "Align"
                 text: "reference"
                 sources ["keyboard.c"]
               }
-              { command: "world.nudge", id: "editor.nudge.up", label: "Up", text: "y 1", sources ["keyboard.r"] }
-              { command: "world.nudge", id: "editor.nudge.down", label: "Down", text: "y -1", sources ["keyboard.f"] }
+              { command: "world.nudge", id: "editNudgeUp", label: "Up", text: "y 1", sources ["keyboard.r"] }
+              { command: "world.nudge", id: "editNudgeDown", label: "Down", text: "y -1", sources ["keyboard.f"] }
               {
                 command: "world.snap"
-                id: "editor.snap"
+                id: "editSnap"
                 label: "Snap"
                 text: "toggle"
                 sources ["keyboard.n", "gamepad.buttonWest"]
               }
               {
                 command: "world.snap.invert"
-                id: "editor.snap.invert"
+                id: "editSnapFree"
                 label: "Free"
                 sources ["keyboard.altLeft", "gamepad.leftStickPress"]
               }
               {
                 command: "world.hold"
-                id: "editor.hold.next"
+                id: "editHoldNext"
                 label: "Next"
                 text: "next"
                 sources ["keyboard.x", "gamepad.buttonEast"]
               }
               {
                 command: "world.hold"
-                id: "editor.hold.prev"
+                id: "editHoldPrevious"
                 label: "Previous"
                 text: "prev"
                 sources ["keyboard.v"]
               }
               {
                 command: "world.place"
-                id: "editor.place"
+                id: "editPlace"
                 label: "Place"
                 sources ["keyboard.enter", "gamepad.buttonSouth"]
               }
-              // The keys the construction tool undoes and redoes by. Redo and the pad's undo have no plate: the bar's
-              // slot set is at its ceiling.
+              {
+                command: "world.hold"
+                id: "editPick"
+                label: "Pick"
+                text: "aimed"
+                sources ["keyboard.b"]
+              }
+              {
+                command: "world.remove"
+                id: "editRemove"
+                label: "Remove"
+                sources ["keyboard.backspace", "gamepad.start"]
+              }
+              {
+                command: "world.remove"
+                id: "editTake"
+                label: "Take"
+                text: "aimed hold"
+                sources ["keyboard.t"]
+              }
+              {
+                command: "world.select"
+                id: "editSelect"
+                label: "Select"
+                text: "aimed"
+                sources ["keyboard.tab"]
+              }
+              // The keys the construction tool undoes and redoes by.
               {
                 command: "world.undo"
-                id: "editor.undo"
+                id: "editUndo"
                 label: "Undo"
                 sources ["keyboard.z", "gamepad.rightStickPress"]
               }
               {
                 command: "world.redo"
-                id: "editor.redo"
+                id: "editRedo"
                 label: "Redo"
                 sources ["keyboard.y"]
               }
               {
                 command: "world.nudge"
-                id: "editor.nudge.left"
+                id: "editNudgeLeft"
                 label: "Left"
                 text: "x -1"
                 sources ["keyboard.a", "gamepad.dpadLeft"]
               }
               {
                 command: "world.nudge"
-                id: "editor.nudge.right"
+                id: "editNudgeRight"
                 label: "Right"
                 text: "x 1"
                 sources ["keyboard.d", "gamepad.dpadRight"]
               }
               {
                 command: "world.nudge"
-                id: "editor.nudge.back"
+                id: "editNudgeBack"
                 label: "Back"
                 text: "z 1"
                 sources ["keyboard.s", "gamepad.dpadDown"]
               }
               {
                 command: "world.nudge"
-                id: "editor.nudge.forward"
+                id: "editNudgeForward"
                 label: "Forward"
                 text: "z -1"
                 sources ["keyboard.w", "gamepad.dpadUp"]
               }
               {
                 command: "world.turn"
-                id: "editor.turn.left"
+                id: "editTurnLeft"
                 label: "Turn left"
                 text: "-1"
                 sources ["keyboard.q", "gamepad.leftShoulder"]
               }
               {
                 command: "world.turn"
-                id: "editor.turn.right"
+                id: "editTurnRight"
                 label: "Turn right"
                 text: "1"
                 sources ["keyboard.e", "gamepad.rightShoulder"]
               }
-              { command: "world.history.drag", id: "editor.history.drag", label: "Scrub", sources ["mouse.button1"] }
+              { command: "world.history.drag", id: "editHistoryDrag", label: "Scrub", sources ["mouse.button1"] }
             ]
           }
         }

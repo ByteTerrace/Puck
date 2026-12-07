@@ -15,14 +15,23 @@ public sealed partial class WorldEditorCommandModule {
     public const string NudgeCommand = "world.nudge";
     /// <summary>The verb that puts a placement down where a seat aims.</summary>
     public const string PlaceCommand = "world.place";
+    /// <summary>The verb that removes a placement.</summary>
+    public const string RemoveCommand = "world.remove";
+    /// <summary>The verb that makes a placement the seat's current one.</summary>
+    public const string SelectCommand = "world.select";
     /// <summary>The verb that turns a placement by whole angle steps.</summary>
     public const string TurnCommand = "world.turn";
+
+    // The word that names the placement the acting seat aims at, where a verb takes a placement or a creation.
+    private const string AimedToken = "aimed";
 
     /// <summary>The held verb that makes a seat snap the opposite way while it is held.</summary>
     public const string SnapInvertCommand = "world.snap.invert";
     private static readonly CommandForms WorldSnapInvertForms = CommandForms.Of(verb: SnapInvertCommand, "[on|off]");
     private static readonly CommandForms WorldAimForms = CommandForms.Of(verb: AimCommand, "[<creation>]");
-    private static readonly CommandForms WorldHoldForms = CommandForms.Of(verb: HoldCommand, "[<creation>|next|prev|none]");
+    private static readonly CommandForms WorldHoldForms = CommandForms.Of(verb: HoldCommand, "[<creation>|next|prev|none|aimed]");
+    private static readonly CommandForms WorldRemoveForms = CommandForms.Of(verb: RemoveCommand, "[<placement>|aimed] [hold]");
+    private static readonly CommandForms WorldSelectForms = CommandForms.Of(verb: SelectCommand, "[<placement>|aimed|none]");
     private static readonly CommandForms WorldNudgeForms = CommandForms.Of(verb: NudgeCommand, "[<placement>] x|y|z <steps>");
     private static readonly CommandForms WorldPlaceForms = CommandForms.Of(verb: PlaceCommand, "[<creation>] [<id>]");
     private static readonly CommandForms WorldTurnForms = CommandForms.Of(verb: TurnCommand, "[<placement>] <steps>");
@@ -108,6 +117,14 @@ public sealed partial class WorldEditorCommandModule {
         if (token == "none") {
             seats.Hold(creation: null, slot: slot);
             return new CommandResult(Output: $"[{HoldCommand}: seat {seat} holds nothing]");
+        }
+        if (token == AimedToken) {
+            if (WorldEditorPlacing.Aimed(definition: world.Definition, max: out _, min: out _, seats: seats, slot: slot) is not { } aimed) {
+                return CommandResult.Error(output: $"[{HoldCommand}: seat {seat} aims at no placement]");
+            }
+
+            seats.Hold(creation: aimed.PrototypeId, like: aimed, slot: slot);
+            return new CommandResult(Output: $"[{HoldCommand}: seat {seat} holds '{aimed.PrototypeId}' as '{aimed.Id}' stands]");
         }
         if (token is "next" or "prev") {
             var palette = Palette(definition: world.Definition);
@@ -306,7 +323,121 @@ public sealed partial class WorldEditorCommandModule {
 
         return Admit(admission: admission, context: context, slot: slot, target: target, world: world);
     }
+    // The placement a word names for the acting seat: the one it aims at for the aimed word or none, else the id.
+    private bool TryNamedOrAimed(EditWorld world, int slot, string? named, string verb, out string id, out CommandResult refusal) {
+        refusal = CommandResult.None;
+
+        if ((named is not null) && (named != AimedToken)) {
+            id = named;
+
+            return true;
+        }
+        if (WorldEditorPlacing.Aimed(definition: world.Definition, max: out _, min: out _, seats: seats, slot: slot) is { } aimed) {
+            id = aimed.Id;
+
+            return true;
+        }
+
+        id = string.Empty;
+        refusal = CommandResult.Error(output: $"[{verb}: seat {PlayerRoster.DisplayNumber(slot: slot)} aims at no placement; name one]");
+
+        return false;
+    }
+    private CommandResult SelectHandler(CommandContext context, WireArgs args) {
+        if (args.Count > 1) {
+            return WorldSelectForms.Refuse();
+        }
+        if (!TryEditWorld(context: context, refusal: out var refusal, verb: SelectCommand, world: out var world)) {
+            return refusal;
+        }
+
+        var slot = context.Slot;
+        var seat = PlayerRoster.DisplayNumber(slot: slot);
+
+        if (args.Count == 0) {
+            return new CommandResult(Output: ((seats.CurrentOf(slot: slot, world: world.Name) is { } current)
+                ? $"[{SelectCommand}: seat {seat}'s current placement in '{world.Name}' is '{current}']"
+                : $"[{SelectCommand}: seat {seat} has no current placement in '{world.Name}']"));
+        }
+        if (args.Is(index: 0, value: "none")) {
+            seats.SetCurrent(placement: null, slot: slot, world: world.Name);
+
+            return new CommandResult(Output: $"[{SelectCommand}: seat {seat} has no current placement in '{world.Name}']");
+        }
+        if (!TryNamedOrAimed(id: out var id, named: args[0].ToString(), refusal: out refusal, slot: slot, verb: SelectCommand, world: world)) {
+            return refusal;
+        }
+        if (WorldDefinitionRows.FindPlacement(id: id, placements: world.Definition.Placements) is null) {
+            return CommandResult.Error(output: $"[{SelectCommand}: no placement '{id}' in '{world.Name}']");
+        }
+
+        seats.SetCurrent(placement: id, slot: slot, world: world.Name);
+
+        return new CommandResult(Output: $"[{SelectCommand}: seat {seat}'s current placement in '{world.Name}' is '{id}']");
+    }
+    private CommandResult RemoveHandler(CommandContext context, WireArgs args) {
+        var holds = ((args.Count > 0) && args.Is(index: (args.Count - 1), value: "hold"));
+        var named = (args.Count - (holds ? 1 : 0));
+
+        if (named > 1) {
+            return WorldRemoveForms.Refuse();
+        }
+        if (!TryEditWorld(context: context, refusal: out var editRefusal, verb: RemoveCommand, world: out var world)) {
+            return editRefusal;
+        }
+
+        var slot = context.Slot;
+
+        if (!TryNamedOrAimed(id: out var id, named: ((named == 1) ? args[0].ToString() : null), refusal: out var refusal, slot: slot, verb: RemoveCommand, world: world) ||
+            !TryTargetOf(refusal: out refusal, source: out var source, target: out var target, verb: RemoveCommand, world: world)) {
+            return refusal;
+        }
+
+        WorldPlacement? removed = null;
+        var admission = target.Queue.Offer(
+            compose: (WorldDeliveredDocument document, WorldPlacement? basis, bool queues, out CommandResult composeRefusal) => {
+                if (basis is null) {
+                    composeRefusal = CommandResult.Error(output: $"[{RemoveCommand}: no placement '{id}' in '{world.Name}']");
+
+                    return null;
+                }
+
+                removed = basis;
+
+                return ComposeRemoval(context: context, queues: queues, refusal: out composeRefusal, row: basis, source: source, verb: RemoveCommand, world: world);
+            },
+            id: id,
+            source: source,
+            verb: RemoveCommand
+        );
+        var result = Admit(admission: admission, context: context, slot: slot, target: target, world: world);
+
+        // The seat takes up what it removed, as it stood, so placing it again moves it.
+        if (holds && !result.IsError && (removed is not null)) {
+            seats.Hold(creation: removed.PrototypeId, like: removed, slot: slot);
+        }
+
+        return result;
+    }
     private IEnumerable<CommandDefinition> PlacementVerbs() {
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            name: RemoveCommand,
+            description: $"Removes a placement: {WorldRemoveForms.Spelling}. With no placement named, or {AimedToken}, it removes the one the acting seat aims at: the placement whose material holds the first solid surface the seat's aim meets, the smallest when several do. With hold, the seat then holds the removed creation as it stood (its scale, yaw and solidity), so {PlaceCommand} puts it down again elsewhere: a move. The world refuses a removal that would leave another row without its parent. world.undo puts the placement back.",
+            forms: WorldRemoveForms,
+            handler: RemoveHandler,
+            routing: CommandRouting.Simulation
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            name: SelectCommand,
+            description: $"Makes a placement the acting seat's current one, which {NudgeCommand}, {TurnCommand} and world.snap reference act on when they name none: {WorldSelectForms.Spelling}. {AimedToken} takes the placement the seat aims at; none clears it. Bare, it echoes the current placement. Submits nothing.",
+            forms: WorldSelectForms,
+            handler: SelectHandler,
+            routing: CommandRouting.Immediate
+        );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
@@ -320,7 +451,7 @@ public sealed partial class WorldEditorCommandModule {
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: HoldCommand,
-            description: $"Sets the creation the acting seat holds to place: {WorldHoldForms.Spelling}. While a building seat holds one, its own view previews it where {PlaceCommand} would put it, following the seat's aim, grid and snapping; no other view, and no authority, sees the preview. next and prev step through the creations the world's placements show, in document order; none holds nothing. Bare, it echoes what the seat holds. Presentation state: nothing is submitted.",
+            description: $"Sets the creation the acting seat holds to place: {WorldHoldForms.Spelling}. While a building seat holds one, its own view previews it where {PlaceCommand} would put it, following the seat's aim, grid and snapping; no other view, and no authority, sees the preview. next and prev step through the creations the world's placements show, in document order; none holds nothing; aimed holds the creation of the placement the seat aims at, to be placed as that placement stands (its scale, yaw and solidity). Bare, it echoes what the seat holds. Presentation state: nothing is submitted.",
             forms: WorldHoldForms,
             handler: HoldHandler,
             routing: CommandRouting.Immediate
