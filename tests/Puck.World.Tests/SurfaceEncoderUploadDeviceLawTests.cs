@@ -118,6 +118,9 @@ public sealed class SurfaceEncoderUploadDeviceLawTests {
             owner: nameof(SurfaceEncoderUploadDeviceLawTests),
             pipelines: new GpuPassPipelineCache()
         )) {
+            // The encode's pipeline builds off the caller's thread, and a read before it stands reads nothing
+            // (SurfaceEncoder.IsReady), so the law waits for it as a reader polls it frame by frame.
+            Assert.True(condition: SpinWait.SpinUntil(condition: () => encoder.IsReady, timeout: TimeSpan.FromMinutes(minutes: 2)), userMessage: $"{backend}: the display encode's pipeline never built.");
             encoded = encoder.ReadSurface(surface: Surface.CpuPixels(
                 format: format,
                 height: Height,
