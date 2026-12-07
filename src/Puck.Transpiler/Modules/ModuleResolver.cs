@@ -215,7 +215,7 @@ public static class ModuleResolver {
         protected override PuckSyntaxRewriter Within(SyntaxNode parent, SyntaxNode child) =>
             Without(names: SyntaxScopes.Binds(child: child, node: parent).Select(selector: static binder => binder.Name));
 
-        private bool TryRewriteName(QualifiedName name, out string replacement, out IReadOnlyList<string> members) {
+        private bool TryRewriteName(QualifiedName name, out string replacement, out IReadOnlyList<string> members, bool skipIdentity = false) {
             var prefix = name.ToString();
             var count = name.Segments.Count;
             while (!symbols.TryGetValue(key: prefix, value: out replacement!)) {
@@ -227,7 +227,7 @@ public static class ModuleResolver {
                 count--;
             }
             members = (count == name.Segments.Count ? [] : [.. name.Segments.Skip(count: count)]);
-            return true;
+            return !skipIdentity || replacement != prefix;
         }
 
         protected override Puck.State.ExpressionSpelling.SyntaxNode RewriteOperandSyntax(Puck.State.ExpressionSpelling.SyntaxNode node, DocumentValueForm form) {
@@ -240,13 +240,21 @@ public static class ModuleResolver {
                     Body = Without(names: [let.Name]).RewriteOperandSyntax(let.Body, DocumentValueForm.Expression),
                 };
             }
+            // An already-qualified operand binds through its parsed access chain.
             if (form != DocumentValueForm.Key && QualifiedName.From(syntax: node) is { } name &&
-                TryRewriteName(name: name, replacement: out var replacement, members: out var members)) {
-                Operand.SyntaxNode reference = new Operand.SourceName(Name: replacement);
-                foreach (var member in members) {
-                    reference = new Operand.SourceAccess(Target: reference, Member: member);
+                TryRewriteName(name: name, replacement: out var replacement, members: out var members, skipIdentity: true)) {
+                return ReplacePrefix(node, members.Count);
+
+                Operand.SyntaxNode ReplacePrefix(Operand.SyntaxNode current, int tail) {
+                    if (tail > 0 && current is Operand.SourceAccess access) {
+                        return access with { Target = ReplacePrefix(access.Target, tail - 1) };
+                    }
+                    Operand.SyntaxNode reference = new Operand.SourceName(replacement).WithLocationOf((Operand.NamedSourceNode)current);
+                    for (var index = 0; index < tail; index++) {
+                        reference = new Operand.SourceAccess(reference, members[index]);
+                    }
+                    return reference;
                 }
-                return reference;
             }
             var rewritten = base.RewriteOperandSyntax(form: form, node: node);
             return (rewritten is Operand.SourceCall call && symbols.TryGetValue(key: call.Name, value: out var callable))
@@ -255,11 +263,25 @@ public static class ModuleResolver {
         protected override ExpressionNode RewriteExpression(ExpressionNode expression) {
             if (QualifiedName.From(expression: expression) is { } name &&
                 TryRewriteName(name: name, replacement: out var replacement, members: out var members)) {
-                ExpressionNode reference = new IdentifierExpressionNode(replacement, expression.Offset, expression.Length, expression.Line, expression.Column);
-                foreach (var member in members) {
-                    reference = new MemberAccessExpressionNode(reference, member, expression.Offset, expression.Length, expression.Line, expression.Column);
+                return ReplacePrefix(expression, members.Count) with { Parenthesized = expression.Parenthesized, Trivia = expression.Trivia };
+
+                ExpressionNode ReplacePrefix(ExpressionNode current, int tail) {
+                    if (tail > 0 && current is MemberAccessExpressionNode access) {
+                        return new MemberAccessExpressionNode(ReplacePrefix(access.Target, tail - 1), access.Member,
+                            expression.Offset, expression.Length, expression.Line, expression.Column) { NameSpan = access.NameSpan };
+                    }
+                    ExpressionNode reference = new IdentifierExpressionNode(replacement, expression.Offset, expression.Length, expression.Line, expression.Column) {
+                        NameSpan = current switch {
+                            MemberAccessExpressionNode member => member.NameSpan,
+                            IdentifierExpressionNode identifier => identifier.NameSpan ?? identifier.Span,
+                            _ => null,
+                        },
+                    };
+                    for (var index = 0; index < tail; index++) {
+                        reference = new MemberAccessExpressionNode(reference, members[index], expression.Offset, expression.Length, expression.Line, expression.Column);
+                    }
+                    return reference;
                 }
-                return reference with { Parenthesized = expression.Parenthesized, Trivia = expression.Trivia };
             }
             var rewritten = base.RewriteExpression(expression: expression);
             return (rewritten is CallExpressionNode call && symbols.TryGetValue(key: call.Name, value: out var callable))

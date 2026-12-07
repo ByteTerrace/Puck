@@ -187,6 +187,8 @@ public sealed partial record ExportNode(
 ) {
     /// <summary>Gets whether the author wrote an export facet before the names.</summary>
     public bool FacetExplicit { get; init; } = true;
+    /// <summary>Gets the authored span of each name's last segment, in order.</summary>
+    public IReadOnlyList<SourceSpan> NameSpans { get; init; } = [];
 }
 /// <summary>A compile-time variable declaration: <c>let name = expression</c>.</summary>
 /// <param name="Name">The identifier name.</param>
@@ -210,6 +212,8 @@ public sealed partial record LetNode(
 ) {
     /// <summary>Gets the defining source path when this declaration came through an import.</summary>
     public string? DefinitionPath { get; init; }
+    /// <summary>Gets the declaration's authored name span.</summary>
+    public SourceSpan? NameSpan { get; init; }
 }
 /// <summary>A compile-time parametric template: <c>template name(p1 = v1, ...) { ... }</c>.</summary>
 /// <param name="Name">The template identifier.</param>
@@ -242,6 +246,8 @@ public sealed partial record TemplateNode(
     public bool IsRuleBody { get; init; }
     /// <summary>Gets the defining source path when this declaration came through an import.</summary>
     public string? DefinitionPath { get; init; }
+    /// <summary>Gets the declaration's authored name span.</summary>
+    public SourceSpan? NameSpan { get; init; }
 }
 /// <summary>One formal parameter of a template declaration.</summary>
 /// <param name="Name">The parameter name.</param>
@@ -411,7 +417,10 @@ public sealed partial record IdentifierExpressionNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Gets the last segment's authored span when the identifier covers more than that name.</summary>
+    public SourceSpan? NameSpan { get; init; }
+}
 /// <summary>A member access expression: <c>target.member</c>.</summary>
 /// <param name="Target">The object or namespace expression.</param>
 /// <param name="Member">The member identifier.</param>
@@ -431,7 +440,10 @@ public sealed partial record MemberAccessExpressionNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Gets the authored member name span.</summary>
+    public SourceSpan? NameSpan { get; init; }
+}
 /// <summary>A function or operation invocation: <c>name(arg1, name2: arg2)</c>.</summary>
 /// <param name="Name">The function or operation name.</param>
 /// <param name="Arguments">The positional and named argument expressions.</param>
@@ -454,6 +466,8 @@ public sealed partial record CallExpressionNode(
 ) {
     /// <summary>Whether the call invokes a builtin already resolved at the site that passed it.</summary>
     public bool IsBuiltin { get; internal init; }
+    /// <summary>Gets the authored span of the callee's last segment.</summary>
+    public SourceSpan? NameSpan { get; init; }
 }
 /// <summary>An argument to a call expression, optionally named.</summary>
 /// <param name="Name">The parameter name when explicitly named.</param>

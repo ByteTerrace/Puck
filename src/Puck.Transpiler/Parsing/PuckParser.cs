@@ -489,6 +489,7 @@ public static partial class PuckParser {
             if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var functionName)) {
                 throw CreateException(context: context, message: "Expected a name after 'function'");
             }
+            var nameSpan = NameTailSpan(context, functionName);
             var parameters = ParseParameterList(context: context, owner: $"function '{functionName}'");
 
             SkipWhiteSpace(context: context);
@@ -513,7 +514,7 @@ public static partial class PuckParser {
             var functionLength = (context.Scanner.Cursor.Offset - startOffset);
 
             return new LetNode(Column: col, Length: functionLength, Line: line, Name: functionName, Offset: startOffset,
-                Value: new FunctionExpressionNode(Body: body, Column: col, Length: functionLength, Line: line, Offset: startOffset, Parameters: parameters));
+                Value: new FunctionExpressionNode(Body: body, Column: col, Length: functionLength, Line: line, Offset: startOffset, Parameters: parameters)) { NameSpan = nameSpan };
         }
 
         if (TryMatchStatementKeyword(context: context, keyword: "let")) {
@@ -536,7 +537,7 @@ public static partial class PuckParser {
             if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var moduleName)) {
                 throw CreateException(context: context, message: "Expected module name after 'use'");
             }
-            moduleName = ReadDottedIdentifier(context: context, expectedAfterDotMessage: "Expected module name after '.'", initialName: moduleName);
+            moduleName = ReadDottedIdentifier(context, moduleName, "Expected module name after '.'", out var nameSpan);
             string? alias = null;
 
             SkipWhiteSpace(context: context);
@@ -547,7 +548,7 @@ public static partial class PuckParser {
                 }
             }
             SkipWhiteSpace(context: context);
-            var invocation = ParseCallExpression(col: callColumn, context: context, functionName: moduleName, line: callLine, startOffset: callStart);
+            var invocation = ParseCallExpression(col: callColumn, context: context, functionName: moduleName, line: callLine, startOffset: callStart, nameSpan: nameSpan);
 
             return new ExpressionStatementNode(invocation, startOffset, (cursor.Offset - startOffset), line, col) {
                 IsUse = true,
@@ -616,12 +617,14 @@ public static partial class PuckParser {
             }
 
             var names = new List<string>();
+            var nameSpans = new List<SourceSpan>();
             var facetExplicit = (facet is "read" or "reads" or "action" or "actions" or "binding" or "bindings");
 
             if (!facetExplicit) {
-                var exportName = ReadDottedIdentifier(context: context, expectedAfterDotMessage: "Expected export name after '.'", initialName: facet);
+                var exportName = ReadDottedIdentifier(context, facet, "Expected export name after '.'", out var nameSpan);
 
                 names.Add(item: exportName);
+                nameSpans.Add(nameSpan);
                 facet = "read";
                 SkipWhiteSpace(context: context);
                 while (TryConsume(c: ',', context: context)) {
@@ -629,8 +632,9 @@ public static partial class PuckParser {
                     if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var nextName)) {
                         throw CreateException(context: context, message: "Expected export name after ','");
                     }
-                    nextName = ReadDottedIdentifier(context: context, expectedAfterDotMessage: "Expected export name after '.'", initialName: nextName);
+                    nextName = ReadDottedIdentifier(context, nextName, "Expected export name after '.'", out nameSpan);
                     names.Add(item: nextName);
+                    nameSpans.Add(nameSpan);
                     SkipWhiteSpace(context: context);
                 }
             }
@@ -643,24 +647,14 @@ public static partial class PuckParser {
                 || ContinuesOnDeeperIndentedLine(context, context.Scanner.Cursor.Offset, col))) {
                 while (true) {
                     SkipWhiteSpace(context: context);
+                    var nameStart = cursor.Offset;
                     if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var exportName)) {
-                        while (true) {
-                            var beforeDot = context.Scanner.Cursor.Position;
-
-                            SkipWhiteSpace(context: context);
-                            if (!TryConsume(c: '.', context: context)) {
-                                context.Scanner.Cursor.ResetPosition(position: beforeDot);
-                                break;
-                            }
-                            SkipWhiteSpace(context: context);
-                            if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var member)) {
-                                throw CreateException(context: context, message: "Expected export name after '.'");
-                            }
-                            exportName += $".{member}";
-                        }
+                        exportName = ReadDottedIdentifier(context, exportName, "Expected export name after '.'", out var nameSpan);
                         names.Add(item: exportName);
+                        nameSpans.Add(nameSpan);
                     } else if ((context.Scanner.Cursor.Current == '`') && TryReadBackquotedName(context: context, name: out var backquoted)) {
                         names.Add(item: backquoted);
+                        nameSpans.Add(Tokens(context).Span(nameStart + 1, cursor.Offset - 1));
                     } else if (TryReadName(admitted: NameForms.String, context: context, spelling: out _, text: out var exportStr)) {
                         // An exported name is a name: one the bare form cannot carry is backquoted, never quoted.
                         diagnostics?.ReportError(
@@ -669,6 +663,7 @@ public static partial class PuckParser {
                             span: new SourceSpan(startOffset, (context.Scanner.Cursor.Offset - startOffset), line, col)
                         );
                         names.Add(item: exportStr);
+                        nameSpans.Add(Tokens(context).Span(nameStart, cursor.Offset));
                     } else {
                         break;
                     }
@@ -682,7 +677,7 @@ public static partial class PuckParser {
 
             var len = (context.Scanner.Cursor.Offset - startOffset);
 
-            return new ExportNode(Column: col, Facet: facet, Length: len, Line: line, Names: names, Offset: startOffset) { FacetExplicit = facetExplicit };
+            return new ExportNode(Column: col, Facet: facet, Length: len, Line: line, Names: names, Offset: startOffset) { FacetExplicit = facetExplicit, NameSpans = nameSpans };
         }
 
         var shadeStart = cursor.Position;
@@ -702,6 +697,7 @@ public static partial class PuckParser {
             if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var templateName)) {
                 throw CreateException(context: context, message: "Expected identifier after 'template'");
             }
+            var nameSpan = NameTailSpan(context, templateName);
 
             var owner = (isShade ? $"shade template '{templateName}'" : (isModule ? $"module '{templateName}'" : $"template '{templateName}'"));
             var parameters = ParseParameterList(allowModuleKinds: isModule, allowStructural: isShade, context: context, owner: owner);
@@ -716,7 +712,7 @@ public static partial class PuckParser {
             var body = ParseBlock(context, identifier: templateName, name: null, target: null, startOffset: bodyStart, line: bodyLine, col: bodyColumn, diagnostics: diagnostics, schema: schema, vocabulary: vocabulary);
             var len = (cursor.Offset - startOffset);
 
-            return new TemplateNode(Body: body, Column: col, Length: len, Line: line, Name: templateName, Offset: startOffset, Parameters: parameters) { IsModule = isModule, IsShade = isShade };
+            return new TemplateNode(Body: body, Column: col, Length: len, Line: line, Name: templateName, Offset: startOffset, Parameters: parameters) { IsModule = isModule, IsShade = isShade, NameSpan = nameSpan };
         }
 
         if (TryMatchRuleScopeKeyword(context: context)) {
@@ -858,16 +854,18 @@ public static partial class PuckParser {
         RefuseMisplacedConstruct(col: col, context: context, identifier: firstId, line: line, nextOffset: afterFirstIdOffset, startOffset: startOffset);
 
         var callee = firstId;
+        SourceSpan? calleeSpan = null;
 
         if (!firstSpelling.Quoted && TryReadQualifiedCallee(callee: out var qualified, context: context, initialName: firstId)) {
             callee = qualified;
+            calleeSpan = NameTailSpan(context, callee);
         }
 
         SkipWhiteSpace(context: context);
 
         // Check if invocation: name(...) or alias.name(...)
         if (cursor.Current == '(') {
-            var callExpr = ParseCallExpression(col: col, context: context, functionName: callee, line: line, startOffset: startOffset);
+            var callExpr = ParseCallExpression(col: col, context: context, functionName: callee, line: line, startOffset: startOffset, nameSpan: calleeSpan);
             var len = (cursor.Offset - startOffset);
 
             return new ExpressionStatementNode(Column: col, Expression: callExpr, Length: len, Line: line, Offset: startOffset);
@@ -1141,7 +1139,7 @@ public static partial class PuckParser {
                 }
                 var len = (context.Scanner.Cursor.Offset - expr.Offset);
 
-                expr = new MemberAccessExpressionNode(Target: expr, Member: member, Offset: expr.Offset, Length: len, Line: expr.Line, Column: expr.Column);
+                expr = new MemberAccessExpressionNode(Target: expr, Member: member, Offset: expr.Offset, Length: len, Line: expr.Line, Column: expr.Column) { NameSpan = NameTailSpan(context, member) };
                 continue;
             }
 
@@ -1166,11 +1164,11 @@ public static partial class PuckParser {
             // Function call on identifier expression: expr(arg1, arg2)
             if (cur == '(' && BreaksListItem(context)) { break; }
             if ((cur == '(') && (expr is IdentifierExpressionNode identExpr)) {
-                expr = ParseCallExpression(context, identExpr.Name, identExpr.Offset, identExpr.Line, identExpr.Column);
+                expr = ParseCallExpression(context, identExpr.Name, identExpr.Offset, identExpr.Line, identExpr.Column, identExpr.NameSpan ?? identExpr.Span);
                 continue;
             }
             if ((cur == '(') && (expr is MemberAccessExpressionNode memberCall) && (QualifiedName.From(expression: memberCall) is { } qualifiedName)) {
-                expr = ParseCallExpression(context, qualifiedName.ToString(), memberCall.Offset, memberCall.Line, memberCall.Column);
+                expr = ParseCallExpression(context, qualifiedName.ToString(), memberCall.Offset, memberCall.Line, memberCall.Column, memberCall.NameSpan);
                 continue;
             }
 
@@ -1217,7 +1215,8 @@ public static partial class PuckParser {
 
             SkipWhiteSpace(context: context);
             return ((cursor.Current == '(' && !BreaksListItem(context))
-                ? ParseCallExpression(col: col, context: context, functionName: quoted, line: line, startOffset: startOffset)
+                ? ParseCallExpression(col: col, context: context, functionName: quoted, line: line, startOffset: startOffset,
+                    nameSpan: Tokens(context).Span(startOffset + 1, startOffset + length - 1))
                 : new IdentifierExpressionNode(Column: col, Length: length, Line: line, Name: $"`{quoted}`", Offset: startOffset));
         }
 
@@ -1286,7 +1285,9 @@ public static partial class PuckParser {
                 return new LiteralExpressionNode(Value: null, Unit: null, Offset: startOffset, Length: len, Line: line, Column: col);
             }
 
-            return new IdentifierExpressionNode(Column: col, Length: len, Line: line, Name: ident, Offset: startOffset);
+            return new IdentifierExpressionNode(Column: col, Length: len, Line: line, Name: ident, Offset: startOffset) {
+                NameSpan = !ident.StartsWith('$') && QualifiedName.HasMember(ident) ? NameTailSpan(context, ident) : null,
+            };
         }
 
         throw CreateException(context: context, message: DiagnosticText.Compose(
@@ -1513,6 +1514,7 @@ public static partial class PuckParser {
         if (!TryReadName(context, NameForms.Identifier, out var name, out _)) {
             throw CreateException(context, "Expected identifier after 'let'");
         }
+        var nameSpan = NameTailSpan(context, name);
         var colon = false;
         if (!TryConsume(context, '=') && !(colon = TryConsume(context, ':'))) {
             throw CreateException(context, $"Expected '=' or ':' after variable name '{name}'");
@@ -1525,7 +1527,7 @@ public static partial class PuckParser {
             var (valueLine, valueColumn) = GetLineAndColumn(context.Scanner.Buffer, valueStart);
             value = new UnitAnnotationNode(Unit: unit, Value: value, Offset: valueStart, Length: cursor.Offset - valueStart, Line: valueLine, Column: valueColumn);
         }
-        return new LetNode(Name: name, Value: value, Offset: start, Length: cursor.Offset - start, Line: line, Column: column);
+        return new LetNode(Name: name, Value: value, Offset: start, Length: cursor.Offset - start, Line: line, Column: column) { NameSpan = nameSpan };
     }
 
     private static ArrayExpressionNode ParseArrayExpression(ParseContext context) {
@@ -1603,7 +1605,7 @@ public static partial class PuckParser {
         return new ObjectExpressionNode(Properties: properties, Offset: start, Length: cursor.Offset - start, Line: line, Column: column);
     }
 
-    private static CallExpressionNode ParseCallExpression(ParseContext context, string functionName, int startOffset, int line, int col) {
+    private static CallExpressionNode ParseCallExpression(ParseContext context, string functionName, int startOffset, int line, int col, SourceSpan? nameSpan = null) {
         var cursor = context.Scanner.Cursor;
         var arguments = ReadList(context, '(', ')', $"call to '{functionName}'", ListSeparators.Comma, index => {
             var start = cursor.Offset;
@@ -1621,7 +1623,10 @@ public static partial class PuckParser {
         if (next < tokens.Source.Length && tokens.Source[next] == '(' && !tokens.HasLineBreak(cursor.Offset, next)) {
             throw tokens.Fault(next, "A call's result cannot be called.");
         }
-        return new CallExpressionNode(Name: functionName, Arguments: arguments, Offset: startOffset, Length: cursor.Offset - startOffset, Line: line, Column: col);
+        nameSpan ??= tokens.At(startOffset) is { Kind: SourceLexemes.Kind.String } quoted
+            ? tokens.Span(startOffset + quoted.Fence, quoted.End - quoted.Fence)
+            : tokens.Span(startOffset, startOffset + functionName.Length);
+        return new CallExpressionNode(Name: functionName, Arguments: arguments, Offset: startOffset, Length: cursor.Offset - startOffset, Line: line, Column: col) { NameSpan = nameSpan };
     }
     private static bool TryMatchKeyword(ParseContext context, string keyword) {
         var cursor = context.Scanner.Cursor;
@@ -1745,6 +1750,7 @@ public static partial class PuckParser {
         if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var templateName)) {
             throw CreateException(context: context, message: "Expected a name after 'rule template'");
         }
+        var nameSpan = NameTailSpan(context, templateName);
         var parameters = ParseParameterList(context: context, owner: $"rule template '{templateName}'");
 
         SkipWhiteSpace(context: context);
@@ -1767,7 +1773,7 @@ public static partial class PuckParser {
         var (bodyLine, bodyColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: bodyStart);
         var body = new BlockNode(Column: bodyColumn, Identifier: templateName, Length: (cursor.Offset - bodyStart), Line: bodyLine, Name: null, Offset: bodyStart, Statements: statements, Target: null);
 
-        return new TemplateNode(Body: body, Column: col, Length: (cursor.Offset - startOffset), Line: line, Name: templateName, Offset: startOffset, Parameters: parameters) { IsRuleBody = true };
+        return new TemplateNode(Body: body, Column: col, Length: (cursor.Offset - startOffset), Line: line, Name: templateName, Offset: startOffset, Parameters: parameters) { IsRuleBody = true, NameSpan = nameSpan };
     }
     private static bool TryMatchStatementKeyword(ParseContext context, string keyword) {
         var cursor = context.Scanner.Cursor;
@@ -1845,8 +1851,15 @@ public static partial class PuckParser {
 
         return false;
     }
-    private static string ReadDottedIdentifier(ParseContext context, string initialName, string expectedAfterDotMessage) {
+    private static SourceSpan NameTailSpan(ParseContext context, string name) {
+        var end = context.Scanner.Cursor.Offset;
+        var length = name.Length - (name.LastIndexOf(QualifiedName.Separator) + 1);
+        return Tokens(context).Span(end - length, end);
+    }
+
+    private static string ReadDottedIdentifier(ParseContext context, string initialName, string expectedAfterDotMessage, out SourceSpan nameSpan) {
         var result = initialName;
+        nameSpan = NameTailSpan(context, initialName);
 
         while (true) {
             SkipWhiteSpace(context: context);
@@ -1858,6 +1871,7 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: expectedAfterDotMessage);
             }
             result += $".{member}";
+            nameSpan = NameTailSpan(context, member);
         }
 
         return result;
