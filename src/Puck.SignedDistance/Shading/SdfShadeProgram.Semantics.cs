@@ -59,7 +59,7 @@ public sealed partial class SdfShadeProgram {
         if (op == SdfShadeOp.Component) { bits = [args[0].Bits[immediate]]; return true; }
         if (SdfShadeOps.IsUInt(type: type)) { return false; }
         if (op == SdfShadeOp.Equal && args[0].Type == SdfShadeType.UInt) {
-            bits = [BitConverter.SingleToUInt32Bits(args[0].Bits[0] == args[1].Bits[0] ? 1f : 0f)];
+            bits = [BitConverter.SingleToUInt32Bits(value: args[0].Bits[0] == args[1].Bits[0] ? 1f : 0f)];
             return true;
         }
         if (op is not (SdfShadeOp.Add or SdfShadeOp.Subtract or SdfShadeOp.Multiply or SdfShadeOp.Divide or

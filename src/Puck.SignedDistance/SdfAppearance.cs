@@ -98,14 +98,14 @@ public sealed class SdfAppearance {
                 emission |= EmissionReads(material: material);
                 layers |= reads;
                 if (material.Shade is { } shade) {
-                    authored |= ProgramReads(program: shade, layers: reads);
+                    authored |= ProgramReads(layers: reads, program: shade);
                 } else { inherits = true; unshaded |= reads; }
             }
             m_shadeReads = (layers, authored, unshaded, emission, inherits);
         }
         var cached = m_shadeReads.Value;
 
-        var inherited = ((fallback is null) ? cached.Unshaded : ProgramReads(program: fallback, layers: cached.Unshaded));
+        var inherited = ((fallback is null) ? cached.Unshaded : ProgramReads(layers: cached.Unshaded, program: fallback));
 
         return cached.Emission | (programs ? cached.Authored | (cached.Inherits ? inherited : SdfShadeReads.None) : cached.Layers);
     }
@@ -239,7 +239,7 @@ public sealed class SdfAppearance {
     /// <param name="surface">The declared surface, or <see langword="default"/> when none declares the index.</param>
     /// <returns><see langword="true"/> when a surface declares the index.</returns>
     public bool TryGetScreenSurface(int screenIndex, out SdfScreenSurface surface) {
-        var position = Outline.Screens.BinarySearch(screenIndex);
+        var position = Outline.Screens.BinarySearch(comparable: screenIndex);
 
         surface = ((position >= 0) ? m_screenSurfacesByIndex[position] : default);
         return (position >= 0);
@@ -354,7 +354,7 @@ public sealed class SdfAppearance {
             if (surface.IsEmitter) {
                 throw new ArgumentException(message: $"Screen surface {surface.ScreenIndex} is an emitter face; emitter faces are declared apart from the sampled screens.", paramName: paramName);
             }
-            RequireScreenFrame(surface: surface, paramName: paramName);
+            RequireScreenFrame(paramName: paramName, surface: surface);
         }
 
         return ordered;
@@ -369,7 +369,7 @@ public sealed class SdfAppearance {
                 throw new ArgumentOutOfRangeException(paramName: paramName,
                     message: $"Emitter face {index} must carry its ordinal and one of the palette's {m_materials.Length} materials; got ordinal {face.ScreenIndex} and material {face.EmitterMaterial}.");
             }
-            RequireScreenFrame(surface: face, paramName: paramName);
+            RequireScreenFrame(paramName: paramName, surface: face);
         }
     }
     // Refuses a screen frame the shaders cannot project onto: a non-finite origin, a face with no area, or axes that are
@@ -461,13 +461,13 @@ public sealed class SdfAppearance {
             Row(words: section, row: 1, value: new(m.Specular, m.Roughness, m.Sheen, m.Metal));
             Row(words: section, row: 2, value: new(m.Coat, m.Wrap, m.Soften, bleed.X));
             Row(words: section, row: 3, value: new(value: m.Fill, w: m.Receive));
-            SdfShadeGlossTable.WriteVector(destination: section.Slice(start: (materialBase + (23 * WordsPerVector)), length: WordsPerVector), gloss: Gloss.Materials[index]);
+            SdfShadeGlossTable.WriteVector(destination: section.Slice(length: WordsPerVector, start: (materialBase + (23 * WordsPerVector))), gloss: Gloss.Materials[index]);
             if (m.Shade is { } shade) {
                 var length = (shade.Words.Length / WordsPerVector);
 
                 shade.Words.CopyTo(destination: section[((shadeCursor - materialVector) * WordsPerVector)..]);
                 shade.ParameterWords.CopyTo(destination: section[(((shadeCursor + length) - materialVector) * WordsPerVector)..]);
-                WriteShadeBinding(destination: section.Slice(start: (materialBase + (32 * WordsPerVector)), length: ShadeBindingWords), first: (uint)shadeCursor, program: shade, baseWrap: m.Wrap);
+                WriteShadeBinding(destination: section.Slice(length: ShadeBindingWords, start: (materialBase + (32 * WordsPerVector))), first: (uint)shadeCursor, program: shade, baseWrap: m.Wrap);
                 shadeCursor = checked(((shadeCursor + length) + (shade.ParameterWords.Length / WordsPerVector)));
             }
             Row(words: section, row: 7, value: new Vector4(w: bleed.Z, x: 0, y: 0, z: bleed.Y));
@@ -603,7 +603,7 @@ public sealed class SdfAppearance {
         Row(words: section, row: 0, value: new(value: paint.Origin, w: BitConverter.UInt32BitsToSingle(value: ((uint)shape.Type))));
         Row(words: section, row: 1, value: new(w: rotation.W, x: rotation.X, y: rotation.Y, z: rotation.Z));
         Row(words: section, row: 2, value: new(value: shape.Scale, w: minimumScale));
-        Row(words: section, row: 3, value: data0);
+        Row(row: 3, value: data0, words: section);
         Row(words: section, row: 4, value: shape.Data1);
         Row(words: section, row: 5, value: new(value: paint.Color, w: paint.Stroke));
         Row(words: section, row: 6, value: new(
@@ -655,17 +655,17 @@ public readonly struct SdfAppearanceOutline {
     /// opaque.</summary>
     /// <param name="material">The material id.</param>
     /// <returns><see langword="true"/> for a glass material.</returns>
-    public bool IsGlass(int material) => Has(material: material, flag: GlassClass);
+    public bool IsGlass(int material) => Has(flag: GlassClass, material: material);
     /// <summary>Returns whether a material id names a material that casts no shadow (<see cref="SdfMaterial.CastsNoShadow"/>);
     /// a screen sentinel or an id past the palette casts.</summary>
     /// <param name="material">The material id.</param>
     /// <returns><see langword="true"/> for a material whose shapes cast no shadow.</returns>
-    public bool IsShadowless(int material) => Has(material: material, flag: ShadowlessClass);
+    public bool IsShadowless(int material) => Has(flag: ShadowlessClass, material: material);
     private bool Has(int material, byte flag) => ((m_classes is { } classes) && (((uint)material) < ((uint)classes.Length)) && ((classes[material] & flag) != 0));
     /// <summary>Returns whether a screen index is declared.</summary>
     /// <param name="screenIndex">The screen index.</param>
     /// <returns><see langword="true"/> when a screen surface declares it.</returns>
-    public bool DeclaresScreen(int screenIndex) => (Screens.BinarySearch(screenIndex) >= 0);
+    public bool DeclaresScreen(int screenIndex) => (Screens.BinarySearch(comparable: screenIndex) >= 0);
     /// <summary>Returns whether another outline tells a field everything this one does alike: the same glass and
     /// shadowless materials in the same palette length, the same declared screens and the same appearance section
     /// size.</summary>

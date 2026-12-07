@@ -68,7 +68,7 @@ public sealed partial class SdfShadeProgram {
         // The identity vectors are zero while hashing, then carry the complete identity for GPU dispatch.
         // Only this admission door can write them; they never include runtime parameter values.
         for (var i = 0; i < (IdentityVectors * 4); i++) {
-            m_words[(IdentityVector * 4) + i] = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(m_identityBytes.AsSpan(i * 4, 4));
+            m_words[(IdentityVector * 4) + i] = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(source: m_identityBytes.AsSpan(length: 4, start: i * 4));
         }
     }
 

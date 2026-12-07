@@ -27,7 +27,7 @@ public sealed partial class SdfWorldTables {
             programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
         }
 
-        EnsureDynamicTransformCapacity(program.RequiredDynamicTransformCapacity);
+        EnsureDynamicTransformCapacity(count: program.RequiredDynamicTransformCapacity);
 
         // The program words go through their region like every other table, so a frame in flight keeps reading the words
         // its slot was sent. The region keeps room for the shading tail the tables last packed after it.
@@ -72,7 +72,7 @@ public sealed partial class SdfWorldTables {
 
         foreach (var material in program.Appearance.Materials) {
             hash.AddBits(value: material.Wrap);
-            hash.AddBits(value: (material.Shade?.Demand.Cosine(material.Wrap) ?? -material.Wrap));
+            hash.AddBits(value: (material.Shade?.Demand.Cosine(baseWrap: material.Wrap) ?? -material.Wrap));
         }
         hash.Add(value: program.Appearance.Gloss.Signature);
 

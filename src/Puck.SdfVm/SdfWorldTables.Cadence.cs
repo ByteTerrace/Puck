@@ -197,7 +197,7 @@ public sealed partial class SdfWorldTables {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
             var snapshot = frame.Views[index];
             var camera = snapshot.Camera;
-            var far = snapshot.FarDistanceOf(frame.FarDistance);
+            var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
             var count = SdfLightSelection.Select(camera: in camera, destination: ref inputs.SelectedLights, exposure: exposure, far: far, lights: m_shadedLights);
             var frameCount = 0;
 
@@ -208,7 +208,7 @@ public sealed partial class SdfWorldTables {
             inputs.SelectedLightCount = count;
             inputs.SelectedFrameLightCount = frameCount;
             inputs.OccluderMask = ((frame.Occluders.Count > 0)
-                ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: exposure, far: far, selectedLights: inputs.SelectedLights.AsSpan(start: 0, length: count), lights: m_shadedLights, occluders: frame.Occluders)
+                ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: exposure, far: far, selectedLights: inputs.SelectedLights.AsSpan(length: count, start: 0), lights: m_shadedLights, occluders: frame.Occluders)
                 : UInt128.Zero);
             inputs.MaskFrame = frame;
             inputs.MaskEpoch = m_viewInputsEpoch;
@@ -235,7 +235,7 @@ public sealed partial class SdfWorldTables {
 
         foreach (var index in BitWords.Members(mask: mask)) {
             if (index < records.Length) {
-                hash.Add(values: MemoryMarshal.AsBytes(span: records.Slice(start: index, length: 1)));
+                hash.Add(values: MemoryMarshal.AsBytes(span: records.Slice(length: 1, start: index)));
             }
         }
 
@@ -297,7 +297,7 @@ public sealed partial class SdfWorldTables {
 
         SdfFrameBlock.Write(block: block, frame: frame, height: 0u, occluderMask: occluderMask, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u) }), view: clamped, width: 0u);
         SdfFrameBlock.WriteMeshShadows(block: block, cascades: in cascades);
-        NoteBlockMoves(inputs: inputs, block: block);
+        NoteBlockMoves(block: block, inputs: inputs);
         inputs.Whole = ProbeHash.Compute(values: block);
 
         var owners = ProbeHash.Create();
@@ -352,7 +352,7 @@ public sealed partial class SdfWorldTables {
     /// which stands for the screens' emission the pass can show; folded by the passes that shade.</param>
     /// <returns>The pass group's input identity.</returns>
     public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting = 0L) =>
-        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out _, lightless: out _, still: false);
+        PassSignature(frame: frame, lightless: out _, motion: motion, motionless: out _, part: part, scopeLighting: scopeLighting, still: false, view: view);
     /// <summary>Returns a pass's input identity (<see cref="PassSignature(SdfFrame, int, string, long, long)"/>), the
     /// identity it would have with its motion scope's revision left out, equal across two frames whose only change the
     /// pass can show is a draw or slot its scope keeps moving, and the identity with the lights table left out too, equal
@@ -366,7 +366,7 @@ public sealed partial class SdfWorldTables {
     /// <param name="lightless">Receives the identity without <paramref name="motion"/> and the lights table.</param>
     /// <returns>The pass group's input identity.</returns>
     public ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless, out ulong lightless) =>
-        PassSignature(frame: frame, view: view, part: part, motion: motion, scopeLighting: scopeLighting, motionless: out motionless, lightless: out lightless, still: true);
+        PassSignature(frame: frame, lightless: out lightless, motion: motion, motionless: out motionless, part: part, scopeLighting: scopeLighting, still: true, view: view);
 
     private ulong PassSignature(SdfFrame frame, int view, string part, long motion, long scopeLighting, out ulong motionless, out ulong lightless, bool still) {
         SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Signatures);
@@ -474,7 +474,7 @@ public sealed partial class SdfWorldTables {
         }
         // The optical tail's own values: the lens's scatter for the pyramid, and for the display pass the sharpen, the
         // fidelity and the world's tone curve as well. Its scene light is an input the graph checks itself.
-        if ((part == SdfWorldPackage.Display) || part.StartsWith(value: "bloom-", comparisonType: StringComparison.Ordinal)) {
+        if ((part == SdfWorldPackage.Display) || part.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-")) {
             var snapshot = frame.Views[view];
             var bloom = (snapshot.Bloom ?? default);
 

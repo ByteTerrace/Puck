@@ -1060,8 +1060,8 @@ internal static class SharedKernelClaims {
     /// <summary>TryFloorFromDouble and TryCeilingFromDouble answer the exact floor and ceiling of the double's own
     /// rational at a hand-derived ladder (tiny positives, negatives, half-raw ties, the carrier seams), refuse the
     /// non-finite inputs and the values past the carrier, and agree with each other and the raw at every double-exact
-    /// raw.</summary>
-    /// <param name="left">A raw in its first lane, used where it is exact as a double.</param>
+    /// raw; FloorToSingle and CeilingToSingle answer the binary32 values next below and above a raw's exact value.</summary>
+    /// <param name="left">A raw in its first lane, used where it is exact as a double and whole for the binary32 seams.</param>
     /// <param name="right">Unused.</param>
     public static string? DoubleEnclosureSeams(long[] left, long[] right) {
         static string? Check(double value) {
@@ -1117,6 +1117,25 @@ internal static class SharedKernelClaims {
 
         if (!FixedDirectedRounding.TryFloorFromDouble(result: out var exactFloor, value: asDouble) || (exactFloor.Value != exactRaw)) { return $"a double-exact raw {exactRaw} did not floor to itself"; }
         if (!FixedDirectedRounding.TryCeilingFromDouble(result: out var exactCeiling, value: asDouble) || (exactCeiling.Value != exactRaw)) { return $"a double-exact raw {exactRaw} did not ceil to itself"; }
+
+        // The outbound seams: the binary32 values either side of a raw, against both rationals in BigInteger.
+        static int Against(float single, long raw) {
+            var (numerator, exponent) = Oracles.Binary64Rational(value: single);
+
+            return BigInteger.Compare(left: (numerator << 16), right: (new BigInteger(value: raw) << exponent));
+        }
+        static string? Outbound(long raw) {
+            var value = FixedQ4816.FromRawBits(value: raw);
+            var floor = FixedDirectedRounding.FloorToSingle(value: value);
+            var ceiling = FixedDirectedRounding.CeilingToSingle(value: value);
+
+            if ((Against(single: floor, raw: raw) > 0) || (Against(single: MathF.BitIncrement(x: floor), raw: raw) <= 0)) { return $"FloorToSingle(raw {raw}) = {floor:R} is not the floor"; }
+            if ((Against(single: ceiling, raw: raw) < 0) || (Against(single: MathF.BitDecrement(x: ceiling), raw: raw) >= 0)) { return $"CeilingToSingle(raw {raw}) = {ceiling:R} is not the ceiling"; }
+            return null;
+        }
+        foreach (var raw in (ReadOnlySpan<long>)[0L, 1L, -1L, 65536L, -65536L, (1L << 24) - 1L, 1L << 24, (1L << 24) + 1L, -((1L << 24) + 1L), (1L << 25) + 1L, long.MaxValue, long.MinValue, left[0]]) {
+            if (Outbound(raw: raw) is { } failure) { return failure; }
+        }
 
         return null;
     }

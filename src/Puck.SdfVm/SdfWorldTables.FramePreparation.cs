@@ -13,7 +13,7 @@ public sealed partial class SdfWorldTables {
     private bool m_slotRateCodesPacked;
 
     private void EnsureDynamicTransformCapacity(int count) {
-        if (count > m_dynamicTransformCapacity) { GrowDynamicTransforms(count); }
+        if (count > m_dynamicTransformCapacity) { GrowDynamicTransforms(count: count); }
     }
     // Prepares both grown tables before publishing their capacity or retiring any buffer. A failed allocation leaves
     // the previous tables usable, so the next frame can retry the same growth.
@@ -24,7 +24,7 @@ public sealed partial class SdfWorldTables {
 
         // Neither retirement allocates after the region has grown.
         m_retired.Reserve(count: 2);
-        m_previousDynamicTransforms.Fit((ulong)bytes, previous => {
+        m_previousDynamicTransforms.Fit(bytes: (ulong)bytes, retirePrevious: previous => {
             Retire(replaced: m_dynamicTransformRegion.Grow(byteCount: bytes), carryingRegion: m_dynamicTransformRegion);
             Retire(previous);
         });
@@ -48,7 +48,7 @@ public sealed partial class SdfWorldTables {
         var moved = frame.MovedTransforms;
 
         var count = transforms.Count;
-        EnsureDynamicTransformCapacity(count);
+        EnsureDynamicTransformCapacity(count: count);
         var everything = m_dynamicCursor.Collect(moved?.Changes, frame.MovedTransformsSerial, transforms, count, 0,
             m_owedTransforms, m_reseatedTransforms, force: !m_dynamicTransformsPacked);
 
@@ -181,7 +181,7 @@ public sealed partial class SdfWorldTables {
             for (var index = 0; (index < count); index++) {
                 var entry = (index * VolumeByteLength);
 
-                if (!m_volumeScratch.AsSpan(start: entry, length: VolumeByteLength).SequenceEqual(other: m_ledgerVolumes.AsSpan(start: entry, length: VolumeByteLength))) {
+                if (!m_volumeScratch.AsSpan(length: VolumeByteLength, start: entry).SequenceEqual(other: m_ledgerVolumes.AsSpan(length: VolumeByteLength, start: entry))) {
                     m_cadenceMoves.Note(input: $"volume[{index}]");
                 }
             }
@@ -241,7 +241,7 @@ public sealed partial class SdfWorldTables {
             floats[(b + 44)] = volume.Spread; floats[(b + 45)] = volume.Fade; floats[(b + 46)] = volume.NoiseCell; floats[(b + 47)] = volume.NoiseDepth;
             // Rows 12 to 14: the scene's light about the medium (SdfVolumeLight.RowsOf), zero until it is sampled.
             if (VolumeLight is { } volumeLight) {
-                MemoryMarshal.Cast<Vector4, float>(span: volumeLight.RowsOf(index: index)).CopyTo(destination: floats.Slice(start: (b + 48), length: 12));
+                MemoryMarshal.Cast<Vector4, float>(span: volumeLight.RowsOf(index: index)).CopyTo(destination: floats.Slice(length: 12, start: (b + 48)));
             }
             for (var stop = 0; (stop < volume.Ramp.Count); stop++) {
                 var row = ((b + 24) + (stop * 4));

@@ -22,11 +22,11 @@ public sealed partial class SdfWorldTables {
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass, SdfShadePipelines[] Ready)? m_glassSelectionKey;
     private SdfShadePipelines[] m_glassSelection = [];
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass)? m_glassAllIdentitiesKey;
-    private IReadOnlySet<string> m_glassAllIdentities = new HashSet<string>(StringComparer.Ordinal);
+    private IReadOnlySet<string> m_glassAllIdentities = new HashSet<string>(comparer: StringComparer.Ordinal);
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long HostGlass)? m_glassBaseKey;
     private SdfShadeProgram[] m_glassPrograms = [];
-    private HashSet<string> m_glassBaseIdentities = new(StringComparer.Ordinal);
-    private readonly Dictionary<SdfViewShade.Bindings, SdfShadeProgram[]> m_glassViewPrograms = new(ReferenceEqualityComparer.Instance);
+    private HashSet<string> m_glassBaseIdentities = new(comparer: StringComparer.Ordinal);
+    private readonly Dictionary<SdfViewShade.Bindings, SdfShadeProgram[]> m_glassViewPrograms = new(comparer: ReferenceEqualityComparer.Instance);
     private IReadOnlyList<SdfMeshDraw>? m_hostDraws;
     private long m_hostDrawRevision;
     private int[] m_hostGlassMaterials = [];
@@ -36,7 +36,7 @@ public sealed partial class SdfWorldTables {
     // true), bumping the host-glass revision only when that set changes. PrepareShade keys on the revision so host glass
     // draws added, removed or remapped trigger specialization updates without reacting to unrelated draw moves.
     internal long HostGlassRevision(SdfFrame frame) {
-        if (ReferenceEquals(m_hostDraws, frame.MeshDraws) && (m_hostDrawRevision == frame.MeshDrawsRevision)) {
+        if (ReferenceEquals(objA: m_hostDraws, objB: frame.MeshDraws) && (m_hostDrawRevision == frame.MeshDrawsRevision)) {
             return m_hostGlassRevision;
         }
         m_hostDraws = frame.MeshDraws;
@@ -47,13 +47,13 @@ public sealed partial class SdfWorldTables {
             if (!draw.Glass) { continue; }
             materials ??= [];
             if (draw.MaterialIndices is { } indices) {
-                for (var j = 0; j < indices.Count; j++) { materials.Add(indices[j]); }
+                for (var j = 0; j < indices.Count; j++) { materials.Add(item: indices[j]); }
             } else if (draw.Mesh is { HasTriangleMaterials: true } mesh) {
                 for (var level = 0; level <= mesh.Levels.Count; level++) {
-                    foreach (var offset in mesh.MaterialOffsets(level)) { materials.Add(unchecked(draw.Material + (int)offset)); }
+                    foreach (var offset in mesh.MaterialOffsets(level: level)) { materials.Add(item: unchecked(draw.Material + (int)offset)); }
                 }
             } else {
-                materials.Add(draw.Material);
+                materials.Add(item: draw.Material);
             }
         }
         int[] next;
@@ -61,9 +61,9 @@ public sealed partial class SdfWorldTables {
             next = [];
         } else {
             next = [.. materials];
-            Array.Sort(next);
+            Array.Sort(array: next);
         }
-        if (!m_hostGlassMaterials.AsSpan().SequenceEqual(next)) {
+        if (!m_hostGlassMaterials.AsSpan().SequenceEqual(other: next)) {
             m_hostGlassMaterials = next;
             m_hostGlassRevision++;
             m_glassViewPrograms.Clear();
@@ -78,19 +78,19 @@ public sealed partial class SdfWorldTables {
         var key = (frame.Program.Appearance, frame.ShadeDefault, hostGlass);
         if (m_glassBaseKey == key) { return hostGlass; }
         var materials = frame.Program.Appearance.Materials;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
         var list = new List<SdfShadeProgram>();
 
         void Add(int index) {
-            if (((uint)index < (uint)materials.Count) && ((materials[index].Shade ?? frame.ShadeDefault) is { } shade) && seen.Add(shade.Identity)) {
-                list.Add(shade);
+            if (((uint)index < (uint)materials.Count) && ((materials[index].Shade ?? frame.ShadeDefault) is { } shade) && seen.Add(item: shade.Identity)) {
+                list.Add(item: shade);
             }
         }
         for (var i = 0; i < materials.Count; i++) {
-            if (materials[i].IsGlass) { Add(i); }
+            if (materials[i].IsGlass) { Add(index: i); }
         }
         for (var i = 0; i < m_hostGlassMaterials.Length; i++) {
-            Add(m_hostGlassMaterials[i]);
+            Add(index: m_hostGlassMaterials[i]);
         }
         m_glassPrograms = [.. list];
         m_glassBaseIdentities = seen;
@@ -101,15 +101,15 @@ public sealed partial class SdfWorldTables {
     private IReadOnlyList<SdfShadeProgram> GlassProgramsOf(SdfViewShade.Bindings bindings) {
         if (m_hostGlassMaterials.Length == 0) { return bindings.GlassPrograms; }
         if (m_glassViewPrograms.TryGetValue(key: bindings, value: out var cached)) { return cached; }
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var list = new List<SdfShadeProgram>(bindings.GlassPrograms.Count + m_hostGlassMaterials.Length);
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var list = new List<SdfShadeProgram>(capacity: bindings.GlassPrograms.Count + m_hostGlassMaterials.Length);
         foreach (var shade in bindings.GlassPrograms) {
-            if (seen.Add(shade.Identity)) { list.Add(shade); }
+            if (seen.Add(item: shade.Identity)) { list.Add(item: shade); }
         }
         for (var i = 0; i < m_hostGlassMaterials.Length; i++) {
             var index = m_hostGlassMaterials[i];
-            if (((uint)index < (uint)bindings.ByMaterial.Count) && seen.Add(bindings.ByMaterial[index].Identity)) {
-                list.Add(bindings.ByMaterial[index]);
+            if (((uint)index < (uint)bindings.ByMaterial.Count) && seen.Add(item: bindings.ByMaterial[index].Identity)) {
+                list.Add(item: bindings.ByMaterial[index]);
             }
         }
         cached = [.. list];
@@ -138,7 +138,7 @@ public sealed partial class SdfWorldTables {
         var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, hostGlass, ready);
         if (m_glassSelectionKey != key) {
             var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: hostGlass);
-            m_glassSelection = Array.FindAll(ready, unit => unit.Holds(kernel: SdfKernel.Glass) && unit.Request.Programs.Any(program => identities.Contains(program.Identity)));
+            m_glassSelection = Array.FindAll(array: ready, match: unit => unit.Holds(kernel: SdfKernel.Glass) && unit.Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity)));
             m_glassSelectionKey = key;
         }
         return m_glassSelection;
@@ -159,8 +159,8 @@ public sealed partial class SdfWorldTables {
         HashSet<string>? identities = null;
         for (var i = 0; i < views.Count; i++) {
             if (views[i] is not { } bindings) { continue; }
-            identities ??= new HashSet<string>(m_glassBaseIdentities, StringComparer.Ordinal);
-            foreach (var shade in GlassProgramsOf(bindings: bindings)) { identities.Add(shade.Identity); }
+            identities ??= new HashSet<string>(collection: m_glassBaseIdentities, comparer: StringComparer.Ordinal);
+            foreach (var shade in GlassProgramsOf(bindings: bindings)) { identities.Add(item: shade.Identity); }
         }
         return identities ?? m_glassBaseIdentities;
     }
@@ -171,7 +171,7 @@ public sealed partial class SdfWorldTables {
     internal bool GlassSingleShade(SdfFrame frame, IReadOnlyList<SdfShadePipelines> selection) {
         if (selection.Count != 1) { return false; }
         var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: HostGlassRevision(frame: frame));
-        return (identities.Count == 1) && selection[0].Holds(kernel: SdfKernel.Glass) && selection[0].Request.Programs.Any(program => identities.Contains(program.Identity));
+        return (identities.Count == 1) && selection[0].Holds(kernel: SdfKernel.Glass) && selection[0].Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity));
     }
 
     internal void InvalidateShadeSelection() => m_programRevision++;
@@ -194,43 +194,43 @@ public sealed partial class SdfWorldTables {
         for (var i = 0; i < materials.Count; i++) {
             flag[0] = ((materials[i].Shade is { } shade) ? ReadyOf(identity: shade.Identity) : 0u);
             var offset = checked(((int)materialFirst + i * SdfAppearance.MaterialVectorsPerEntry + 33) * 16 + 8);
-            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(flag), offset: offset);
+            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: offset);
         }
         // A view's own table carries the same readiness word in each binding's second vector.
         foreach (var (bindings, first) in m_shadeViewTables) {
             for (var i = 0; i < bindings.ByMaterial.Count; i++) {
                 flag[0] = ReadyOf(identity: bindings.ByMaterial[i].Identity);
-                _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(flag), offset: checked((((int)first + (2 * i) + 1) * 16) + 8));
+                _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: checked((((int)first + (2 * i) + 1) * 16) + 8));
             }
         }
     }
 
     // The same host bounds used to stage and cull meshes determine which programs the first compile wave serves.
     internal HashSet<string> VisibleShadePrograms(SdfFrame frame) {
-        var result = new HashSet<string>(StringComparer.Ordinal);
+        var result = new HashSet<string>(comparer: StringComparer.Ordinal);
         var materials = frame.Program.Appearance.Materials;
         var draws = frame.DrawRows;
         for (var row = 0; row < draws.Count; row++) {
             var draw = draws[row];
             // A draw whose mesh has not landed yet has no box: count it visible, so its programs are not starved.
             if (draw.Mesh is not null
-                && SdfMeshBox.TryOf(draw: in draw, transforms: m_motionTransforms, box: out var box)
-                && !frame.DisplayDemand.Observers.Any(view => box.MaySee(view.Camera, view.FarDistance, SdfMeshBox.ViewMargin))) { continue; }
+                && SdfMeshBox.TryOf(box: out var box, draw: in draw, transforms: m_motionTransforms)
+                && !frame.DisplayDemand.Observers.Any(predicate: view => box.MaySee(camera: view.Camera, far: view.FarDistance, margin: SdfMeshBox.ViewMargin))) { continue; }
             if (draw.MaterialIndices is { } indices) {
-                foreach (var material in indices) { Add(material); }
-            } else { Add(draw.Material); }
+                foreach (var material in indices) { Add(material: material); }
+            } else { Add(material: draw.Material); }
         }
         // A world default is used by every inherited material, including geometry still landing at boot.
-        if (frame.ShadeDefault is { } fallback) { result.Add(fallback.Identity); }
+        if (frame.ShadeDefault is { } fallback) { result.Add(item: fallback.Identity); }
         // A view that binds its materials a program of its own shows every surface it draws in one of them.
         foreach (var (bindings, _) in m_shadeViewTables) {
-            foreach (var program in bindings.Programs) { result.Add(program.Identity); }
+            foreach (var program in bindings.Programs) { result.Add(item: program.Identity); }
         }
         return result;
 
         void Add(int material) {
             if ((uint)material < (uint)materials.Count && (materials[material].Shade ?? frame.ShadeDefault) is { } program) {
-                result.Add(program.Identity);
+                result.Add(item: program.Identity);
             }
         }
     }
@@ -249,7 +249,7 @@ public sealed partial class SdfWorldTables {
     // vectors (ShadeViewOf and ShadeGlossOf read them), and it repacks whenever the program, the default or any view's
     // bindings changed, so a stale table is never named.
     private void PackShadePrograms(SdfFrame frame) {
-        if (ReferenceEquals(m_shadeDefault, frame.ShadeDefault) && ReferenceEquals(m_shadeDefaultProgram, frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings)) { return; }
+        if (ReferenceEquals(objA: m_shadeDefault, objB: frame.ShadeDefault) && ReferenceEquals(objA: m_shadeDefaultProgram, objB: frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings)) { return; }
 
         var views = frame.Views.Count;
         var held = frame.ShadeBindings();
@@ -302,8 +302,8 @@ public sealed partial class SdfWorldTables {
         var tailWords = checked((int)((cursor - first) * 4));
 
         EnsureProgramCapacity(program: frame.Program, tailWords: tailWords);
-        if (frame.ShadeDefault is { } shade) { WriteShadeProgram(program: shade, first: first); }
-        foreach (var (program, at) in programFirsts) { WriteShadeProgram(program: program, first: at); }
+        if (frame.ShadeDefault is { } shade) { WriteShadeProgram(first: first, program: shade); }
+        foreach (var (program, at) in programFirsts) { WriteShadeProgram(first: at, program: program); }
         foreach (var (bindings, at) in tables) {
             var materials = frame.Program.Appearance.Materials;
             var words = new uint[bindings.ByMaterial.Count * SdfAppearance.ShadeBindingWords];
@@ -311,16 +311,16 @@ public sealed partial class SdfWorldTables {
             for (var material = 0; (material < bindings.ByMaterial.Count); material++) {
                 var program = bindings.ByMaterial[material];
 
-                SdfAppearance.WriteShadeBinding(destination: words.AsSpan(start: (material * SdfAppearance.ShadeBindingWords), length: SdfAppearance.ShadeBindingWords),
+                SdfAppearance.WriteShadeBinding(destination: words.AsSpan(length: SdfAppearance.ShadeBindingWords, start: (material * SdfAppearance.ShadeBindingWords)),
                     first: programFirsts[program], program: program, baseWrap: materials[material].Wrap);
             }
-            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(words.AsSpan()), offset: checked((int)at * 16));
+            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: words.AsSpan()), offset: checked((int)at * 16));
         }
         foreach (var (table, at) in glossTables) {
             var words = new uint[table.Materials.Count * 4];
 
             table.Write(destination: words);
-            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(words.AsSpan()), offset: checked((int)at * 16));
+            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: words.AsSpan()), offset: checked((int)at * 16));
         }
         m_shadeDefault = frame.ShadeDefault;
         m_shadeDefaultProgram = frame.Program;
@@ -337,7 +337,7 @@ public sealed partial class SdfWorldTables {
         m_programRevision++;
     }
     private void WriteShadeProgram(SdfShadeProgram program, uint first) {
-        _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(program.Words), offset: checked((int)first * 16));
-        _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(program.ParameterWords), offset: checked(((int)first * 16) + (program.Words.Length * 4)));
+        _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: program.Words), offset: checked((int)first * 16));
+        _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: program.ParameterWords), offset: checked(((int)first * 16) + (program.Words.Length * 4)));
     }
 }

@@ -48,8 +48,14 @@ public static class SdfShadeIntervals {
     /// <param name="step">The step, an op that is no leaf (<see cref="IsLeaf"/>).</param>
     /// <param name="index">The step's own register.</param>
     /// <param name="registers">The register file, four lanes a register.</param>
+    /// <param name="evaluator">The evaluator whose arithmetic the tape runs in, <see cref="SdfShadeEvaluators.Spatial"/> or
+    /// <see cref="SdfShadeEvaluators.Presentation"/>. The presentation takes two tighter rules: a binary32 <c>saturate</c>
+    /// lands every value, an infinity included, in <c>[0, 1]</c>, so its saturate of an unbounded operand is that range;
+    /// and a <c>mix</c> whose share lies in <c>[0, 1]</c> stays within the hull of its ends. Both hold for the placement
+    /// tier's arithmetic too, which keeps its rules as they stand so that its bounds, and the scatter caps read from them,
+    /// do not move.</param>
     /// <exception cref="ArgumentException"><paramref name="step"/> is a leaf.</exception>
-    public static void Bound(in SdfShadeStep step, int index, Span<FixedInterval> registers) {
+    public static void Bound(in SdfShadeStep step, int index, Span<FixedInterval> registers, SdfShadeEvaluators evaluator) {
         var regs = registers;
         var at = (index * 4);
 
@@ -81,17 +87,25 @@ public static class SdfShadeIntervals {
                     ? FixedInterval.FromPoint(value: ((left == right) ? FixedQ4816.One : FixedQ4816.Zero))
                     : UnitInterval);
                 return;
-            // a < b, a <= b, and step(a, b), which holds where a <= b, lane by lane.
+            // a < b, a <= b, and step(a, b), which holds where a <= b, lane by lane: one or zero where the intervals decide
+            // it, [0, 1] where they overlap or either is unbounded.
             case SdfShadeOp.Less or SdfShadeOp.LessEqual or SdfShadeOp.Step:
                 for (var lane = 0; (lane < step.Width); lane++) {
-                    regs[at + lane] = Compare(below: regs[(step.A * 4) + ((step.AWidth == 1) ? 0 : lane)], above: regs[(step.B * 4) + ((step.BWidth == 1) ? 0 : lane)], strict: (step.Op == SdfShadeOp.Less));
+                    var below = regs[(step.A * 4) + ((step.AWidth == 1) ? 0 : lane)];
+                    var above = regs[(step.B * 4) + ((step.BWidth == 1) ? 0 : lane)];
+
+                    regs[at + lane] = (((step.Op == SdfShadeOp.Less) ? FixedInterval.Less(left: below, right: above) : FixedInterval.LessEqual(left: below, right: above)) switch {
+                        FixedAffineTruth.True => FixedInterval.FromPoint(value: FixedQ4816.One),
+                        FixedAffineTruth.False => FixedInterval.FromPoint(value: FixedQ4816.Zero),
+                        _ => UnitInterval,
+                    });
                 }
                 return;
             case SdfShadeOp.Select: {
                     var condition = regs[step.A * 4];
                     var decided = (!condition.IsUnbounded && ((condition.Lower > FixedQ4816.Zero) || (condition.Upper < FixedQ4816.Zero)))
                         ? step.B
-                        : (IsPoint(condition, out var zero) && (zero == FixedQ4816.Zero)) ? step.C : -1;
+                        : (IsPoint(point: out var zero, value: condition) && (zero == FixedQ4816.Zero)) ? step.C : -1;
 
                     for (var lane = 0; (lane < 4); lane++) {
                         regs[at + lane] = ((decided >= 0) ? regs[(decided * 4) + lane] : FixedInterval.Union(first: regs[(step.B * 4) + lane], second: regs[(step.C * 4) + lane]));
@@ -122,7 +136,7 @@ public static class SdfShadeIntervals {
                     var x = regs[(step.C * 4) + ((step.CWidth == 1) ? 0 : lane)];
 
                     // With fixed edges in order the curve is monotone in x (FixedQ4816.Smoothstep holds it by construction).
-                    regs[at + lane] = (IsPoint(e0, out var lo) && IsPoint(e1, out var hi) && (lo < hi) && !x.IsUnbounded)
+                    regs[at + lane] = (IsPoint(point: out var lo, value: e0) && IsPoint(point: out var hi, value: e1) && (lo < hi) && !x.IsUnbounded)
                         ? new FixedInterval(lower: FixedQ4816.Smoothstep(edge0: lo, edge1: hi, value: x.Lower), upper: FixedQ4816.Smoothstep(edge0: lo, edge1: hi, value: x.Upper))
                         : UnitInterval;
                 }
@@ -149,20 +163,33 @@ public static class SdfShadeIntervals {
                 SdfShadeOp.Divide => (a / b),
                 SdfShadeOp.Min => FixedInterval.Min(first: a, second: b),
                 SdfShadeOp.Max => FixedInterval.Max(first: a, second: b),
-                SdfShadeOp.Pow => FixedInterval.Pow(value: a, exponent: b),
+                SdfShadeOp.Pow => FixedInterval.Pow(exponent: b, value: a),
                 SdfShadeOp.Negate => -a,
                 SdfShadeOp.Abs => FixedInterval.Abs(value: a),
                 SdfShadeOp.Floor => FixedInterval.Floor(value: a),
                 SdfShadeOp.Ceil => -FixedInterval.Floor(value: -a),
                 SdfShadeOp.Round => FixedInterval.Round(value: a),
-                SdfShadeOp.Saturate => FixedInterval.Clamp(value: a, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One),
+                SdfShadeOp.Saturate => ((a.IsUnbounded && (evaluator == SdfShadeEvaluators.Presentation))
+                    ? UnitInterval
+                    : FixedInterval.Clamp(value: a, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One)),
                 SdfShadeOp.Sqrt => FixedInterval.Sqrt(value: FixedInterval.Max(first: a, second: FixedInterval.FromPoint(value: FixedQ4816.Zero))),
                 SdfShadeOp.Sin => FixedInterval.Sin(angle: a),
                 SdfShadeOp.Cos => FixedInterval.Cos(angle: a),
-                SdfShadeOp.Mix => (a + ((b - a) * c)),
+                SdfShadeOp.Mix => ((evaluator == SdfShadeEvaluators.Presentation) ? Blend(a: a, b: b, c: c) : (a + ((b - a) * c))),
                 _ => FixedInterval.Entire,
             };
         }
+    }
+    // A blend a + (b - a)·c whose share c lies in [0, 1] lies between a and b, so the hull of the two holds it where the
+    // interval form, which reads a twice, widens past both: a film's gloss blended toward a pool's stays between them.
+    private static FixedInterval Blend(FixedInterval a, FixedInterval b, FixedInterval c) {
+        var blended = (a + ((b - a) * c));
+        var hull = FixedInterval.Union(first: a, second: b);
+
+        if (hull.IsUnbounded || c.IsUnbounded || (c.Lower < FixedQ4816.Zero) || (c.Upper > FixedQ4816.One)) { return blended; }
+        return (blended.IsUnbounded
+            ? hull
+            : new FixedInterval(lower: FixedQ4816.Max(x: blended.Lower, y: hull.Lower), upper: FixedQ4816.Min(x: blended.Upper, y: hull.Upper)));
     }
     /// <summary>Returns whether an interval holds exactly one value, and that value.</summary>
     /// <param name="value">The interval.</param>
@@ -171,13 +198,5 @@ public static class SdfShadeIntervals {
     public static bool IsPoint(FixedInterval value, out FixedQ4816 point) {
         point = value.Lower;
         return (!value.IsUnbounded && (value.Lower == value.Upper));
-    }
-    // Whether below <= above (below < above when strict) for every pair the intervals hold: one or zero where the
-    // intervals decide it, [0, 1] where they overlap.
-    private static FixedInterval Compare(FixedInterval below, FixedInterval above, bool strict) {
-        if (below.IsUnbounded || above.IsUnbounded) { return UnitInterval; }
-        if (strict ? (below.Upper < above.Lower) : (below.Upper <= above.Lower)) { return FixedInterval.FromPoint(value: FixedQ4816.One); }
-        if (strict ? (below.Lower >= above.Upper) : (below.Lower > above.Upper)) { return FixedInterval.FromPoint(value: FixedQ4816.Zero); }
-        return UnitInterval;
     }
 }

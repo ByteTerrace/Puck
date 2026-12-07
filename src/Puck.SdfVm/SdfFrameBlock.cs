@@ -166,7 +166,7 @@ public static partial class SdfFrameBlock {
         Span<byte> block = stackalloc byte[SizeBytes];
 
         block.Clear();
-        Write(block: block, tables: tables, frame: frame, view: view, width: width, height: height, occluderMask: occluderMask);
+        Write(block: block, frame: frame, height: height, occluderMask: occluderMask, tables: tables, view: view, width: width);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
         WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
@@ -178,7 +178,7 @@ public static partial class SdfFrameBlock {
     // Sets or clears the single-specialized-program flag in a glass shading pass block's `surfaceQuality.z` word.
     internal static void SetGlassSingleShade(Span<byte> passBlock, bool singleShade) {
         var offset = (GlassSurfaceQuality + (2 * sizeof(uint)));
-        var word = MemoryMarshal.Read<uint>(source: passBlock.Slice(start: offset, length: sizeof(uint)));
+        var word = MemoryMarshal.Read<uint>(source: passBlock.Slice(length: sizeof(uint), start: offset));
 
         WriteUInt32(block: passBlock, offset: offset, value: (singleShade ? (word | GlassSingleShadeBit) : (word & ~GlassSingleShadeBit)));
     }
@@ -300,8 +300,8 @@ public static partial class SdfFrameBlock {
         var quality = snapshot.Quality;
         var rate = frame.Settings.ViewsRate ?? SdfViewsRate.Full;
 
-        WriteUInt32(block, ViewsRate, (uint)rate.MaxRate);
-        block.Slice(ViewsRate + sizeof(uint), 3 * sizeof(uint)).Clear();
+        WriteUInt32(block: block, offset: ViewsRate, value: (uint)rate.MaxRate);
+        block.Slice(length: 3 * sizeof(uint), start: ViewsRate + sizeof(uint)).Clear();
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);
@@ -353,10 +353,10 @@ public static partial class SdfFrameBlock {
         }
         WriteSingle(block: block, offset: Exposure, value: (tables.Exposures?.MultiplierOf(view: view) ?? 1f));
         WriteSingle(block: block, offset: LightScale, value: (tables.Exposures?.LightScaleOf(view: view) ?? 1f));
-        WriteFlag(block, Offset(SdfWorldPackage.ShadePrograms), frame.ShadePrograms);
-        WriteShadeDefault(block, tables.ShadeDefaultFirst, frame.ShadeDefault);
+        WriteFlag(block: block, offset: Offset(member: SdfWorldPackage.ShadePrograms), value: frame.ShadePrograms);
+        WriteShadeDefault(block: block, first: tables.ShadeDefaultFirst, program: frame.ShadeDefault);
         // The bits as a float, exact at their few small values; the kernels read them back with uint().
-        WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady);
+        WriteSingle(block: block, offset: Offset(member: SdfWorldPackage.ShadeDemand) + 12, value: tables.ShadeDefaultReady);
         WriteUInt32(block: block, offset: ShadeView, value: (frame.ShadePrograms ? tables.ShadeViewOf(view: view) : 0u));
         WriteUInt32(block: block, offset: ShadeGloss, value: (frame.ShadePrograms ? tables.ShadeGlossOf(view: view) : 0u));
         WriteSingle(block: block, offset: StyleMode, value: frame.Styled.Mode);
@@ -376,7 +376,7 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: MeterLuminance, value: (tables.Exposures?.MeteredOf(view: view) ?? 0f));
         Span<Vector4> meterLight = stackalloc Vector4[6];
 
-        tables.Exposures?.LightOf(view: view, rows: meterLight);
+        tables.Exposures?.LightOf(rows: meterLight, view: view);
         for (var axis = 0; (axis < 6); axis++) { WriteVector4(block: block, offset: (MeterLight + (axis * 16)), value: meterLight[axis]); }
         WriteSingle(block: block, offset: LocalAdaptation, value: ((frame.Exposure.Mode == SdfExposureMode.Auto) ? Math.Clamp(value: frame.Exposure.Local, min: 0f, max: 1f) : 0f));
         WriteSingle(block: block, offset: LocalReflectance, value: ((float.IsFinite(f: frame.Exposure.LocalReflectance) && (frame.Exposure.LocalReflectance > 0f)) ? frame.Exposure.LocalReflectance : SdfExposure.DefaultLocalReflectance));

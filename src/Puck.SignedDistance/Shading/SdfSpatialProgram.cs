@@ -125,7 +125,7 @@ public sealed class SdfSpatialProgram {
         var names = Enum.GetNames<SpatialInput>();
 
         if ((names.Length != SdfShadeOps.SpatialInputs.Count) || names.Where(predicate: (name, i) =>
-            !string.Equals(a: name, b: SdfShadeOps.SpatialInputs[i].Name.Replace(oldValue: ".", newValue: string.Empty), comparisonType: StringComparison.OrdinalIgnoreCase)).Any()) {
+            !string.Equals(a: name, b: SdfShadeOps.SpatialInputs[i].Name.Replace(newValue: string.Empty, oldValue: "."), comparisonType: StringComparison.OrdinalIgnoreCase)).Any()) {
             throw new InvalidOperationException(message: "The spatial evaluator's inputs disagree with SdfShadeOps.SpatialInputs.");
         }
     }
@@ -281,7 +281,7 @@ public sealed class SdfSpatialProgram {
                         if (index < 0) { throw new SdfShadeException(code: "PUCK126", message: $"Unknown spatial input '{expression.Name}'."); }
                         var name = SdfShadeOps.SpatialInputs[index].Name;
 
-                        readsSurface |= (name.StartsWith(value: "surface.", comparisonType: StringComparison.Ordinal) && (name != "surface.footprint"));
+                        readsSurface |= (name.StartsWith(comparisonType: StringComparison.Ordinal, value: "surface.") && (name != "surface.footprint"));
                         readsCurvature |= (name == "surface.curvature");
                         readsMaterial |= (name == "surface.material");
                         type = SdfShadeOps.SpatialInputs[index].Type;
@@ -357,7 +357,7 @@ public sealed class SdfSpatialProgram {
         var hasOffset = false; var offset = FixedVector3.Zero;
 
         foreach (var (kind, register) in m_outputs) {
-            var x = Lane(regs: regs, register: register, lane: 0);
+            var x = Lane(lane: 0, register: register, regs: regs);
 
             switch (kind) {
                 case SdfSpatialOutputKind.Density: density = FixedQ4816.Clamp(value: x, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One); break;
@@ -366,7 +366,7 @@ public sealed class SdfSpatialProgram {
                 case SdfSpatialOutputKind.Tilt: hasTilt = true; tilt = x; break;
                 case SdfSpatialOutputKind.Variant: hasVariant = true; variant = x; break;
                 case SdfSpatialOutputKind.MaterialOffset: hasMaterial = true; material = (int)((x + Half).Value >> FixedQ4816.FractionBitCount); break;
-                case SdfSpatialOutputKind.Offset: hasOffset = true; offset = Vector(regs: regs, register: register); break;
+                case SdfSpatialOutputKind.Offset: hasOffset = true; offset = Vector(register: register, regs: regs); break;
             }
         }
         return new SdfSpatialResult(Density: density, HasMaterialOffset: hasMaterial, HasOffset: hasOffset, HasScale: hasScale, HasTilt: hasTilt,
@@ -465,9 +465,9 @@ public sealed class SdfSpatialProgram {
         return regs;
     }
     private static FixedQ4816 Lane(long[] regs, int register, int lane) => FixedQ4816.FromRawBits(value: regs[(register * 4) + lane]);
-    private static FixedVector3 Vector(long[] regs, int register) => new(X: Lane(regs, register, 0), Y: Lane(regs, register, 1), Z: Lane(regs, register, 2));
+    private static FixedVector3 Vector(long[] regs, int register) => new(X: Lane(lane: 0, register: register, regs: regs), Y: Lane(lane: 1, register: register, regs: regs), Z: Lane(lane: 2, register: register, regs: regs));
     // A scalar operand reads its one lane for every lane of a wider result, as the GPU's broadcast does.
-    private static FixedQ4816 Operand(long[] regs, int register, byte width, int lane) => Lane(regs: regs, register: register, lane: ((width == 1) ? 0 : lane));
+    private static FixedQ4816 Operand(long[] regs, int register, byte width, int lane) => Lane(lane: ((width == 1) ? 0 : lane), register: register, regs: regs);
     private static void Write(long[] regs, int register, FixedVector3 value) {
         regs[register * 4] = value.X.Value; regs[(register * 4) + 1] = value.Y.Value; regs[(register * 4) + 2] = value.Z.Value;
     }
@@ -530,7 +530,7 @@ public sealed class SdfSpatialProgram {
             case SdfShadeOp.Select: {
                     var arm = ((regs[step.A * 4] != 0L) ? step.B : step.C);
 
-                    Array.Copy(sourceArray: regs, sourceIndex: (arm * 4), destinationArray: regs, destinationIndex: at, length: 4);
+                    Array.Copy(destinationArray: regs, destinationIndex: at, length: 4, sourceArray: regs, sourceIndex: (arm * 4));
                     return;
                 }
             case SdfShadeOp.Dot: {
@@ -580,7 +580,7 @@ public sealed class SdfSpatialProgram {
                 SdfShadeOp.Max => FixedQ4816.Max(x: a, y: b),
                 SdfShadeOp.Step => ((b >= a) ? FixedQ4816.One : FixedQ4816.Zero),
                 SdfShadeOp.Pow => FixedQ4816.Pow(x: a, y: b),
-                SdfShadeOp.Atan2 => FixedQ4816.Atan2(y: a, x: b),
+                SdfShadeOp.Atan2 => FixedQ4816.Atan2(x: b, y: a),
                 SdfShadeOp.Negate => -a,
                 SdfShadeOp.Abs => FixedQ4816.Abs(value: a),
                 SdfShadeOp.Floor => FixedQ4816.Floor(value: a),
@@ -623,7 +623,7 @@ public sealed class SdfSpatialProgram {
                     return;
                 }
         }
-        SdfShadeIntervals.Bound(step: in step, index: index, registers: regs);
+        SdfShadeIntervals.Bound(evaluator: SdfShadeEvaluators.Spatial, index: index, registers: regs, step: in step);
     }
     // The box a field step's position register spans, from its three lanes' intervals; false when a lane is unbounded.
     private static bool TrySampledBox(FixedInterval[] regs, int position, out FixedAabb box) {
@@ -661,7 +661,7 @@ public sealed class SdfSpatialProgram {
     private static FixedQ4816 LengthOf(long[] regs, int register, byte width) {
         var sum = FixedQ4816.Zero;
 
-        for (var lane = 0; (lane < width); lane++) { var x = Lane(regs, register, lane); sum += (x * x); }
+        for (var lane = 0; (lane < width); lane++) { var x = Lane(lane: lane, register: register, regs: regs); sum += (x * x); }
         return FixedQ4816.Sqrt(value: sum);
     }
     private static void ReadInput(in SdfSpatialContext context, int index, long[] regs, int register) {

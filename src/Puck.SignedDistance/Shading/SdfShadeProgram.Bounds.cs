@@ -14,7 +14,7 @@ public sealed partial class SdfShadeProgram {
         Array.Fill(array: domains, value: FixedInterval.Entire);
         for (var input = 0; (input < SdfShadeOps.Inputs.Count); input++) {
             if (SdfShadeOps.Inputs[input].Name is "surface.normal" or "surface.geometricNormal" or "surface.rayDirection" or "light.direction") {
-                domains.AsSpan(start: (input * 4), length: 3).Fill(value: SdfShadeIntervals.SignedUnit);
+                domains.AsSpan(length: 3, start: (input * 4)).Fill(value: SdfShadeIntervals.SignedUnit);
             }
         }
         return domains;
@@ -67,13 +67,13 @@ public sealed partial class SdfShadeProgram {
                     }
                     break;
                 case SdfShadeOp.Input:
-                    inputs.Slice(start: (((int)value.Immediate) * 4), length: 4).CopyTo(destination: regs.AsSpan(start: at, length: 4));
+                    inputs.Slice(start: (((int)value.Immediate) * 4), length: 4).CopyTo(destination: regs.AsSpan(length: 4, start: at));
                     break;
                 case SdfShadeOp.Field:
-                    regs.AsSpan(start: at, length: 4).Fill(value: FixedInterval.Entire);
+                    regs.AsSpan(length: 4, start: at).Fill(value: FixedInterval.Entire);
                     break;
                 default:
-                    SdfShadeIntervals.Bound(step: StepOf(value: value), index: index, registers: regs);
+                    SdfShadeIntervals.Bound(evaluator: SdfShadeEvaluators.Presentation, index: index, registers: regs, step: StepOf(value: value));
                     break;
             }
         }
@@ -90,7 +90,7 @@ public sealed partial class SdfShadeProgram {
         int At(int operand) => ((operand < operands.Count) ? operands[operand].Index : 0);
         byte Width(int operand) => (byte)((operand < operands.Count) ? SdfShadeOps.Width(type: operands[operand].Type) : 0);
 
-        return new SdfShadeStep(value.Op, (byte)SdfShadeOps.Width(type: value.Result.Type), At(0), At(1), At(2), At(3), Width(0), Width(1), Width(2),
+        return new SdfShadeStep(value.Op, (byte)SdfShadeOps.Width(type: value.Result.Type), At(operand: 0), At(operand: 1), At(operand: 2), At(operand: 3), Width(operand: 0), Width(operand: 1), Width(operand: 2),
             value.Immediate, ((operands.Count > 0) && SdfShadeOps.IsUInt(type: operands[0].Type)));
     }
     // The greatest value any lane of an operand can take, rounded up to binary32; infinite when a lane is unbounded.
@@ -100,7 +100,7 @@ public sealed partial class SdfShadeProgram {
         for (var lane = 0; (lane < SdfShadeOps.Width(type: operand.Type)); lane++) {
             var bound = regs[(operand.Index * 4) + lane];
 
-            upper = (bound.IsUnbounded ? float.PositiveInfinity : MathF.Max(x: upper, y: SdfShadeGloss.Above(value: bound.Upper)));
+            upper = (bound.IsUnbounded ? float.PositiveInfinity : MathF.Max(x: upper, y: FixedDirectedRounding.CeilingToSingle(value: bound.Upper)));
         }
         return upper;
     }
@@ -122,7 +122,7 @@ public sealed partial class SdfShadeProgram {
             if ((output.Phase == SdfShadePhase.Surface) && (output.Name == "normal")) {
                 var value = phase[output.Value.Index];
 
-                if (ReadsInput(value: value, input: normal)) { } else if ((value.Op == SdfShadeOp.Tilt) && ReadsInput(value: phase[value.Operands[0].Index], input: normal)) {
+                if (ReadsInput(input: normal, value: value)) { } else if ((value.Op == SdfShadeOp.Tilt) && ReadsInput(value: phase[value.Operands[0].Index], input: normal)) {
                     tilt = Math.Clamp(UpperOf(regs: surface, operand: value.Operands[2]), 0f, MathF.PI);
                 } else { everySide = true; }
             }
@@ -181,26 +181,13 @@ public readonly record struct SdfShadeGloss(float Roughness, float Specular, flo
             // The stage clamps roughness, metal and coat to [0, 1] and specular to [0, float.MaxValue] (sdfShadeUnit,
             // sdfShadeColor), so an unbounded side lands on the range's end.
             gloss = output.Name switch {
-                "roughness" => (gloss with { Roughness = MathF.Min(x: gloss.Roughness, y: (value.IsUnbounded ? 0f : Math.Clamp(Below(value: value.Lower), 0f, 1f))) }),
-                "specular" => (gloss with { Specular = MathF.Max(x: gloss.Specular, y: (value.IsUnbounded ? float.MaxValue : MathF.Max(x: Above(value: value.Upper), y: 0f))) }),
-                "metal" => (gloss with { Metal = MathF.Max(x: gloss.Metal, y: (value.IsUnbounded ? 1f : Math.Clamp(Above(value: value.Upper), 0f, 1f))) }),
-                _ => (gloss with { Coat = MathF.Max(x: gloss.Coat, y: (value.IsUnbounded ? 1f : Math.Clamp(Above(value: value.Upper), 0f, 1f))) }),
+                "roughness" => (gloss with { Roughness = MathF.Min(x: gloss.Roughness, y: (value.IsUnbounded ? 0f : Math.Clamp(FixedDirectedRounding.FloorToSingle(value: value.Lower), 0f, 1f))) }),
+                "specular" => (gloss with { Specular = MathF.Max(x: gloss.Specular, y: (value.IsUnbounded ? float.MaxValue : MathF.Max(x: FixedDirectedRounding.CeilingToSingle(value: value.Upper), y: 0f))) }),
+                "metal" => (gloss with { Metal = MathF.Max(x: gloss.Metal, y: (value.IsUnbounded ? 1f : Math.Clamp(FixedDirectedRounding.CeilingToSingle(value: value.Upper), 0f, 1f))) }),
+                _ => (gloss with { Coat = MathF.Max(x: gloss.Coat, y: (value.IsUnbounded ? 1f : Math.Clamp(FixedDirectedRounding.CeilingToSingle(value: value.Upper), 0f, 1f))) }),
             };
         }
         return gloss;
-    }
-    /// <summary>Returns the least binary32 value at least a fixed-point value.</summary>
-    /// <param name="value">The value.</param>
-    /// <returns>The value rounded up to binary32.</returns>
-    internal static float Above(FixedQ4816 value) {
-        var rounded = (float)value;
-
-        return (((double)rounded < (double)value) ? MathF.BitIncrement(x: rounded) : rounded);
-    }
-    private static float Below(FixedQ4816 value) {
-        var rounded = (float)value;
-
-        return (((double)rounded > (double)value) ? MathF.BitDecrement(x: rounded) : rounded);
     }
     // The stamp's inputs as the views stage fills them for the material: its row's own values for the material members
     // (its albedo only where no paint draws on it first), the rest whatever the surface.
@@ -270,7 +257,7 @@ public sealed class SdfShadeGlossTable {
             throw new ArgumentException(message: "A gloss table is four words a material.", paramName: nameof(destination));
         }
         for (var index = 0; (index < m_materials.Length); index++) {
-            WriteVector(destination: destination.Slice(start: (index * 4), length: 4), gloss: m_materials[index]);
+            WriteVector(destination: destination.Slice(length: 4, start: (index * 4)), gloss: m_materials[index]);
         }
     }
     /// <summary>Writes one envelope as the four words of a vector, the layout the kernels read it in

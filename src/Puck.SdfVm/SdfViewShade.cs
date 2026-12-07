@@ -56,7 +56,7 @@ public sealed class SdfViewShade {
                 return again;
             }
 
-            var built = new Bindings(shade: this, appearance: appearance, fallback: fallback, earlier: m_bindings);
+            var built = new Bindings(appearance: appearance, earlier: m_bindings, fallback: fallback, shade: this);
 
             Volatile.Write(location: ref m_bindings, value: built);
 
@@ -144,7 +144,7 @@ public sealed class SdfViewShade {
                 try {
                     composed = SdfShadeComposition.Over(over: shade.Program, under: own);
                 } catch (SdfShadeException error) {
-                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: view program {shade.Program.Name} replaces {own.Name}, since the two do not compose: {error.Message}]");
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.shaders: view program {shade.Program.Name} replaces {own.Name}, since the two do not compose: {error.Message}]");
                     composed = shade.Program;
                 }
             }
