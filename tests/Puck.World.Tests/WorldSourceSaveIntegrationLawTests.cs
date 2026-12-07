@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Puck.Testing;
-using Puck.World.Client;
 using Puck.World.Server;
 using Puck.World.Transpiler;
 using Puck.World.Transpiler.Decompiler;
@@ -14,17 +13,20 @@ namespace Puck.World.Tests;
 /// <summary>A live placement edit persists through the source printer and reloads as the same authored document.</summary>
 public sealed class WorldSourceSaveIntegrationLawTests {
     [Fact]
-    public void LiveNudgeSavesAndReloadsWithUnrelatedSourceIntact() {
+    public void ALivePlacementEditSavesAndReloadsWithUnrelatedSourceIntact() {
         using var row = EditorPlacementFixtures.Build();
         using var files = new TemporaryDirectory();
         var source = (("// Keep this authored heading.\n" + WorldDecompiler.Decompile(root: JsonNode.Parse(utf8Json: WorldDefinitionSerialization.Serialize(definition: row.Server.Definition))!.AsObject())) + "\n// Keep this constant and its spacing.\nlet retained = 3\n");
         var path = files.WriteText(name: "world.puck", text: source);
-        var registry = WorldEditorPlacementLawTests.BuildRegistry(row: row, seats: new WorldEditorSeats());
-        var original = row.Server.Definition.Placements.Single().Position;
+        var crate = row.Server.Definition.Placements.Single();
+        var original = crate.Position;
 
-        var submitted = registry.Submit(line: "world.nudge crate1 x 1");
-
-        Assert.False(condition: submitted.IsError, userMessage: submitted.Output);
+        // A live edit of the crate (EditorPlacementFixtures stands it at 1.1, 3, -1) one unit along x, as a placement edit
+        // any seat or tool sends.
+        row.Server.EnqueueMutation(mutation: new Puck.World.Protocol.WorldMutation.UpsertPlacement(
+            Principal: Puck.Commands.Principal.Console,
+            Placement: crate with { Position = new System.Numerics.Vector3(x: 2.1f, y: 3f, z: -1f) }
+        ));
         row.Server.Advance(stepTicks: Fixtures.StepTicks);
         Assert.NotEqual(expected: original, actual: row.Server.Definition.Placements.Single().Position);
         Assert.True(condition: WorldSourceSave.TrySave(definition: row.Server.Definition, path: path, bytesWritten: out _, reason: out var reason), userMessage: reason);

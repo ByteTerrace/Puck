@@ -107,7 +107,18 @@ public sealed class SdfFrameBlockLawTests {
         WorldFrame: new Quaternion(w: 0.8f, x: 0.2f, y: 0.4f, z: 0.4f),
         WorldOrigin: new Vector3(x: 7f, y: 8f, z: 9f),
         WorldPitch: new Vector3(x: 1f, y: 0.5f, z: 2f)
-    );
+    ) {
+        Cursor = new Vector4(x: 1f, y: 2f, z: 3f, w: 0.5f),
+        Look = new GridOverlayLook(
+            CursorColor: new Vector4(x: 0.9f, y: 0.8f, z: 0.7f, w: 0.6f),
+            MajorEvery: 4f,
+            MarkColor: new Vector4(x: 0.2f, y: 0.3f, z: 0.4f, w: 0.5f),
+            ObjectColor: new Vector4(x: 0.6f, y: 0.5f, z: 0.4f, w: 0.3f),
+            Reach: 12f,
+            WorldColor: new Vector4(x: 0.1f, y: 0.2f, z: 0.3f, w: 0.4f)
+        ),
+        Mark = new Vector4(x: 4f, y: 5f, z: 6f, w: 0.25f),
+    };
     // A quality every lever of which is off its default, and the pass-block members that carry them.
     private static readonly SdfViewQuality Restricted = new() {
         DisableAmbientOcclusion = true,

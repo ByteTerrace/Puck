@@ -235,6 +235,13 @@ public sealed class BrowserRuleReader : ArenaEffectHost, IWorldFacts {
             kind: operand.ValueKind
         )
     );
+    // No seat sends an aim here, and a body that sends none answers zero (IWorldFacts.Read(WorldAimOperand)) and an
+    // empty name.
+    Fact IWorldFacts.Read(WorldAimOperand operand) => Record(
+        operand: nameof(WorldAimOperand),
+        fact: Fact.Finite(value: FixedQ4816.Zero)
+    );
+    Resolved<string> IWorldFacts.ReadName(WorldAimNameOperand operand) => Resolved<string>.Named(value: string.Empty);
     // No host means no contact events, so no `$contacts:` sweep ever binds one.
     Fact IWorldFacts.Read(ContactOperand operand) => Record(
         operand: nameof(ContactOperand),
