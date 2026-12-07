@@ -32,6 +32,7 @@ public abstract class DocumentCatalog {
     // A replay step holds immutable catalog data, never the catalog or its compilation.
     internal interface IWrite {
         long Weight { get; }
+        UInt128 ValueDigest();
         bool TryApply(DocumentScope scope);
         bool WritePersisted(BinaryWriter writer);
     }
@@ -172,6 +173,7 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     internal sealed record Write(string Name, string Key, TValue Value, Func<TValue, UInt128> Digest, bool? Added, bool Shared,
         DocumentCatalogEncoding<TValue>? Encoding = null) : IWrite {
         public long Weight => (64L + (2L * (Key.Length + (Value is string text ? text.Length : 0))));
+        public UInt128 ValueDigest() => Digest(Value);
 
         public bool WritePersisted(BinaryWriter writer) {
             WriteKind kind;

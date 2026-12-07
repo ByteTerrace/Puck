@@ -28,6 +28,9 @@ public sealed class RentedMemoryStream(int capacity = 0, IAllocationObserver? ow
     /// <summary>Gets the bytes written so far, valid until the next write or disposal.</summary>
     public ReadOnlySpan<byte> Written => m_bytes.GetSpan();
 
+    /// <summary>Discards the written bytes and keeps the storage for the next entry.</summary>
+    public void Clear() => m_bytes.Clear();
+
     /// <inheritdoc/>
     public override void Flush() { }
     /// <inheritdoc/>

@@ -1,103 +1,315 @@
 using Puck.Abstractions;
-using Puck.Assets;
+using Puck.Abstractions.Memory;
+using Puck.Confinement;
 using Puck.Hosting.Jobs;
+using Puck.Maths;
 using Puck.Transpiler.Lowering;
 using Puck.World.Transpiler.Lowering;
-using System.Globalization;
+using System.Buffers.Binary;
 using System.Text;
 
 namespace Puck.World.Transpiler;
 
 public sealed partial class WorldCompileSession {
-    // Kept writes can be numerous, and a new compile never waits on them. They use the same file envelope and
-    // eviction policy as the whole compile. They drain independently of the queue whole-compilation reads await.
-    private static readonly BoundedWorkQueue<Action> KeptWrites = BoundedWorkQueue<Action>.DrainedAtExit(
-        concurrency: 1, exitDrain: WritesExitDrain, run: static write => write());
+    private const int MaxKeptRecordBytes = (64 << 20);
+    private const int MaxKeptPackBytes = (512 << 20);
+    private const int MaxKeptIdentityPacks = 1024;
+    private const int MaxKeptIdentities = 16;
+    private const long MaxKeptStoreBytes = (2L << 30);
+    private const string KeptExtension = ".kept";
+    private static ReadOnlySpan<byte> KeptMagic => "PUCKKEP1"u8;
+    private static readonly BoundedWorkQueue<KeptPublication> KeptWrites = new(concurrency: 1, run: static publication => publication.Publish());
     private static long PendingKeptBytes;
-    private const int MaxKeptFileBytes = (64 << 20);
 
     internal IDocumentKeptPersistence? OpenKept(WorldDocumentVocabulary vocabulary) {
         if ((Directory is not { } directory) || !ReferenceEquals(objA: vocabulary, objB: WorldDocumentVocabulary.Instance)) { return null; }
         var revision = CodeRevision.Current;
         var identity = CompilerIdentity;
-        var files = Volatile.Read(location: ref m_state.KeptIndex);
-        if ((files is null) || (files.Identity != identity) || (files.Revision != revision) || files.Expired) {
+        var index = Volatile.Read(location: ref m_state.KeptIndex);
+        if ((index is null) || !index.Current(identity: identity, revision: revision)) {
             lock (m_state.PersistLock) {
-                files = m_state.KeptIndex;
-                if ((files is null) || (files.Identity != identity) || (files.Revision != revision) || files.Expired) {
-                    files = new KeptFiles(directory: directory, identity: identity, revision: revision);
-                    Volatile.Write(location: ref m_state.KeptIndex, value: files);
+                index = m_state.KeptIndex;
+                if ((index is null) || !index.Current(identity: identity, revision: revision)) {
+                    index = new KeptDirectory(directory: directory, identity: identity, revision: revision);
+                    Volatile.Write(location: ref m_state.KeptIndex, value: index);
                 }
             }
         }
-        return files;
+        return new KeptBatch(directory: index);
     }
 
-    // The directory listing indexes candidate names only. Payloads are read at a door miss, under the current
-    // compiler identity, and decoded only after the compile cache verifies their envelopes.
-    private sealed class KeptFiles(string directory, string identity, int revision) : IDocumentKeptPersistence {
+    private sealed class KeptDirectory {
         private readonly long m_listedAt = Environment.TickCount64;
-        private readonly string m_prefix = ("kept-" + ContentPin.OfText(text: identity).Hex[..16] + "-");
-        private readonly Lazy<ILookup<UInt128, string>> m_paths = new(valueFactory: () => List(directory: directory, identity: identity));
 
-        public string Identity => identity;
-        public int Revision => revision;
-        public bool Expired => ((Environment.TickCount64 - m_listedAt) >= CacheRetention.EnforceInterval.TotalMilliseconds);
-
-        private static ILookup<UInt128, string> List(string directory, string identity) {
-            var prefix = ("kept-" + ContentPin.OfText(text: identity).Hex[..16] + "-");
-            var found = new List<(UInt128 Key, string Path, DateTime Used)>();
-            try {
-                foreach (var entry in new DirectoryInfo(path: directory).EnumerateFiles(searchPattern: (prefix + "*" + EntryExtension))) {
-                    var name = entry.Name.AsSpan();
-                    if ((name.Length != (prefix.Length + 32 + 1 + ContentPin.HexLength + EntryExtension.Length)) ||
-                        !name.StartsWith(value: prefix, comparisonType: StringComparison.Ordinal) ||
-                        !name.EndsWith(value: EntryExtension, comparisonType: StringComparison.Ordinal) ||
-                        !UInt128.TryParse(s: name.Slice(start: prefix.Length, length: 32), style: NumberStyles.AllowHexSpecifier, provider: CultureInfo.InvariantCulture, result: out var key)) { continue; }
-                    found.Add(item: (key, entry.FullName, entry.LastWriteTimeUtc));
-                }
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
-
-            return found.OrderByDescending(keySelector: static item => item.Used)
-                .ThenBy(keySelector: static item => item.Path, comparer: StringComparer.Ordinal)
-                .ToLookup(keySelector: static item => item.Key, elementSelector: static item => item.Path);
+        public KeptDirectory(string directory, string identity, int revision) {
+            Root = Path.Combine(path1: directory, path2: "evaluations");
+            SetPath = Path.Combine(path1: Root, path2: IdentityKeyBuilder.HexOfText(text: identity));
+            Identity = identity;
+            Revision = revision;
+            Packs = new Lazy<KeptPack[]>(valueFactory: List);
         }
 
-        public IEnumerable<T> Read<T>(UInt128 key, Func<BinaryReader, T> decode) where T : class {
-            if (CodeRevision.Current != revision) { yield break; }
-            var candidates = m_paths.Value[key];
-            string? name = null;
-            foreach (var path in candidates) {
-                name ??= key.ToString(format: "x32", provider: CultureInfo.InvariantCulture);
-                if (ReadPersistedEntry(path: path, identity: identity, key: name, read: decode, maxBytes: MaxKeptFileBytes) is { } record) { yield return record; }
+        public string Root { get; }
+        public string SetPath { get; }
+        public string Identity { get; }
+        public int Revision { get; }
+        public Lazy<KeptPack[]> Packs { get; }
+
+        public bool Current(string identity, int revision) => (Identity == identity) && (Revision == revision) &&
+            ((Environment.TickCount64 - m_listedAt) < CacheRetention.EnforceInterval.TotalMilliseconds);
+
+        private KeptPack[] List() {
+            try {
+                return [.. new DirectoryInfo(path: SetPath).EnumerateFiles(searchPattern: ("*" + KeptExtension))
+                    .OrderByDescending(keySelector: static file => file.LastWriteTimeUtc)
+                    .ThenBy(keySelector: static file => file.Name, comparer: StringComparer.Ordinal)
+                    .Select(selector: file => new KeptPack(path: file.FullName, identity: Identity))];
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                return [];
+            }
+        }
+    }
+
+    // The compiler owns this batch until Complete gives its offers to the writer. A read borrows one pack handle and
+    // one record buffer until the compile ends. Eviction can unlink a pack with those reads in progress.
+    private sealed class KeptBatch(KeptDirectory directory) : IDocumentKeptPersistence {
+        private List<KeptOffer>? m_offers;
+        private long m_weight;
+        private FileStream? m_file;
+        private KeptPack? m_open;
+        private OwnedBuffer<byte>? m_bytes;
+
+        private bool Current => (CodeRevision.Current == directory.Revision);
+        public bool HasCandidates => Current && (directory.Packs.Value.Length > 0);
+
+        public IEnumerable<T>? Read<T, TState>(UInt128 key, TState state, Func<Stream, TState, T> decode) where T : class {
+            if (!Current) { return null; }
+            var packs = directory.Packs.Value;
+            for (var pack = 0; pack < packs.Length; pack++) {
+                var records = packs[pack].Records.Value;
+                var row = FindKept(records: records, key: key);
+                if ((row < records.Length) && (records[row].Key == key)) {
+                    return ReadFrom(packs: packs, firstPack: pack, firstRow: row, key: key, state: state, decode: decode);
+                }
+            }
+            return null;
+        }
+
+        private IEnumerable<T> ReadFrom<T, TState>(KeptPack[] packs, int firstPack, int firstRow, UInt128 key, TState state, Func<Stream, TState, T> decode) where T : class {
+            List<UInt128>? seen = null;
+            for (var at = firstPack; at < packs.Length; at++) {
+                var pack = packs[at];
+                var records = pack.Records.Value;
+                var start = (at == firstPack ? firstRow : FindKept(records: records, key: key));
+                for (var row = start; (row < records.Length) && (records[row].Key == key); row++) {
+                    var entry = records[row];
+                    if (seen?.Contains(item: entry.Digest) is true) { continue; }
+                    if (ReadRecord(pack: pack, entry: entry, state: state, decode: decode) is { } record) {
+                        (seen ??= new(capacity: 4)).Add(item: entry.Digest);
+                        yield return record;
+                    }
+                }
             }
         }
 
-        public void Write(UInt128 key, long weight, Func<BinaryWriter, bool> encode) {
-            if ((weight > MaxKeptFileBytes) || (CodeRevision.Current != revision)) { return; }
+        private unsafe T? ReadRecord<T, TState>(KeptPack pack, KeptEntry entry, TState state, Func<Stream, TState, T> decode) where T : class {
+            try {
+                if (!ReferenceEquals(objA: m_open, objB: pack)) {
+                    m_file?.Dispose();
+                    m_open = null;
+                    m_file = OpenPack(path: pack.Path);
+                    m_open = pack;
+                }
+                var file = m_file!;
+                if ((entry.Length > (file.Length - entry.Offset)) || !Current) { return null; }
+                var buffer = (m_bytes ??= new OwnedBuffer<byte>(allocator: null));
+                buffer.Resize(length: entry.Length, clear: false);
+                var bytes = buffer.GetSpan();
+                file.Position = entry.Offset;
+                file.ReadExactly(buffer: bytes);
+                if (IdentityKeyBuilder.Of(content: bytes) != entry.Digest) { return null; }
+
+                fixed (byte* start = bytes) {
+                    using var stream = new UnmanagedMemoryStream(pointer: start, length: bytes.Length);
+                    var value = decode(stream, state);
+                    if (stream.Position != stream.Length) { return null; }
+                    pack.Stamp();
+                    return value;
+                }
+            } catch (Exception exception) when (InvalidCacheRead(exception: exception)) {
+                return null;
+            }
+        }
+
+        public void Write(UInt128 key, long weight, Func<Stream, bool> encode) {
+            if ((weight > MaxKeptRecordBytes) || !Current) { return; }
             if (Interlocked.Add(location1: ref PendingKeptBytes, value: weight) > DocumentKeptEvaluations.DefaultWeightCapacity) {
                 _ = Interlocked.Add(location1: ref PendingKeptBytes, value: -weight);
                 return;
             }
-            KeptWrites.Enqueue(item: () => {
-                try {
-                    if (CodeRevision.Current != revision) { return; }
-                    using var buffer = new MemoryStream();
-                    using var writer = new BinaryWriter(output: buffer, encoding: Encoding.UTF8);
-                    if (!encode(writer) || (buffer.Length > (MaxKeptFileBytes - 512)) || (CodeRevision.Current != revision)) { return; }
-                    var name = key.ToString(format: "x32", provider: CultureInfo.InvariantCulture);
-                    var bytes = buffer.GetBuffer().AsMemory(start: 0, length: (int)buffer.Length);
-                    // The door groups candidates for proof. The record's content pin gives each distinct candidate
-                    // its own file and makes concurrent publications to the same name interchangeable.
-                    var variant = ContentPin.Compute(content: bytes.Span).Hex;
-                    var path = Path.Combine(path1: directory, path2: (m_prefix + name + "-" + variant + EntryExtension));
-                    WritePersistedEntry(path: path, key: name, identity: identity, write: output => output.Write(buffer: bytes.Span));
-                } catch (EncoderFallbackException) {
-                    // A spelling outside UTF-8 still has its ordinary in-process record.
-                } finally {
-                    _ = Interlocked.Add(location1: ref PendingKeptBytes, value: -weight);
-                }
-            });
+            m_weight += weight;
+            (m_offers ??= []).Add(item: new KeptOffer(Key: key, Encode: encode));
+        }
+
+        public void Complete() {
+            if ((m_offers is not { } offers) || !Current) { return; }
+            KeptWrites.Enqueue(item: new KeptPublication(directory: directory, offers: offers, weight: m_weight));
+            m_offers = null;
+            m_weight = 0;
+        }
+
+        public void Dispose() {
+            m_file?.Dispose();
+            (m_bytes as IDisposable)?.Dispose();
+            m_offers = null;
+            _ = Interlocked.Add(location1: ref PendingKeptBytes, value: -m_weight);
+            m_weight = 0;
         }
     }
+
+    private readonly record struct KeptOffer(UInt128 Key, Func<Stream, bool> Encode);
+
+    private sealed class KeptPublication(KeptDirectory directory, List<KeptOffer> offers, long weight) {
+        private bool Current => (CodeRevision.Current == directory.Revision);
+        public void Publish() {
+            try {
+                if (!Current) { return; }
+                var path = Path.Combine(path1: directory.SetPath, path2: (Guid.NewGuid().ToString(format: "N") + KeptExtension));
+                using (var hold = CacheRetention.HoldSet(setDirectory: directory.SetPath)) {
+                    if (hold is null) { return; }
+                    AtomicFile.WriteVerifiedCache(path: path, state: this, write: static (stream, publication) => publication.WritePack(output: stream));
+                    _ = CacheRetention.EnforceOnWrite(directory: directory.SetPath, bound: CacheBound.Entries(maxEntries: MaxKeptIdentityPacks),
+                        isEntry: IsKeptEntry, inUse: path);
+                }
+                _ = CacheRetention.EnforceSetsOnWrite(directory: directory.Root, bound: new CacheBound(MaxEntries: MaxKeptIdentities, MaxBytes: MaxKeptStoreBytes),
+                    isEntry: IsKeptEntry, inUse: path);
+            } catch (Exception exception) when (CanDiscardKeptWrite(exception: exception)) {
+                // Refused or empty publications have no entry to retain.
+            } finally {
+                _ = Interlocked.Add(location1: ref PendingKeptBytes, value: -weight);
+            }
+        }
+
+        private void WritePack(Stream output) {
+            var index = new List<KeptEntry>(capacity: offers.Count);
+            var seen = new HashSet<(UInt128 Key, UInt128 Digest)>();
+            using var record = new RentedMemoryStream();
+            foreach (var (key, encode) in offers) {
+                record.Clear();
+                if (!EncodeKept(encode: encode, stream: record) || (record.Length > MaxKeptRecordBytes)) { continue; }
+                if ((output.Position + record.Length) > (MaxKeptPackBytes - (offers.Count * (long)KeptEntry.Size) - 1024)) { break; }
+                var bytes = record.Written;
+                var digest = IdentityKeyBuilder.Of(content: bytes);
+                if (!seen.Add(item: (key, digest))) { continue; }
+                index.Add(item: new KeptEntry(Key: key, Digest: digest, Offset: (int)output.Position, Length: bytes.Length));
+                output.Write(buffer: bytes);
+            }
+            if ((index.Count == 0) || !Current) { throw new EmptyKeptPack(); }
+
+            index.Sort(comparison: static (left, right) => (left.Key == right.Key)
+                ? right.Offset.CompareTo(value: left.Offset) : left.Key.CompareTo(value: right.Key));
+            record.Clear();
+            using var writer = new BinaryWriter(output: record, encoding: Encoding.UTF8, leaveOpen: true);
+            writer.Write(buffer: KeptMagic);
+            writer.Write(value: directory.Identity);
+            writer.Write(value: index.Count);
+            foreach (var entry in index) { entry.Write(writer: writer); }
+            var manifest = record.Written;
+            output.Write(buffer: manifest);
+            Span<byte> footer = stackalloc byte[IdentityKeyBuilder.SizeInBytes + sizeof(int)];
+            IdentityKeyBuilder.KeyTo(content: manifest, destination: footer);
+            BinaryPrimitives.WriteInt32LittleEndian(destination: footer[IdentityKeyBuilder.SizeInBytes..], value: manifest.Length);
+            output.Write(buffer: footer);
+        }
+
+    }
+
+    private sealed class EmptyKeptPack : Exception;
+
+    private static bool EncodeKept(Func<Stream, bool> encode, Stream stream) {
+        try {
+            return encode(stream);
+        } catch (Exception exception) when (CanDiscardKeptWrite(exception: exception)) {
+            return false;
+        }
+    }
+
+    private static bool CanDiscardKeptWrite(Exception exception) =>
+        exception is not (OutOfMemoryException or StackOverflowException or AccessViolationException);
+
+    private static bool IsKeptEntry(string name) => name.EndsWith(value: KeptExtension, comparisonType: StringComparison.Ordinal);
+
+    private readonly record struct KeptEntry(UInt128 Key, UInt128 Digest, int Offset, int Length) {
+        public const int Size = ((2 * IdentityKeyBuilder.SizeInBytes) + (2 * sizeof(int)));
+
+        public void Write(BinaryWriter writer) {
+            Span<byte> row = stackalloc byte[Size];
+            BinaryPrimitives.WriteUInt128LittleEndian(destination: row, value: Key);
+            BinaryPrimitives.WriteUInt128LittleEndian(destination: row[16..], value: Digest);
+            BinaryPrimitives.WriteInt32LittleEndian(destination: row[32..], value: Offset);
+            BinaryPrimitives.WriteInt32LittleEndian(destination: row[36..], value: Length);
+            writer.Write(buffer: row);
+        }
+
+        public static KeptEntry Read(ReadOnlySpan<byte> row) => new(
+            Key: BinaryPrimitives.ReadUInt128LittleEndian(source: row),
+            Digest: BinaryPrimitives.ReadUInt128LittleEndian(source: row[16..]),
+            Offset: BinaryPrimitives.ReadInt32LittleEndian(source: row[32..]),
+            Length: BinaryPrimitives.ReadInt32LittleEndian(source: row[36..]));
+    }
+
+    private sealed class KeptPack(string path, string identity) {
+        private int m_stamped;
+        public string Path { get; } = path;
+        public Lazy<KeptEntry[]> Records { get; } = new(valueFactory: () => ReadIndex(path: path, identity: identity));
+
+        public void Stamp() {
+            if ((Volatile.Read(location: ref m_stamped) == 0) && (Interlocked.Exchange(location1: ref m_stamped, value: 1) == 0)) {
+                CacheRetention.Stamp(path: Path);
+            }
+        }
+    }
+
+    // The footer locates a checksummed manifest. It binds offsets and payload digests to the full compiler identity
+    // and the respective door keys. A reader can verify a selected record without bringing the rest into memory.
+    private static KeptEntry[] ReadIndex(string path, string identity) {
+        try {
+            using var file = OpenPack(path: path);
+            Span<byte> footer = stackalloc byte[IdentityKeyBuilder.SizeInBytes + sizeof(int)];
+            if ((file.Length < footer.Length) || (file.Length > MaxKeptPackBytes)) { return []; }
+            file.Position = (file.Length - footer.Length);
+            file.ReadExactly(buffer: footer);
+            var length = BinaryPrimitives.ReadInt32LittleEndian(source: footer[IdentityKeyBuilder.SizeInBytes..]);
+            var start = (file.Length - footer.Length - length);
+            if ((start < 0) || (length < (KeptMagic.Length + sizeof(int)))) { return []; }
+            using var lease = RentedArrays.Rent(minimumLength: length, array: out byte[] bytes);
+            file.Position = start;
+            file.ReadExactly(buffer: bytes.AsSpan(start: 0, length: length));
+            var manifest = bytes.AsSpan(start: 0, length: length);
+            if (!manifest.StartsWith(value: KeptMagic) ||
+                (IdentityKeyBuilder.Of(content: manifest) != BinaryPrimitives.ReadUInt128BigEndian(source: footer))) { return []; }
+            using var stream = new MemoryStream(bytes, KeptMagic.Length, (length - KeptMagic.Length), writable: false);
+            using var reader = new BinaryReader(input: stream, encoding: Encoding.UTF8);
+            if (reader.ReadString() != identity) { return []; }
+            var count = reader.ReadInt32();
+            if ((count <= 0) || ((count * (long)KeptEntry.Size) != (stream.Length - stream.Position))) { return []; }
+            var records = new KeptEntry[count];
+            var rows = manifest[(KeptMagic.Length + (int)stream.Position)..];
+            for (var index = 0; index < count; index++) {
+                var entry = KeptEntry.Read(row: rows[(index * KeptEntry.Size)..]);
+                if ((entry.Offset < 0) || (entry.Length <= 0) || (entry.Length > MaxKeptRecordBytes) ||
+                    (entry.Length > (start - entry.Offset)) || ((index > 0) && (records[index - 1].Key > entry.Key))) { return []; }
+                records[index] = entry;
+            }
+            return records;
+        } catch (Exception exception) when (InvalidCacheRead(exception: exception)) {
+            return [];
+        }
+    }
+
+    private static FileStream OpenPack(string path) => new(
+        path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete), bufferSize: 4096);
+
+    private static int FindKept(KeptEntry[] records, UInt128 key) => PartitionPoint.Of<KeptEntry, UInt128>(
+        span: records, state: key, isBefore: static (key, entry) => (entry.Key < key));
 }

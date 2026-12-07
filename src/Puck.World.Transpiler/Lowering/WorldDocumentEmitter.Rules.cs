@@ -1492,8 +1492,8 @@ public static partial class WorldDocumentEmitter {
     // Every pool binding the document wrote, judged against its rows once it has lowered.
     internal static readonly DocumentCatalogEncoding<RecordedPoolBinding> PoolBindingEncoding = new(
         name: "RecordedPoolBindings", digest: static entry =>
-            DocumentCatalogDigests.Texts(texts: new[] { entry.Alias, entry.SourcePath, entry.Span.ToString() }
-                .Concat(second: entry.OriginRelated?.Chain().SelectMany(selector: link => new[] { link.Message, link.SourcePath, link.Span.ToString() }) ?? [])),
+            DocumentCatalogDigests.Texts(texts: new[] { entry.Alias, entry.SourcePath, SpanDigestText(span: entry.Span) }
+                .Concat(second: entry.OriginRelated?.Chain().SelectMany(selector: static link => new[] { link.Message, link.SourcePath, SpanDigestText(span: link.Span) }) ?? [])),
         write: static (writer, entry) => {
             writer.Write(value: entry.Alias);
             entry.Span.Write(writer: writer);

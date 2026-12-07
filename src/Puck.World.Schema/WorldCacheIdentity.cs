@@ -12,7 +12,10 @@ public static class WorldCacheIdentity {
         var members = new Dictionary<string, string>(StringComparer.Ordinal);
         Add(Retention, "Cache retention inventories entries and evicts them. A miss derives the same bytes.");
         members.Add("Puck.Abstractions!Puck.Abstractions.Counting.*", "Boot counters record work and expose the counts to readers.");
-        if (compiler) { Add(WriterAdmission, "The writer measures memory, admits work, and returns spare allocator pages."); }
+        if (compiler) {
+            Add(WriterAdmission, "The writer measures memory, admits work, and returns spare allocator pages.");
+            Add(EvaluationSets, "Set holds and eviction change which completed evaluation files can be found.");
+        }
         return members;
 
         void Add(string names, string reason) {
@@ -66,5 +69,16 @@ Puck.Hosting!Puck.Hosting.HostMemory
 Puck.Hosting!Puck.Hosting.Jobs.MemoryAccount
 Puck.Hosting!Puck.Hosting.Jobs.MemoryPeakSplit
 Puck.Hosting!Puck.Hosting.Jobs.MemorySegmentLimit
+""";
+
+    private const string EvaluationSets = """
+Puck.Abstractions!Puck.Abstractions.FileLock [layout]
+Puck.Abstractions!Puck.Abstractions.FileLock.IsContention`0(System.IO.IOException)Boolean
+Puck.Abstractions!Puck.Abstractions.FileLock.Open`0(String,System.IO.FileAccess,System.IO.FileShare)System.IO.FileStream
+Puck.Abstractions!Puck.Abstractions.FileLock.TryAcquireForDeletion`0(String)System.IO.FileStream
+Puck.Abstractions!Puck.Abstractions.FileLock.TryAcquireShared`0(String)System.IO.FileStream
+Puck.Abstractions!Puck.Abstractions.FileLock.TryAcquire`0(String)System.IO.FileStream
+Puck.Confinement!Puck.Confinement.ConfinedDirectory.DeleteChild`0(String)Boolean instance
+Puck.Confinement!Puck.Confinement.ConfinedDirectory.RemoveEntry`0(Microsoft.Win32.SafeHandles.SafeFileHandle,String)Boolean
 """;
 }

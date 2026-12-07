@@ -202,7 +202,7 @@ public sealed partial class DocumentKeptEvaluations {
     /// <returns>The current expansion stamp, or null when the expansion cannot be proved.</returns>
     public delegate ExpansionStamp? ReplayExpansion(CallExpressionNode call, JsonObject landing, DocumentScope scope, JsonObject? prefix);
 
-    private sealed record ChildExpansion(CallExpressionNode Call, ReplayExpansion Replay, ExpansionStamp Stamp, JsonObject? Prefix, long Weight);
+    private sealed record ChildExpansion(CallExpressionNode Call, ReplayExpansion Replay, ExpansionStamp Stamp, KeptValue? Prefix, long Weight);
 
     // Only the receiver's binding read receives this token. Selector expressions have their own reads.
     internal sealed class Selection {
@@ -292,13 +292,12 @@ public sealed partial class DocumentKeptEvaluations {
         }
     }
     // A record of one evaluation.
-    private sealed class Kept(Read[] reads, UInt128[] expanded, int work, DocumentDepth height, EncodedValue value, Mark[] marks, KeyValuePair<string, SourceOrigin>[] entries, long weight, long argumentTrial) {
+    private sealed class Kept(Read[] reads, UInt128[] expanded, int work, DocumentDepth height, KeptValue value, KeyValuePair<string, SourceOrigin>[] entries, long weight, long argumentTrial) {
         public Read[] Reads { get; } = reads;
         public UInt128[] Expanded { get; } = expanded;
         public int Work { get; } = work;
         public DocumentDepth Height { get; } = height;
-        public EncodedValue Value { get; } = value;
-        public Mark[] Marks { get; } = marks;
+        public KeptValue Value { get; } = value;
         public KeyValuePair<string, SourceOrigin>[] Entries { get; } = entries;
         public long Weight { get; } = weight;
         public long ArgumentTrial { get; } = argumentTrial;
@@ -865,12 +864,12 @@ public sealed partial class DocumentKeptEvaluations {
         var mark = parent.Mark();
         var stamp = expand(true);
         if (stamp is { } result) {
-            var prefix = (result.ReadsOutput ? (JsonObject)landing.DeepClone() : null);
-            var weight = (prefix is null ? 96 : (96 + (32 * DocumentEvaluationBudget.Measure(value: prefix).Work)));
+            var prefix = (result.ReadsOutput ? KeepValue(scope: calling, value: landing, captureOrigins: true) : null);
+            if (result.ReadsOutput && (prefix is null)) { return stamp; }
 
             mark.Restore();
             parent.Excluded += (calling.Budget.Work - before);
-            parent.Reads.Add(item: new Found(Kind: ReadKind.Expansion, Name: string.Empty, Field: null, Position: new ChildExpansion(Call: call, Replay: replay, Stamp: result, Prefix: prefix, Weight: weight), State: DocumentLowering.FieldState, Node: null));
+            parent.Reads.Add(item: new Found(Kind: ReadKind.Expansion, Name: string.Empty, Field: null, Position: new ChildExpansion(Call: call, Replay: replay, Stamp: result, Prefix: prefix, Weight: (96L + (prefix?.Weight ?? 0L))), State: DocumentLowering.FieldState, Node: null));
             parent.ForgetFacts();
         }
         return stamp;
@@ -921,11 +920,10 @@ public sealed partial class DocumentKeptEvaluations {
             return EvaluateUnkept();
         }
 
-        if (!m_kept.TryGetValue(key: key, value: out var variants) &&
+        if (!m_kept.TryGetValue(key: key, value: out var variants) && (budget.KeptPersistence is { HasCandidates: true }) &&
             (OnDisk(key: key, budget: budget) is { } disk)) {
             variants = ReadRecords(disk: disk, declaration: declaration, replay: replay);
-            if (variants.Length > 0) { m_kept.Set(key: key, value: variants); }
-            else { variants = null; }
+            if (variants is not null) { m_kept.Set(key: key, value: variants); }
         }
         if (variants is not null) {
             foreach (var variant in variants) {
@@ -1117,7 +1115,8 @@ public sealed partial class DocumentKeptEvaluations {
                 case ReadKind.Expansion: {
                         var child = (ChildExpansion)read.Position!;
                         using var state = DocumentLowering.InFieldState(state: read.State);
-                        if (child.Replay(child.Call, overlay!, scope, child.Prefix) is not { } current ||
+                        var prefix = (JsonObject?)child.Prefix?.Materialize(scope: scope);
+                        if (child.Replay(child.Call, overlay!, scope, prefix) is not { } current ||
                             (current.Key != child.Stamp.Key) || (current.Result != child.Stamp.Result) || !Equals(current.Position, child.Stamp.Position) ||
                             (current.ReadsOutput && !child.Stamp.ReadsOutput)) { return false; }
                         break;
@@ -1139,37 +1138,7 @@ public sealed partial class DocumentKeptEvaluations {
             if (declaration is not null) { TrackSet(frame: frame, set: frame.ExpandedNodes, item: declaration, add: true); }
         }
         if (!materialize) { return null; }
-        var value = kept.Value.Decode();
-
-        if (kept.Marks.Length > 0) {
-            var index = 0;
-            var marks = 0;
-
-            Apply(node: value);
-
-            void Apply(JsonNode? node) {
-                if ((marks < kept.Marks.Length) && (kept.Marks[marks].Index == index)) {
-                    var mark = kept.Marks[marks++];
-
-                    if ((mark.WrittenBeside is { } directory) && (node is JsonValue text)) { budget.NoteWrittenBeside(directory: directory, value: text); }
-                    if ((mark.Origins is { } origins) && (node is JsonObject originObject)) {
-                        var owners = DocumentLowering.MemberOrigins(scope: scope);
-
-                        if (Proving) { NoteProofInsertion(table: owners, key: originObject); }
-                        owners[originObject] = new(collection: origins, comparer: StringComparer.Ordinal);
-                    }
-                }
-                index++;
-                switch (node) {
-                    case JsonArray array:
-                        foreach (var element in array) { Apply(node: element); }
-                        break;
-                    case JsonObject obj:
-                        foreach (var (_, member) in obj) { Apply(node: member); }
-                        break;
-                }
-            }
-        }
+        var value = kept.Value.Materialize(scope: scope);
         foreach (var (pointer, origin) in kept.Entries) {
             scope.SourceMap!.Register(jsonPointer: pointer, origin: origin);
         }
@@ -1282,24 +1251,8 @@ public sealed partial class DocumentKeptEvaluations {
             if (Digests.Of(node: node) is not { } digest) { return null; }
             expanded.Add(item: digest);
         }
-        List<Mark>? marks = null;
-        var scalars = (ScalarScratch ??= []);
-        var texts = (TextScratch ??= []);
-        scalars.Clear();
-        texts.Clear();
-        var nodes = 0;
-        var refused = false;
-        var origins = ((frame.Overlay is not null) ? DocumentLowering.MemberOrigins(scope: scope) : null);
-
-        Collect(node: value);
-        // A value carrying a refusal's placeholder stands for a mistake reported elsewhere, which a copy would serve as
-        // a plain value; such an evaluation is not kept.
-        if (refused || (frame.OriginTargets.Count != 0)) { texts.Clear(); return null; }
-
-        var encoded = EncodedValue.Encode(node: value, scalars: scalars, texts: texts);
+        if (KeepValue(scope: scope, value: value, captureOrigins: (frame.Overlay is not null), frame: frame) is not { } encoded) { return null; }
         var weight = 160L + encoded.Weight + (80L * reads.Length) + (16L * expanded.Count);
-        foreach (var text in texts) { weight += (2L * text.Length); }
-        texts.Clear();
         foreach (var read in reads) {
             weight += (2L * read.Name.Length);
             if (read.Position is DocumentCatalog.IWrite write) { weight += write.Weight; }
@@ -1309,59 +1262,25 @@ public sealed partial class DocumentKeptEvaluations {
         if (frame.Entries is not null) {
             foreach (var (pointer, _) in frame.Entries) { weight += 160L + (2L * pointer.Length); }
         }
-        if (marks is not null) {
-            foreach (var mark in marks) { weight += 32L + (56L * (mark.Origins?.Length ?? 0)); }
-        }
-
         return new Kept(
             argumentTrial: argumentTrial,
             expanded: [.. expanded],
             entries: (frame.Entries is null ? [] : [.. frame.Entries]),
             height: height,
-            marks: (marks is null ? [] : [.. marks]),
             reads: reads,
             value: encoded,
             weight: weight,
             work: work
         );
 
-        void Collect(JsonNode? node) {
-            var written = (((node is JsonValue text) && budget.TryGetWrittenBeside(directory: out var directory, value: text)) ? directory : null);
-            var members = ((node is JsonObject originObject) ? origins?.GetValueOrDefault(key: originObject) : null);
-            if (node is JsonObject owned) { frame.OriginTargets.Remove(item: owned); }
-
-            if ((written is not null) || (members is not null)) {
-                (marks ??= []).Add(item: new Mark(Index: nodes, WrittenBeside: written, Origins: (members is null ? null : [.. members])));
-            }
-            refused |= DocumentLowering.IsRefusedRead(value: node);
-            nodes++;
-            switch (node) {
-                case JsonArray array:
-                    foreach (var element in array) { Collect(node: element); }
-                    break;
-                case JsonObject obj:
-                    foreach (var (name, member) in obj) {
-                        texts.Add(item: name);
-                        Collect(node: member);
-                    }
-                    break;
-                case JsonValue scalar:
-                    var kind = ScalarOf(scalar: scalar);
-
-                    refused |= (kind == ScalarKind.Unsupported);
-                    if (kind == ScalarKind.Text) { texts.Add(item: scalar.GetValue<string>()); }
-                    scalars.Add(item: kind);
-                    break;
-            }
-        }
     }
 
     private static UInt128 ExpansionDigest(Kept kept) {
         var hash = Fresh(held: ref ValueHasher);
 
-        kept.Value.AppendTo(hash: hash);
-        AppendCount(count: kept.Marks.Length, hash: hash);
-        foreach (var mark in kept.Marks) {
+        kept.Value.Encoding.AppendTo(hash: hash);
+        AppendCount(count: kept.Value.Marks.Length, hash: hash);
+        foreach (var mark in kept.Value.Marks) {
             AppendCount(count: mark.Index, hash: hash);
             AppendText(text: mark.WrittenBeside, hash: hash);
             AppendCount(count: (mark.Origins?.Length ?? -1), hash: hash);

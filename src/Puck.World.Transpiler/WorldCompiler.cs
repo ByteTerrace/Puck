@@ -251,7 +251,8 @@ internal static class WorldCompiler {
         var declaration = WorldSourceDeclaration.Of(document: document);
         var walkedImports = false;
         // One budget for the whole compile: the import walk charges it first and the lowering goes on charging it.
-        var budget = new DocumentEvaluationBudget { CancellationToken = cancellationToken, Kept = session.Kept, KeptPersistence = session.OpenKept(vocabulary: vocabulary) };
+        using var kept = session.OpenKept(vocabulary: vocabulary);
+        var budget = new DocumentEvaluationBudget { CancellationToken = cancellationToken, Kept = session.Kept, KeptPersistence = kept };
 
         if (effectiveImports == ImportHandling.Validate) {
             var withModules = ModuleResolver.ImportModules(
@@ -342,6 +343,7 @@ internal static class WorldCompiler {
             }
         }
 
+        if (!diagnostics.HasErrors) { kept?.Complete(); }
         return new WorldCompilation(
             Diagnostics: diagnostics,
             DiscoveredEmbeddings: discovered,

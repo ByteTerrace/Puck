@@ -2,18 +2,21 @@ using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Units;
 using System.Text;
-using System.Text.Json.Nodes;
 using static Puck.Assets.BinaryCacheEntry;
 using static Puck.Transpiler.Lowering.DocumentCatalogDigests;
 
 namespace Puck.Transpiler.Lowering;
 
 /// <summary>Transports kept evaluations through the host's compile cache for one code identity.</summary>
-public interface IDocumentKeptPersistence {
+public interface IDocumentKeptPersistence : IDisposable {
+    /// <summary>Gets whether the store has published records to look up.</summary>
+    bool HasCandidates { get; }
     /// <summary>Reads candidates for a door key, passing each verified envelope through the supplied decoder.</summary>
-    IEnumerable<T> Read<T>(UInt128 key, Func<BinaryReader, T> decode) where T : class;
+    IEnumerable<T>? Read<T, TState>(UInt128 key, TState state, Func<Stream, TState, T> decode) where T : class;
     /// <summary>Offers a record for publication. An encoder that returns false leaves no entry.</summary>
-    void Write(UInt128 key, long weight, Func<BinaryWriter, bool> encode);
+    void Write(UInt128 key, long weight, Func<Stream, bool> encode);
+    /// <summary>Offers the finished compilation's records for atomic publication.</summary>
+    void Complete();
 }
 
 /// <summary>Spells the positions and facts supplied by a particular vocabulary.</summary>
@@ -64,16 +67,23 @@ public sealed partial class DocumentKeptEvaluations {
         return new DiskKey(Store: store, Vocabulary: vocabulary, Digest: hash.GetCurrentHashAsUInt128());
     }
 
-    private static Kept[] ReadRecords(DiskKey disk, SyntaxNode declaration, ReplayExpansion? replay) =>
-        [.. disk.Store.Read(key: disk.Digest, decode: reader =>
-            ReadRecord(envelope: reader, vocabulary: disk.Vocabulary, declaration: declaration, replay: replay)).Take(count: MostVariants)];
+    private static Kept[]? ReadRecords(DiskKey disk, SyntaxNode declaration, ReplayExpansion? replay) {
+        using var records = disk.Store.Read(key: disk.Digest, state: (disk.Vocabulary, Declaration: declaration, Replay: replay), decode: static (stream, state) =>
+            ReadRecord(stream: stream, vocabulary: state.Vocabulary, declaration: state.Declaration, replay: state.Replay))?.GetEnumerator();
+        if ((records is null) || !records.MoveNext()) { return null; }
+        var first = records.Current;
+        if (!records.MoveNext()) { return [first]; }
+        var variants = new List<Kept>(capacity: MostVariants) { first, records.Current };
+        while ((variants.Count < MostVariants) && records.MoveNext()) { variants.Add(item: records.Current); }
+        return [.. variants];
+    }
 
     private static void Publish(DiskKey disk, SyntaxNode declaration, Kept record) =>
-        disk.Store.Write(key: disk.Digest, weight: record.Weight, encode: writer =>
-            WriteRecord(envelope: writer, kept: record, vocabulary: disk.Vocabulary, declaration: declaration));
+        disk.Store.Write(key: disk.Digest, weight: record.Weight, encode: stream =>
+            WriteRecord(stream: stream, kept: record, vocabulary: disk.Vocabulary, declaration: declaration));
 
-    private static bool WriteRecord(BinaryWriter envelope, Kept kept, IDocumentKeptVocabulary vocabulary, SyntaxNode declaration) {
-        using var writer = new RecordWriter(stream: envelope.BaseStream);
+    private static bool WriteRecord(Stream stream, Kept kept, IDocumentKeptVocabulary vocabulary, SyntaxNode declaration) {
+        using var writer = new RecordWriter(stream: stream);
         writer.Write(value: kept.Reads.Length);
         foreach (var read in kept.Reads) {
             if (!WriteRead(writer: writer, read: read, vocabulary: vocabulary, declaration: declaration)) { return false; }
@@ -86,19 +96,6 @@ public sealed partial class DocumentKeptEvaluations {
         writer.Write(value: kept.Expanded.Length);
         foreach (var digest in kept.Expanded) { WriteDigest(writer: writer, digest: digest); }
         kept.Value.Write(writer: writer);
-        writer.Write(value: kept.Marks.Length);
-        foreach (var mark in kept.Marks) {
-            writer.Write(value: mark.Index);
-            WriteOptionalText(writer: writer, text: mark.WrittenBeside);
-            writer.Write(value: mark.Origins is not null);
-            if (mark.Origins is not { } origins) { continue; }
-            writer.Write(value: origins.Length);
-            foreach (var (name, (path, span)) in origins) {
-                writer.Write(value: name);
-                WriteOptionalText(writer: writer, text: path);
-                span.Write(writer: writer);
-            }
-        }
         writer.Write(value: kept.Entries.Length);
         foreach (var (pointer, origin) in kept.Entries) {
             writer.Write(value: pointer);
@@ -107,8 +104,8 @@ public sealed partial class DocumentKeptEvaluations {
         return true;
     }
 
-    private static Kept ReadRecord(BinaryReader envelope, IDocumentKeptVocabulary vocabulary, SyntaxNode declaration, ReplayExpansion? replay) {
-        using var reader = new RecordReader(stream: envelope.BaseStream);
+    private static Kept ReadRecord(Stream stream, IDocumentKeptVocabulary vocabulary, SyntaxNode declaration, ReplayExpansion? replay) {
+        using var reader = new RecordReader(stream: stream);
         var reads = new Read[ReadCount(reader: reader)];
         for (var index = 0; index < reads.Length; index++) { reads[index] = ReadRead(reader: reader, vocabulary: vocabulary, declaration: declaration, replay: replay); }
         var work = reader.ReadInt32();
@@ -117,24 +114,10 @@ public sealed partial class DocumentKeptEvaluations {
         var result = ReadDigest(reader: reader);
         var expanded = new UInt128[ReadCount(reader: reader)];
         for (var index = 0; index < expanded.Length; index++) { expanded[index] = ReadDigest(reader: reader); }
-        var value = EncodedValue.Read(reader: reader);
-        var marks = new Mark[ReadCount(reader: reader)];
-
-        for (var index = 0; index < marks.Length; index++) {
-            var node = reader.ReadInt32();
-            var beside = ReadOptionalText(reader: reader);
-            KeyValuePair<string, (string?, SourceSpan)>[]? origins = null;
-            if (reader.ReadBoolean()) {
-                origins = new KeyValuePair<string, (string?, SourceSpan)>[ReadCount(reader: reader)];
-                for (var origin = 0; origin < origins.Length; origin++) {
-                    origins[origin] = new(reader.ReadString(), (ReadOptionalText(reader: reader), SourceSpan.Read(reader: reader)));
-                }
-            }
-            marks[index] = new Mark(Index: node, WrittenBeside: beside, Origins: origins);
-        }
+        var value = KeptValue.Read(reader: reader);
         var entries = new KeyValuePair<string, SourceOrigin>[ReadCount(reader: reader)];
         for (var index = 0; index < entries.Length; index++) { entries[index] = new(reader.ReadString(), SourceOrigin.Read(reader: reader)); }
-        return new Kept(reads: reads, expanded: expanded, work: work, height: height, value: value, marks: marks, entries: entries,
+        return new Kept(reads: reads, expanded: expanded, work: work, height: height, value: value, entries: entries,
             weight: weight, argumentTrial: 0) { ResultDigest = result };
     }
 
@@ -142,8 +125,18 @@ public sealed partial class DocumentKeptEvaluations {
     // Encode each text once per record and share the decoded string at every reference to it.
     private static readonly Encoding RecordText = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    private sealed class RecordWriter(Stream stream) : BinaryWriter(output: stream, encoding: RecordText, leaveOpen: true) {
-        private readonly Dictionary<string, int> m_texts = new(comparer: StringComparer.Ordinal);
+    [ThreadStatic]
+    private static Dictionary<string, int>? WriteTexts;
+    [ThreadStatic]
+    private static List<string>? RecordReadTexts;
+
+    private sealed class RecordWriter : BinaryWriter {
+        private readonly Dictionary<string, int> m_texts;
+
+        public RecordWriter(Stream stream) : base(output: stream, encoding: RecordText, leaveOpen: true) {
+            m_texts = (WriteTexts ?? new(comparer: StringComparer.Ordinal));
+            WriteTexts = null;
+        }
 
         public override void Write(string value) {
             if (m_texts.TryGetValue(key: value, value: out var index)) {
@@ -154,20 +147,55 @@ public sealed partial class DocumentKeptEvaluations {
             Write7BitEncodedInt(value: 0);
             base.Write(value: value);
         }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                m_texts.Clear();
+                WriteTexts = m_texts;
+            }
+            base.Dispose(disposing: disposing);
+        }
     }
 
-    private sealed class RecordReader(Stream stream) : BinaryReader(input: stream, encoding: RecordText, leaveOpen: true) {
-        private readonly List<string> m_texts = [];
+    private sealed class RecordReader : BinaryReader {
+        private readonly List<string> m_texts;
+
+        public RecordReader(Stream stream) : base(input: stream, encoding: RecordText, leaveOpen: true) {
+            m_texts = (RecordReadTexts ?? []);
+            RecordReadTexts = null;
+        }
 
         public override string ReadString() {
             var index = Read7BitEncodedInt();
             if (index == 0) {
-                var text = base.ReadString();
+                var text = ReadNewString();
                 m_texts.Add(item: text);
                 return text;
             }
             if ((uint)(index - 1) >= (uint)m_texts.Count) { throw new InvalidDataException(message: "Unknown kept text index."); }
             return m_texts[index - 1];
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                m_texts.Clear();
+                RecordReadTexts = m_texts;
+            }
+            base.Dispose(disposing: disposing);
+        }
+
+        // The verified record is already contiguous. Decode directly from it, including long program texts that
+        // BinaryReader would otherwise assemble in a StringBuilder.
+        private unsafe string ReadNewString() {
+            if (BaseStream is not UnmanagedMemoryStream record) { return base.ReadString(); }
+            var count = Read7BitEncodedInt();
+            if ((count < 0) || (count > (record.Length - record.Position))) {
+                throw new InvalidDataException(message: "Invalid kept text length.");
+            }
+            if (count == 0) { return string.Empty; }
+            var text = RecordText.GetString(bytes: new ReadOnlySpan<byte>(pointer: record.PositionPointer, length: count));
+            record.Position += count;
+            return text;
         }
     }
 
@@ -179,7 +207,7 @@ public sealed partial class DocumentKeptEvaluations {
         WriteOptionalText(writer: writer, text: read.State.Field);
         WriteUnit(writer: writer, unit: read.State.Destination);
         WriteUnit(writer: writer, unit: read.State.Active);
-        WriteDigest(writer: writer, digest: read.Digest);
+        WriteDigest(writer: writer, digest: (read.Kind == ReadKind.Write ? ((DocumentCatalog.IWrite)read.Position!).ValueDigest() : read.Digest));
         WriteDepth(writer: writer, depth: read.Offset);
         switch (read.Kind) {
             case ReadKind.ValueAt or ReadKind.ArgumentAt:
@@ -226,7 +254,8 @@ public sealed partial class DocumentKeptEvaluations {
                 writer.Write(value: child.Stamp.Position is not null);
                 if ((child.Stamp.Position is { } position) && !vocabulary.WritePosition(writer: writer, position: position)) { return false; }
                 writer.Write(value: child.Stamp.ReadsOutput);
-                WriteOptionalText(writer: writer, text: child.Prefix?.ToJsonString());
+                writer.Write(value: child.Prefix.HasValue);
+                child.Prefix?.Write(writer: writer);
                 writer.Write(value: child.Weight);
                 break;
         }
@@ -263,7 +292,9 @@ public sealed partial class DocumentKeptEvaluations {
                 };
                 break;
             case ReadKind.Write:
-                position = DocumentCatalog.ReadWrite(reader: reader, vocabulary: vocabulary);
+                var write = DocumentCatalog.ReadWrite(reader: reader, vocabulary: vocabulary);
+                if (write.ValueDigest() != digest) { throw new InvalidDataException(message: "Kept catalog write changed when decoded."); }
+                position = write;
                 break;
             case ReadKind.Expansion:
                 if (replay is null) { throw new InvalidDataException(message: "A value record cannot reopen a statement expansion."); }
@@ -273,10 +304,10 @@ public sealed partial class DocumentKeptEvaluations {
                 var height = ReadDepth(reader: reader);
                 var landing = (reader.ReadBoolean() ? vocabulary.ReadPosition(reader: reader) : null);
                 var readsOutput = reader.ReadBoolean();
-                var prefix = ReadOptionalText(reader: reader);
+                var prefix = (reader.ReadBoolean() ? KeptValue.Read(reader: reader) : (KeptValue?)null);
                 position = new ChildExpansion(Call: call, Replay: replay,
                     Stamp: new ExpansionStamp(key, result, (height.Evaluation, height.Expansion, height.Bindings), landing, readsOutput),
-                    Prefix: (prefix is null ? null : JsonNode.Parse(json: prefix)!.AsObject()), Weight: reader.ReadInt64());
+                    Prefix: prefix, Weight: reader.ReadInt64());
                 break;
             case ReadKind.Declaration or ReadKind.Absent or ReadKind.Template:
                 position = null;

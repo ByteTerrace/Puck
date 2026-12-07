@@ -47,6 +47,32 @@ public sealed class KeptExpansionLawTests {
         Assert.Equal(expected: Snapshot(compilation: fresh), actual: changed.Output);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewProcessRebuildsDamagedKeptRecords(bool damageIndex) {
+        using var files = new TemporaryDirectory();
+        _ = files.WriteText(name: "root.puck", text: DiskSource);
+        var first = await CompileInChild(directory: files.RootPath);
+        var warm = await CompileInChild(directory: files.RootPath);
+        var cache = Path.Combine(files.RootPath, "compilations");
+
+        foreach (var path in Directory.EnumerateFiles(path: cache, searchPattern: "*.kept", searchOption: SearchOption.AllDirectories)) {
+            using var pack = File.Open(path: path, mode: FileMode.Open, access: FileAccess.ReadWrite);
+            if (damageIndex) {
+                pack.SetLength(value: (pack.Length - 1));
+            } else {
+                var value = pack.ReadByte();
+                pack.Position = 0;
+                pack.WriteByte(value: (byte)(value ^ 1));
+            }
+        }
+
+        var recovered = await CompileInChild(directory: files.RootPath);
+        Assert.Equal(expected: first.Output, actual: recovered.Output);
+        Assert.True(condition: recovered.Recorded > warm.Recorded);
+    }
+
     private static async Task<(long Served, long Recorded, long Missed, string Output)> CompileInChild(string directory) {
         var info = new ProcessStartInfo(fileName: "dotnet") {
             CreateNoWindow = true,

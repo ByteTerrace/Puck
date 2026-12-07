@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Puck.Confinement;
 using System.Text;
 using Puck.Assets;
@@ -52,10 +53,13 @@ public sealed partial class WorldCompileSession {
             // A served entry is used now, so the directory's retention keeps it over entries no read wants.
             Puck.Abstractions.CacheRetention.Stamp(path: path);
             return value;
-        } catch (Exception exception) when ((exception is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException or System.Text.Json.JsonException)) {
+        } catch (Exception exception) when (InvalidCacheRead(exception: exception)) {
             return null;
         }
     }
+
+    private static bool InvalidCacheRead(Exception exception) =>
+        exception is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException or System.Text.Json.JsonException;
     // Hash while writing the atomic file, without an entry-sized staging buffer.
     private void WritePersisted(string key, Action<BinaryWriter> write, string identity) {
         if (EntryPath(identity: identity, key: key) is not { } path) { return; }
@@ -93,7 +97,14 @@ public sealed partial class WorldCompileSession {
     // once (Held, WorldDefinitionFileSource) and never wait for the disk. A read of a compile or a composition waits for
     // the writes queued before it, and the process waits for them as it ends.
     private static readonly TimeSpan WritesExitDrain = TimeSpan.FromSeconds(seconds: 10);
-    private static readonly BoundedWorkQueue<Action> Writes = BoundedWorkQueue<Action>.DrainedAtExit(concurrency: 1, exitDrain: WritesExitDrain, run: static write => write());
+    private static readonly BoundedWorkQueue<Action> Writes = new(concurrency: 1, run: static write => write());
+
+    static WorldCompileSession() => AppDomain.CurrentDomain.ProcessExit += static (_, _) => {
+        var started = Stopwatch.GetTimestamp();
+        _ = Writes.WaitIdle(timeout: WritesExitDrain);
+        var remaining = (WritesExitDrain - Stopwatch.GetElapsedTime(startingTimestamp: started));
+        if (remaining > TimeSpan.Zero) { _ = KeptWrites.WaitIdle(timeout: remaining); }
+    };
 
     private static void WaitForWrites() {
         if (Writes.Unfinished > 0) { _ = Writes.WaitIdle(timeout: WritesExitDrain); }

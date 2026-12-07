@@ -30,6 +30,7 @@ public static partial class WorldDocumentEmitter {
             (definition.Inherited ? "inherited" : "declared"),
             definition.Import?.Path,
             definition.Import?.Alias,
+            (definition.Import is { } import ? SpanDigestText(span: import.Span) : null),
             .. definition.Members,
         ]),
         write: static (writer, definition) => {
@@ -50,6 +51,9 @@ public static partial class WorldDocumentEmitter {
             var import = (reader.ReadBoolean() ? new EnumImport(reader.ReadString(), ReadOptionalText(reader: reader), SourceSpan.Read(reader: reader)) : null);
             return new EnumDefinition(Name: name, Members: ReadTexts(reader: reader), Inherited: inherited, Import: import);
         });
+
+    private static string SpanDigestText(SourceSpan span) => string.Create(provider: CultureInfo.InvariantCulture,
+        handler: $"{span.Offset},{span.Length},{span.Line},{span.Column}");
 
     internal static DocumentCatalogView<EnumDefinition> GetOrCreateEnums(DocumentScope scope) =>
         DocumentCatalog<EnumDefinition>.Of(encoding: Enums, scope: scope);
