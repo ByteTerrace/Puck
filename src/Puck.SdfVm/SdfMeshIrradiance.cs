@@ -1003,25 +1003,31 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     // The arrival's test, stricter than the lit verdict's: at rest, or under a moving lighting with the geometry settled and
-    // the relight within its age bound, so the unbudgeted first fill runs until the geometry has none owed. Under the gate.
-    private bool ConvergedTerms => AtRestUnder(movingLighting: MovingLighting, movingWindows: false, terms: SettlingTerms(names: null));
+    // the relight within its age bound, so the unbudgeted first fill runs until the geometry has none owed. A volume with no
+    // bound (Bounded) ends its arrival under a moving lighting once its geometry has settled: its relight has no bound to
+    // meet, and the first fill's allowance would otherwise outlast the arrival for as long as the lighting moves. Under the
+    // gate.
+    private bool ConvergedTerms =>
+        (AtRestUnder(movingLighting: MovingLighting, movingWindows: false, terms: SettlingTerms(names: null), relightBehind: RelightBehind) ||
+            (!Bounded && MovingLighting && !RecoveringFromFault && m_debtListed && !GeometrySettling));
     // The lit verdict (SdfProbeReadiness.Lit, ReadinessOf): at rest with no readable probe past its relight deadline
     // (RelightBehind: one a listing deferred by phase holds the verdict until its relight lands, though no term holds),
     // or, while something moves (a lighting whose directionals or sky map moved with the presented clock, or windows the
     // views' cameras moved across cells, twice within the motion span, the later within it of now), no fault held, a
     // listing made, no readable probe past its relight deadline, and the geometry either settled or, while the windows
     // move, its oldest unpaid event within the finest level's bound. A probe no view or bounce can read is relit once a
-    // reader can, and is not judged. `terms` is the caller's one read of SettlingTerms, so a verdict that also names the
-    // terms reads the same ones it decided by.
+    // reader can, and is not judged. `terms` and `relightBehind` are the caller's one read of SettlingTerms and of
+    // RelightBehind, so a verdict that also names them reads the same ones it decided by, though a task or a deadline
+    // turns between two reads.
     // Invariant: geometry work owed is steady state only while the windows move, since only moving windows make it recur.
     // A moving lighting alone owes relights, never geometry: the geometry a single jump owes (a posed camera's window, a
     // changed scene) ends given time however the lighting moves, so it is work still settling, never the device's standing
     // state. And owed work under motion is steady state only within a bound, which the budget's age target sets
     // (Bounded): with none, nothing owed is within its bound, so the volume is lit only at rest. This test is the one
     // place that admits owed work, and ReadinessOf names it as it decides. Under the gate.
-    private bool AtRestUnder(bool movingLighting, bool movingWindows, SdfMeshSettling terms) =>
-        (((terms == SdfMeshSettling.None) && !RelightBehind) ||
-            (Bounded && (movingLighting || movingWindows) && !RecoveringFromFault && m_debtListed && !RelightBehind &&
+    private bool AtRestUnder(bool movingLighting, bool movingWindows, SdfMeshSettling terms, bool relightBehind) =>
+        (((terms == SdfMeshSettling.None) && !relightBehind) ||
+            (Bounded && (movingLighting || movingWindows) && !RecoveringFromFault && m_debtListed && !relightBehind &&
                 (movingWindows ? ((m_worker is not { IsFaulted: true }) && !GeometryBehind) : !GeometrySettling)));
     // Whether the budget bounds how far the light may trail what moves (its age target): only then can owed work under
     // motion be within its bound, or past it. Under the gate.
@@ -3382,6 +3388,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     young |= (resting.Count > 0);
                     candidates.AddRange(collection: resting);
                     resting.Clear();
+                    // Back in the drain's one order, which the fill passes' batches read each other by.
+                    candidates.Sort(comparison: CompareDrainOrder);
                 }
                 if (!young || (candidates.Count == 0)) { break; }
                 filling = true;
@@ -3554,7 +3562,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // of the camera's place within them: within a pass a batch reads the batches before it, so the order is part of
         // the light, and its key (DrainKey) holds the windows but not the camera.
         if (all) {
-            candidates.Sort(comparison: static (a, b) => ((a.Level != b.Level) ? a.Level.CompareTo(value: b.Level) : a.Morton.CompareTo(value: b.Morton)));
+            candidates.Sort(comparison: CompareDrainOrder);
             return;
         }
         candidates.Sort(comparison: static (a, b) => {
@@ -3603,6 +3611,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private int m_listDeferred;
     private static int ProbePhase(int x, int y, int z) => (x & 1) | ((y & 1) << 1) | ((z & 1) << 2);
     private static int CompareSpatial(Candidate a, Candidate b) => ((a.Band != b.Band) ? a.Band.CompareTo(value: b.Band) : a.Morton.CompareTo(value: b.Morton));
+    // A drain's order: level, then Morton order relative to the window's low, a function of the windows alone.
+    private static int CompareDrainOrder(Candidate a, Candidate b) => ((a.Level != b.Level) ? a.Level.CompareTo(value: b.Level) : a.Morton.CompareTo(value: b.Morton));
     // Eight-cell radial bands retain near-first demand while adjacent probes share hierarchy cache lines.
     // Relative window coordinates avoid signed-cell wrap at zero; the existing Maths interleave supplies Morton order.
     private static (int Band, uint Morton) ProbePriority((int X, int Y, int Z) cell, (int X, int Y, int Z) low, Vector3 center, Vector3 camera, Vector3 spacing) =>
@@ -4731,7 +4741,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <param name="measurementStamp">Optional measurement settled stamp appended to the header line.</param>
     /// <returns>The lines; one line while the volume holds no window to read or its geometry is still changing.</returns>
     public IReadOnlyList<string> DescribeProbes(Vector3 point, Vector3 normal, bool pickedOnly = false, string? measurementStamp = null) {
-        if (!CpuQueryReady(point, normal, references: true)) { return ["[world.probe: pending bounded device readback; repeat the query after presentation advances]"]; }
         var cells = new (int X, int Y, int Z)[GatherSlots];
         var weights = new float[GatherSlots];
         var reports = new SdfMeshProbeReport[GatherSlots];
@@ -4739,7 +4748,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         (int X, int Y, int Z) low;
         SdfMeshProbeSelection selection;
 
+        // The reading is judged in the hold that gathers from it, as TryGather judges it.
         lock (m_gate) {
+            if (!CpuQueryReady(point, normal, references: true)) { return ["[world.probe: pending bounded device readback; repeat the query after presentation advances]"]; }
             if (GeometrySettling) {
                 var live = m_levels[0].Low;
 

@@ -189,10 +189,11 @@ public sealed partial class SdfMeshIrradiance {
         var movingLighting = MovingLighting;
         var moving = (movingLighting || movingWindows);
         var names = new List<string>();
-        // One read of the terms: a task that completes between two reads would give a verdict whose lit and pending
-        // disagree.
+        // One read of the terms and of the deadline: a task that completes, or a deadline that passes, between two reads
+        // would give a verdict whose lit and pending disagree.
         var terms = SettlingTerms(names: names);
-        var lit = AtRestUnder(movingLighting: movingLighting, movingWindows: movingWindows, terms: terms);
+        var relightBehind = RelightBehind;
+        var lit = AtRestUnder(movingLighting: movingLighting, movingWindows: movingWindows, terms: terms, relightBehind: relightBehind);
         var behind = false;
 
         if (terms != SdfMeshSettling.None) {
@@ -217,7 +218,7 @@ public sealed partial class SdfMeshIrradiance {
             names.Add(item: "history-fill");
         } else if (!moving && m_historyOwed) {
             names.Add(item: "history-fill-owed");
-        } else if (RelightBehind) {
+        } else if (relightBehind) {
             // A readable probe's deadline has passed with no term holding: a probe the listing deferred by phase, whose wake
             // only a later staging turns into work. The deadline holds the verdict, lit included (AtRestUnder), not the
             // empty terms.

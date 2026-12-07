@@ -411,32 +411,25 @@ The last two are bounded by content, not by a fixed figure (step 10).
 
 ## Steps
 
-Each step deletes what it replaces and builds the projects it changes. Steps 1
-to 5 owe only their check, read in a World.
+Each step deletes what it replaces and builds the projects it changes. The
+publication door, the live readiness, the priced list, emitter identity and the
+lockstep drain stand; three of them owe a check read in a World:
 
-1. **The publication door.** `Accept` decides per row and owns hit adoption, and
-   one publish step shows what it accepted. *Check:* walking the light lab's
-   corridor, `sdf.mesh-gi.gpu-cancelled` and `sdf.mesh-gi.publications-lost`
-   stay flat across window moves, `sdf.mesh-gi.publish-steps` rises with
-   `sdf.mesh-gi.relit`, and `sdf.mesh-gi.traced` for a still scene stops rising
-   once the windows rest. The settling term reads `publishing` only between a
-   batch's acceptance and its step, and a settled volume shows none.
-2. **Readiness.** Live deadlines, the geometry event ring, Lit and Settled
-   named apart. *Check:* in the light lab with a day-driven light and a small
-   relight grant, the settled stamp first turns partial at the first stale
-   probe's deadline (`debt-due=` reaching zero in `world.budget`), not at the
-   next listing.
-3. **The priced list.** Classification before charging, and check entries
-   charged as relights. *Check:* after a local scene edit, the trace counter
+2. **Readiness.** *Check:* with a day-driven light and a small relight grant
+   (a quality table whose `indirectBudget` is small, since a device's table
+   replaces the world's budget), the settled stamp first turns partial at the
+   first stale probe's deadline (`debt-due=` reaching zero in `world.budget`),
+   not at the next listing.
+3. **The priced list.** *Check:* after a local scene edit, the trace counter
    rises only by the cells the edit's boxes reach.
 4. **Emitter identity.** *Check:* in the light lab's night room, a material
    edited from no emission to emission lights a nearby surface on the edit
    alone (`world.probe` at the receiver), with `sdf.mesh-gi.traced` unchanged.
-5. **Lockstep lists every probe.** *Check:* two lockstep captures of the same
-   scene, lighting and window, one taken cold and one after the background
-   history filled, hash equal, and so do one taken after the window left and
-   returned and one taken from a stationary run. `sdf.mesh-gi.rows-refused` and
-   `sdf.mesh-gi.cache-room-refused` name any pass that stopped short.
+
+A lockstep drain's light is compared only over the same windows: a window that
+left and returned can stand at another place (its placement keeps the camera in
+its middle), and then the light differs where the windows differ.
+
 6. **The light reads the change record** (with the incremental trace scene).
 7. **The windows read residency's demand snapshot** through `CaptureViewCameras`.
 8. **The light grid answers which lights reach a probe.** `SdfLightGrid` bins
@@ -468,15 +461,59 @@ to 5 owe only their check, read in a World.
 Steps 6 to 8 merge this system into others. Each needs the other system's
 owner to agree its query, so each is built when its owner's area is ready.
 
+## Open defects
+
+A cross-family review of the fixes that answered the door's third review found
+these, each argued from the source and none reproduced. The readiness ones go
+into residency's readiness record, which replaces the verdict's adapter, rather
+than into patches of the adapter.
+
+The readiness verdict:
+
+- `[medium]` A trace paid late can age into the next window. `PayGeometry`
+  refuses while a trace's publish step runs (`m_tracesPublishing`), and
+  `NotePublished` never pays it after; a camera that moves again before a
+  trace-free listing leaves the old event's time on the new window, and a
+  repeat of that reads `moving-geometry-behind` though every window was shown
+  in time. Pay the held event when the last step is shown.
+- `[medium]` A completed publish step can keep the debt overdue: `PublishDebt`
+  folds the steps in flight into one deadline that only the worker refreshes,
+  so a step shown while `FinishPublishing` waits on a later one keeps its
+  deadline until the worker's next `PublishDebt`.
+- `[medium]` A reader set that grows without a window moving (`CoversReaders`
+  failing) is window motion with no geometry event, so the traces it owes never
+  age into `GeometryBehind`.
+- `[low]` A relayout can count as window motion through the reader coverage
+  test, which measures the held cameras against the new layout's guard.
+- `[low]` An age target taken away leaves the deadlines the old one gave in
+  force, and the `relight-due` branch reports behind without testing `Bounded`.
+
+The readers:
+
+- `[medium]` Held camera and medium light outlive their publication: a camera
+  sample read under an ended publication no longer answers, but
+  `CameraSampleReach` does not move, so `SdfCameraSampleHold` and
+  `SdfVolumeLight` keep what they derived from it until a new sample lands.
+- `[medium]` On the host path a camera sample (`TrySampleCamera`) and
+  `LightVisibility` read cache entries `AcceptRows` changed before
+  `StoreLanded` shows their generation.
+- `[medium]` The readers-filled certificate (`m_readersFilled`) does not count
+  a bounded medium's sample point: a medium whose centre stands just outside the
+  views' support can have its cage's corners left unwritten while the camera
+  sample gathers them.
+- `[low]` A camera answer of several origins is enqueued part by part, so a
+  publish step can fall between its parts and the answer mix two generations.
+
 ## The readings that decide it
 
 - The audit's two lab checks (steps 2 and 4) on the light lab.
-- The gallery exhibits probe lighting reaches, read as their plaques say.
+- The gallery exhibits probe lighting reaches, read as their plaques say: the
+  flaw's tube lights on each storey, the lamps and the emissive marquees (the
+  nave's sunlit bounce reads as its plaque says).
 - On the debug world's benchmark route:
   - frame time, with `sdf.mesh-gi.gpu-*-nanoseconds`;
   - `sdf.mesh-gi.traced` and `relit`;
   - the readiness verdict per chapter.
-- A Vulkan boot of the light lab.
 
 ---
 

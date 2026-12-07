@@ -106,7 +106,13 @@ public sealed partial class SdfMeshIrradiance {
                         // not in them), and relit by the batch whose revision the output carries, into the hit slot it
                         // was read from (the slot may since have passed to another cell). A cell with no hit slot has no
                         // output to pair, and is left out.
-                        if ((cacheSlots[i] == uint.MaxValue) || !m_levels[cells[i].Level].Cache.TryGetValue(cells[i].Cell, out var current, in hold)) { continue; }
+                        if (!m_levels[cells[i].Level].Cache.TryGetValue(cells[i].Cell, out var current, in hold)) { continue; }
+                        // A cell the cache held no entry for as the read was asked has none of its output in the copy; one it
+                        // holds now was accepted since, so the copy lacks it.
+                        if (cacheSlots[i] == uint.MaxValue) {
+                            incomplete = true;
+                            continue;
+                        }
                         // An invalid probe takes no relight (sdf-probe-combine leaves its output unstamped), so its record
                         // alone describes it.
                         if ((current.Generation > generation) || (current.GpuSlot != cacheSlots[i]) || (!current.Invalid && (current.RelightRevision != output[SdfMeshProbeRelight.KeptRevisionWord]))) {

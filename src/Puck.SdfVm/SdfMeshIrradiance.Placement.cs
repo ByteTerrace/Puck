@@ -159,6 +159,9 @@ public sealed partial class SdfMeshIrradiance {
             }
             var origins = new Vector4[trialProbes.Count];
             roundSlots.Clear();
+            // The list holds every slot the round takes before the first is taken, so adding one never fails after its
+            // slot is allocated, where the catch that frees the round's slots could not find it.
+            _ = roundSlots.EnsureCapacity(capacity: origins.Length);
             for (var j = 0; j < origins.Length; j++) {
                 origins[j] = new Vector4(centres[trialProbes[j]] + trialOffsets[j], layout.Reach);
                 roundSlots.Add(AllocateGpuHits(layout: layout, lows: lows));
